@@ -1,34 +1,1390 @@
 <!doctype html>
-<html lang="en" data-stub="1">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Security &amp; RBAC · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Kubernetes security for complete beginners: authentication vs authorization, ServiceAccounts, Role, ClusterRole, RoleBinding and ClusterRoleBinding YAML, kubectl auth can-i, IRSA and EKS Pod Identity, Pod Security Standards and admission, securityContext, secrets encryption, image scanning, the dashboard system:anonymous 403, and validating manifests before they ship (Datree's status, kubeconform, kube-linter, Kyverno, Trivy).">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body style="--hue:var(--c5)">
+
 <div class="topbar">
   <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
   <div class="crumbs"><a href="index.html">Topic 3 · Kubernetes Advanced &amp; Operations</a><span>/</span>Security &amp; RBAC</div>
   <button class="theme" type="button">☾ Dark</button>
 </div>
+
 <header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span><span style="background:var(--c10)"></span><span style="background:var(--c11)"></span><span style="background:var(--c12)"></span></div>
   <div class="kicker">Topic 3 · Lesson 5</div>
-  <h1>Security &amp; RBAC</h1>
-  <p class="lede">Users, service accounts, roles and bindings; pod security; validating configs before they ship.</p>
-  <div class="meta"><span class="prio core">Core</span></div>
+  <h1>Who may do what, and <em>proving</em> it</h1>
+  <p class="lede">Every request to Kubernetes answers two questions: who are you, and are you allowed to do this? This lesson explains both, then builds permissions by hand with Roles, ClusterRoles and bindings, checks them with <code>kubectl auth can-i</code>, and connects pods to AWS permissions with IRSA and Pod Identity. Then it locks down the pods themselves (Pod Security Standards, securityContext), protects Secrets, scans images, fixes the famous dashboard "system:anonymous" 403, and catches bad YAML before it ever reaches a cluster.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">13 chapters</span><span class="chip">~85 min read</span><span class="chip">no experience needed</span><span class="chip">5 diagrams</span><span class="chip">RBAC, PSA and validators tested on Kubernetes 1.36</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/QyG0WSCszYg"><img src="https://i.ytimg.com/vi/QyG0WSCszYg/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes Security Simplified | Role, ClusterRole, RBAC, RoleBinding, IRSA, Service Account</b><small>Cloud With Raj · 18:33 · English · whole video</small></span></a>
+    <a class="source" href="https://youtu.be/W04brGNgxN4?t=22315"><img src="https://i.ytimg.com/vi/W04brGNgxN4/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 11:42:52 · Hindi/English (translated here) · this lesson uses 6:11:55 → 6:45:25 (Role Based Access Control)</small></span></a>
+    <a class="source" href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/"><span><b>How to fix kubernetes dashboard forbidden 403 error</b><small>Rahul Wagh · jhooq.com · reading · ~5 min · Jun 2020 · system:anonymous, client certificate to .p12, browser import</small></span></a>
+    <a class="source" href="https://jhooq.com/using-datree/"><span><b>Validating Kubernetes Configurations with Datree</b><small>Rahul Wagh · jhooq.com · reading · ~10 min · Nov 2021 · install, test, seven fixes, web policies, policy as code (Datree has since been discontinued; see chapter 11)</small></span></a>
+  </div>
 </header>
-<div class="shelf">
-  <div class="note careful" style="max-width:760px"><span class="k">This lesson is being written</span><p>The full lesson (plain-words chapters, diagrams, runnable code, timestamp links, quiz) is on its way. Meanwhile, these are the sources it is built from.</p></div>
-  <ol class="refs" style="max-width:760px"><li><a href="https://www.youtube.com/watch?v=QyG0WSCszYg">Kubernetes Security Simplified | Role, ClusterRole, RBAC, RoleBinding, IRSA, Service Account</a><small>Cloud With Raj · YouTube video</small></li><li><a href="https://www.youtube.com/watch?v=W04brGNgxN4">Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</a><small>TrainWithShubham · YouTube video</small></li><li><a href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">message services https kubernetes dashboard is forbidden user</a><small>jhooq.com article</small></li><li><a href="https://jhooq.com/using-datree/">using datree</a><small>jhooq.com article</small></li></ol>
-  <nav class="pager" aria-label="More lessons">
-    <a class="prev" href="networking-cni-policies.html"><small>← Previous</small><b>Previous lesson</b></a>
-    <a class="next" href="crds-operators.html"><small>Next →</small><b>Next lesson</b></a>
-  </nav>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Who are you, and may you? The request path</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>RBAC in plain words</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Writing a Role: groups, resources, verbs</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Hands-on: the apache-manager role</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>ServiceAccounts and their tokens</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>ClusterRoles and ClusterRoleBindings</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Role vs ClusterRole, and human users</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Pods that call AWS: IRSA and Pod Identity</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Pod Security Standards and securityContext</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Secrets at rest, and scanning images</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Validate before you ship: Datree and today's tools</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>The dashboard 403: system:anonymous</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>Debugging "forbidden", checklist, interviews</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The foundation</div><h2>Who are you, and may you? The request path</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Authentication (who are you?) vs authorization (may you do this?)</li><li>Admission control: the last check before anything is saved</li><li>Users vs ServiceAccounts: Kubernetes has no "User" object</li><li><code>kubectl auth whoami</code>: see who you are right now</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=22682">TrainWithShubham · 6:18:02</a></div>
+
+  <p>Everything you do in Kubernetes, whether <code>kubectl get pods</code>, a Deployment controller creating pods, or a dashboard listing namespaces, is an HTTPS request to one program: the <b>API server</b>. Before it acts on a request, the API server runs it through three gates, in order:</p>
+  <ol class="steps">
+    <li><b>Authentication</b> ("authn"): <i>who are you?</i> The API server looks at the credentials on the request: a <b>client certificate</b> (what a kubeadm admin kubeconfig uses), a <b>bearer token</b> (what pods and ServiceAccounts use), or an <b>OIDC</b> token from a company login (Okta, Google, Entra ID, AWS IAM via EKS). The result is a username plus a list of groups. If no credentials are present and anonymous access is on, you become <code>system:anonymous</code> (chapter 12).</li>
+    <li><b>Authorization</b> ("authz"): <i>may this user do this verb on this resource?</i> Usually decided by <b>RBAC</b> (Role-Based Access Control), the subject of most of this lesson. If no rule allows it, the answer is <b>403 Forbidden</b>.</li>
+    <li><b>Admission control</b>: <i>is this object acceptable?</i> Plugins can change the object (mutating admission, for example adding defaults) or reject it (validating admission, for example Pod Security Admission in chapter 9, or Kyverno in chapter 11). Only then is the object saved in <b>etcd</b>, the cluster's database.</li>
+  </ol>
+
+  <div class="story"><p>Think of an office building. At the front desk a guard checks your ID card (authentication: you are Priya from Accounts). At the door of the server room a list says who may enter which rooms (authorization: Accounts may enter the archive, not the server room). And inside, a supervisor checks what you carry in (admission: no open drinks near the servers). Passing one check does not skip the next.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 260" role="img" aria-label="A kubectl request goes to the API server and passes authentication, then authorization with RBAC, then admission control, before being stored in etcd; failures return 401, 403 or an admission error">
+      <defs><marker id="sr-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="80" width="100" height="70" rx="10" class="d-box"/><text x="60" y="110" text-anchor="middle" class="d-tb">kubectl</text><text x="60" y="130" text-anchor="middle" class="d-ts">or a pod</text>
+      <line x1="110" y1="115" x2="140" y2="115" class="d-line" marker-end="url(#sr-ar1)"/>
+      <rect x="145" y="40" width="440" height="150" rx="14" class="d-box"/><text x="160" y="62" class="d-th">API SERVER</text>
+      <rect x="160" y="78" width="125" height="74" rx="10" class="d-soft"/><text x="222" y="104" text-anchor="middle" class="d-tb">1 Authn</text><text x="222" y="124" text-anchor="middle" class="d-ts">cert, token,</text><text x="222" y="140" text-anchor="middle" class="d-ts">OIDC</text>
+      <line x1="285" y1="115" x2="303" y2="115" class="d-hue" marker-end="url(#sr-ar1)"/>
+      <rect x="305" y="78" width="125" height="74" rx="10" class="d-soft"/><text x="367" y="104" text-anchor="middle" class="d-tb">2 Authz</text><text x="367" y="124" text-anchor="middle" class="d-ts">RBAC rules</text><text x="367" y="140" text-anchor="middle" class="d-ts">(Node, webhook)</text>
+      <line x1="430" y1="115" x2="448" y2="115" class="d-hue" marker-end="url(#sr-ar1)"/>
+      <rect x="450" y="78" width="125" height="74" rx="10" class="d-soft"/><text x="512" y="104" text-anchor="middle" class="d-tb">3 Admission</text><text x="512" y="124" text-anchor="middle" class="d-ts">mutate, then</text><text x="512" y="140" text-anchor="middle" class="d-ts">validate (PSA)</text>
+      <line x1="585" y1="115" x2="608" y2="115" class="d-line" marker-end="url(#sr-ar1)"/>
+      <rect x="612" y="85" width="80" height="60" rx="10" class="d-box"/><text x="652" y="120" text-anchor="middle" class="d-tb">etcd</text>
+      <text x="222" y="214" text-anchor="middle" class="d-tm">fail → 401</text><text x="222" y="232" text-anchor="middle" class="d-ts">Unauthorized</text>
+      <text x="367" y="214" text-anchor="middle" class="d-tm">fail → 403</text><text x="367" y="232" text-anchor="middle" class="d-ts">Forbidden</text>
+      <text x="512" y="214" text-anchor="middle" class="d-tm">fail → denied</text><text x="512" y="232" text-anchor="middle" class="d-ts">"violates PodSecurity…"</text>
+    </svg>
+    <figcaption>The three gates. A 401 means "I don't know who you are"; a 403 means "I know who you are, and you may not". The exact error tells you which gate stopped you.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Users vs ServiceAccounts</h3>
+  <div class="compare">
+    <div style="--hue:var(--c1)"><h4>Users (humans)</h4><p>Not stored in Kubernetes at all. There is no <code>kind: User</code> you can create. A "user" is just a name that a trusted authenticator vouches for: the CN of a client certificate, or the name in an OIDC token. Usually cluster-wide.</p></div>
+    <div style="--hue:var(--c9)"><h4>ServiceAccounts (programs)</h4><p>Real Kubernetes objects that live in a namespace. Pods run as one (the namespace's <code>default</code> if you don't choose). Their full name is <code>system:<wbr>serviceaccount:<wbr>NAMESPACE:<wbr>NAME</code>.</p></div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Ask the API server who you are. The demo runs it at the start of the RBAC section.</p>
+    <div class="code"><pre><code>kubectl auth whoami</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>auth whoami</dt><dd>sends a SelfSubjectReview; the API server answers with the identity it worked out from your credentials (stable since Kubernetes 1.28)</dd></dl>
+    <p class="result"><b>You'll see</b> on a kubeadm cluster (the video): <code>Username kubernetes-admin</code>, <code>Groups [kubeadm:cluster-admins system:authenticated]</code>. On our k3s test cluster: <code>Username system:admin</code>, <code>Groups [system:masters system:authenticated]</code>. Group <code>system:masters</code> skips RBAC entirely; treat that kubeconfig like a master key.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">The idea</div><h2>RBAC in plain words</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The household picture: roles, people and the binding that joins them</li><li>The four RBAC objects: Role, RoleBinding, ClusterRole, ClusterRoleBinding</li><li>Namespace level vs cluster level</li><li>Two security worlds: applications and humans</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=22315">TrainWithShubham · 6:11:55</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=22488">6:14:48</a><a class="watch" href="https://youtu.be/QyG0WSCszYg?t=922">Cloud With Raj · 15:22</a></div>
+
+  <p>The TrainWithShubham course reaches RBAC after finishing scaling and scheduling (HPA, VPA, node affinity, taints and tolerations, quotas, probes). It opens the "cluster administration" unit with a household example (translated from Hindi):</p>
+  <div class="story"><p>You live in a house. You call it your house, but the real authority belongs to your parents. Everyone in the house has a <b>role</b>, a set of jobs: the breadwinner earns money, the homemaker runs the home, and one role is "bring the vegetables". Now there is a <b>user</b> called Shubham. I give Shubham the role "bring the vegetables". How do the user and the role connect? Through a <b>binding</b>, a role binding. Tomorrow my sister Sanika can also be sent for vegetables, but only once a second binding joins her to that same role. The role is written once; bindings decide who holds it.</p></div>
+  <p>Map that onto Kubernetes. The house is the <b>cluster</b>. The jobs are actions on Kubernetes <b>resources</b> (pods, Deployments, StatefulSets, Services and so on). RBAC is the system that says which users can do what, and what they cannot.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Namespace level: a Role lists permissions in one namespace and a RoleBinding gives it to a user, group or service account. Cluster level: a ClusterRole lists permissions cluster-wide and a ClusterRoleBinding gives it everywhere. A RoleBinding can also reference a ClusterRole to grant it in one namespace">
+      <defs><marker id="sr-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="10" width="680" height="130" rx="14" class="d-box"/><text x="26" y="34" class="d-th">NAMESPACE "apache"</text>
+      <rect x="30" y="50" width="170" height="74" rx="10" class="d-soft"/><text x="115" y="76" text-anchor="middle" class="d-tb">Role</text><text x="115" y="96" text-anchor="middle" class="d-tm">apache-manager</text><text x="115" y="114" text-anchor="middle" class="d-ts">get pods, deployments</text>
+      <rect x="260" y="50" width="180" height="74" rx="10" class="d-box"/><text x="350" y="76" text-anchor="middle" class="d-tb">RoleBinding</text><text x="350" y="96" text-anchor="middle" class="d-ts">roleRef → the role</text><text x="350" y="114" text-anchor="middle" class="d-ts">subjects → who</text>
+      <rect x="500" y="50" width="170" height="74" rx="10" class="d-box"/><text x="585" y="76" text-anchor="middle" class="d-tb">Subject</text><text x="585" y="96" text-anchor="middle" class="d-ts">User, Group or</text><text x="585" y="114" text-anchor="middle" class="d-ts">ServiceAccount</text>
+      <line x1="258" y1="87" x2="202" y2="87" class="d-hue" marker-end="url(#sr-ar2)"/>
+      <line x1="440" y1="87" x2="498" y2="87" class="d-hue" marker-end="url(#sr-ar2)"/>
+      <rect x="10" y="160" width="680" height="130" rx="14" class="d-box"/><text x="26" y="184" class="d-th">WHOLE CLUSTER</text>
+      <rect x="30" y="200" width="170" height="74" rx="10" class="d-soft"/><text x="115" y="226" text-anchor="middle" class="d-tb">ClusterRole</text><text x="115" y="246" text-anchor="middle" class="d-tm">metrics-reader</text><text x="115" y="264" text-anchor="middle" class="d-ts">no namespace field</text>
+      <rect x="260" y="200" width="180" height="74" rx="10" class="d-box"/><text x="350" y="226" text-anchor="middle" class="d-tb">ClusterRoleBinding</text><text x="350" y="246" text-anchor="middle" class="d-ts">grants it in every</text><text x="350" y="264" text-anchor="middle" class="d-ts">namespace + cluster</text>
+      <rect x="500" y="200" width="170" height="74" rx="10" class="d-box"/><text x="585" y="226" text-anchor="middle" class="d-tb">Subject</text><text x="585" y="246" text-anchor="middle" class="d-ts">e.g. Prometheus's</text><text x="585" y="264" text-anchor="middle" class="d-ts">ServiceAccount</text>
+      <line x1="258" y1="237" x2="202" y2="237" class="d-hue" marker-end="url(#sr-ar2)"/>
+      <line x1="440" y1="237" x2="498" y2="237" class="d-hue" marker-end="url(#sr-ar2)"/>
+      <path d="M300,124 C300,150 160,170 140,198" class="d-line d-dash" marker-end="url(#sr-ar2)"/><text x="230" y="156" class="d-ts">a RoleBinding may point at a ClusterRole</text>
+    </svg>
+    <figcaption>The four RBAC objects. A role is a list of permissions; a binding gives a role to subjects. Namespace-level pairs (top) and cluster-level pairs (bottom). The dashed arrow is the reuse trick: grant a ClusterRole only inside one namespace with a RoleBinding.</figcaption>
+  </figure>
+
+  <div class="tbl"><table><tr><th>Object</th><th>Scope</th><th>Plain meaning</th></tr>
+    <tr><td><b>Role</b></td><td>one namespace</td><td>"In namespace X, these verbs on these resources are allowed."</td></tr>
+    <tr><td><b>RoleBinding</b></td><td>one namespace</td><td>"These subjects get that Role (or a ClusterRole) in namespace X."</td></tr>
+    <tr><td><b>ClusterRole</b></td><td>cluster</td><td>"These verbs on these resources, anywhere", including cluster-only resources such as nodes and namespaces.</td></tr>
+    <tr><td><b>ClusterRoleBinding</b></td><td>cluster</td><td>"These subjects get that ClusterRole in every namespace."</td></tr>
+  </table></div>
+  <p>The course adds two notes. First, a <b>ServiceAccount</b> is "a kind of user" for programs: you might create one called <code>manager</code> or <code>administrator</code> and treat it as an identity. ServiceAccounts live in a namespace; human users are generally cluster-wide. Second, RBAC is about <b>how much access</b> you give a user or ServiceAccount, at one of two levels: put resources in a namespace and use Roles and RoleBindings, or work cluster-wide with ClusterRoles and ClusterRoleBindings.</p>
+  <div class="note key"><span class="k">Two security worlds</span><p>Cloud With Raj separates them clearly. <b>Application security</b>: what a pod's ServiceAccount may do inside the cluster (RBAC) and in the cloud (an IAM role, chapter 8). <b>Human security</b>: fine-grained permissions for people, for example a DevOps engineer allowed to manage Deployments in one namespace only (chapter 7). Using all four RBAC objects together is what "role-based access control" means.</p></div>
+  <div class="note tip"><span class="k">RBAC only adds</span><p>Every RBAC rule is an <b>allow</b>. There is no deny rule. If no rule in any bound role allows an action, it is forbidden. Permissions from several bindings simply add up.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">The rule format</div><h2>Writing a Role: groups, resources, verbs</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What an API group is and how to read it from <code>apiVersion</code></li><li>Resources and sub-resources</li><li>Verbs, and how they map to kubectl commands</li><li>Finding the right names with <code>kubectl api-resources</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=22897">TrainWithShubham · 6:21:37</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=22975">6:22:55</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=23030">6:23:50</a></div>
+
+  <p>Every RBAC rule has three lists: <b>apiGroups</b>, <b>resources</b> and <b>verbs</b>. A request is allowed if some rule contains its group, its resource and its verb.</p>
+  <h3><span class="dot"></span>API groups</h3>
+  <p>Look at any manifest's <code>apiVersion</code>. The part before the slash is the <b>API group</b>; the part after is the version. <code>apps/v1</code> → group <code>apps</code>. <code>rbac.<wbr>authorization.<wbr>k8s.<wbr>io/<wbr>v1</code> → group <code>rbac.authorization.k8s.io</code>. A plain <code>v1</code> has no slash: that is the <b>core group</b>, written as an empty string <code>""</code>. The video lists the common ones: the blank group (just <code>v1</code>), <code>apps</code> (workloads such as Deployments), <code>batch</code> (Jobs and CronJobs), and <code>rbac.authorization.k8s.io</code>. A <code>*</code> means every group.</p>
+  <div class="tbl"><table><tr><th>apiGroups value</th><th>Resources in it (examples)</th></tr>
+    <tr><td><code>""</code> (core)</td><td>pods, pods/log, pods/exec, services, configmaps, secrets, serviceaccounts, namespaces, nodes, persistentvolumeclaims, events</td></tr>
+    <tr><td><code>apps</code></td><td>deployments, replicasets, statefulsets, daemonsets</td></tr>
+    <tr><td><code>batch</code></td><td>jobs, cronjobs</td></tr>
+    <tr><td><code>autoscaling</code></td><td>horizontalpodautoscalers</td></tr>
+    <tr><td><code>networking.k8s.io</code></td><td>ingresses, networkpolicies</td></tr>
+    <tr><td><code>rbac.authorization.k8s.io</code></td><td>roles, rolebindings, clusterroles, clusterrolebindings</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Verbs</h3>
+  <p>The video makes the link explicit: verbs are the words you type after <code>kubectl</code>. But they are API verbs, not kubectl subcommands, so a few differ:</p>
+  <div class="tbl"><table><tr><th>You run</th><th>RBAC verb(s) needed</th></tr>
+    <tr><td><code>kubectl get pod web</code></td><td><code>get</code></td></tr>
+    <tr><td><code>kubectl get pods</code> (a list)</td><td><code>list</code> (not <code>get</code>! tested in chapter 5)</td></tr>
+    <tr><td><code>kubectl get pods -w</code></td><td><code>list</code>, <code>watch</code></td></tr>
+    <tr><td><code>kubectl create -f</code></td><td><code>create</code></td></tr>
+    <tr><td><code>kubectl apply -f</code></td><td><code>get</code> + <code>create</code> or <code>patch</code> (there is no <code>apply</code> verb)</td></tr>
+    <tr><td><code>kubectl edit</code> / <code>replace</code></td><td><code>get</code> + <code>update</code> (or <code>patch</code>)</td></tr>
+    <tr><td><code>kubectl delete</code></td><td><code>delete</code> (<code>deletecollection</code> for "delete all")</td></tr>
+    <tr><td><code>kubectl logs</code> / <code>exec</code></td><td><code>get</code> on <code>pods/log</code> / <code>create</code> on <code>pods/exec</code></td></tr>
+  </table></div>
+  <div class="note careful"><span class="k">A correction to the demo</span><p>The video's Role lists <code>apply</code> as a verb. Kubernetes accepts any string there without an error, but <code>apply</code> never matches anything. <code>kubectl apply</code> works through <code>get</code>, <code>create</code> and <code>patch</code>.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Look up the exact resource name, group and supported verbs instead of guessing.</p>
+    <div class="code"><pre><code>kubectl api-resources -o wide | grep -Ei 'NAME|deployments|horizontalpod|secrets'
+kubectl explain role.rules</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>api-resources -o wide</dt><dd>every resource type with its short name, API group (APIVERSION), whether it is namespaced, and its verbs</dd><dt>explain role.rules</dt><dd>built-in documentation for the fields of a Role rule</dd></dl>
+    <p class="result"><b>You'll see</b> lines like <code>deployments deploy apps/v1 true Deployment [create delete deletecollection get list patch update watch]</code> and <code>horizontalpodautoscalers hpa autoscaling/v2 true …</code>. That second line explains a puzzle from the demo: <code>hpa</code> is only a short name, so a rule must say <code>horizontalpodautoscalers</code> in group <code>autoscaling</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Hands-on</div><h2>Hands-on: the apache-manager role</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why an admin's power is a risk (the intern who can delete production)</li><li>A Role, a ServiceAccount and a RoleBinding, written and applied</li><li>Checking with <code>kubectl auth can-i … --as</code></li><li>The trap that cost the presenter several minutes: User vs ServiceAccount subjects</li><li>Two habits: re-apply after every edit; <code>get</code> is not <code>list</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=22620">TrainWithShubham · 6:17:00</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=23314">6:28:34</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=23911">6:38:31</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=24052">6:40:52</a></div>
+
+  <p>The demo protects an <b>apache</b> web server running as a Deployment in namespace <code>apache</code>. Every step below follows the video; outputs marked "tested" were reproduced on Kubernetes 1.36.</p>
+
+  <ol class="steps">
+    <li><b>See what an admin can do.</b>
+      <div class="term">
+        <p class="does"><span class="tag">Command</span>Ask "can I…?" as yourself, before and after creating the namespace and Deployment.</p>
+        <div class="code"><pre><code>kubectl auth can-i get pods
+kubectl apply -f namespace.yaml          # creates namespace "apache"
+kubectl auth can-i get pods -n apache
+kubectl apply -f deployment.yaml         # the apache Deployment
+kubectl auth can-i get deployments -n apache
+kubectl auth can-i delete deployments -n apache</code></pre><button class="copy" type="button">Copy</button></div>
+        <dl class="parts"><dt>auth can-i VERB RESOURCE</dt><dd>asks the API server whether <i>you</i> may do it; answers <code>yes</code> or <code>no</code> without doing anything</dd><dt>-n apache</dt><dd>ask about that namespace</dd></dl>
+        <p class="result"><b>You'll see</b> <code>yes</code> every time. As admin you can do anything (the presenter's Hindi phrase translates as "a bull let loose"). The risk: imagine this is the production Deployment and a fresh intern joins. If they can also answer <code>yes</code> to "delete deployments", that is far too risky. So we create a Role.</p>
+      </div>
+    </li>
+    <li><b>Write the Role.</b>
+      <div class="term">
+        <p class="does"><span class="tag">YAML</span><code>role.yaml</code>: in namespace <code>apache</code>, a role named <code>apache-manager</code> that may work with Deployments, Pods and Services (like "bring the vegetables": a job, not a person).</p>
+        <div class="code"><pre><code>apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: apache-manager
+  namespace: apache
+rules:
+  - apiGroups: ["", "apps"]
+    resources: ["deployments", "pods", "services"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]</code></pre><button class="copy" type="button">Copy</button></div>
+        <dl class="parts"><dt>apiVersion: rbac.authorization.k8s.io/v1</dt><dd>RBAC objects live in this group (the presenter: "group, slash, version")</dd><dt>kind: Role</dt><dd>a namespaced set of permissions</dd><dt>metadata.namespace: apache</dt><dd>the role only applies inside <code>apache</code></dd><dt>apiGroups: ["", "apps"]</dt><dd>core (pods, services) and apps (deployments)</dd><dt>resources</dt><dd>the resource types covered</dd><dt>verbs</dt><dd>the allowed actions; the video wrote <code>get, apply, delete, watch, create, patch</code> (we use <code>list</code> instead of the non-existent <code>apply</code>)</dd></dl>
+        <div class="code"><pre><code>kubectl apply -f role.yaml</code></pre><button class="copy" type="button">Copy</button></div>
+        <p class="result"><b>You'll see</b> <code>role.<wbr>rbac.<wbr>authorization.<wbr>k8s.<wbr>io/<wbr>apache-<wbr>manager created</code>.</p>
+      </div>
+    </li>
+    <li><b>Create the ServiceAccount</b> (the "user" in the video's words).
+      <div class="term">
+        <p class="does"><span class="tag">YAML</span><code>serviceaccount.yaml</code>: an identity named <code>apache-user</code> in namespace <code>apache</code>.</p>
+        <div class="code"><pre><code>apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: apache-user
+  namespace: apache</code></pre><button class="copy" type="button">Copy</button></div>
+        <dl class="parts"><dt>apiVersion: v1</dt><dd>ServiceAccounts are in the core group</dd><dt>name: apache-user</dt><dd>the identity's name</dd><dt>namespace: apache</dt><dd>ServiceAccounts always belong to one namespace</dd></dl>
+        <div class="code"><pre><code>kubectl apply -f serviceaccount.yaml
+kubectl get serviceaccounts -n apache
+kubectl auth can-i get pods -n apache --as=apache-user</code></pre><button class="copy" type="button">Copy</button></div>
+        <dl class="parts"><dt>--as=NAME</dt><dd><b>impersonate</b>: ask the question as another user (allowed because you are admin)</dd></dl>
+        <p class="result"><b>You'll see</b> two accounts, <code>default</code> and <code>apache-user</code>, and <code>no</code>: a fresh identity has no permissions until something binds a role to it.</p>
+      </div>
+    </li>
+    <li><b>Bind them, exactly as the video did.</b>
+      <div class="term">
+        <p class="does"><span class="tag">YAML</span><code>rolebinding.yaml</code> from the video. Note the subject kind: <code>User</code>.</p>
+        <div class="code"><pre><code>apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: apache-manager-rolebinding
+  namespace: apache
+subjects:
+  - kind: User
+    name: apache-user
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: apache-manager
+  apiGroup: rbac.authorization.k8s.io</code></pre><button class="copy" type="button">Copy</button></div>
+        <dl class="parts"><dt>kind: RoleBinding</dt><dd>joins subjects to a role inside one namespace</dd><dt>subjects:</dt><dd>a list of who gets the role</dd><dt>kind: User, name: apache-user</dt><dd>a <b>human-style user</b> named "apache-user" (not the ServiceAccount; see the next step)</dd><dt>apiGroup (subject)</dt><dd>required for User and Group subjects</dd><dt>roleRef</dt><dd>which role to give; it cannot be changed later (delete and recreate the binding instead)</dd></dl>
+        <div class="code"><pre><code>kubectl apply -f rolebinding.yaml
+kubectl get rolebinding -n apache</code></pre><button class="copy" type="button">Copy</button></div>
+        <p class="result"><b>First try in the video:</b> <code>error: error parsing rolebinding.yaml: error converting YAML to JSON: yaml: line 10: did not find expected indicator</code>. The list items under <code>subjects</code> and the <code>roleRef</code> block were not indented consistently. After fixing the spaces: <code>rolebinding.<wbr>rbac.<wbr>authorization.<wbr>k8s.<wbr>io/<wbr>apache-<wbr>manager-<wbr>rolebinding created</code>.</p>
+      </div>
+    </li>
+    <li><b>The confusing part: who exactly got the role?</b> The presenter then tried several spellings of <code>--as</code>, including the ServiceAccount form from the docs, and kept getting <code>no</code>. He temporarily set every list in the Role to <code>"*"</code> to rule out the rules, then finally found a form that said <code>yes</code>. Here is why (tested):
+      <div class="term">
+        <p class="does"><span class="tag">Command</span>The same question asked as the <i>User</i> "apache-user" and as the <i>ServiceAccount</i> apache-user.</p>
+        <div class="code"><pre><code>kubectl auth can-i get pods -n apache --as=apache-user
+kubectl auth can-i get pods -n apache --as=system:serviceaccount:apache:apache-user
+kubectl auth can-i get pods --as=apache-user</code></pre><button class="copy" type="button">Copy</button></div>
+        <dl class="parts"><dt>--as=apache-user</dt><dd>impersonate a user whose name is the plain string "apache-user"</dd><dt>--as=system:serviceaccount:apache:apache-user</dt><dd>impersonate the ServiceAccount (the format is <code>system:<wbr>serviceaccount:<wbr>NAMESPACE:<wbr>NAME</code>)</dd><dt>(no -n)</dt><dd>asks about your current namespace, usually <code>default</code></dd></dl>
+        <p class="result"><b>You'll see</b> (tested): <code>yes</code>, then <code>no</code>, then <code>no</code>. The binding's subject was <code>kind: User</code>, so the role went to a user that merely shares the ServiceAccount's name. The ServiceAccount object itself still has no rights. And without <code>-n apache</code> you ask about another namespace, where the Role does not apply.</p>
+      </div>
+      <p>To give the role to the <b>ServiceAccount</b> (what a pod would use), the subject must say so:</p>
+      <div class="term">
+        <p class="does"><span class="tag">YAML</span>The corrected binding. ServiceAccount subjects need a namespace and no apiGroup.</p>
+        <div class="code"><pre><code>apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: apache-manager-sa-binding
+  namespace: apache
+subjects:
+  - kind: ServiceAccount
+    name: apache-user
+    namespace: apache
+roleRef:
+  kind: Role
+  name: apache-manager
+  apiGroup: rbac.authorization.k8s.io</code></pre><button class="copy" type="button">Copy</button></div>
+        <dl class="parts"><dt>kind: ServiceAccount</dt><dd>the subject is the namespaced ServiceAccount object</dd><dt>namespace: apache</dt><dd>required: which namespace the ServiceAccount is in</dd><dt>(no apiGroup)</dt><dd>ServiceAccounts are core objects; adding <code>apiGroup: rbac.authorization.k8s.io</code> here is rejected with "Unsupported value"</dd></dl>
+        <p class="result"><b>You'll see</b> (tested): <code>kubectl auth can-i get pods -n apache -<wbr>-<wbr>as=<wbr>system:<wbr>serviceaccount:<wbr>apache:<wbr>apache-<wbr>user</code> → <code>yes</code>. Quick alternative: <code>kubectl create rolebinding apache-manager-sa-binding --role=apache-manager -<wbr>-<wbr>serviceaccount=<wbr>apache:<wbr>apache-<wbr>user -n apache</code>.</p>
+      </div>
+    </li>
+    <li><b>Narrow the role, and remember to re-apply.</b> The presenter changed the Role to only <code>get</code> on <code>pods</code> (group <code>""</code>), then asked "can I get deployments?" and still got <code>yes</code>. Reason: he had edited <code>role.yaml</code> but not applied it. The file on disk means nothing until <code>kubectl apply</code>. After applying: pods <code>yes</code>, deployments <code>no</code>. He then added <code>deployments</code> and <code>services</code> with apiGroup <code>apps</code> (and forgot to apply once more), after which both said <code>yes</code>.</li>
+    <li><b>HPA, delete, list.</b> Adding <code>hpa</code> to the resources still gave <code>no</code>: the real name is <code>horizontalpodautoscalers</code> in group <code>autoscaling</code> (chapter 3). <code>can-i delete pods</code> was <code>no</code> until <code>delete</code> was in the verbs. <code>can-i list pods</code> was <code>no</code> until <code>list</code> was added.
+      <div class="term">
+        <p class="does"><span class="tag">YAML</span>The final, corrected Role, with each permission in the group where it really lives.</p>
+        <div class="code"><pre><code>apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: apache-manager
+  namespace: apache
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list"]</code></pre><button class="copy" type="button">Copy</button></div>
+        <dl class="parts"><dt>three rules</dt><dd>one per API group; a rule with <code>apiGroups: ["", "apps"]</code> and <code>resources: [pods, deployments]</code> would also allow the nonsense pairs "apps/pods" and "core/deployments", which is harmless but unclear</dd><dt>delete only on pods/services</dt><dd>the intern can restart a pod but not remove the Deployment</dd></dl>
+        <div class="code"><pre><code>kubectl apply -f role.yaml
+for q in "get pods" "list pods" "delete pods" "get deployments" "delete deployments" "list horizontalpodautoscalers"; do
+  printf '%-34s %s\n' "$q" "$(kubectl auth can-i $q -n apache --as=system:serviceaccount:apache:apache-user)"
+done</code></pre><button class="copy" type="button">Copy</button></div>
+        <p class="result"><b>You'll see</b> <code>yes yes yes yes no yes</code> down the right-hand column.</p>
+      </div>
+    </li>
+  </ol>
+  <div class="note key"><span class="k">The presenter's summary</span><p>Give a role its permissions, bind the role to a ServiceAccount, apply everything, then check access with <code>kubectl auth can-i</code>. That is namespace-level RBAC. Cluster-level monitoring and logging (looking at every namespace's metrics and logs) needs ClusterRoles and ClusterRoleBindings: chapter 6.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Identities for pods</div><h2>ServiceAccounts and their tokens</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The <code>default</code> ServiceAccount every pod gets</li><li>Listing ServiceAccounts across namespaces</li><li>Attaching a ServiceAccount to a Deployment</li><li>Tokens: short-lived (projected) vs legacy long-lived</li><li>Using a real token and seeing a real 403</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/QyG0WSCszYg?t=233">Cloud With Raj · 3:53</a><a class="watch" href="https://youtu.be/QyG0WSCszYg?t=287">4:47</a><a class="watch" href="https://youtu.be/QyG0WSCszYg?t=338">5:38</a></div>
+
+  <p>When a Deployment manifest does not name a ServiceAccount, its pods run as the namespace's <code>default</code> ServiceAccount. Every namespace gets one automatically.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>List ServiceAccounts in the current namespace, then in all namespaces, then look at one.</p>
+    <div class="code"><pre><code>kubectl get sa
+kubectl get sa -A
+kubectl describe sa aws-load-balancer-controller -n kube-system</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>sa</dt><dd>short name for <code>serviceaccounts</code></dd><dt>-A</dt><dd>all namespaces; it must be a capital A (the video stresses this: lowercase <code>-a</code> does not work)</dd><dt>describe sa NAME -n NS</dt><dd>show annotations, such as the IAM role an EKS ServiceAccount is tied to</dd></dl>
+    <p class="result"><b>You'll see</b> <code>default</code>, then dozens across namespaces. The video describes its ALB ingress controller's account in namespace <code>2048-game</code> and finds the annotation <code>eks.<wbr>amazonaws.<wbr>com/<wbr>role-<wbr>arn: arn:aws:iam::…:role/…</code>; that role, viewed in the IAM console, has policies for EC2 security groups and creating load balancers. (That controller is today called the <b>AWS Load Balancer Controller</b>.)</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>Run a Deployment as a chosen ServiceAccount, and don't hand a token to pods that never call the API.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taskboard-api
+  namespace: taskboard
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: taskboard-api
+  template:
+    metadata:
+      labels:
+        app: taskboard-api
+    spec:
+      serviceAccountName: taskboard-api
+      automountServiceAccountToken: false
+      containers:
+        - name: api
+          image: taskboard-api:1.0.0
+          ports:
+            - containerPort: 8000</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>serviceAccountName: taskboard-api</dt><dd>the pods run as this ServiceAccount (create it first); the video's controller Deployment sets <code>serviceAccountName: alb-ingress-controller</code> the same way</dd><dt>automountServiceAccountToken: false</dt><dd>don't put an API token file into the container; an app that never talks to Kubernetes doesn't need one, and an attacker who breaks in finds nothing to steal</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Tokens</h3>
+  <p>A ServiceAccount proves who it is with a <b>token</b> (a signed JSON Web Token). Since Kubernetes 1.22 pods get a <b>projected</b> token: short-lived (about an hour, refreshed by the kubelet), bound to that one pod, mounted at <code>/<wbr>var/<wbr>run/<wbr>secrets/<wbr>kubernetes.<wbr>io/<wbr>serviceaccount/<wbr>token</code>. For a script or a CI job you can mint one on demand:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Try it</span>Create a 10-minute token for <code>apache-user</code> and call the API with it directly, with no admin rights in play (tested).</p>
+    <div class="code"><pre><code>TOKEN=$(kubectl -n apache create token apache-user --duration=10m)
+kubectl config view --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d &gt; ca.crt
+SERVER=$(kubectl config view -o jsonpath='{.clusters[0].cluster.server}')
+KUBECONFIG=/dev/null kubectl --server="$SERVER" --certificate-authority=ca.crt --token="$TOKEN" auth whoami
+KUBECONFIG=/dev/null kubectl --server="$SERVER" --certificate-authority=ca.crt --token="$TOKEN" -n apache get pods</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create token … --duration=10m</dt><dd>ask the API server for a signed token that expires in 10 minutes (nothing is stored)</dd><dt>certificate-authority-data … ca.crt</dt><dd>save the cluster's CA certificate so kubectl can trust the API server</dd><dt>KUBECONFIG=/dev/null</dt><dd>ignore your admin kubeconfig completely for this command</dd><dt>--token</dt><dd>authenticate with the ServiceAccount's token</dd></dl>
+    <p class="result"><b>You'll see</b> (tested, while the Role only allowed <code>get</code> on pods): <code>Username system:<wbr>serviceaccount:<wbr>apache:<wbr>apache-<wbr>user</code>, <code>Groups [system:serviceaccounts system:<wbr>serviceaccounts:<wbr>apache system:authenticated]</code>, and then <code>Error from server (Forbidden): pods is forbidden: User "system:<wbr>serviceaccount:<wbr>apache:<wbr>apache-<wbr>user" cannot list resource "pods" in API group "" in the namespace "apache"</code>. <code>kubectl get pods</code> needs <b>list</b>; <code>get</code> alone only fetches one pod by name.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Legacy</span>A long-lived token stored in a Secret. Only for tools that cannot refresh tokens; it never expires until you delete the Secret.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Secret
+metadata:
+  name: apache-user-token
+  namespace: apache
+  annotations:
+    kubernetes.io/service-account.name: apache-user
+type: kubernetes.io/service-account-token</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>annotations … service-account.name</dt><dd>which ServiceAccount the token belongs to</dd><dt>type: kubernetes.io/service-account-token</dt><dd>Kubernetes fills in <code>data.token</code> automatically</dd></dl>
+    <p class="result"><b>Read it:</b> <code>kubectl -n apache get secret apache-user-token -o jsonpath='{.data.token}' | base64 -d</code>. Prefer <code>kubectl create token</code>; a leaked long-lived token works until someone notices.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Cluster-wide</div><h2>ClusterRoles and ClusterRoleBindings</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Built-in ClusterRoles: cluster-admin, admin, edit, view</li><li>Reading a ClusterRole with <code>describe</code></li><li>The video's controller manifest: ClusterRole + ServiceAccount + ClusterRoleBinding</li><li>A monitoring ClusterRole, tested</li><li>Reusing a ClusterRole in one namespace</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/QyG0WSCszYg?t=392">Cloud With Raj · 6:32</a><a class="watch" href="https://youtu.be/QyG0WSCszYg?t=525">8:45</a><a class="watch" href="https://youtu.be/QyG0WSCszYg?t=605">10:05</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=24298">TrainWithShubham · 6:44:58</a></div>
+
+  <p>The IAM role from chapter 8 gives a pod access to <i>AWS</i>. It has nothing to do with the cluster itself. Pods often also need access to <i>Kubernetes</i> resources: a controller watches Ingress objects, a monitoring agent lists pods. Just as an IAM role grants AWS access, a <b>ClusterRole</b> grants access to cluster resources: create, delete, list and so on, on nodes, pods, namespaces and everything else.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>List ClusterRoles and read two of them.</p>
+    <div class="code"><pre><code>kubectl get clusterrole
+kubectl describe clusterrole admin | head -30
+kubectl describe clusterrole view | grep -E 'secrets|pods '</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get clusterrole</dt><dd>dozens of built-in roles, many prefixed <code>system:</code> (used by Kubernetes components themselves)</dd><dt>describe clusterrole admin</dt><dd>a table of Resources, Non-Resource URLs, Resource Names and Verbs</dd></dl>
+    <p class="result"><b>You'll see</b> for <code>admin</code>: near-total access (pods/attach, pods/exec, pods/portforward, resource quotas…); the video calls it "a god-level cluster role, as you'd expect from admin". Don't give it to applications. Built-in roles to know: <code>cluster-admin</code> (everything), <code>admin</code> (everything in a namespace, including RBAC there), <code>edit</code> (change workloads, not RBAC), <code>view</code> (read-only, no Secrets).</p>
+  </div>
+
+  <h3><span class="dot"></span>The controller's three objects</h3>
+  <p>The video's example is the ALB ingress controller: it watches Ingress resources through the API server and, when one is created, creates AWS load balancers and security groups. Its ClusterRole lets it <code>get</code>, <code>list</code>, <code>watch</code> pods (but not create them) and create, get, list, update, watch and patch ingresses and endpoints. One manifest holds all three pieces:</p>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>ClusterRole + ServiceAccount + ClusterRoleBinding for the ingress controller, as in the video (names from the old ALB ingress controller).</p>
+    <div class="code"><pre><code>apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: alb-ingress-controller
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "namespaces", "nodes", "secrets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["endpoints", "events"]
+    verbs: ["create", "get", "list", "update", "watch", "patch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "ingresses/status"]
+    verbs: ["create", "get", "list", "update", "watch", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: alb-ingress-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: alb-ingress-controller
+subjects:
+  - kind: ServiceAccount
+    name: alb-ingress-controller
+    namespace: 2048-game
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: alb-ingress-controller
+  namespace: 2048-game</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: ClusterRole (no namespace)</dt><dd>cluster roles are not namespaced, so there is no <code>namespace</code> field; that does <b>not</b> mean "default namespace", it means "cluster-wide"</dd><dt>pods: get, list, watch</dt><dd>may see pods, cannot create them</dd><dt>ingresses: create … patch</dt><dd>full control of Ingress objects (group <code>networking.k8s.io</code> today; the original used <code>extensions</code>, which no longer exists)</dd><dt>ClusterRoleBinding roleRef</dt><dd>points at the ClusterRole named <code>alb-ingress-controller</code></dd><dt>subjects → ServiceAccount in 2048-game</dt><dd>the controller's identity gets the role in every namespace</dd><dt>ServiceAccount</dt><dd>the identity itself, in namespace <code>2048-game</code></dd></dl>
+    <p class="result"><b>Reusable:</b> a ClusterRole is a template. If namespace <code>nginx-webserver</code> gets its own ServiceAccount, the same ClusterRole can be bound to it too.</p>
+  </div>
+
+  <h3><span class="dot"></span>A monitoring ClusterRole (tested)</h3>
+  <p>The TrainWithShubham section ends here: once you monitor the whole cluster, look at every namespace's metrics or collect all logs, namespace Roles are not enough. That needs a ClusterRole and a ClusterRoleBinding.</p>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>Read-only access to what a metrics collector needs, everywhere, for a ServiceAccount in <code>monitoring</code>.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: metrics-reader
+  namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cluster-metrics-reader
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "nodes/metrics", "pods", "services", "namespaces"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "watch"]
+  - nonResourceURLs: ["/metrics"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cluster-metrics-reader
+subjects:
+  - kind: ServiceAccount
+    name: metrics-reader
+    namespace: monitoring
+roleRef:
+  kind: ClusterRole
+  name: cluster-metrics-reader
+  apiGroup: rbac.authorization.k8s.io</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>nodes, nodes/metrics</dt><dd>nodes are cluster-scoped, so only a ClusterRole can grant them; <code>nodes/metrics</code> is the kubelet's metrics endpoint</dd><dt>endpointslices</dt><dd>where Services list their pod IPs (group <code>discovery.k8s.io</code>)</dd><dt>nonResourceURLs: ["/metrics"]</dt><dd>URLs that are not objects, such as the API server's own metrics; only ClusterRoles can grant these</dd><dt>no secrets</dt><dd>a monitoring agent has no business reading Secrets</dd></dl>
+    <div class="code"><pre><code>SA=system:serviceaccount:monitoring:metrics-reader
+for c in "list nodes" "list pods -A" "watch deployments -n apache" "delete pods -n apache" "get secrets -n apache" "get /metrics"; do
+  printf '%-30s %s\n' "$c" "$(kubectl auth can-i $c --as=$SA)"
+done</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>You'll see</b> (tested): <code>list nodes yes</code>, <code>list pods -A yes</code>, <code>watch deployments -n apache yes</code>, <code>delete pods -n apache no</code>, <code>get secrets -n apache no</code>, <code>get /metrics yes</code>.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Reuse a built-in ClusterRole in one namespace only: a RoleBinding that points at a ClusterRole.</p>
+    <div class="code"><pre><code>kubectl create rolebinding view-apache --clusterrole=view \
+  --serviceaccount=apache:apache-user -n apache --dry-run=client -o yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create rolebinding … --clusterrole=view</dt><dd>roleRef kind ClusterRole, but the binding is namespaced, so the rights apply only in <code>apache</code></dd><dt>--dry-run=client -o yaml</dt><dd>print the YAML instead of creating it: a quick way to learn the format</dd></dl>
+    <p class="result"><b>You'll see</b> (tested) a RoleBinding with <code>roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}</code> and the ServiceAccount subject.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">People</div><h2>Role vs ClusterRole, and human users</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The real difference between Role and ClusterRole (and a common myth)</li><li>Granular permissions for a DevOps engineer</li><li>Mapping cloud identities to Kubernetes users: aws-auth (legacy) and EKS access entries</li><li>Giving a person a client certificate with the CSR API</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/QyG0WSCszYg?t=658">Cloud With Raj · 10:58</a><a class="watch" href="https://youtu.be/QyG0WSCszYg?t=766">12:46</a><a class="watch" href="https://youtu.be/QyG0WSCszYg?t=845">14:05</a></div>
+
+  <p>First, a naming warning from the video: this "Role" has nothing to do with an AWS IAM role. It is a Kubernetes role. Both Role and ClusterRole are just sets of permissions, written the same way. The <b>only</b> difference: a Role is tied to one namespace; a ClusterRole is not.</p>
+  <div class="note careful"><span class="k">Myth</span><p>"A Role is for namespaced things like pods, a ClusterRole is for cluster things like nodes." Not true. A ClusterRole can list pods, ReplicaSets and Deployments, as the controller example did; it just isn't limited to one namespace. (It is true that only a ClusterRole can grant cluster-scoped resources such as nodes.) The presenter wishes the Role had been named "namespace role". So do many people.</p></div>
+
+  <h3><span class="dot"></span>A DevOps engineer in one namespace</h3>
+  <p>The video's human example: a DevOps person who may create, get, list, update, delete, watch and patch Deployments, ReplicaSets and Pods, but only in one namespace. Three steps: a Role for those resources, a RoleBinding that maps a Kubernetes username to the Role, and (on EKS) a mapping from the person's AWS IAM user to that Kubernetes username and group.</p>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The Role and RoleBinding for developer Bob in namespace <code>taskboard</code>.</p>
+    <div class="code"><pre><code>apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: deployment-role
+  namespace: taskboard
+rules:
+  - apiGroups: ["", "apps"]
+    resources: ["deployments", "replicasets", "pods"]
+    verbs: ["create", "get", "list", "update", "delete", "watch", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: deployment-rolebinding
+  namespace: taskboard
+subjects:
+  - kind: User
+    name: developer-bob
+    apiGroup: rbac.authorization.k8s.io
+  - kind: Group
+    name: deployment-managers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: deployment-role
+  apiGroup: rbac.authorization.k8s.io</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: Role + namespace</dt><dd>because a namespace is set, this is a Role, valid only in <code>taskboard</code></dd><dt>subjects: kind User developer-bob</dt><dd>a person whose authenticated username is <code>developer-bob</code></dd><dt>kind Group deployment-managers</dt><dd>better: bind groups, then add or remove people from the group in your identity system</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">EKS</span>Map an AWS IAM user to that Kubernetes user and group. The video uses the <code>aws-auth</code> ConfigMap (legacy); current EKS uses <b>access entries</b>.</p>
+    <div class="code"><pre><code># Legacy: kube-system/aws-auth ConfigMap
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aws-auth
+  namespace: kube-system
+data:
+  mapUsers: |
+    - userarn: arn:aws:iam::111122223333:user/bob
+      username: developer-bob
+      groups:
+        - deployment-managers
+
+# Current: EKS access entries (no ConfigMap editing)
+aws eks create-access-entry --cluster-name demo \
+  --principal-arn arn:aws:iam::111122223333:user/bob \
+  --username developer-bob --kubernetes-groups deployment-managers</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mapUsers</dt><dd>a YAML list inside the ConfigMap: IAM user ARN → Kubernetes username and groups</dd><dt>create-access-entry</dt><dd>the EKS API way: the cluster's authentication mode must include <code>API</code>; a typo can no longer lock everyone out like a broken ConfigMap could</dd><dt>--kubernetes-groups</dt><dd>the group name your RoleBinding refers to</dd></dl>
+    <p class="result"><b>Check it</b> as Bob: <code>kubectl auth whoami</code> shows <code>developer-bob</code> in <code>deployment-managers</code>; <code>kubectl auth can-i delete deployments -n taskboard</code> → yes; <code>-n kube-system</code> → no. EKS also has managed <b>access policies</b> (for example <code>AmazonEKSViewPolicy</code>) you can associate per namespace without writing RBAC.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Any cluster</span>Give a person a client certificate signed by the cluster, using the CertificateSigningRequest API.</p>
+    <div class="code"><pre><code>openssl genrsa -out bob.key 2048
+openssl req -new -key bob.key -out bob.csr -subj "/CN=developer-bob/O=deployment-managers"
+cat &lt;&lt;EOF | kubectl apply -f -
+apiVersion: certificates.k8s.io/v1
+kind: CertificateSigningRequest
+metadata:
+  name: developer-bob
+spec:
+  request: $(base64 &lt; bob.csr | tr -d '\n')
+  signerName: kubernetes.io/kube-apiserver-client
+  expirationSeconds: 86400
+  usages: ["client auth"]
+EOF
+kubectl certificate approve developer-bob
+kubectl get csr developer-bob -o jsonpath='{.status.certificate}' | base64 -d &gt; bob.crt
+kubectl config set-credentials developer-bob --client-key=bob.key --client-certificate=bob.crt --embed-certs=true
+kubectl config set-context bob --cluster="$(kubectl config view -o jsonpath='{.clusters[0].name}')" --user=developer-bob --namespace=taskboard
+kubectl --context=bob get pods</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-subj "/CN=…/O=…"</dt><dd>the certificate's Common Name becomes the username; each Organization becomes a group</dd><dt>signerName kube-apiserver-client</dt><dd>ask the cluster CA for a client-login certificate</dd><dt>expirationSeconds: 86400</dt><dd>valid for one day; certificates cannot be revoked, so keep them short</dd><dt>certificate approve</dt><dd>an admin approves the request; Kubernetes signs it</dd><dt>set-credentials / set-context</dt><dd>add Bob's key and certificate to a kubeconfig and a context that uses them</dd></dl>
+    <p class="result"><b>You'll see</b> Bob's pods in <code>taskboard</code>, and <code>Error from server (Forbidden): … User "developer-bob" cannot list resource "pods" … in the namespace "default"</code> elsewhere. Never put people in group <code>system:masters</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Pods and the cloud</div><h2>Pods that call AWS: IRSA and Pod Identity</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why the EC2 answer (an instance IAM role) is wrong for pods</li><li>The ServiceAccount as the bridge between Kubernetes and IAM</li><li>IRSA: OIDC provider, trust policy, annotation</li><li>EKS Pod Identity, the newer and simpler option</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/QyG0WSCszYg?t=0">Cloud With Raj · 0:00</a><a class="watch" href="https://youtu.be/QyG0WSCszYg?t=130">2:10</a><a class="watch" href="https://youtu.be/QyG0WSCszYg?t=976">16:16</a></div>
+
+  <p>The video works backwards from the goal: your application runs in a pod and needs AWS access, for example to create an Application Load Balancer or attach a security group to worker nodes. If the app ran on a plain <b>EC2</b> instance, you would attach an <b>IAM role</b> (an AWS identity with permission policies) to the instance. In theory you could do the same to a pod. But pod life is not that simple: pods of different apps live in different namespaces, come and go with ReplicaSets and HPA. The place a pod's life starts is its Deployment manifest, and a Kubernetes manifest must not contain cloud-specific things like an IAM role (that is what keeps Kubernetes portable). So a layer in between is needed: the <b>ServiceAccount</b>.</p>
+  <p>The chain: <b>policies</b> allow actions → attached to an <b>IAM role</b> → associated with a Kubernetes <b>ServiceAccount</b> → named in the <b>Deployment</b>. For the ServiceAccount and IAM to trust each other, the cluster registers an <b>IAM OIDC provider</b>, once per cluster.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 270" role="img" aria-label="A pod runs as a service account annotated with an IAM role ARN. The pod gets a projected token signed by the cluster's OIDC issuer, calls AWS STS AssumeRoleWithWebIdentity, STS checks the token against the IAM OIDC provider and the role's trust policy, and returns temporary credentials used to call AWS APIs">
+      <defs><marker id="sr-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="10" width="300" height="250" rx="14" class="d-box"/><text x="26" y="34" class="d-th">EKS CLUSTER</text>
+      <rect x="30" y="50" width="260" height="60" rx="10" class="d-soft"/><text x="160" y="74" text-anchor="middle" class="d-tb">ServiceAccount lb-controller</text><text x="160" y="96" text-anchor="middle" class="d-tm">role-arn annotation</text>
+      <rect x="30" y="130" width="260" height="70" rx="10" class="d-box"/><text x="160" y="154" text-anchor="middle" class="d-tb">Pod (serviceAccountName)</text><text x="160" y="174" text-anchor="middle" class="d-ts">gets a signed token file +</text><text x="160" y="190" text-anchor="middle" class="d-ts">AWS_ROLE_ARN env var</text>
+      <line x1="160" y1="112" x2="160" y2="128" class="d-line" marker-end="url(#sr-ar3)"/>
+      <text x="160" y="232" text-anchor="middle" class="d-ts">cluster OIDC issuer signs the token</text>
+      <rect x="390" y="10" width="300" height="250" rx="14" class="d-box"/><text x="406" y="34" class="d-th">AWS ACCOUNT</text>
+      <rect x="410" y="50" width="260" height="56" rx="10" class="d-box"/><text x="540" y="74" text-anchor="middle" class="d-tb">STS</text><text x="540" y="94" text-anchor="middle" class="d-tm">AssumeRoleWithWebIdentity</text>
+      <rect x="410" y="122" width="260" height="56" rx="10" class="d-soft"/><text x="540" y="146" text-anchor="middle" class="d-tb">IAM role + trust policy</text><text x="540" y="166" text-anchor="middle" class="d-ts">only that SA may assume it</text>
+      <rect x="410" y="194" width="260" height="50" rx="10" class="d-box"/><text x="540" y="224" text-anchor="middle" class="d-tb">IAM OIDC provider (once)</text>
+      <line x1="290" y1="160" x2="408" y2="80" class="d-hue" marker-end="url(#sr-ar3)"/><text x="350" y="104" text-anchor="middle" class="d-ts">token</text>
+      <line x1="408" y1="96" x2="292" y2="180" class="d-good" marker-end="url(#sr-ar3)"/><text x="345" y="166" text-anchor="middle" class="d-ts">temp creds</text>
+      <line x1="540" y1="106" x2="540" y2="120" class="d-line" marker-end="url(#sr-ar3)"/>
+      <line x1="540" y1="178" x2="540" y2="192" class="d-line" marker-end="url(#sr-ar3)"/>
+    </svg>
+    <figcaption>IRSA (IAM Roles for Service Accounts). The pod trades its Kubernetes token for temporary AWS credentials. Two pods on the same node can hold completely different AWS permissions.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Set up IRSA with eksctl: register the OIDC provider, then create a ServiceAccount bound to an IAM role in one go.</p>
+    <div class="code"><pre><code>eksctl utils associate-iam-oidc-provider --cluster demo --approve
+eksctl create iamserviceaccount \
+  --cluster demo --namespace kube-system --name aws-load-balancer-controller \
+  --attach-policy-arn arn:aws:iam::111122223333:policy/AWSLoadBalancerControllerIAMPolicy \
+  --approve
+kubectl describe sa aws-load-balancer-controller -n kube-system</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>associate-iam-oidc-provider</dt><dd>tell IAM to trust tokens signed by this cluster (cluster-level, one time)</dd><dt>create iamserviceaccount</dt><dd>creates an IAM role with a trust policy for exactly this ServiceAccount, attaches the policy, and creates the annotated ServiceAccount</dd><dt>--attach-policy-arn</dt><dd>the permissions (here, what the load balancer controller needs)</dd></dl>
+    <p class="result"><b>You'll see</b> <code>Annotations: eks.<wbr>amazonaws.<wbr>com/<wbr>role-<wbr>arn: arn:<wbr>aws:<wbr>iam:<wbr>:<wbr>111122223333:<wbr>role/<wbr>eksctl-<wbr>demo-<wbr>addon-<wbr>iamserviceaccount-<wbr>…</code>, the same thing the video shows for its controller.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">IAM JSON</span>The trust policy eksctl writes. It is the heart of IRSA: only one ServiceAccount of one cluster may assume the role.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::111122223333:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B71EXAMPLE"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B71EXAMPLE:sub": "system:serviceaccount:kube-system:aws-load-balancer-controller",
+          "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B71EXAMPLE:aud": "sts.amazonaws.com"
+        }
+      }
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Principal.Federated</dt><dd>the cluster's OIDC provider registered in IAM</dd><dt>sts:AssumeRoleWithWebIdentity</dt><dd>"swap a web identity token for role credentials"</dd><dt>…:sub</dt><dd>the token's subject must be exactly this ServiceAccount (a wildcard here would let any pod in the cluster in)</dd><dt>…:aud</dt><dd>the token must be meant for STS</dd></dl>
+  </div>
+  <p>Why it matters, in the video's words: each app gets its own ServiceAccount, IAM role and RBAC role, even when apps share one EC2 node. The alternative, putting every permission on the <b>node's IAM role</b>, means every pod on that node inherits all of it. IRSA replaced older tools such as <b>kube2iam</b>, and has been available since Kubernetes 1.14 on EKS.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Newer</span><b>EKS Pod Identity</b> does the same job without an OIDC provider or annotations: install an agent add-on once, then create an association.</p>
+    <div class="code"><pre><code>aws eks create-addon --cluster-name demo --addon-name eks-pod-identity-agent
+aws eks create-pod-identity-association --cluster-name demo \
+  --namespace taskboard --service-account taskboard-api \
+  --role-arn arn:aws:iam::111122223333:role/taskboard-api-s3</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>eks-pod-identity-agent</dt><dd>a DaemonSet that hands credentials to pods on each node</dd><dt>create-pod-identity-association</dt><dd>"pods running as this ServiceAccount in this namespace get this role"</dd><dt>role trust policy</dt><dd>trusts the service principal <code>pods.eks.amazonaws.com</code> with actions <code>sts:AssumeRole</code> and <code>sts:TagSession</code>, so one role can be reused across clusters</dd></dl>
+    <p class="result"><b>Rule of thumb:</b> new EKS clusters use Pod Identity; IRSA still works and is needed on non-EKS Kubernetes that federates with AWS.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Hardening pods</div><h2>Pod Security Standards and securityContext</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The three Pod Security Standards: privileged, baseline, restricted</li><li>Pod Security Admission: namespace labels that enforce, warn and audit</li><li>The exact rejection message, and how a Deployment hides it</li><li>A complete, tested restricted pod</li></ul></div>
+
+  <p>RBAC decides who may create a pod. It says nothing about <i>what</i> that pod may do: run as root, mount the node's disk, use the host network. A container running as root with extra Linux <b>capabilities</b> (fine-grained root powers) can often escape to the node. <b>Pod Security Standards</b> (PSS) are three levels of rules, and <b>Pod Security Admission</b> (PSA), built into the API server since Kubernetes 1.25, enforces them per namespace. (It replaced PodSecurityPolicy, removed in 1.25.)</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 230" role="img" aria-label="Three levels from least to most strict: privileged allows everything; baseline blocks known escalations such as hostNetwork, hostPath and privileged containers; restricted additionally requires non-root, dropping all capabilities, no privilege escalation and a seccomp profile">
+      <rect x="10" y="20" width="210" height="190" rx="12" class="d-box"/><text x="115" y="48" text-anchor="middle" class="d-tb">privileged</text><text x="115" y="72" text-anchor="middle" class="d-ts">no restrictions</text><text x="115" y="104" text-anchor="middle" class="d-ts">for system agents:</text><text x="115" y="122" text-anchor="middle" class="d-ts">CNI, storage, logging</text><text x="115" y="140" text-anchor="middle" class="d-ts">DaemonSets</text>
+      <rect x="245" y="20" width="210" height="190" rx="12" class="d-soft"/><text x="350" y="48" text-anchor="middle" class="d-tb">baseline</text><text x="350" y="72" text-anchor="middle" class="d-ts">blocks known escalations</text><text x="350" y="104" text-anchor="middle" class="d-tm">no privileged: true</text><text x="350" y="124" text-anchor="middle" class="d-tm">no hostNetwork/PID/IPC</text><text x="350" y="144" text-anchor="middle" class="d-tm">no hostPath volumes</text><text x="350" y="164" text-anchor="middle" class="d-tm">no added risky caps</text>
+      <rect x="480" y="20" width="210" height="190" rx="12" class="d-soft"/><text x="585" y="48" text-anchor="middle" class="d-tb">restricted</text><text x="585" y="72" text-anchor="middle" class="d-ts">baseline, plus:</text><text x="585" y="104" text-anchor="middle" class="d-tm">runAsNonRoot: true</text><text x="585" y="124" text-anchor="middle" class="d-tm">capabilities drop ALL</text><text x="585" y="144" text-anchor="middle" class="d-tm">allowPrivilegeEscalation</text><text x="585" y="160" text-anchor="middle" class="d-tm">: false</text><text x="585" y="180" text-anchor="middle" class="d-tm">seccomp RuntimeDefault</text>
+      <path d="M220,115 L243,115" class="d-hue"/><path d="M455,115 L478,115" class="d-hue"/>
+    </svg>
+    <figcaption>The Pod Security Standards. Aim for <b>restricted</b> for application namespaces; keep <b>privileged</b> for the few system components that truly need the host.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Turn on PSA for a namespace with labels, then try an ordinary nginx pod (tested).</p>
+    <div class="code"><pre><code>kubectl create namespace psa-demo
+kubectl label namespace psa-demo \
+  pod-security.kubernetes.io/enforce=restricted \
+  pod-security.kubernetes.io/enforce-version=latest \
+  pod-security.kubernetes.io/warn=restricted \
+  pod-security.kubernetes.io/audit=restricted
+kubectl -n psa-demo run bad --image=nginx:1.29-alpine</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>…/enforce=restricted</dt><dd>reject pods that break the restricted rules</dd><dt>…/enforce-version=latest</dt><dd>which version of the standard to apply; pin it (for example <code>v1.36</code>) to avoid surprises on upgrade</dd><dt>…/warn=restricted</dt><dd>also print a warning to the user (useful while migrating with enforce=baseline)</dd><dt>…/audit=restricted</dt><dd>record violations in the API server's audit log</dd></dl>
+    <p class="result"><b>You'll see</b> (tested): <code>Error from server (Forbidden): pods "bad" is forbidden: violates PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "bad" must set securityContext.<wbr>allowPrivilegeEscalation=<wbr>false), unrestricted capabilities (container "bad" must set securityContext.<wbr>capabilities.<wbr>drop=<wbr>["ALL"]), runAsNonRoot != true (pod or container "bad" must set securityContext.<wbr>runAsNonRoot=<wbr>true), seccompProfile (pod or container "bad" must set securityContext.<wbr>seccompProfile.<wbr>type to "RuntimeDefault" or "Localhost")</code></p>
+  </div>
+  <div class="note careful"><span class="k">The hidden failure</span><p>With a Deployment, PSA checks the pods, not the Deployment. <code>kubectl create deployment web --image=nginx:1.29-alpine -n psa-demo</code> prints only a <code>Warning: would violate PodSecurity "restricted:latest"…</code> and <code>deployment.apps/web created</code>. Then <code>READY 0/1</code> forever. The reason is in the ReplicaSet's events (tested): <code>FailedCreate Error creating: pods "web-…" is forbidden: violates PodSecurity …</code>. Run <code>kubectl get events -n psa-demo --field-selector reason=FailedCreate</code>.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>A pod that passes <b>restricted</b>, with every hardening field explained (tested: admitted, running as uid 101, root filesystem read-only).</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: good
+  namespace: psa-demo
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 101
+    runAsGroup: 101
+    fsGroup: 101
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: web
+      image: nginxinc/nginx-unprivileged:1.29-alpine
+      ports:
+        - containerPort: 8080
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 64Mi }
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>pod securityContext</dt><dd>defaults for every container in the pod</dd><dt>runAsNonRoot: true</dt><dd>the kubelet refuses to start a container whose user is root (uid 0)</dd><dt>runAsUser / runAsGroup: 101</dt><dd>run as this numeric user and group (nginx-unprivileged's own user)</dd><dt>fsGroup: 101</dt><dd>mounted volumes are made writable for this group</dd><dt>seccompProfile RuntimeDefault</dt><dd>the runtime's default <b>seccomp</b> filter blocks dangerous system calls</dd><dt>allowPrivilegeEscalation: false</dt><dd>a process can never gain more privileges than its parent (blocks setuid tricks)</dd><dt>readOnlyRootFilesystem: true</dt><dd>the container's own files cannot be changed; attackers can't drop tools into it</dd><dt>capabilities drop ALL</dt><dd>remove every root super-power; add back single ones (like <code>NET_BIND_SERVICE</code>) only if needed</dd><dt>emptyDir at /tmp</dt><dd>a writable scratch folder, because nginx writes temp files</dd><dt>nginx-unprivileged on 8080</dt><dd>an image built to run as non-root; ports below 1024 would need a capability</dd></dl>
+    <p class="result"><b>You'll see</b> (tested): <code>pod/good created</code>, <code>kubectl exec good -- id</code> → <code>uid=101(nginx) gid=101(nginx) groups=101(nginx)</code>, and <code>kubectl exec good -- touch /etc/x</code> → <code>touch: /etc/x: Read-only file system</code>.</p>
+  </div>
+  <div class="note tip"><span class="k">Roll it out safely</span><p>Label every namespace <code>warn=restricted</code> and <code>audit=restricted</code> first, fix the warnings, then switch <code>enforce</code> from <code>baseline</code> to <code>restricted</code>. Check a namespace before changing it with <code>kubectl label --dry-run=server --overwrite ns taskboard pod-<wbr>security.<wbr>kubernetes.<wbr>io/<wbr>enforce=<wbr>restricted</code>; the API server lists the pods that would fail.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Data and supply chain</div><h2>Secrets at rest, and scanning images</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Base64 is not encryption</li><li>Who can read Secrets through RBAC</li><li>Encrypting Secrets in etcd with an EncryptionConfiguration</li><li>Scanning images for known vulnerabilities with Trivy</li><li>Pinning and signing images</li></ul></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>See for yourself that a Secret's value is only encoded, not encrypted.</p>
+    <div class="code"><pre><code>kubectl -n taskboard create secret generic db-pass --from-literal=password='S3cr3t!'
+kubectl -n taskboard get secret db-pass -o jsonpath='{.data.password}'; echo
+kubectl -n taskboard get secret db-pass -o jsonpath='{.data.password}' | base64 -d; echo</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create secret generic</dt><dd>a Secret with one key, <code>password</code></dd><dt>jsonpath '{.data.password}'</dt><dd>print the stored value</dd><dt>base64 -d</dt><dd>decode it</dd></dl>
+    <p class="result"><b>You'll see</b> <code>UzNjcjN0IQ==</code>, then <code>S3cr3t!</code>. Anyone who can <code>get</code> (or <code>list</code>, or <code>watch</code>) Secrets in that namespace can read every value. So: never grant <code>list secrets</code> casually; the built-in <code>view</code> role deliberately excludes Secrets. Also, anyone who can <b>create pods</b> in a namespace can mount any Secret there, so pod creation is a sensitive right. (Basics: <a href="../kubernetes/configmaps-secrets.html">ConfigMaps &amp; Secrets</a>.)</p>
+  </div>
+
+  <h3><span class="dot"></span>Encryption at rest</h3>
+  <p>By default the API server writes Secrets to etcd as plain bytes. Anyone with a copy of an etcd backup has them. Turn on <b>encryption at rest</b> on self-managed control planes (managed services such as EKS, GKE and AKS encrypt etcd for you and let you bring a cloud KMS key):</p>
+  <div class="term">
+    <p class="does"><span class="tag">Config</span><code>/<wbr>etc/<wbr>kubernetes/<wbr>enc/<wbr>enc.<wbr>yaml</code> on each control-plane node: encrypt Secrets with AES-CBC, still able to read old plain ones.</p>
+    <div class="code"><pre><code>apiVersion: apiserver.config.k8s.io/v1
+kind: EncryptionConfiguration
+resources:
+  - resources:
+      - secrets
+    providers:
+      - aescbc:
+          keys:
+            - name: key1
+              secret: REPLACE_WITH_OUTPUT_OF_head_-c_32_/dev/urandom_|_base64
+      - identity: {}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>resources: [secrets]</dt><dd>which object types to encrypt (add configmaps if they hold sensitive data)</dd><dt>providers (in order)</dt><dd>the first one encrypts new writes; all are tried when reading</dd><dt>aescbc key1</dt><dd>a 32-byte random key, base64-encoded (<code>head -c 32 /dev/urandom | base64</code>); for production prefer the <code>kms</code> v2 provider so the key lives in a KMS, not on disk</dd><dt>identity: {}</dt><dd>"no encryption", kept last so existing plain Secrets can still be read</dd></dl>
+    <div class="code"><pre><code># kube-apiserver static pod manifest (/etc/kubernetes/manifests/kube-apiserver.yaml):
+#   - --encryption-provider-config=/etc/kubernetes/enc/enc.yaml
+#   (plus a hostPath volume and volumeMount for /etc/kubernetes/enc)
+# then re-write every existing Secret so it gets encrypted:
+kubectl get secrets -A -o json | kubectl replace -f -
+# verify on a control-plane node:
+sudo ETCDCTL_API=3 etcdctl --cacert=/etc/kubernetes/pki/etcd/ca.crt \
+  --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key \
+  get /registry/secrets/taskboard/db-pass | hexdump -C | head -3</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--encryption-provider-config</dt><dd>the API server flag that loads the file; the API server restarts automatically when its static pod manifest changes</dd><dt>get … | replace</dt><dd>reads each Secret and writes it back, now encrypted</dd><dt>etcdctl get /registry/secrets/…</dt><dd>read the raw stored bytes straight from etcd</dd></dl>
+    <p class="result"><b>You'll see</b> the stored value starting with <code>k8s:enc:aescbc:v1:key1:</code> followed by unreadable bytes, instead of the plain text. Keep the key safe: lose it and every Secret is gone. For app secrets, many teams go further and keep them in Vault or a cloud secret manager (see <a href="../vault/vault-basics.html">Vault basics</a>).</p>
+  </div>
+
+  <h3><span class="dot"></span>Scanning images</h3>
+  <p>An image contains an operating system's packages and your libraries. Each can have known vulnerabilities (<b>CVEs</b>, numbered public reports). An <b>image scanner</b> compares the packages in an image with vulnerability databases.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Scan an image with Trivy 0.77 (run in Docker, so nothing to install), showing only HIGH and CRITICAL issues that already have a fix.</p>
+    <div class="code"><pre><code>docker run --rm -v trivy-cache:/root/.cache aquasec/trivy:0.77.0 \
+  image --severity HIGH,CRITICAL --ignore-unfixed python:3.12-slim
+# in CI, fail the build when something is found:
+trivy image --severity CRITICAL --ignore-unfixed --exit-code 1 taskboard-api:1.0.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-v trivy-cache:/root/.cache</dt><dd>keep the downloaded vulnerability database between runs</dd><dt>image NAME</dt><dd>pull and scan that image</dd><dt>--severity HIGH,CRITICAL</dt><dd>hide low and medium findings</dd><dt>--ignore-unfixed</dt><dd>hide issues with no fixed version yet (nothing you can do today)</dd><dt>--exit-code 1</dt><dd>return a failure code so the CI job stops</dd></dl>
+    <p class="result"><b>You'll see</b> (tested, December 2026): a summary table, then <code>python:3.12-slim (debian 13.8) Total: 7 (HIGH: 7, CRITICAL: 0)</code> and rows such as <code>libssl3t64 CVE-2026-107494 HIGH fixed 3.5.9-1~deb13u1 3.5.10-1~deb13u1 openssl: Denial of Service via unbounded QUIC frame queueing</code>. The fix: rebuild on a newer base image. Numbers change daily as new CVEs appear.</p>
+  </div>
+  <ul>
+    <li><b>Pin images</b> by version tag, ideally by digest (<code>image: taskboard-api@sha256:…</code>), so what you scanned is what runs. Never deploy <code>:latest</code>.</li>
+    <li><b>Small bases</b> (distroless, alpine, slim) mean fewer packages and fewer CVEs.</li>
+    <li><b>Sign images</b> with Sigstore <code>cosign sign</code> in CI and verify signatures at admission (Kyverno's ImageValidatingPolicy, or Sigstore's policy-controller).</li>
+    <li><b>Keep scanning running clusters</b>: the Trivy Operator rescans workloads as new CVEs are published.</li>
+  </ul>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Shift left</div><h2>Validate before you ship: Datree and today's tools</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The question behind it: "will this YAML actually work in production?"</li><li>What the Datree article did: install, test, the seven failures and their fixes, web policies, policy as code</li><li>Datree's status today: deprecated and archived</li><li>Replacements, all tested: kubeconform, kube-linter, Kyverno, Trivy config, and built-in ValidatingAdmissionPolicy</li><li>A CI pipeline that runs them on every pull request</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/using-datree/">Read · jhooq · Datree</a></div>
+
+  <p>The article starts with a familiar fear. New features arrive through a CI/CD pipeline (Jenkins in the author's case), so you keep changing Deployment, Service and Pod YAML or Helm charts and applying them to test, staging and production. However experienced you are, you wonder: is this change actually going to work? The answer is to check manifests <b>before</b> they reach any cluster, on the developer's machine and in CI. This is called <b>shifting left</b>, and the checks are a form of <b>policy as code</b>.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 220" role="img" aria-label="A pipeline from left to right: developer laptop runs kubeconform and kube-linter, a pull request runs the same checks plus Kyverno and Trivy in CI, then the cluster's admission control runs Pod Security Admission and Kyverno or ValidatingAdmissionPolicy as the last gate">
+      <defs><marker id="sr-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="30" width="200" height="140" rx="12" class="d-soft"/><text x="110" y="56" text-anchor="middle" class="d-tb">1 · Laptop</text><text x="110" y="84" text-anchor="middle" class="d-tm">kubeconform</text><text x="110" y="104" text-anchor="middle" class="d-tm">kube-linter</text><text x="110" y="124" text-anchor="middle" class="d-ts">seconds, before commit</text><text x="110" y="142" text-anchor="middle" class="d-ts">(git pre-commit hook)</text>
+      <line x1="210" y1="100" x2="245" y2="100" class="d-hue" marker-end="url(#sr-ar4)"/>
+      <rect x="250" y="30" width="200" height="140" rx="12" class="d-soft"/><text x="350" y="56" text-anchor="middle" class="d-tb">2 · Pull request CI</text><text x="350" y="84" text-anchor="middle" class="d-tm">same checks +</text><text x="350" y="104" text-anchor="middle" class="d-tm">kyverno apply, trivy</text><text x="350" y="124" text-anchor="middle" class="d-ts">blocks the merge</text><text x="350" y="142" text-anchor="middle" class="d-ts">if anything fails</text>
+      <line x1="450" y1="100" x2="485" y2="100" class="d-hue" marker-end="url(#sr-ar4)"/>
+      <rect x="490" y="30" width="200" height="140" rx="12" class="d-box"/><text x="590" y="56" text-anchor="middle" class="d-tb">3 · Cluster admission</text><text x="590" y="84" text-anchor="middle" class="d-tm">Pod Security Admission</text><text x="590" y="104" text-anchor="middle" class="d-tm">Kyverno / VAP</text><text x="590" y="124" text-anchor="middle" class="d-ts">last gate: catches</text><text x="590" y="142" text-anchor="middle" class="d-ts">kubectl edits too</text>
+      <text x="350" y="204" text-anchor="middle" class="d-ts">Same rules at every stage; the earlier a mistake is caught, the cheaper it is.</text>
+    </svg>
+    <figcaption>Where validation happens. The article's Datree covered stages 1 and 2; today you combine small focused tools and keep an admission policy as the backstop.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>What the article did with Datree (2021)</h3>
+  <p><b>Datree</b> was a command-line tool, installed on the developer's machine, that tested manifests against a set of rules: <code>datree test my-<wbr>kubernetes-<wbr>manifest.<wbr>yaml</code>. A Helm plugin did the same for charts. The article walks through it:</p>
+  <ol class="steps">
+    <li><b>Install</b>: Linux and macOS with <code>curl https://get.datree.io | /bin/bash</code>; Windows with <code>iwr -useb https:<wbr>/<wbr>/<wbr>get.<wbr>datree.<wbr>io/<wbr>windows_<wbr>install.<wbr>ps1 | iex</code>.</li>
+    <li><b>Test</b> a Spring Boot app's manifest: <code>datree test k8s-<wbr>spring-<wbr>boot-<wbr>deployment.<wbr>yml</code>. The file held a Deployment (3 replicas, one container on port 8080, env <code>PORT=8080</code>) and a NodePort Service (port 80 → 8080). It works in a cluster, yet failed seven rules.</li>
+    <li><b>Read the failures and fix them</b> (see the table below).</li>
+    <li><b>View policies in a browser</b>: the CLI printed a link; after signing in with GitHub you could toggle rules on and off, edit failure messages, and see the history of past runs.</li>
+    <li><b>Policy as code</b>: turn on the setting, download <code>policies.yaml</code>, keep it in Git (versioned, shared, reviewable, easy to roll back).</li>
+  </ol>
+  <div class="tbl"><table><tr><th>Datree rule that failed</th><th>Fix added to the manifest</th></tr>
+    <tr><td>Ensure each container has a configured memory request</td><td><code>resources.requests.memory: "128Mi"</code></td></tr>
+    <tr><td>Ensure each container has a configured CPU request</td><td><code>resources.requests.cpu: "512m"</code> (the article's text says "limit.cpu" here, but the code it shows is the request)</td></tr>
+    <tr><td>Ensure each container has a configured memory limit</td><td><code>resources.limits.memory: "128Mi"</code></td></tr>
+    <tr><td>Ensure each container has a configured CPU limit</td><td><code>resources.limits.cpu: "512m"</code></td></tr>
+    <tr><td>Ensure each container has a configured liveness probe</td><td><code>livenessProbe.httpGet /hello:8080</code>, initialDelaySeconds 15, periodSeconds 10</td></tr>
+    <tr><td>Ensure each container has a configured readiness probe</td><td>the same <code>readinessProbe</code></td></tr>
+    <tr><td>Ensure Deployment has more than one replica configured</td><td><code>replicas: 2</code> (the article's original had 3; its sample output came from a Helm chart named <code>RELEASE-NAME-helloworld</code>, so the messages don't match the file exactly)</td></tr>
+  </table></div>
+  <p>Each failure printed like this (the real CLI used a red cross and a light-bulb icon):</p>
+<pre><code>[X] Ensure each container has a configured memory request  [2 occurrences]
+    - metadata.name: RELEASE-NAME-helloworld (kind: Deployment)
+    - metadata.name: RELEASE-NAME-helloworld-test-connection (kind: Pod)
+[i] Missing property object `requests.memory` - value should be within the accepted boundaries recommended by the organization</code></pre>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The article's manifest after all seven fixes. It is a good template for any Deployment (the Service was also switched from NodePort to ClusterIP).</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jhooq-springboot
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: jhooq-springboot
+  template:
+    metadata:
+      labels:
+        app: jhooq-springboot
+    spec:
+      containers:
+        - name: springboot
+          image: rahulwagh17/kubernetes:jhooq-k8s-springboot
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "512m"
+            limits:
+              memory: "128Mi"
+              cpu: "512m"
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /hello
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /hello
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          env:
+            - name: PORT
+              value: "8080"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jhooq-springboot
+spec:
+  type: ClusterIP
+  ports:
+    - port: 80
+      targetPort: 8080
+  selector:
+    app: jhooq-springboot</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>replicas: 2</dt><dd>two copies, so one can fail or be replaced without downtime</dd><dt>requests</dt><dd>what the scheduler reserves for the container: 128 MiB of memory, 0.512 CPU</dd><dt>limits</dt><dd>the hard maximum; over the memory limit the container is killed (OOMKilled); over the CPU limit it is slowed down</dd><dt>readinessProbe</dt><dd>"send me traffic only when <code>GET /hello</code> on 8080 succeeds"; checked every 10 s after a 15 s delay</dd><dt>livenessProbe</dt><dd>"restart me if <code>/hello</code> stops answering"; catches deadlocks</dd><dt>type: ClusterIP</dt><dd>reachable only inside the cluster; expose it with an Ingress instead of a NodePort</dd></dl>
+    <p class="result"><b>Then</b> <code>datree test</code> passed with no failures. (Tip: many teams set a CPU request but no CPU limit, to avoid throttling; keep the memory limit.)</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The article's <code>policies.yaml</code> example (Datree policy as code).</p>
+    <div class="code"><pre><code>apiVersion: v1
+policies:
+  - name: Default
+    isDefault: true
+    rules:
+      - identifier: INGRESS_INCORRECT_HOST_VALUE_PERMISSIVE
+        messageOnFailure: Incorrect value for key `host` - specify host instead of using a wildcard character ("*")</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>name</dt><dd>the policy's name</dd><dt>isDefault: true</dt><dd>use this policy when none is named</dd><dt>identifier</dt><dd>a unique rule ID from Datree's catalog</dd><dt>messageOnFailure</dt><dd>your own text shown to developers when the rule fails</dd></dl>
+    <p class="result">The article also mentions integrations: Git hooks (test on commit/push), the Helm plugin (<code>github.<wbr>com/<wbr>datreeio/<wbr>helm-<wbr>datree</code>), and CI (CircleCI, Travis CI, GitHub Actions, GitLab).</p>
+  </div>
+
+  <div class="note careful"><span class="k">Datree today: discontinued</span><p>The company behind Datree closed in <b>July 2023</b>. Its GitHub repository is marked <b>[DEPRECATED]</b> and was <b>archived (read-only) on 6 June 2024</b>; it receives no updates or security patches. The README lists what is gone: the centralized policy registry, automatic Kubernetes schema validation, and the dashboard with all of its parts (so the browser policy editor and history in steps 4 and 5 no longer exist). Existing users can still run the CLI in a standalone offline mode, but do not adopt it for new work. The ideas carry over directly to the tools below.</p></div>
+
+  <h3><span class="dot"></span>The replacements (all run against the article's original manifest)</h3>
+  <div class="tbl"><table><tr><th>Tool</th><th>What it checks</th><th>Replaces Datree's…</th></tr>
+    <tr><td><b>kubeconform</b> v0.8.0</td><td>YAML is valid against the Kubernetes JSON schemas for a given version (wrong field names, wrong types)</td><td>schema validation</td></tr>
+    <tr><td><b>kube-linter</b> v0.8.3</td><td>~40 built-in best-practice checks: resources, probes, non-root, read-only root FS, anti-affinity…</td><td>built-in rules</td></tr>
+    <tr><td><b>Kyverno</b> v1.20</td><td>your own rules (CEL expressions) in the CLI and as an admission controller in the cluster</td><td>custom policies, policy as code</td></tr>
+    <tr><td><b>Trivy config</b> 0.77</td><td>security misconfigurations (KSV checks) in YAML, Helm, Terraform, Dockerfiles</td><td>security rules</td></tr>
+    <tr><td><b>ValidatingAdmissionPolicy</b></td><td>built into Kubernetes (stable since 1.30): CEL rules enforced by the API server, no extra software</td><td>cluster-side enforcement</td></tr>
+  </table></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">kubeconform</span>Validate manifests against the schema of Kubernetes 1.36. Install with <code>brew install kubeconform</code>, or run the container as shown.</p>
+    <div class="code"><pre><code>kubeconform -strict -summary -kubernetes-version 1.36.0 k8s-spring-boot-deployment.yml broken.yaml
+# without installing:
+cat broken.yaml | docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0 -strict -summary -kubernetes-version 1.36.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-strict</dt><dd>also reject unknown fields (typos such as <code>port:</code> instead of <code>ports:</code>)</dd><dt>-summary</dt><dd>print a count at the end</dd><dt>-kubernetes-version</dt><dd>which API schema to validate against (catches removed APIs before an upgrade)</dd><dt>broken.yaml</dt><dd>our test file with <code>replicas: "2"</code> (a string) and <code>port: 80</code> on a container</dd></dl>
+    <p class="result"><b>You'll see</b> (tested): the article's file → <code>Summary: 2 resources found … Valid: 2, Invalid: 0</code>. The broken file → <code>Deployment broken is invalid: … at '/spec/replicas': got string, want null or integer - at '/<wbr>spec/<wbr>template/<wbr>spec/<wbr>containers/<wbr>0': additional properties 'port' not allowed</code>. Schema-valid is not the same as good practice: the article's file passes here but fails the next tools.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">kube-linter</span>Run the built-in best-practice checks. Install with <code>brew install kube-linter</code>.</p>
+    <div class="code"><pre><code>kube-linter lint k8s-spring-boot-deployment.yml
+# without installing:
+docker run --rm -i stackrox/kube-linter:v0.8.3 lint - &lt; k8s-spring-boot-deployment.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>lint FILE</dt><dd>check one file or a whole folder (also understands Helm charts and Kustomize)</dd><dt>lint -</dt><dd>read the manifest from standard input</dd></dl>
+    <p class="result"><b>You'll see</b> (tested) five findings and <code>Error: found 5 lint errors</code>: <code>object has 3 replicas but does not specify inter pod anti-affinity (check: no-anti-affinity…)</code>, <code>container "springboot" does not have a read-only root file system</code>, <code>is not set to runAsNonRoot</code>, <code>has cpu request 0 (check: unset-cpu-requirements…)</code>, <code>has memory limit 0</code>. Each comes with a remediation hint and a docs link.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Kyverno</span>Datree-style custom rules as a Kyverno 1.20 <code>ValidatingPolicy</code> (CEL), tested with the CLI. Install the CLI with <code>brew install kyverno</code>.</p>
+    <div class="code"><pre><code>apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-requests-limits
+spec:
+  validationActions:
+    - Deny
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+  validations:
+    - expression: &gt;-
+        object.spec.template.spec.containers.all(c,
+          has(c.resources) &amp;&amp; has(c.resources.requests) &amp;&amp;
+          'cpu' in c.resources.requests &amp;&amp; 'memory' in c.resources.requests &amp;&amp;
+          has(c.resources.limits) &amp;&amp; 'memory' in c.resources.limits)
+      message: "Every container needs CPU and memory requests and a memory limit."
+    - expression: "object.spec.replicas &gt;= 2"
+      message: "Run at least 2 replicas."
+    - expression: &gt;-
+        object.spec.template.spec.containers.all(c,
+          has(c.livenessProbe) &amp;&amp; has(c.readinessProbe))
+      message: "Every container needs a livenessProbe and a readinessProbe."</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>policies.kyverno.io/v1 ValidatingPolicy</dt><dd>Kyverno's current policy type; rules are <b>CEL</b> expressions (Common Expression Language, the same language Kubernetes itself uses)</dd><dt>validationActions: [Deny]</dt><dd>reject violations (use <code>Audit</code> to only report)</dd><dt>matchConstraints</dt><dd>which requests the policy looks at: creating or updating Deployments</dd><dt>containers.all(c, …)</dt><dd>true only if the condition holds for every container</dd><dt>has(c.resources)</dt><dd>the field exists; <code>'cpu' in …</code> the map has that key</dd><dt>message</dt><dd>shown to the user on failure (the article's "messageOnFailure")</dd></dl>
+    <div class="code"><pre><code>kyverno apply require-requests-limits.yaml --resource k8s-spring-boot-deployment.yml
+kyverno apply require-requests-limits.yaml --resource fixed.yml
+# enforce in a cluster (pin the chart version you tested):
+helm repo add kyverno https://kyverno.github.io/kyverno/
+helm install kyverno kyverno/kyverno -n kyverno --create-namespace
+kubectl apply -f require-requests-limits.yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>You'll see</b> (tested): <code>policy require-requests-limits -> resource default/<wbr>Deployment/<wbr>jhooq-<wbr>springboot failed: 1 - validation Every container needs CPU and memory requests and a memory limit.</code> and <code>pass: 0, fail: 1</code> for the original; <code>pass: 1, fail: 0</code> for the fixed file. The first failing expression is reported. Note: Kyverno 1.20 refuses old-style <code>kyverno.io/v1 ClusterPolicy</code> files (tested: "Kyverno v1.20 removed execution of legacy kyverno.io policy types … Migrate to ValidatingPolicy"), so older blog posts need translating.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Trivy</span>Scan manifests for security misconfigurations, and the no-extra-software option: a built-in ValidatingAdmissionPolicy.</p>
+    <div class="code"><pre><code>trivy config --severity HIGH,CRITICAL ./k8s/
+
+cat &lt;&lt;'EOF' | kubectl apply -f -
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: require-two-replicas
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+  validations:
+    - expression: "object.spec.replicas &gt;= 2"
+      message: "Run at least 2 replicas."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: require-two-replicas
+spec:
+  policyName: require-two-replicas
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: taskboard
+EOF</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>trivy config DIR</dt><dd>check every manifest in the folder against Trivy's KSV rules</dd><dt>ValidatingAdmissionPolicy</dt><dd>the rule, written in CEL, evaluated inside the API server</dd><dt>failurePolicy: Fail</dt><dd>if the rule can't be evaluated, reject rather than allow</dd><dt>…PolicyBinding</dt><dd>where and how to apply it: only namespace <code>taskboard</code>, denying violations</dd></dl>
+    <p class="result"><b>You'll see</b> from Trivy (tested): <code>Tests: 23 (SUCCESSES: 20, FAILURES: 3)</code> with findings such as <code>KSV-0014 (HIGH): Container 'web' of Deployment 'broken' should set 'securityContext.<wbr>readOnlyRootFilesystem' to true</code> and <code>KSV-0118 (HIGH): … is using the default security context</code>. From the API server, a one-replica Deployment in <code>taskboard</code> is refused with <code>… denied request: Run at least 2 replicas.</code></p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">CI</span>A GitHub Actions workflow that runs the checks on every pull request that touches <code>k8s/</code>.</p>
+    <div class="code"><pre><code>name: validate-k8s
+on:
+  pull_request:
+    paths: ["k8s/**"]
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Schema check (kubeconform)
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | tar xz
+          ./kubeconform -strict -summary -kubernetes-version 1.36.0 k8s/
+      - name: Best practices (kube-linter)
+        uses: stackrox/kube-linter-action@v1
+        with:
+          directory: k8s
+      - name: Security misconfigurations (Trivy)
+        run: |
+          docker run --rm -v "$PWD:/src" aquasec/trivy:0.77.0 config --exit-code 1 --severity HIGH,CRITICAL /src/k8s</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>on.pull_request.paths</dt><dd>run only when Kubernetes files change</dd><dt>actions/checkout</dt><dd>get the repository's files</dd><dt>kubeconform step</dt><dd>download the pinned release and validate the folder</dd><dt>kube-linter-action</dt><dd>the official action; fails the job on lint errors</dd><dt>trivy … --exit-code 1</dt><dd>fail on HIGH or CRITICAL misconfigurations</dd></dl>
+    <p class="result"><b>Result:</b> a red check on the pull request with the exact failing rule, before anyone runs <code>kubectl apply</code>. Add <code>kyverno apply</code> for your own rules, and keep the same policies in the cluster as the final gate.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Troubleshooting</div><h2>The dashboard 403: system:anonymous</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The exact error and what "system:anonymous" means</li><li>Root cause: a request with no credentials</li><li>The article's fix: turn the kubeconfig's client certificate into a browser certificate</li><li>Why that fix is dangerous, and the better way</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">Read · jhooq · forbidden 403</a></div>
+
+  <p>This is a perfect real-world case for chapter 1's three gates. The article's situation: you installed the Kubernetes Dashboard (<code>kubectl apply -f https:<wbr>/<wbr>/<wbr>raw.<wbr>githubusercontent.<wbr>com/<wbr>kubernetes/<wbr>dashboard/<wbr>v2.<wbr>4.<wbr>0/<wbr>aio/<wbr>deploy/<wbr>recommended.<wbr>yaml</code>), started <code>kubectl proxy</code>, opened the Dashboard URL in a browser, and got this:</p>
+<pre><code>{
+  "kind": "Status",
+  "apiVersion": "v1",
+  "metadata": {},
+  "status": "Failure",
+  "message": "services \"https:kubernetes-dashboard:\" is forbidden: User \"system:anonymous\" cannot get services/proxy in the namespace \"kube-system\"",
+  "reason": "Forbidden",
+  "details": {
+    "name": "https:kubernetes-dashboard:",
+    "kind": "services"
+  },
+  "code": 403
+}</code></pre>
+  <p><b>Read it with chapter 1 in mind.</b> <code>User "system:anonymous"</code> means authentication found no credentials at all, so the API server treated the request as the built-in anonymous user. Then authorization (RBAC) said that user may not use <code>services/proxy</code>: 403. The article's root cause, in one line: no user certificate on your side, so Kubernetes doesn't trust you. In practice this happens when the browser talks to the API server's own address (for example <code>https:<wbr>/<wbr>/<wbr>CONTROL_<wbr>PLANE_<wbr>IP:<wbr>6443/<wbr>api/<wbr>v1/<wbr>namespaces/<wbr>…/<wbr>proxy/</code>) instead of going through <code>kubectl proxy</code> on localhost, which would add your credentials. (The namespace in the message is whichever namespace the URL named; the article's URL and message disagree, a sign it was pieced together from two attempts.)</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">The article's fix</span>Extract the client certificate and key from the kubeconfig made by kubeadm, bundle them as a <code>.p12</code> file, and import it into the browser so the browser authenticates like kubectl does.</p>
+    <div class="code"><pre><code># Step 1: find the kubeconfig (Vagrant setup: /home/vagrant/.kube/config or /etc/kubernetes/admin.conf)
+find / -name '*.kube*' 2&gt;/dev/null
+cd /home/vagrant
+# Step 2: the certificate
+grep 'client-certificate-data' ~/.kube/config | head -n 1 | awk '{print $2}' | base64 -d &gt; kubecfg.crt
+# Step 3: the private key
+grep 'client-key-data' ~/.kube/config | head -n 1 | awk '{print $2}' | base64 -d &gt; kubecfg.key
+# Step 4: bundle both into PKCS#12 (asks for an export password)
+openssl pkcs12 -export -clcerts -inkey kubecfg.key -in kubecfg.crt -out kubecfg.p12 -name "kubernetes-client"
+# Step 5: copy it to the machine with the browser
+scp kubecfg.p12 YOU@YOUR_LAPTOP_IP:/home/YOU/</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>find / -name '*.kube*' 2&gt;/dev/null</dt><dd>search the disk for kubeconfig files and hide "permission denied" noise</dd><dt>grep 'client-certificate-data'</dt><dd>the kubeconfig line holding your certificate, base64-encoded</dd><dt>head -n 1 | awk '{print $2}'</dt><dd>first match, second field (the value)</dd><dt>base64 -d &gt; kubecfg.crt</dt><dd>decode into a PEM certificate file (the article uses <code>&gt;&gt;</code>, which appends if the file already exists; <code>&gt;</code> is safer)</dd><dt>client-key-data → kubecfg.key</dt><dd>the matching private key</dd><dt>openssl pkcs12 -export -clcerts -name</dt><dd>bundle certificate and key into one password-protected file browsers can import, with a friendly name</dd><dt>scp</dt><dd>copy the file over SSH to your laptop</dd></dl>
+    <p class="result"><b>Step 6, import it.</b> Firefox: Settings (Preferences) → search "Certificates" → View Certificates → Your Certificates → Import → choose <code>kubecfg.p12</code> → type the export password. Chrome: Settings → Privacy and security → Security → Manage certificates. Reload <code>http:<wbr>/<wbr>/<wbr>localhost:<wbr>8001/<wbr>api/<wbr>v1/<wbr>namespaces/<wbr>kubernetes-<wbr>dashboard/<wbr>services/<wbr>https:<wbr>kubernetes-<wbr>dashboard:<wbr>/<wbr>proxy/</code> and the page loads. You end up with three files: <code>kubecfg.crt</code>, <code>kubecfg.key</code>, <code>kubecfg.p12</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">That certificate is the master key</span><p>A kubeadm admin kubeconfig's certificate is in group <code>system:masters</code>, which skips RBAC and cannot be revoked short of rotating the cluster CA. Importing it into a browser profile spreads it further. Prefer reaching the Dashboard through <code>kubectl proxy</code> or <code>kubectl port-forward</code> on localhost (an SSH tunnel if the cluster is remote), log in with a token for a limited ServiceAccount, and delete the <code>kubecfg.*</code> files when done. On clusters that switch anonymous access off (k3s, most managed clusters) the same mistake shows up as <code>401 Unauthorized</code> instead.</p></div>
+  <p>The Dashboard lesson covers this error together with its two look-alikes (<code>kubectl proxy</code>'s plain "Forbidden" and RBAC banners inside the UI), tested with curl, in <a href="dashboard.html#ch8">Kubernetes Dashboard, chapter 8</a>. Note that the Kubernetes Dashboard project was archived in January 2026; that lesson installs chart 7.14.0 from its GitHub release and points to Headlamp as the maintained replacement.</p>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">Operations</div><h2>Debugging "forbidden", checklist, interviews</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Reading a Forbidden message word by word</li><li>Commands to answer "who can do what?"</li><li>RBAC rights that are secretly admin rights</li><li>A production checklist and interview questions</li></ul></div>
+
+  <h3><span class="dot"></span>Reading the message</h3>
+  <p><code>pods is forbidden: User "system:<wbr>serviceaccount:<wbr>apache:<wbr>apache-<wbr>user" cannot list resource "pods" in API group "" in the namespace "apache"</code> tells you everything: the <b>identity</b> (a ServiceAccount, its namespace and name), the <b>verb</b> (list), the <b>resource</b> (pods), the <b>group</b> (core), and the <b>namespace</b>. Write a rule with exactly those values, in a Role in that namespace, and bind it to exactly that subject.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Audit permissions: everything one identity may do, which bindings mention it, and (with a plugin) who may do one thing.</p>
+    <div class="code"><pre><code>kubectl auth can-i --list -n apache --as=system:serviceaccount:apache:apache-user
+kubectl get rolebindings,clusterrolebindings -A -o wide | grep apache-user
+kubectl krew install who-can
+kubectl who-can delete deployments -n apache
+kubectl get clusterrolebindings -o wide | grep -E 'cluster-admin'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>can-i --list --as=…</dt><dd>every resource and verb that identity has in that namespace</dd><dt>get … -o wide | grep</dt><dd>bindings show their role and subjects in wide output</dd><dt>krew install who-can</dt><dd>krew is kubectl's plugin manager; <code>who-can</code> answers the reverse question</dd><dt>grep cluster-admin</dt><dd>review who holds the all-powerful role; keep that list tiny</dd></dl>
+    <p class="result"><b>You'll see</b> (tested) for the narrowed role: <code>pods [] [] [get]</code> plus the self-review entries every identity has (<code>selfsubjectaccessreviews…</code>, <code>selfsubjectrulesreviews…</code>).</p>
+  </div>
+
+  <h3><span class="dot"></span>Rights that are secretly admin</h3>
+  <div class="tbl"><table><tr><th>Permission</th><th>Why it is dangerous</th></tr>
+    <tr><td><code>create pods</code> (or Deployments, Jobs…)</td><td>A pod can run as any ServiceAccount in the namespace and mount any Secret there.</td></tr>
+    <tr><td><code>get/list/watch secrets</code></td><td>Reads every password and token in scope; list returns all values at once.</td></tr>
+    <tr><td><code>bind</code>, <code>escalate</code> on roles</td><td>Lets someone grant themselves permissions they don't have.</td></tr>
+    <tr><td><code>impersonate</code></td><td>Act as any user or group, including admins.</td></tr>
+    <tr><td><code>nodes/proxy</code>, <code>pods/exec</code></td><td>Run commands on nodes' kubelets or inside other people's containers.</td></tr>
+    <tr><td>Wildcards <code>"*"</code></td><td>Silently include resources added in future versions and by CRDs.</td></tr>
+  </table></div>
+
+  <div class="note key"><span class="k">Production checklist</span><ul>
+    <li>One ServiceAccount per app; <code>automountServiceAccountToken: false</code> unless it calls the API.</li>
+    <li>Least privilege: Roles over ClusterRoles, named resources and verbs, no wildcards; bind Groups for humans.</li>
+    <li>Nobody in <code>system:masters</code> day to day; short-lived credentials (OIDC, <code>kubectl create token</code>, short certificates).</li>
+    <li>Cloud access through IRSA or Pod Identity, never broad node IAM roles; block pod access to the metadata endpoint.</li>
+    <li>Pod Security Admission <code>restricted</code> on app namespaces; hardened securityContext in every manifest.</li>
+    <li>Secrets encrypted at rest (KMS), tightly controlled RBAC on Secrets, external secret store for app secrets.</li>
+    <li>Images pinned, scanned in CI, signed and verified; schema, lint and policy checks on every pull request.</li>
+    <li>Default-deny NetworkPolicies (<a href="networking-cni-policies.html">previous lesson</a>) and API audit logging turned on.</li>
+  </ul></div>
+
+  <div class="note interview"><span class="k">Interview questions</span><ul>
+    <li><b>Authentication vs authorization?</b> Who you are (certificates, tokens, OIDC) vs what you may do (RBAC). 401 vs 403.</li>
+    <li><b>Role vs ClusterRole?</b> Same rule format; a Role is limited to one namespace, a ClusterRole is cluster-wide and can grant cluster-scoped resources and non-resource URLs.</li>
+    <li><b>Can a RoleBinding reference a ClusterRole?</b> Yes; the permissions then apply only in the binding's namespace.</li>
+    <li><b>How do you check what a ServiceAccount can do?</b> <code>kubectl auth can-i --list -<wbr>-<wbr>as=<wbr>system:<wbr>serviceaccount:<wbr>NS:<wbr>NAME -n NS</code>.</li>
+    <li><b>Why did <code>kubectl get pods</code> fail when the Role allows get on pods?</b> Listing needs the <code>list</code> verb.</li>
+    <li><b>How does a pod get AWS permissions safely?</b> IRSA (OIDC + annotated ServiceAccount + trust policy on <code>sub</code>) or EKS Pod Identity; not the node role.</li>
+    <li><b>What replaced PodSecurityPolicy?</b> Pod Security Admission with privileged/baseline/restricted labels per namespace (1.25), plus Kyverno or ValidatingAdmissionPolicy for custom rules.</li>
+    <li><b>Are Secrets encrypted?</b> Only base64 by default; enable an EncryptionConfiguration (ideally KMS v2) and restrict RBAC.</li>
+    <li><b>Datree is gone; how do you validate manifests?</b> kubeconform for schemas, kube-linter for best practices, Kyverno/VAP for custom policy, Trivy for security, in CI and at admission.</li>
+  </ul></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of each video (only the range this lesson uses) and every section of both readings, in order, and where this page explains it. Tap a time to open the video there. The TrainWithShubham section is spoken in Hindi and English; its descriptions here are translations.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>2 videos · 52 min used · 2 readings</span></div>
+  <div class="vids">
+
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Kubernetes Security Simplified | Role, ClusterRole, RBAC, RoleBinding, IRSA, Service Account</b><small>Cloud With Raj · 18:33 · English · whole video</small></span></summary>
+    <div class="vbody">
+      <p>Works backwards from a pod that needs AWS access: IAM role → ServiceAccount → Deployment, with the cluster's OIDC provider. Shows ServiceAccount commands and the ALB ingress controller's annotated account, then ClusterRoles (admin vs the controller's own), a combined ClusterRole/ServiceAccount/ClusterRoleBinding manifest, Role vs ClusterRole, a human-user Role with aws-auth mapping, and how it all adds up to RBAC and IRSA.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>ServiceAccount is the layer between Kubernetes and cloud IAM.</li><li><code>kubectl get sa -A</code> (capital A); default SA when none is set.</li><li>ClusterRole = cluster permissions; Role = the same, limited to a namespace.</li><li>Bindings connect roles to ServiceAccounts or users; ClusterRoles are reusable.</li><li>IRSA keeps the node IAM role small; replaces kube2iam; from Kubernetes 1.14.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=0">0:00</a></td><td>RBAC, IRSA, ClusterRole terms are confusing; work backwards from the pod (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=27">0:27</a></td><td>The app needs AWS access (create ALB, attach SGs); on EC2 you'd attach an IAM role</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=80">1:20</a></td><td>Attach a role to a pod? Pods come and go across namespaces, ReplicaSets, HPA</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=130">2:10</a></td><td>Must start at the Deployment, but no cloud constructs in Kubernetes manifests; enter ServiceAccounts</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=157">2:37</a></td><td>Policies → IAM role → ServiceAccount → Deployment; IAM OIDC provider, once per cluster</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=233">3:53</a></td><td>Default ServiceAccount; <code>kubectl get sa</code>, <code>get sa -A</code> (capital) (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=260">4:20</a></td><td>ALB ingress controller in namespace 2048-game; what it does</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=313">5:13</a></td><td><code>kubectl describe sa … -n …</code> shows the IAM role; IAM console policies</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=338">5:38</a></td><td>serviceAccountName in the controller Deployment</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=365">6:05</a></td><td>IAM role ≠ cluster access; ClusterRoles grant cluster resources (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=420">7:00</a></td><td><code>kubectl get clusterrole</code>; <code>describe clusterrole admin</code>: god-level, not for apps</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=499">8:19</a></td><td>The controller's ClusterRole: pods get/list/watch; ingresses and endpoints create…patch</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=525">8:45</a></td><td>How to create them: sample manifest, ServiceAccount part, ClusterRole part (no namespace)</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=605">10:05</a></td><td>ClusterRoleBinding: roleRef + subjects; ClusterRoles are reusable</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=658">10:58</a></td><td>Role vs ClusterRole; not an IAM role; the only difference is the namespace (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=711">11:51</a></td><td>Myth: ClusterRole only for non-namespaced things; "should have been called namespace role"</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=766">12:46</a></td><td>Two security aspects: applications vs human users; DevOps person's namespace permissions</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=819">13:39</a></td><td>Role, RoleBinding to user developer-bob, aws-auth ConfigMap mapping</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=870">14:30</a></td><td>Rules like ClusterRole's; the same works for ServiceAccounts</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=922">15:22</a></td><td>Together this is RBAC; two apps, two namespaces, separate SA, IAM role and role each (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=976">16:16</a></td><td>Avoid a broad node IAM role; this is IRSA; replaces kube2iam; Kubernetes 1.14+ (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/QyG0WSCszYg?t=1030">17:10</a></td><td>Course promotion and outro (skipped)</td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 11:42:52 · Hindi/English · range used: 6:11:55 → 6:45:25</small></span></summary>
+    <div class="vbody">
+      <p>The RBAC section of a long course. A household analogy (roles, users, bindings), the four RBAC objects and namespace vs cluster level, then a live demo on a kubeadm cluster: <code>auth whoami</code> and <code>can-i</code>, a Role <code>apache-manager</code>, a ServiceAccount <code>apache-user</code>, a RoleBinding (with a YAML indentation error), confusion over <code>--as</code> caused by a User subject, wildcard testing, forgetting to re-apply, and growing the role verb by verb.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Role (what) + binding (who) = access; namespace or cluster level.</li><li><code>kubectl auth can-i … --as=… -n …</code> checks without doing.</li><li>Edit, then apply: an unapplied file changes nothing.</li><li>Resource names and groups must be exact (hpa → horizontalpodautoscalers in autoscaling).</li><li>Cluster-wide monitoring needs ClusterRole + ClusterRoleBinding.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22315">6:11:55</a></td><td>Scaling and scheduling units done; next unit, cluster administration, starts with RBAC (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22323">6:12:03</a></td><td>House analogy: roles at home (breadwinner, homemaker, bring vegetables)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22379">6:12:59</a></td><td>User Shubham + role "bring vegetables" joined by a role binding; sister Sanika needs her own binding</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22431">6:13:51</a></td><td>RBAC = access to pods, Deployments, StatefulSets, Services; cluster = the house</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22488">6:14:48</a></td><td>Two things: ServiceAccounts ("a kind of user", e.g. manager, administrator) and users; SA namespaced, users cluster-wide</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22541">6:15:41</a></td><td>Roles + RoleBindings at namespace level; ClusterRole + ClusterRoleBinding at cluster level</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22595">6:16:35</a></td><td>Summary of the two levels; plan: ServiceAccount, namespace, Role, RoleBinding</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22620">6:17:00</a></td><td>Hands-on: get nodes; apache folder; <code>kubectl delete -f .</code> to clean up old resources (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22682">6:18:02</a></td><td><code>kubectl auth whoami</code>: kubernetes-admin, kubeadm:cluster-admins, system:authenticated (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22734">6:18:54</a></td><td><code>auth can-i get pods</code> yes; create namespace apache; admin can do anything</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22813">6:20:13</a></td><td>Production Deployment; an intern able to delete it is too risky</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22869">6:21:09</a></td><td>Write a Role: apiVersion rbac.authorization.k8s.io/v1, name apache-manager, namespace apache (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22949">6:22:29</a></td><td>Rules: apiGroups; <code>*</code> = all; "", apps, batch, rbac groups explained</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=23030">6:23:50</a></td><td>Resources deployments, pods, services; verbs mirror kubectl commands</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=23083">6:24:43</a></td><td>Save and apply the Role: apache-manager created</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=23137">6:25:37</a></td><td>ServiceAccount apache-user (v1, namespace apache); apply; default + apache-user (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=23218">6:26:58</a></td><td><code>can-i get pods -n apache</code> yes; with <code>--as=apache-user</code> no (not bound yet)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=23314">6:28:34</a></td><td>RoleBinding YAML: subjects kind User apache-user, roleRef Role apache-manager</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=23479">6:31:19</a></td><td>Apply error "line 10: did not find expected indicator"; indentation fixed; created</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=23535">6:32:15</a></td><td><code>get rolebinding -n apache</code>; quiz to chat: can apache-user get pods?</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=23619">6:33:39</a></td><td>Still no; comments out the rules and uses <code>*</code> everywhere to test</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=23724">6:35:24</a></td><td>Tries <code>-<wbr>-<wbr>as=<wbr>system:<wbr>serviceaccount:<wbr>…</code> forms from the docs; still no (subject was a User) (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=23911">6:38:31</a></td><td>Finds <code>can-i get pods --as=apache-user -n apache</code> → yes</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=23967">6:39:27</a></td><td>Deployments yes (wildcards); restrict role to get pods only</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24052">6:40:52</a></td><td>Deployments still yes: forgot to apply the edited role; after apply, no</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24106">6:41:46</a></td><td>Add deployments and services (group apps), get only; forgot apply again; then yes</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24161">6:42:41</a></td><td>Can I get hpa? No, even after adding "hpa" (wrong name) (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24186">6:43:06</a></td><td>Delete pods no → add delete verb → yes</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24241">6:44:01</a></td><td>Summary; list pods no → add list → yes</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24298">6:44:58</a></td><td>Monitoring/logging cluster-wide needs ClusterRoles and ClusterRoleBindings; next section (<a href="#ch6">ch 6</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" open style="--hue:var(--c3)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>How to fix kubernetes dashboard forbidden 403 error (jhooq)</b><small>Rahul Wagh · reading · ~5 min · Jun 2020, updated Nov 2020</small></span></summary>
+    <div class="vbody">
+      <p>The "system:anonymous cannot get services/proxy" 403 after installing Dashboard v2.4.0 and running kubectl proxy. Root cause: no user certificate. Fix: extract the client certificate and key from the kubeadm kubeconfig, make a .p12, copy it, import it into Firefox or Chrome.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>system:anonymous = the request carried no credentials.</li><li>Browser client certificates authenticate like kubectl.</li><li>The admin certificate is a master key; prefer localhost proxying.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Here</th></tr>
+        <tr><td><a href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">1. The actual error</a></td><td>recommended.yaml v2.4.0, kubectl proxy, the URL, full JSON 403</td><td><a href="#ch12">ch 12</a></td></tr>
+        <tr><td><a href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">2. Root cause</a></td><td>No user certificate installed, so Kubernetes doesn't trust you</td><td><a href="#ch12">ch 12</a>, <a href="#ch1">ch 1</a></td></tr>
+        <tr><td><a href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">3. Steps 1–5</a></td><td>find kubeconfig, kubecfg.crt, kubecfg.key, kubecfg.p12, scp</td><td><a href="#ch12">ch 12</a></td></tr>
+        <tr><td><a href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">Step 6</a></td><td>Firefox certificate manager import; Chrome link; reload URL</td><td><a href="#ch12">ch 12</a></td></tr>
+        <tr><td><a href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">Summary</a></td><td>The three files and the error they fix</td><td><a href="#ch12">ch 12</a>; also <a href="dashboard.html#ch8">Dashboard ch 8</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" open style="--hue:var(--c4)">
+    <summary><span class="vnum">4</span><span class="vtitle"><b>Validating Kubernetes Configurations with Datree (jhooq)</b><small>Rahul Wagh · reading · ~10 min · Nov 2021 · tool now discontinued</small></span></summary>
+    <div class="vbody">
+      <p>Why validate manifests before release, installing the Datree CLI, testing a Spring Boot manifest, fixing seven failures (requests, limits, probes, replicas), the browser policy dashboard (toggle, edit messages, history), policy as code with policies.yaml, and integrations.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>A manifest can work and still be unready for production.</li><li>Requests, limits, probes and 2+ replicas are the baseline.</li><li>Keep policies in Git.</li><li>Datree is archived; use kubeconform, kube-linter, Kyverno, Trivy, VAP.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Here</th></tr>
+        <tr><td><a href="https://jhooq.com/using-datree/">Intro</a></td><td>CI/CD changes, "will this YAML work?", <code>datree test</code>, Helm plugin</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/using-datree/">1. Install</a></td><td>curl installer for Linux/macOS, PowerShell for Windows</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/using-datree/">2. Test a manifest</a></td><td>The Spring Boot Deployment + NodePort Service; <code>datree test</code></td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/using-datree/">3.1–3.7 Errors and fixes</a></td><td>Memory/CPU requests and limits, liveness/readiness probes, replicas; final manifest</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/using-datree/">4. Policies in the browser</a></td><td>GitHub sign-in, toggle rules, edit messages, history</td><td><a href="#ch11">ch 11</a> (no longer available)</td></tr>
+        <tr><td><a href="https://jhooq.com/using-datree/">5. Policy as code</a></td><td>Benefits, enabling, downloading, policies.yaml fields and example</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/using-datree/">6. Conclusion</a></td><td>Git hooks, Helm plugin, CircleCI/Travis/GitHub Actions/GitLab</td><td><a href="#ch11">ch 11</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Admission control</dt><dd>The API server's last check: plugins that change (mutate) or reject (validate) objects before they are saved.</dd>
+    <dt>API group</dt><dd>The part of <code>apiVersion</code> before the slash (<code>apps</code>, <code>batch</code>); core resources have group <code>""</code>.</dd>
+    <dt>Authentication (authn)</dt><dd>Working out who sent a request.</dd>
+    <dt>Authorization (authz)</dt><dd>Deciding whether that identity may perform the action.</dd>
+    <dt>aws-auth / access entries</dt><dd>Old and new ways for EKS to map AWS IAM identities to Kubernetes users and groups.</dd>
+    <dt>Capability</dt><dd>One slice of Linux root power (for example NET_ADMIN); restricted pods drop all.</dd>
+    <dt>CEL</dt><dd>Common Expression Language; used by ValidatingAdmissionPolicy and Kyverno for rules.</dd>
+    <dt>ClusterRole</dt><dd>A set of RBAC permissions not tied to a namespace.</dd>
+    <dt>ClusterRoleBinding</dt><dd>Grants a ClusterRole to subjects across the whole cluster.</dd>
+    <dt>CSR</dt><dd>CertificateSigningRequest: asks the cluster CA to sign a certificate, for example for a new user.</dd>
+    <dt>CVE</dt><dd>A publicly numbered security vulnerability.</dd>
+    <dt>Datree</dt><dd>A manifest-validation CLI and SaaS; company closed July 2023, repository archived June 2024.</dd>
+    <dt>EncryptionConfiguration</dt><dd>API server config that encrypts chosen resources (Secrets) in etcd.</dd>
+    <dt>etcd</dt><dd>The key-value database where the cluster stores every object.</dd>
+    <dt>Impersonation</dt><dd>Acting as another user (<code>--as</code>); itself a permission.</dd>
+    <dt>IRSA</dt><dd>IAM Roles for Service Accounts: EKS pods assume IAM roles via OIDC tokens.</dd>
+    <dt>kube-linter</dt><dd>A static checker for Kubernetes best practices.</dd>
+    <dt>kubeconform</dt><dd>A fast validator of manifests against Kubernetes JSON schemas.</dd>
+    <dt>Kyverno</dt><dd>A Kubernetes-native policy engine (CLI and admission controller).</dd>
+    <dt>OIDC</dt><dd>OpenID Connect: a standard for signed identity tokens; used for SSO and IRSA.</dd>
+    <dt>Pod Identity (EKS)</dt><dd>The newer way to give EKS pods IAM roles via an agent and associations.</dd>
+    <dt>Pod Security Admission</dt><dd>Built-in admission controller that enforces Pod Security Standards per namespace.</dd>
+    <dt>Pod Security Standards</dt><dd>Three levels of pod hardening: privileged, baseline, restricted.</dd>
+    <dt>Policy as code</dt><dd>Writing rules in files kept in Git and checked automatically.</dd>
+    <dt>RBAC</dt><dd>Role-Based Access Control: permissions in roles, granted by bindings.</dd>
+    <dt>Role</dt><dd>A set of RBAC permissions inside one namespace.</dd>
+    <dt>RoleBinding</dt><dd>Grants a Role (or ClusterRole) to subjects in one namespace.</dd>
+    <dt>seccomp</dt><dd>A Linux filter that blocks dangerous system calls; RuntimeDefault is the safe default.</dd>
+    <dt>securityContext</dt><dd>Pod and container fields controlling user, privileges, filesystem and capabilities.</dd>
+    <dt>ServiceAccount</dt><dd>A namespaced identity for programs and pods: <code>system:<wbr>serviceaccount:<wbr>NS:<wbr>NAME</code>.</dd>
+    <dt>Subject</dt><dd>Who a binding grants to: a User, Group or ServiceAccount.</dd>
+    <dt>system:anonymous</dt><dd>The identity given to requests with no credentials.</dd>
+    <dt>system:masters</dt><dd>A group that bypasses RBAC entirely.</dd>
+    <dt>Trivy</dt><dd>A scanner for image vulnerabilities and configuration mistakes.</dd>
+    <dt>ValidatingAdmissionPolicy</dt><dd>Built-in CEL-based admission rules (stable since 1.30).</dd>
+    <dt>Verb</dt><dd>The action in an RBAC rule: get, list, watch, create, update, patch, delete…</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>A request fails with 401. Another fails with 403. Which gate stopped each?</summary><div><p>401 Unauthorized: authentication (no valid credentials). 403 Forbidden: authorization (identity known, action not allowed by any rule).</p></div></details>
+  <details class="q"><summary>What command checks whether ServiceAccount <code>apache-user</code> in namespace <code>apache</code> may delete pods there?</summary><div><p><code>kubectl auth can-i delete pods -n apache -<wbr>-<wbr>as=<wbr>system:<wbr>serviceaccount:<wbr>apache:<wbr>apache-<wbr>user</code></p></div></details>
+  <details class="q"><summary>A RoleBinding has subject <code>kind: User, name: apache-user</code>. Pods running as the ServiceAccount <code>apache-user</code> still get 403. Why, and what is the fix?</summary><div><p>The subject is a user that only shares the name. Use <code>kind: ServiceAccount</code>, <code>name: apache-user</code>, <code>namespace: apache</code> (no apiGroup), or <code>kubectl create rolebinding … -<wbr>-<wbr>serviceaccount=<wbr>apache:<wbr>apache-<wbr>user</code>.</p></div></details>
+  <details class="q"><summary>Your Role allows <code>get</code> on pods, but <code>kubectl get pods</code> is forbidden. Why?</summary><div><p>Listing all pods uses the <code>list</code> verb. <code>get</code> only allows fetching a pod by name. Add <code>list</code> (and <code>watch</code> for <code>-w</code>).</p></div></details>
+  <details class="q"><summary>You edited role.yaml to remove a permission, but can-i still says yes. What did you forget?</summary><div><p><code>kubectl apply -f role.yaml</code>. The cluster only knows what was applied.</p></div></details>
+  <details class="q"><summary>Which apiGroup and resource name allow reading HPAs?</summary><div><p>apiGroups <code>["autoscaling"]</code>, resources <code>["horizontalpodautoscalers"]</code>. <code>hpa</code> is just a kubectl short name. Find names with <code>kubectl api-resources</code>.</p></div></details>
+  <details class="q"><summary>Is "Role for namespaced resources, ClusterRole for cluster resources" correct?</summary><div><p>Not quite. Both can describe namespaced resources; a Role is limited to one namespace, a ClusterRole isn't. Only a ClusterRole can grant cluster-scoped resources (nodes, namespaces) and non-resource URLs.</p></div></details>
+  <details class="q"><summary>Why is putting S3 permissions on the EKS node IAM role a bad idea, and what do you use instead?</summary><div><p>Every pod on the node inherits them. Use IRSA (OIDC provider, IAM role trusting one ServiceAccount's <code>sub</code>, annotated ServiceAccount) or EKS Pod Identity associations.</p></div></details>
+  <details class="q"><summary>A namespace is labelled <code>pod-<wbr>security.<wbr>kubernetes.<wbr>io/<wbr>enforce=<wbr>restricted</code>. A new Deployment shows READY 0/1 and no error. Where is the error, and what does a passing pod need?</summary><div><p>In the ReplicaSet events (<code>FailedCreate … violates PodSecurity</code>). It needs runAsNonRoot true, allowPrivilegeEscalation false, capabilities drop ALL, and seccompProfile RuntimeDefault.</p></div></details>
+  <details class="q"><summary>A teammate says "our Secrets are safe, they're encrypted". How do you check and what would you change?</summary><div><p><code>kubectl get secret X -o jsonpath='{.data.key}' | base64 -d</code> shows they're only encoded. Enable an EncryptionConfiguration (KMS v2 ideally), rewrite existing Secrets, verify in etcd for the <code>k8s:enc:</code> prefix, and restrict get/list on Secrets.</p></div></details>
+  <details class="q"><summary>Datree is archived. Which tools cover schema validation, best practices and custom rules, and where do they run?</summary><div><p>kubeconform (schemas), kube-linter (best practices), Kyverno ValidatingPolicy or ValidatingAdmissionPolicy (custom rules), Trivy config (security). Run on laptops and in CI; keep Kyverno/VAP and PSA in the cluster as the last gate.</p></div></details>
+  <details class="q"><summary>The browser shows <code>User "system:anonymous" cannot get services/proxy</code>. What happened, and what is the safest fix?</summary><div><p>The request reached the API server with no credentials. Go through <code>kubectl proxy</code> or <code>port-forward</code> on localhost (SSH tunnel if remote). Importing the admin client certificate as a .p12 works but spreads a non-revocable system:masters credential.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/QyG0WSCszYg">Kubernetes Security Simplified | Role, ClusterRole, RBAC, RoleBinding, IRSA, Service Account</a><small>Cloud With Raj · YouTube · a source of this page</small></li>
+    <li><a href="https://youtu.be/W04brGNgxN4?t=22315">Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</a><small>TrainWithShubham · YouTube · 6:11:55–6:45:25 · a source of this page</small></li>
+    <li><a href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">How to fix kubernetes dashboard forbidden 403 error</a><small>Rahul Wagh · jhooq.com · a source of this page</small></li>
+    <li><a href="https://jhooq.com/using-datree/">Validating Kubernetes Configurations with Datree</a><small>Rahul Wagh · jhooq.com · a source of this page</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/authentication/">Authenticating</a><small>Kubernetes docs · users, tokens, anonymous requests</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/security/service-accounts/">Service Accounts</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/">Certificates and Certificate Signing Requests</a><small>Kubernetes docs · adding a normal user</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/">kubectl auth can-i</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/security/rbac-good-practices/">Role Based Access Control Good Practices</a><small>Kubernetes docs · privilege escalation risks</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/security/pod-security-standards/">Pod Security Standards</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/security/pod-security-admission/">Pod Security Admission</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/security-context/">Configure a Security Context for a Pod or Container</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/">Encrypting Confidential Data at Rest</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/">Validating Admission Policy</a><small>Kubernetes docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html">IAM roles for service accounts</a><small>Amazon EKS User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html">EKS Pod Identity</a><small>Amazon EKS User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html">Grant IAM users access to Kubernetes with EKS access entries</a><small>Amazon EKS User Guide</small></li>
+    <li><a href="https://github.com/datreeio/datree">datreeio/datree</a><small>GitHub · README marked [DEPRECATED], archived June 2024</small></li>
+    <li><a href="https://github.com/yannh/kubeconform">kubeconform</a><small>GitHub · v0.8.0 used here</small></li>
+    <li><a href="https://docs.kubelinter.io/">KubeLinter documentation</a><small>StackRox · v0.8.3 used here</small></li>
+    <li><a href="https://kyverno.io/docs/guides/migration-to-cel/">Kyverno: migrating to CEL policies</a><small>Kyverno docs · ValidatingPolicy</small></li>
+    <li><a href="https://trivy.dev/latest/docs/">Trivy documentation</a><small>Aqua Security · image and config scanning</small></li>
+    <li><a href="https://github.com/stackrox/kube-linter-action">kube-linter-action</a><small>GitHub Action</small></li>
+    <li><a href="https://github.com/aquasecurity/kubectl-who-can">kubectl-who-can</a><small>GitHub · krew plugin</small></li>
+    <li><a href="https://docs.sigstore.dev/cosign/signing/signing_with_containers/">Signing containers with cosign</a><small>Sigstore docs</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="networking-cni-policies.html"><small>← Previous</small><b>Cluster networking, CNI &amp; network policies</b></a>
+  <a class="next" href="crds-operators.html"><small>Next →</small><b>CRDs, operators &amp; the Kubernetes API</b></a>
+</nav>
+</main>
 </div>
+
+<footer>Notes made from the videos and readings listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all tracks</a>.</footer>
 <script src="../assets/site.js"></script>
 </body>
 </html>
