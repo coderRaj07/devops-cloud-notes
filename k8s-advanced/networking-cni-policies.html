@@ -1,34 +1,1337 @@
 <!doctype html>
-<html lang="en" data-stub="1">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Cluster networking, CNI &amp; network policies · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="How pods get IP addresses and talk to each other, what a CNI plugin does (Calico, Cilium, Flannel, AWS VPC CNI), how Services keep a stable address, how to firewall pods with NetworkPolicy (default deny, allow by label, namespace, port, egress), pod security groups on EKS, and how to plan pod, service and LoadBalancer IP ranges on-premises.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body style="--hue:var(--c5)">
+
 <div class="topbar">
   <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
   <div class="crumbs"><a href="index.html">Topic 3 · Kubernetes Advanced &amp; Operations</a><span>/</span>Cluster networking, CNI &amp; network policies</div>
   <button class="theme" type="button">☾ Dark</button>
 </div>
+
 <header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span><span style="background:var(--c10)"></span><span style="background:var(--c11)"></span><span style="background:var(--c12)"></span></div>
   <div class="kicker">Topic 3 · Lesson 4</div>
-  <h1>Cluster networking, CNI &amp; network policies</h1>
-  <p class="lede">How pods talk to each other, what a CNI plugin does, and how to firewall pods with NetworkPolicy.</p>
-  <div class="meta"><span class="prio rec">Recommended</span></div>
+  <h1>Every pod gets an address, and a <em>firewall</em></h1>
+  <p class="lede">Kubernetes promises that every pod gets its own IP address and can reach every other pod directly. A small program called a CNI plugin keeps that promise. By default that means every pod can talk to every other pod, which is convenient and also a security problem. This lesson explains how pod networking really works, compares the main CNI plugins, shows how a Service keeps one stable address while pods come and go, and teaches NetworkPolicy, the firewall for pods, from the first YAML line to production recipes. It ends with IP address planning, the decision you cannot undo after a cluster is built.</p>
+  <div class="meta"><span class="prio rec">Recommended</span><span class="chip">12 chapters</span><span class="chip">~75 min read</span><span class="chip">no experience needed</span><span class="chip">7 diagrams</span><span class="chip">policies tested on Kubernetes 1.36 (k3s)</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/kA0C44nTwjU"><img src="https://i.ytimg.com/vi/kA0C44nTwjU/hqdefault.jpg" alt="" loading="lazy"><span><b>Container Network Interface (CNI) Simplified | Kubernetes Networking | Pod Security Group</b><small>Cloud With Raj · 19:24 · English · whole video</small></span></a>
+    <a class="source" href="https://youtu.be/u1KUft3fsCk"><img src="https://i.ytimg.com/vi/u1KUft3fsCk/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes Network Policy Tutorial - yaml explained + Demo Calico</b><small>Cloud With Raj · 15:35 · English · whole video</small></span></a>
+    <a class="source" href="https://youtu.be/MTHGoGUFpvE?t=8108"><img src="https://i.ytimg.com/vi/MTHGoGUFpvE/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes Zero to Hero: The Complete Beginner’s Guide (2025 Edition)</b><small>Alta3 Research · 2:50:08 · English · this lesson uses 2:15:08 → 2:26:29 (Services and network policies)</small></span></a>
+    <a class="source" href="https://jhooq.com/kubernetes-ip-calculator-on-premises/"><span><b>Kubernetes IP Planning On-Premises - Pod CIDR, Node CIDR Mask, Service CIDR, Node VLAN and MetalLB Pool</b><small>Rahul Wagh · jhooq.com · reading · ~14 min · Nov 2026 · four ranges, per-node blocks, CIDRNotAvailable, maxPods, MetalLB pool, defaults of six distributions</small></span></a>
+  </div>
 </header>
-<div class="shelf">
-  <div class="note careful" style="max-width:760px"><span class="k">This lesson is being written</span><p>The full lesson (plain-words chapters, diagrams, runnable code, timestamp links, quiz) is on its way. Meanwhile, these are the sources it is built from.</p></div>
-  <ol class="refs" style="max-width:760px"><li><a href="https://www.youtube.com/watch?v=kA0C44nTwjU">Container Network Interface (CNI) Simplified | Kubernetes Networking | Pod Security Group</a><small>Cloud With Raj · YouTube video</small></li><li><a href="https://www.youtube.com/watch?v=u1KUft3fsCk">Kubernetes Network Policy Tutorial - yaml explained + Demo Calico</a><small>Cloud With Raj · YouTube video</small></li><li><a href="https://www.youtube.com/watch?v=MTHGoGUFpvE">Kubernetes Zero to Hero: The Complete Beginner’s Guide (2025 Edition)</a><small>Alta3 Research · YouTube video</small></li><li><a href="https://jhooq.com/kubernetes-ip-calculator-on-premises/">kubernetes ip calculator on premises</a><small>jhooq.com article</small></li></ol>
-  <nav class="pager" aria-label="More lessons">
-    <a class="prev" href="deployment-strategies.html"><small>← Previous</small><b>Previous lesson</b></a>
-    <a class="next" href="security-rbac.html"><small>Next →</small><b>Next lesson</b></a>
-  </nav>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Who gives a pod its address: CRI and CNI</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>The Kubernetes networking rules</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Services: the address that never changes</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>CNI plugins: Flannel, Calico, Cilium and friends</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>AWS VPC CNI and custom networking</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>The open cluster problem</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Anatomy of a NetworkPolicy</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Demo: allow one namespace, block another</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>OR vs AND, and the recipes you will reuse</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Beyond NetworkPolicy: security groups, L7, mesh</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>IP planning on-premises</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Debugging, pitfalls and interviews</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The big picture</div><h2>Who gives a pod its address: CRI and CNI</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The container runtime (CRI) starts containers but knows nothing about IP addresses</li><li>The Container Network Interface (CNI) plugs a container into the network</li><li>The four CNI operations: ADD, DEL, CHECK, VERSION</li><li>Plugins are chained: bridge, ipvlan, IPAM (static, host-local) and more</li><li>CNI is not only for Kubernetes</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/kA0C44nTwjU?t=0">Cloud With Raj · 0:00</a><a class="watch" href="https://youtu.be/kA0C44nTwjU?t=77">Cloud With Raj · 1:17</a><a class="watch" href="https://youtu.be/kA0C44nTwjU?t=264">Cloud With Raj · 4:24</a></div>
+
+  <p>When you deploy an app to Kubernetes, the end goal is simple: take a <b>container image</b> (a packaged app) from a <b>container registry</b> (a store of images) and run it as a <b>container</b> inside a <b>pod</b> (the smallest unit Kubernetes runs; one or more containers that live together).</p>
+  <p>Two separate programs share the work:</p>
+  <ul>
+    <li>The <b>container runtime</b> pulls the image and starts the container. Kubernetes talks to it through the <b>Container Runtime Interface (CRI)</b>. Examples the video names are Docker, rkt ("rocket") and CRI-O; today the usual ones are <b>containerd</b> and CRI-O. A runtime is not tied to Kubernetes: the same engine runs Amazon ECS tasks.</li>
+    <li>Once the container is running, somebody must give it an <b>IP address</b> (its address on the network) and connect it so others can reach it. The runtime does not do this. That job belongs to the <b>Container Network Interface (CNI)</b>: a standard way for a runtime to ask "please put this container on the network".</li>
+  </ul>
+
+  <div class="story"><p>Think of a new employee joining an office. HR (the container runtime) hires them and gives them a desk. But HR does not run the phone system. The IT team (the CNI plugin) gives the new person a phone extension, plugs the phone into the wall, and adds the number to the directory. HR just calls IT and says "new person at desk 12, please connect them". That call, with a fixed format, is the CNI.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="The kubelet asks the container runtime to create a pod; the runtime creates a network namespace and calls the CNI plugin with ADD; the plugin creates a veth pair, attaches it to a bridge, gets an IP from IPAM and returns the result">
+      <defs><marker id="np-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="130" height="56" rx="10" class="d-box"/><text x="85" y="55" text-anchor="middle" class="d-tb">kubelet</text><text x="85" y="74" text-anchor="middle" class="d-ts">"run this pod"</text>
+      <line x1="150" y1="58" x2="200" y2="58" class="d-line" marker-end="url(#np-ar1)"/><text x="175" y="48" text-anchor="middle" class="d-tm">CRI</text>
+      <rect x="205" y="30" width="170" height="56" rx="10" class="d-box"/><text x="290" y="55" text-anchor="middle" class="d-tb">container runtime</text><text x="290" y="74" text-anchor="middle" class="d-ts">containerd / CRI-O</text>
+      <line x1="375" y1="58" x2="430" y2="58" class="d-hue" marker-end="url(#np-ar1)"/><text x="402" y="48" text-anchor="middle" class="d-th">CNI ADD</text>
+      <rect x="435" y="30" width="245" height="56" rx="10" class="d-soft"/><text x="557" y="55" text-anchor="middle" class="d-tb">CNI plugin(s)</text><text x="557" y="74" text-anchor="middle" class="d-ts">read /etc/cni/net.d, run /opt/cni/bin/*</text>
+      <rect x="20" y="120" width="660" height="160" rx="12" class="d-box"/>
+      <text x="36" y="144" class="d-th">ONE NODE (a Linux machine)</text>
+      <rect x="40" y="160" width="190" height="100" rx="10" class="d-soft"/><text x="135" y="182" text-anchor="middle" class="d-tb">pod network namespace</text><text x="135" y="206" text-anchor="middle" class="d-tm">eth0 10.42.1.7</text><text x="135" y="228" text-anchor="middle" class="d-ts">all containers of the pod</text><text x="135" y="246" text-anchor="middle" class="d-ts">share this one address</text>
+      <line x1="230" y1="210" x2="330" y2="210" class="d-hue"/><text x="280" y="200" text-anchor="middle" class="d-tm">veth pair</text>
+      <rect x="330" y="180" width="130" height="60" rx="10" class="d-box"/><text x="395" y="206" text-anchor="middle" class="d-tb">bridge cni0</text><text x="395" y="226" text-anchor="middle" class="d-tm">10.42.1.1</text>
+      <line x1="460" y1="210" x2="520" y2="210" class="d-line" marker-end="url(#np-ar1)"/>
+      <rect x="525" y="160" width="140" height="100" rx="10" class="d-box"/><text x="595" y="186" text-anchor="middle" class="d-tb">node eth0</text><text x="595" y="208" text-anchor="middle" class="d-ts">routes / overlay /</text><text x="595" y="226" text-anchor="middle" class="d-ts">eBPF to other nodes</text><text x="595" y="246" text-anchor="middle" class="d-tm">IPAM: 10.42.1.0/24</text>
+      <line x1="557" y1="86" x2="557" y2="155" class="d-line d-dash" marker-end="url(#np-ar1)"/><text x="565" y="118" class="d-ts">creates and wires</text>
+    </svg>
+    <figcaption>What happens when a pod starts. The runtime creates an isolated network space for the pod, then calls the CNI plugin with ADD. The plugin creates a virtual cable (veth pair), plugs one end into the pod as <code>eth0</code> and the other into a bridge on the node, and asks its IPAM part for a free address from the node's range.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>What the CNI actually is</h3>
+  <p>CNI is two things: a written <b>specification</b> (a contract) and a set of small <b>plugins</b> (programs) that follow it. The runtime runs a plugin, passes a JSON config on standard input and a few environment variables, and the plugin answers with JSON. The spec defines four operations:</p>
+  <div class="tbl"><table><tr><th>Operation</th><th>Plain meaning</th></tr>
+    <tr><td><code>ADD</code></td><td>Put this container on the network: create its interface, give it an IP, add routes.</td></tr>
+    <tr><td><code>DEL</code></td><td>The container is gone: remove its interface and give the IP back.</td></tr>
+    <tr><td><code>CHECK</code></td><td>Is this container's networking still as it should be?</td></tr>
+    <tr><td><code>VERSION</code></td><td>Which versions of the CNI spec do you support?</td></tr>
+  </table></div>
+  <p>Under the hood a pod's network has several moving parts: an <b>eth0</b> interface inside the pod, a <b>veth pair</b> (a virtual network cable with two ends) linking it to the node, and often a <b>bridge</b> (a virtual switch) joining all pods on that node. The video points out that you rarely touch these by hand, but it is not as simple as "give it an IP". So the runtime's single ADD call can run a <b>chain of plugins</b>, each doing one thing:</p>
+  <ul>
+    <li><b>bridge</b>: creates a bridge on the node and attaches the container to it.</li>
+    <li><b>ipvlan</b>: adds an ipvlan interface (an alternative to a bridge that shares the node's network card).</li>
+    <li><b>static</b> or <b>host-local</b>: <b>IPAM</b> (IP Address Management) plugins that pick the IP address. <code>static</code> uses a fixed address; <code>host-local</code> hands out free addresses from a range.</li>
+    <li><b>portmap</b>, <b>bandwidth</b>, <b>tuning</b> and others add extras such as host ports or speed limits.</li>
+  </ul>
+  <p>The reference plugins live in the <code>containernetworking/plugins</code> GitHub repository and the spec in <code>containernetworking/cni</code>. Anyone can write a plugin, as long as it accepts the spec's parameters and supports ADD, DEL, CHECK and VERSION.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Config</span>A real CNI configuration file, as it sits on a node in <code>/etc/cni/net.d/</code>. It chains the <code>bridge</code> plugin (with <code>host-local</code> IPAM) and the <code>portmap</code> plugin.</p>
+    <div class="code"><pre><code>{
+  "cniVersion": "1.0.0",
+  "name": "mynet",
+  "plugins": [
+    {
+      "type": "bridge",
+      "bridge": "cni0",
+      "isGateway": true,
+      "ipMasq": true,
+      "ipam": {
+        "type": "host-local",
+        "ranges": [[{ "subnet": "10.42.1.0/24" }]],
+        "routes": [{ "dst": "0.0.0.0/0" }]
+      }
+    },
+    {
+      "type": "portmap",
+      "capabilities": { "portMappings": true }
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>"cniVersion"</dt><dd>which version of the CNI spec this file follows (1.0.0 is current)</dd><dt>"name"</dt><dd>a name for this network</dd><dt>"plugins": [ … ]</dt><dd>a <b>conflist</b>: plugins run in this order on ADD, in reverse on DEL</dd><dt>"type": "bridge"</dt><dd>run the binary <code>/opt/cni/bin/bridge</code></dd><dt>"bridge": "cni0"</dt><dd>name of the virtual switch to create or reuse on the node</dd><dt>"isGateway": true</dt><dd>give the bridge an IP so it can be the pods' default gateway</dd><dt>"ipMasq": true</dt><dd>when pods talk to the outside world, rewrite their source address to the node's (outbound NAT only)</dd><dt>"ipam" → "host-local"</dt><dd>the IPAM plugin that hands out free addresses and remembers them in a file on the node</dd><dt>"subnet": "10.42.1.0/24"</dt><dd>this node's slice of pod addresses (chapter 11 explains where it comes from)</dd><dt>"routes"</dt><dd>routes to install inside the pod; <code>0.0.0.0/0</code> = send everything to the gateway</dd><dt>"type": "portmap"</dt><dd>second plugin: supports <code>hostPort</code> by adding port-forwarding rules</dd></dl>
+    <p class="result"><b>Where to look:</b> on any node, <code>ls /etc/cni/net.d/</code> shows the active config (for example <code>10-calico.conflist</code> or <code>05-cilium.conflist</code>) and <code>ls /opt/cni/bin/</code> lists the plugin binaries: <code>bridge host-local loopback portmap …</code>.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Try it</span>Call a CNI plugin by hand, exactly as a runtime would. Linux VM only, as root, with the reference plugins installed in <code>/opt/cni/bin</code>. It shows there is no magic: environment variables in, JSON out.</p>
+    <div class="code"><pre><code>sudo ip netns add demo
+cat &gt; mynet.conf &lt;&lt;'EOF'
+{ "cniVersion": "1.0.0", "name": "mynet", "type": "bridge", "bridge": "cni0",
+  "isGateway": true, "ipMasq": true,
+  "ipam": { "type": "host-local", "subnet": "10.22.0.0/24" } }
+EOF
+sudo CNI_COMMAND=ADD CNI_CONTAINERID=demo1 CNI_NETNS=/var/run/netns/demo \
+     CNI_IFNAME=eth0 CNI_PATH=/opt/cni/bin /opt/cni/bin/bridge &lt; mynet.conf
+sudo ip netns exec demo ip addr show eth0
+# clean up
+sudo CNI_COMMAND=DEL CNI_CONTAINERID=demo1 CNI_NETNS=/var/run/netns/demo \
+     CNI_IFNAME=eth0 CNI_PATH=/opt/cni/bin /opt/cni/bin/bridge &lt; mynet.conf
+sudo ip netns del demo</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ip netns add demo</dt><dd>create an empty network namespace, the same isolated network space a pod gets</dd><dt>CNI_COMMAND=ADD</dt><dd>the operation to perform</dd><dt>CNI_CONTAINERID</dt><dd>a unique ID; IPAM uses it to remember which address belongs to whom</dd><dt>CNI_NETNS</dt><dd>path of the namespace to configure</dd><dt>CNI_IFNAME=eth0</dt><dd>name of the interface to create inside it</dd><dt>CNI_PATH</dt><dd>where to find other plugins (bridge calls host-local from here)</dd><dt>&lt; mynet.conf</dt><dd>the network config arrives on standard input</dd><dt>CNI_COMMAND=DEL</dt><dd>undo: remove the interface and release the IP</dd></dl>
+    <p class="result"><b>You'll see</b> a JSON result like <code>{"cniVersion":"1.0.0","interfaces":[{"name":"cni0",…},{"name":"veth…",…},{"name":"eth0","sandbox":"/var/run/netns/demo"}],"ips":[{"interface":2,"address":"10.22.0.2/24","gateway":"10.22.0.1"}],…}</code>, and <code>ip addr</code> inside the namespace shows <code>inet 10.22.0.2/24</code> on <code>eth0</code>.</p>
+  </div>
+
+  <div class="note key"><span class="k">Remember this</span><p>The runtime creates containers; the CNI plugin connects them. CNI is a generic standard: Amazon ECS, Mesos, Cloud Foundry, Podman and others use it too, because in every case the runtime simply calls the plugins to attach a container to the network.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">The contract</div><h2>The Kubernetes networking rules</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The three rules every CNI plugin must satisfy in Kubernetes</li><li>Containers in one pod share one IP and talk over localhost</li><li>What NAT is, and why Kubernetes forbids it between pods</li><li>Proving it: reach a pod in another namespace by IP</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/kA0C44nTwjU?t=371">Cloud With Raj · 6:11</a><a class="watch" href="https://youtu.be/u1KUft3fsCk?t=26">Cloud With Raj · NetPol 0:26</a><a class="watch" href="https://youtu.be/u1KUft3fsCk?t=182">Cloud With Raj · NetPol 3:02</a></div>
+
+  <p>Kubernetes does not ship its own pod network. Instead it writes down rules, and any CNI plugin that wants to work with Kubernetes must follow them. This is called the <b>Kubernetes network model</b>:</p>
+  <ol class="steps">
+    <li><b>Every pod gets its own IP address.</b> Containers inside one pod share that address (they share a <b>network namespace</b>, which is Linux's word for "one private copy of the network stack"). Two containers in the same pod use different ports and talk to each other through <code>localhost</code>.</li>
+    <li><b>All pods can talk to all other pods without NAT.</b> <b>NAT</b> (Network Address Translation) means rewriting an address in flight, so the receiver sees a different address from the real one. Kubernetes forbids that between pods: the IP a pod sees for itself is the same IP every other pod sees. It does not matter if the pods are in different namespaces or on different nodes.</li>
+    <li><b>All nodes can talk to all pods without NAT</b> (and the other way round). Agents on a node, such as the kubelet, reach pods directly.</li>
+  </ol>
+
+  <div class="story"><p>Your laptop has one IP address on the Wi-Fi. A web server and a database running on it reach each other at <code>localhost</code>, on different ports. A pod is like that laptop: one address, several programs. And the whole cluster is like one big office network where every laptop has a real, unique address and can call any other laptop directly, without a receptionist re-dialing numbers in between.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Two nodes, each with its own pod range. Node 1 has pods 10.42.0.5 and 10.42.0.6, node 2 has pod 10.42.1.9. A pod on node 1 reaches the pod on node 2 directly by IP; inside one pod two containers share an IP and talk on localhost">
+      <defs><marker id="np-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="20" width="310" height="230" rx="12" class="d-box"/><text x="36" y="44" class="d-th">NODE 1 · 192.168.10.11 · pods 10.42.0.0/24</text>
+      <rect x="40" y="62" width="270" height="92" rx="10" class="d-soft"/><text x="56" y="84" class="d-tb">pod "web" · 10.42.0.5</text>
+      <rect x="56" y="96" width="110" height="44" rx="8" class="d-box"/><text x="111" y="116" text-anchor="middle" class="d-t">nginx</text><text x="111" y="132" text-anchor="middle" class="d-tm">:80</text>
+      <rect x="184" y="96" width="110" height="44" rx="8" class="d-box"/><text x="239" y="116" text-anchor="middle" class="d-t">sidecar</text><text x="239" y="132" text-anchor="middle" class="d-tm">:9000</text>
+      <line x1="166" y1="118" x2="184" y2="118" class="d-hue"/>
+      <text x="175" y="168" text-anchor="middle" class="d-ts">same IP, talk via localhost</text>
+      <rect x="40" y="182" width="270" height="50" rx="10" class="d-soft"/><text x="175" y="212" text-anchor="middle" class="d-tb">pod "api" · 10.42.0.6</text>
+      <rect x="370" y="20" width="310" height="230" rx="12" class="d-box"/><text x="386" y="44" class="d-th">NODE 2 · 192.168.10.12 · pods 10.42.1.0/24</text>
+      <rect x="390" y="182" width="270" height="50" rx="10" class="d-soft"/><text x="525" y="212" text-anchor="middle" class="d-tb">pod "db" · 10.42.1.9</text>
+      <path d="M310,207 C340,207 350,207 388,207" class="d-hue" marker-end="url(#np-ar2)"/>
+      <text x="525" y="100" text-anchor="middle" class="d-t">api → 10.42.1.9:5432</text>
+      <text x="525" y="122" text-anchor="middle" class="d-ts">source stays 10.42.0.6 (no NAT)</text>
+      <text x="525" y="144" text-anchor="middle" class="d-ts">CNI carries it: routes, VXLAN or eBPF</text>
+      <text x="350" y="282" text-anchor="middle" class="d-ts">Every pod IP is unique across the whole cluster. Who reaches whom is only limited later, by NetworkPolicy.</text>
+    </svg>
+    <figcaption>The network model. Each node owns a slice of the pod range; the CNI plugin makes sure a packet from 10.42.0.6 reaches 10.42.1.9 with both addresses unchanged.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Try it</span>Prove that two containers in one pod share one network: the sidecar reaches nginx on <code>localhost</code>.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: shared-net
+spec:
+  containers:
+    - name: web
+      image: nginx:1.29-alpine
+      ports:
+        - containerPort: 80
+    - name: sidecar
+      image: busybox:1.37
+      command: ["sh", "-c", "sleep 3600"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: Pod</dt><dd>one pod, the smallest thing Kubernetes runs</dd><dt>containers: (two items)</dt><dd>both containers live in the same pod and therefore the same network namespace</dd><dt>containerPort: 80</dt><dd>documentation that nginx listens on port 80 (it does not open or block anything)</dd><dt>busybox … sleep 3600</dt><dd>a tiny toolbox container that just stays alive for an hour so we can run commands in it</dd></dl>
+    <div class="code"><pre><code>kubectl apply -f shared-net.yaml
+kubectl exec shared-net -c sidecar -- wget -qO- http://localhost:80 | head -4
+kubectl get pod shared-net -o wide</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>exec … -c sidecar</dt><dd>run a command inside the container named <code>sidecar</code></dd><dt>wget -qO- http://localhost:80</dt><dd>download the page quietly and print it; <code>localhost</code> reaches nginx because the network is shared</dd><dt>get pod -o wide</dt><dd>show extra columns, including the pod's IP and node</dd></dl>
+    <p class="result"><b>You'll see</b> <code>&lt;!DOCTYPE html&gt; … &lt;title&gt;Welcome to nginx!&lt;/title&gt;</code>, and one IP for the whole pod in the <code>IP</code> column.</p>
+  </div>
+
+  <h3><span class="dot"></span>Reaching a pod in another namespace</h3>
+  <p>The NetworkPolicy video shows the rule in action on an EKS cluster with three namespaces, <code>namespace-a</code>, <code>namespace-b</code> and <code>namespace-c</code>, each running one nginx pod. A <b>namespace</b> is a folder for Kubernetes objects; it is not a network boundary.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>List pods with their IPs, then reach the pod in <code>namespace-b</code> from the pods in <code>namespace-a</code> and <code>namespace-c</code>.</p>
+    <div class="code"><pre><code>kubectl get pods -A -o wide
+kubectl -n namespace-a exec test-a -- curl -s 192.168.1.66
+kubectl -n namespace-c exec test-c -- curl -s 192.168.1.66</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-A</dt><dd>all namespaces (short for <code>--all-namespaces</code>)</dd><dt>-o wide</dt><dd>include the IP and node columns</dd><dt>-n namespace-a exec test-a --</dt><dd>run the command after <code>--</code> inside pod <code>test-a</code> in that namespace (the video's pods had generated names such as <code>test-8455-qvqfn</code>)</dd><dt>curl -s 192.168.1.66</dt><dd>fetch the web page at the IP of the pod in namespace-b (use your own pod's IP; <code>wget -qO-</code> works where curl is missing)</dd></dl>
+    <p class="result"><b>You'll see</b> the standard nginx welcome page both times. With no policy, every namespace can reach every other.</p>
+  </div>
+
+  <div class="note interview"><span class="k">Interview angle</span><p>"What are the Kubernetes networking requirements?" Every pod has a unique IP; containers in a pod share it; pods reach pods and nodes reach pods without NAT. The implementation is delegated to a CNI plugin, which is why the same YAML works on a laptop, on-premises and in a cloud.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Stable addresses</div><h2>Services: the address that never changes</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why you never hard-code a pod IP</li><li>A ClusterIP Service and its endpoint list</li><li>Watching the endpoint list follow scaling from 3 to 1 to 10</li><li>Calling a Service by name from a client pod</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=8108">Alta3 · 2:15:08</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=8171">Alta3 · 2:16:11</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=8252">Alta3 · 2:17:32</a></div>
+
+  <p>Pod IPs are real, but they are not permanent. A pod that crashes is replaced by a new pod with a <i>new</i> IP. Scaling creates and deletes pods all the time. So how do other pods find them? With a <b>Service</b>: a Kubernetes object that gets its own fixed virtual IP and DNS name and forwards traffic to whichever pods currently match its label selector. The most common type, and the default, is <b>ClusterIP</b>, reachable only from inside the cluster. (The full Service lesson is <a href="../kubernetes/services.html">Services: ClusterIP, NodePort, LoadBalancer</a>.)</p>
+
+  <div class="story"><p>A Service is like a company's main phone number. Employees join, leave and change desks every day, so their direct lines keep changing. Customers only ever dial the main number, and the switchboard always knows which desks are staffed right now.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>The Alta3 demo: a Deployment of three nginx pods, exposed by a ClusterIP Service, then scaled down and up while you watch the Service's endpoint list.</p>
+    <div class="code"><pre><code>kubectl create deployment demo-deploy --image=nginx:1.29-alpine --replicas=3
+kubectl expose deployment demo-deploy --port=80
+kubectl get pods -o wide
+# in a second terminal:
+watch kubectl describe service demo-deploy
+# back in the first:
+kubectl scale deployment demo-deploy --replicas=1
+kubectl scale deployment demo-deploy --replicas=10</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create deployment … --replicas=3</dt><dd>run three identical nginx pods, managed by a Deployment</dd><dt>expose deployment … --port=80</dt><dd>create a Service called <code>demo-deploy</code> (type ClusterIP) that selects those pods and listens on port 80</dd><dt>watch kubectl describe service</dt><dd>re-run <code>describe</code> every 2 seconds so you can see changes live (<code>watch</code> is a Linux tool; on macOS install it with Homebrew or use <code>kubectl get endpointslices -w</code>)</dd><dt>scale … --replicas=1 / 10</dt><dd>change the number of pods</dd></dl>
+    <p class="result"><b>You'll see</b> in <code>describe</code>: <code>IP: 172.16.3.105</code> (the Service's own address in the video) and <code>Endpoints: 192.168.…:80,192.168.…:80,192.168.…:80</code>. After scaling to 1, two endpoints vanish; after scaling to 10, ten appear. The Service IP never changes.</p>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 250" role="img" aria-label="A client pod sends to the service name demo-deploy, DNS resolves it to the fixed service IP, and kube-proxy or the CNI forwards to one of the current pod endpoints, which change when the deployment scales">
+      <defs><marker id="np-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="90" width="130" height="64" rx="10" class="d-box"/><text x="85" y="117" text-anchor="middle" class="d-tb">pod "client"</text><text x="85" y="138" text-anchor="middle" class="d-tm">wget demo-deploy</text>
+      <line x1="150" y1="122" x2="230" y2="122" class="d-line" marker-end="url(#np-ar3)"/><text x="190" y="112" text-anchor="middle" class="d-ts">DNS</text>
+      <rect x="235" y="78" width="180" height="88" rx="12" class="d-soft"/><text x="325" y="104" text-anchor="middle" class="d-tb">Service demo-deploy</text><text x="325" y="126" text-anchor="middle" class="d-tm">ClusterIP 172.16.3.105</text><text x="325" y="148" text-anchor="middle" class="d-ts">never changes</text>
+      <line x1="415" y1="104" x2="500" y2="50" class="d-hue" marker-end="url(#np-ar3)"/>
+      <line x1="415" y1="122" x2="500" y2="122" class="d-hue" marker-end="url(#np-ar3)"/>
+      <line x1="415" y1="140" x2="500" y2="194" class="d-hue" marker-end="url(#np-ar3)"/>
+      <rect x="505" y="28" width="170" height="44" rx="8" class="d-box"/><text x="590" y="55" text-anchor="middle" class="d-tm">pod 192.168.1.4</text>
+      <rect x="505" y="100" width="170" height="44" rx="8" class="d-box"/><text x="590" y="127" text-anchor="middle" class="d-tm">pod 192.168.2.7</text>
+      <rect x="505" y="172" width="170" height="44" rx="8" class="d-box"/><text x="590" y="199" text-anchor="middle" class="d-tm">pod 192.168.1.9</text>
+      <text x="325" y="200" text-anchor="middle" class="d-ts">endpoint list = pods that match the</text><text x="325" y="218" text-anchor="middle" class="d-ts">selector app=demo-deploy and are Ready</text>
+      <text x="590" y="238" text-anchor="middle" class="d-ts">scale to 1 → 1 endpoint; to 10 → 10</text>
+    </svg>
+    <figcaption>A Service is a stable front for a changing set of pods. Its endpoint list (stored in EndpointSlice objects) is updated automatically as pods come and go.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Pod-to-pod communication through the Service, from a throwaway client pod.</p>
+    <div class="code"><pre><code>kubectl run client --image=busybox:1.37 -- sleep 3600
+kubectl exec -it client -- wget demo-deploy
+kubectl exec client -- cat index.html | head -4</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>run client --image=busybox</dt><dd>start a single pod named <code>client</code> with basic tools (curl is not in busybox, so the video switches to <code>wget</code>)</dd><dt>-- sleep 3600</dt><dd>the command the container runs, so it stays alive</dd><dt>wget demo-deploy</dt><dd>download from the Service <b>by name</b>; cluster DNS turns the name into the Service IP</dd></dl>
+    <p class="result"><b>You'll see</b> <code>Connecting to demo-deploy (10.96.x.x:80)</code>, <code>saving to 'index.html'</code>, <code>'index.html' saved</code>. The file is the "Welcome to nginx!" page.</p>
+  </div>
+
+  <div class="note careful"><span class="k">Careful</span><p>The presenter calls this state "peace and love: everybody can talk to everybody", and then names it for what it is: a security nightmare. Any pod in any namespace can download that page. Chapters 6 to 9 add the rules.</p></div>
+
+  <h3><span class="dot"></span>How the Service IP really works</h3>
+  <p>The Service IP is <b>virtual</b>: no network card owns it. On every node, <b>kube-proxy</b> (or the CNI itself, for example Cilium) programs rules (iptables, IPVS, nftables or eBPF) that rewrite "traffic to 172.16.3.105:80" into "traffic to one of the endpoint pods". That rewrite is the one place where Kubernetes does use address translation, and it is invisible to the pods. Services get their addresses from the <b>service CIDR</b>, a range separate from the pod range (chapter 11).</p>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Choosing a plugin</div><h2>CNI plugins: Flannel, Calico, Cilium and friends</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Overlay vs routed vs cloud-native networking</li><li>What each popular plugin is good at, and which ones enforce NetworkPolicy</li><li>Current install commands for Calico, Cilium and Flannel</li><li>How to tell which CNI your cluster runs</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/kA0C44nTwjU?t=472">Cloud With Raj · 7:52</a><a class="watch" href="https://youtu.be/u1KUft3fsCk?t=548">Cloud With Raj · NetPol 9:08</a></div>
+
+  <p>Every plugin follows the same three rules from chapter 2, but they move packets between nodes in different ways:</p>
+  <div class="compare">
+    <div style="--hue:var(--c2)"><h4>Overlay (encapsulation)</h4><p>Each pod packet is wrapped inside a normal node-to-node packet (<b>VXLAN</b> or Geneve), unwrapped on the other side. Works on any network; small overhead. Flannel's default, optional in Calico and Cilium.</p></div>
+    <div style="--hue:var(--c4)"><h4>Routed (native)</h4><p>Nodes tell each other "pods 10.42.1.0/24 live behind me" using routes or <b>BGP</b> (the internet's routing protocol). No wrapping, fast, but the network must allow it. Calico's classic mode.</p></div>
+    <div style="--hue:var(--c9)"><h4>Cloud-native</h4><p>Pods get real addresses from the cloud network itself, so anything in the VPC reaches them. AWS VPC CNI, Azure CNI, GKE's VPC-native mode. Chapter 5.</p></div>
+  </div>
+
+  <div class="tbl"><table><tr><th>Plugin</th><th>Data path</th><th>NetworkPolicy</th><th>Notable</th></tr>
+    <tr><td><b>Flannel</b></td><td>VXLAN overlay (also host-gw)</td><td><b>No</b></td><td>The simplest; kubeadm and Talos defaults use its range 10.244.0.0/16. Pair with Calico ("Canal") if you need policies.</td></tr>
+    <tr><td><b>Calico</b> (v3.33)</td><td>BGP routing, VXLAN or IP-in-IP; iptables, nftables or eBPF</td><td>Yes, plus its own GlobalNetworkPolicy</td><td>Very common on-premises and in managed clouds; can run in "policy only" mode on top of a cloud CNI. Used in the video's demo.</td></tr>
+    <tr><td><b>Cilium</b> (1.20)</td><td>eBPF; native routing or VXLAN/Geneve</td><td>Yes, plus L7 (HTTP, DNS) and FQDN rules</td><td>Can replace kube-proxy; Hubble shows every flow and every dropped packet. CNCF graduated.</td></tr>
+    <tr><td><b>Antrea</b></td><td>Open vSwitch</td><td>Yes, plus tiered policies</td><td>VMware's choice; Tanzu default.</td></tr>
+    <tr><td><b>AWS VPC CNI</b></td><td>Pods get VPC IPs on ENIs</td><td>Yes since v1.14 (opt-in), or add Calico</td><td>EKS default; pod security groups (chapter 10).</td></tr>
+    <tr><td><b>kindnet</b>, <b>k3s flannel</b></td><td>Simple routes / VXLAN</td><td>kindnet: yes in recent kind; k3s: yes (built-in kube-router controller)</td><td>Local clusters. This page's policies were tested on k3s.</td></tr>
+    <tr><td><b>Weave Net</b></td><td>Overlay</td><td>Yes</td><td>Named in the videos; its company, Weaveworks, closed in 2024 and the project is no longer actively developed. Avoid for new clusters.</td></tr>
+  </table></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Install</span>Calico v3.33.1 with its operator on a cluster created with <code>kubeadm init --pod-network-cidr=192.168.0.0/16</code> (or edit the CIDR in the second file to match yours).</p>
+    <div class="code"><pre><code>kubectl create -f https://raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/tigera-operator.yaml
+curl -LO https://raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/custom-resources.yaml
+# edit spec.calicoNetwork.ipPools[0].cidr if your pod CIDR is not 192.168.0.0/16
+kubectl create -f custom-resources.yaml
+watch kubectl get tigerastatus</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>tigera-operator.yaml</dt><dd>installs the Tigera operator and Calico's CRDs (new object types); the operator then installs and upgrades Calico for you</dd><dt>kubectl create (not apply)</dt><dd>the CRDs are too large for <code>apply</code>'s saved-annotation; Calico's docs use <code>create</code></dd><dt>custom-resources.yaml</dt><dd>an <code>Installation</code> object saying how you want Calico (pod CIDR, encapsulation)</dd><dt>ipPools[0].cidr</dt><dd>must equal the pod CIDR the cluster was created with</dd><dt>get tigerastatus</dt><dd>health of each Calico component</dd></dl>
+    <p class="result"><b>You'll see</b> after a minute or two: <code>NAME … AVAILABLE True</code> for <code>apiserver</code>, <code>calico</code>, <code>ippools</code> and similar, and nodes switch from <code>NotReady</code> to <code>Ready</code>.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Install</span>Cilium 1.20.5 with Helm, then its CLI health check. Alternative: Flannel in one line.</p>
+    <div class="code"><pre><code>helm repo add cilium https://helm.cilium.io/
+helm install cilium cilium/cilium --version 1.20.5 --namespace kube-system
+cilium status --wait
+
+# or Flannel (no NetworkPolicy enforcement):
+kubectl apply -f https://github.com/flannel-io/flannel/releases/latest/download/kube-flannel.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm repo add cilium …</dt><dd>register Cilium's chart repository</dd><dt>--version 1.20.5</dt><dd>pin the chart version so every install is the same</dd><dt>--namespace kube-system</dt><dd>Cilium runs as a DaemonSet (one agent pod per node) there</dd><dt>cilium status --wait</dt><dd>the separate <code>cilium</code> CLI waits until agents and operator are OK</dd><dt>kube-flannel.yml</dt><dd>Flannel's DaemonSet; it expects the pod CIDR 10.244.0.0/16 unless you edit its ConfigMap</dd></dl>
+    <p class="result"><b>You'll see</b> <code>Cilium: OK</code>, <code>Operator: OK</code>, and a count of managed pods. Install exactly <b>one</b> CNI per cluster.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Find out which CNI an existing cluster runs.</p>
+    <div class="code"><pre><code>kubectl get pods -n kube-system -o wide | grep -Ei 'calico|cilium|flannel|aws-node|antrea|kindnet|weave'
+kubectl get daemonsets -A</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>grep -Ei '…'</dt><dd>case-insensitive match on the agent pod names of common plugins</dd><dt>get daemonsets -A</dt><dd>CNI agents always run as DaemonSets; their names give it away (<code>aws-node</code> is the AWS VPC CNI)</dd></dl>
+    <p class="result"><b>You'll see</b> something like <code>calico-node-7xk2p 1/1 Running</code> on each node, or <code>aws-node-…</code> on EKS.</p>
+  </div>
+
+  <div class="note tip"><span class="k">How to choose</span><p>Learning or a laptop: whatever your tool ships (kindnet, k3s). On-premises production: Calico or Cilium. You want L7 policies, kube-proxy replacement and deep flow visibility: Cilium. EKS: keep the AWS VPC CNI (AWS supports it directly) and turn on its network policy feature, or add Calico in policy-only mode.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">On AWS</div><h2>AWS VPC CNI and custom networking</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Pod IP = a real VPC IP, reachable from anywhere in the VPC</li><li>ENIs, IPs per ENI, and the max-pods formula</li><li>Custom networking: pods take IPs from a different subnet</li><li>Growing an EKS cluster that ran out of IPs</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/kA0C44nTwjU?t=506">Cloud With Raj · 8:26</a><a class="watch" href="https://youtu.be/kA0C44nTwjU?t=593">Cloud With Raj · 9:53</a></div>
+
+  <p><b>Amazon EKS</b> (AWS's managed Kubernetes) installs the <b>Amazon VPC CNI plugin</b> by default. Its big idea: a pod's IP is not just unique in the cluster, it is a real address in your <b>VPC</b> (your private network in AWS). Anything inside the VPC, such as an EC2 instance or a Lambda function, reaches a pod by its IP with no overlay. Benefits the video lists: native VPC networking, fast and scalable, VPC features such as <b>Flow Logs</b> and <b>Direct Connect</b> work for pods, it supports <b>pod security groups</b>, and it is open source and supported by AWS. You may replace it with Calico, Antrea or another CNI, but then AWS support cannot help with pod networking and you lose pod security groups.</p>
+
+  <h3><span class="dot"></span>Where the addresses come from</h3>
+  <p>An EKS worker node is an EC2 instance. Each instance has a <b>primary network interface</b> (an <b>ENI</b>, Elastic Network Interface) and can attach more. Each ENI holds several private IPs from its subnet. The VPC CNI keeps a warm pool of these IPs and hands one to each new pod. So the number of pods per node is limited by the instance type:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Formula</span>Maximum pods per node with the default VPC CNI mode, and how to read the limits for an instance type.</p>
+    <div class="code"><pre><code>max pods = ENIs × (IPv4 addresses per ENI − 1) + 2
+
+# example: t3.medium = 3 ENIs × 6 addresses
+#          3 × (6 − 1) + 2 = 17 pods
+
+aws ec2 describe-instance-types --instance-types t3.medium \
+  --query 'InstanceTypes[0].NetworkInfo.[MaximumNetworkInterfaces,Ipv4AddressesPerInterface]'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ENIs</dt><dd>how many network interfaces the instance type can attach</dd><dt>− 1</dt><dd>each ENI's primary address belongs to the ENI itself, not to a pod</dd><dt>+ 2</dt><dd>host-network pods (aws-node, kube-proxy) use the node's own IP</dd><dt>describe-instance-types --query</dt><dd>ask AWS for the two numbers</dd></dl>
+    <p class="result"><b>You'll see</b> <code>[ 3, 6 ]</code>. The video says "each network interface supports up to 10 IP addresses"; the real number depends on the instance type (6 for t3.medium, 10 for m5.large, 50 for m5.24xlarge).</p>
+  </div>
+  <p>Turning on <b>prefix delegation</b> (<code>ENABLE_PREFIX_DELEGATION=true</code>) makes each slot a /28 prefix (16 addresses) instead of one address, which raises pods per node a lot on Nitro instances.</p>
+
+  <h3><span class="dot"></span>Custom networking: borrow addresses from another subnet</h3>
+  <p>The video's scenario: node 1 runs in subnet 1, which has only three free IPs. Three pods start and the subnet is full. With <b>VPC CNI custom networking</b>, the node attaches a <b>secondary ENI</b> in subnet 2, which has plenty of free addresses, and new pods on node 1 take IPs from subnet 2. This is also how you grow a cluster that is running out of IPs: add a new CIDR range to the VPC (often from 100.64.0.0/10), create subnets in it, and point the secondary ENIs at those subnets.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 260" role="img" aria-label="A VPC with subnet 1 nearly full and subnet 2 with many free addresses. An EC2 node in subnet 1 has its primary ENI in subnet 1 and a secondary ENI in subnet 2; pods behind the secondary ENI get subnet 2 addresses">
+      <defs><marker id="np-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="10" width="680" height="240" rx="14" class="d-box"/><text x="26" y="34" class="d-th">VPC 10.0.0.0/16 + secondary CIDR 100.64.0.0/16</text>
+      <rect x="30" y="50" width="300" height="180" rx="12" class="d-box"/><text x="46" y="72" class="d-tb">subnet 1 · 10.0.1.0/27</text><text x="46" y="92" class="d-ts">3 free IPs → used up by 3 pods</text>
+      <rect x="370" y="50" width="300" height="180" rx="12" class="d-soft"/><text x="386" y="72" class="d-tb">subnet 2 · 100.64.0.0/19</text><text x="386" y="92" class="d-ts">8,000+ free IPs</text>
+      <rect x="60" y="108" width="240" height="108" rx="10" class="d-box"/><text x="180" y="130" text-anchor="middle" class="d-tb">EC2 worker node</text>
+      <rect x="74" y="142" width="100" height="30" rx="6" class="d-box"/><text x="124" y="162" text-anchor="middle" class="d-tm">ENI-0 10.0.1.x</text>
+      <rect x="186" y="142" width="100" height="30" rx="6" class="d-soft"/><text x="236" y="162" text-anchor="middle" class="d-tm">ENI-1 100.64…</text>
+      <text x="180" y="200" text-anchor="middle" class="d-ts">node IP from subnet 1, pod IPs from subnet 2</text>
+      <line x1="286" y1="157" x2="420" y2="157" class="d-hue" marker-end="url(#np-ar4)"/>
+      <rect x="425" y="110" width="110" height="34" rx="8" class="d-box"/><text x="480" y="132" text-anchor="middle" class="d-tm">pod 100.64.0.12</text>
+      <rect x="545" y="110" width="110" height="34" rx="8" class="d-box"/><text x="600" y="132" text-anchor="middle" class="d-tm">pod 100.64.0.13</text>
+      <rect x="425" y="156" width="110" height="34" rx="8" class="d-box"/><text x="480" y="178" text-anchor="middle" class="d-tm">pod 100.64.0.14</text>
+      <text x="520" y="214" text-anchor="middle" class="d-ts">chosen by an ENIConfig per zone</text>
+    </svg>
+    <figcaption>Custom networking. The node's primary ENI stays in its own subnet; a secondary ENI, described by an <code>ENIConfig</code>, lives in a roomier subnet and supplies the pod addresses.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Config</span>Enable custom networking on EKS: one <code>ENIConfig</code> per Availability Zone, then tell the <code>aws-node</code> DaemonSet to use them.</p>
+    <div class="code"><pre><code>aws ec2 associate-vpc-cidr-block --vpc-id vpc-0abc1234def567890 --cidr-block 100.64.0.0/16
+aws ec2 create-subnet --vpc-id vpc-0abc1234def567890 --availability-zone us-east-1a \
+  --cidr-block 100.64.0.0/19
+
+cat &gt; eniconfig-us-east-1a.yaml &lt;&lt;'EOF'
+apiVersion: crd.k8s.amazonaws.com/v1alpha1
+kind: ENIConfig
+metadata:
+  name: us-east-1a
+spec:
+  subnet: subnet-0aaaabbbbccccdddd
+  securityGroups:
+    - sg-0123456789abcdef0
+EOF
+kubectl apply -f eniconfig-us-east-1a.yaml
+
+kubectl set env daemonset aws-node -n kube-system AWS_VPC_K8S_CNI_CUSTOM_NETWORK_CFG=true
+kubectl set env daemonset aws-node -n kube-system ENI_CONFIG_LABEL_DEF=topology.kubernetes.io/zone</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>associate-vpc-cidr-block</dt><dd>add a second address range to the VPC</dd><dt>create-subnet … 100.64.0.0/19</dt><dd>a subnet in that range, one per zone your nodes use</dd><dt>kind: ENIConfig</dt><dd>a custom resource read by the VPC CNI: "secondary ENIs in this zone go into this subnet with these security groups"</dd><dt>metadata.name: us-east-1a</dt><dd>named after the zone, so the label below can pick it</dd><dt>CUSTOM_NETWORK_CFG=true</dt><dd>switch the plugin to custom networking</dd><dt>ENI_CONFIG_LABEL_DEF</dt><dd>each node uses the ENIConfig whose name equals the value of its zone label</dd></dl>
+    <p class="result"><b>Then:</b> replace the worker nodes (new nodes pick up the setting). <code>kubectl get pods -o wide</code> shows new pod IPs in 100.64.x.x. Note that the primary ENI no longer hosts pods, so max pods per node goes down slightly.</p>
+  </div>
+
+  <div class="note careful"><span class="k">Careful</span><p>Pod IPs in the cloud are a budget. Small subnets (a /24 has 251 usable addresses on AWS) run out fast because every pod, plus each node's warm pool, eats addresses. Plan subnets generously and watch the <code>aws-node</code> logs for "failed to assign an IP address". The on-premises version of this planning is chapter 11.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Why policies</div><h2>The open cluster problem</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Multi-tenant clusters: several apps or environments in one cluster</li><li>Why "any pod can reach any pod" is dangerous</li><li>What a NetworkPolicy controls (OSI layers 3 and 4)</li><li>The helicopter-parent picture</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/kA0C44nTwjU?t=718">Cloud With Raj · 11:58</a><a class="watch" href="https://youtu.be/u1KUft3fsCk?t=79">Cloud With Raj · NetPol 1:19</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=8356">Alta3 · 2:19:16</a></div>
+
+  <p>The CNI video asks the practical question: "the CNI is already installed in my cluster, so what can I <i>do</i> with it?" The answer starts with a design most companies have. A <b>multi-tenant cluster</b> runs several applications (or development, test and production) side by side. Picture three namespaces: <code>app-a</code>, <code>app-b</code> and <code>database</code>, where a Redis database runs. Web server 1 in app-a should use the database. Web server 2 in app-b should not. But by rule 2 of chapter 2, every pod can reach every pod, so app-b reaches the database too.</p>
+  <p>A <b>NetworkPolicy</b> fixes that. It is a Kubernetes object that says which traffic may reach (ingress) or leave (egress) a set of pods. Because the CNI sees every pod's IP address, it can enforce rules at the IP address and port level, which is <b>OSI layer 3</b> (addresses) and <b>layer 4</b> (TCP/UDP ports). (The OSI model is a 7-layer way of describing networks; layer 7 is the application, such as HTTP.)</p>
+
+  <div class="story"><p>The Alta3 presenter pictures a NetworkPolicy as a <b>helicopter parent</b>, always hovering over their kid: "Don't talk to Jimmy down the street, he's not good people. Only talk to Melvin next door, he's a good kid." The policy chooses which kid it watches (the pods), and lists the only friends allowed to call (ingress) and the only friends the kid may call (egress). Everyone else is ignored.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 250" role="img" aria-label="Three namespaces: app-a, app-b and database. Without a policy both apps reach Redis. With a policy on the database namespace only app-a is allowed and app-b is blocked">
+      <defs><marker id="np-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="200" height="80" rx="12" class="d-box"/><text x="36" y="54" class="d-th">NAMESPACE app-a</text><rect x="40" y="64" width="160" height="34" rx="8" class="d-soft"/><text x="120" y="86" text-anchor="middle" class="d-t">web server 1</text>
+      <rect x="20" y="150" width="200" height="80" rx="12" class="d-box"/><text x="36" y="174" class="d-th">NAMESPACE app-b</text><rect x="40" y="184" width="160" height="34" rx="8" class="d-soft"/><text x="120" y="206" text-anchor="middle" class="d-t">web server 2</text>
+      <rect x="440" y="80" width="240" height="100" rx="12" class="d-box"/><text x="456" y="104" class="d-th">NAMESPACE database</text><rect x="470" y="118" width="180" height="44" rx="8" class="d-soft"/><text x="560" y="145" text-anchor="middle" class="d-tb">redis :6379</text>
+      <line x1="200" y1="81" x2="466" y2="130" class="d-good" marker-end="url(#np-ar5)"/><text x="330" y="88" text-anchor="middle" class="d-t">allowed</text>
+      <line x1="200" y1="201" x2="330" y2="170" class="d-bad"/><line x1="320" y1="158" x2="342" y2="182" class="d-bad"/><line x1="342" y1="158" x2="320" y2="182" class="d-bad"/>
+      <text x="330" y="214" text-anchor="middle" class="d-t">blocked by the policy</text>
+      <text x="560" y="206" text-anchor="middle" class="d-ts">policy selects the redis pods;</text><text x="560" y="224" text-anchor="middle" class="d-ts">ingress only from app-a</text>
+    </svg>
+    <figcaption>The multi-tenant case from both Cloud With Raj videos. The policy is attached to the database side and lists who may come in.</figcaption>
+  </figure>
+
+  <div class="note key"><span class="k">Three facts to keep</span><ul><li><b>NetworkPolicies live in a namespace</b> and only affect pods in that namespace. Step one is always "target the namespace of the pods you want to control".</li><li><b>They are allow-lists.</b> A pod with no policy selecting it accepts everything. Once any policy selects a pod for ingress (or egress), only what some policy allows gets through. There is no "deny" rule; policies add up.</li><li><b>Something must enforce them.</b> The API server happily stores a policy even if your CNI ignores it (chapter 8 shows exactly that).</li></ul></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">The manifest</div><h2>Anatomy of a NetworkPolicy</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The "longest and dirtiest" example policy, read line by line</li><li><code>podSelector</code>, <code>policyTypes</code>, <code>ingress</code>, <code>egress</code></li><li>The three kinds of source/destination: <code>ipBlock</code>, <code>namespaceSelector</code>, <code>podSelector</code></li><li>Ports, and why reply traffic needs no egress rule</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=8383">Alta3 · 2:19:43</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=8566">Alta3 · 2:22:46</a><a class="watch" href="https://youtu.be/kA0C44nTwjU?t=814">Cloud With Raj · 13:34</a><a class="watch" href="https://youtu.be/u1KUft3fsCk?t=759">Cloud With Raj · NetPol 12:39</a></div>
+
+  <p>The Alta3 presenter says network policies are, among the hundreds of students he has taught, "the most nightmare of a manifest you'll ever see", and picks the biggest example on purpose: if you understand this one, no policy will scare you. Both Cloud With Raj videos show the same example, which comes from the official Kubernetes documentation.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Policy</span>"Pods labelled <code>role: db</code> in the <code>default</code> namespace may only receive traffic on TCP 6379 from three kinds of sources, and may only start connections to 10.0.0.0/24 on TCP 5978."</p>
+    <div class="code"><pre><code>apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: test-network-policy
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      role: db
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 172.17.0.0/16
+            except:
+              - 172.17.1.0/24
+        - namespaceSelector:
+            matchLabels:
+              project: myproject
+        - podSelector:
+            matchLabels:
+              role: frontend
+      ports:
+        - protocol: TCP
+          port: 6379
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/24
+      ports:
+        - protocol: TCP
+          port: 5978</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>apiVersion: networking.k8s.io/v1</dt><dd>NetworkPolicy has been stable (v1) since Kubernetes 1.7; still current in 1.37</dd>
+      <dt>kind: NetworkPolicy</dt><dd>this manifest is a network policy</dd>
+      <dt>metadata.namespace: default</dt><dd>the policy only governs pods in <code>default</code></dd>
+      <dt>spec.podSelector.matchLabels role: db</dt><dd>which pods are the "kid" being parented: those with label <code>role=db</code>. <code>podSelector: {}</code> would mean every pod in the namespace</dd>
+      <dt>policyTypes: [Ingress, Egress]</dt><dd>which directions this policy controls. Ingress = traffic coming in; egress = traffic going out. List one or both</dd>
+      <dt>ingress: - from:</dt><dd>one ingress rule; <code>from</code> lists allowed sources</dd>
+      <dt>ipBlock.cidr: 172.17.0.0/16</dt><dd>allow sources whose IP is in this range…</dd>
+      <dt>except: 172.17.1.0/24</dt><dd>…but not this smaller range inside it</dd>
+      <dt>- namespaceSelector: project: myproject</dt><dd><b>or</b> any pod in any namespace whose <i>namespace</i> carries label <code>project=myproject</code> (labels can be on namespaces too)</dd>
+      <dt>- podSelector: role: frontend</dt><dd><b>or</b> any pod labelled <code>role=frontend</code> <i>in this same namespace</i> (the most common source in real life)</dd>
+      <dt>ports: TCP 6379</dt><dd>and in all cases only to port 6379 (Redis). A source on the list hitting another port is blocked</dd>
+      <dt>egress: - to: ipBlock 10.0.0.0/24</dt><dd>the db pods may only open connections to addresses in 10.0.0.0/24…</dd>
+      <dt>ports: TCP 5978</dt><dd>…and only on port 5978</dd>
+    </dl>
+    <p class="result"><b>In one sentence</b> (the presenter's recap): "All pods in the default namespace with label role=db may only receive incoming traffic from pods in this IP range, or pods from that namespace, or pods with that role, on port 6379; and may only send traffic to that range, on port 5978."</p>
+  </div>
+
+  <h3><span class="dot"></span>Notes on each piece</h3>
+  <ul>
+    <li><b>The three source types are OR.</b> Each item starting with <code>-</code> under <code>from</code> is a separate alternative. The presenter warns to be very precise and to test in a test environment, because these are "all OR situations". Chapter 9 shows how dropping one dash turns OR into AND.</li>
+    <li><b>You don't have to use all of them.</b> Most real policies use only <code>podSelector</code> and <code>namespaceSelector</code>. <code>ipBlock</code> is meant for addresses outside the cluster (pod IPs change, so don't list them).</li>
+    <li><b>Egress uses exactly the same language</b> as ingress, with <code>to</code> instead of <code>from</code>. You can mix and match, or leave any section out.</li>
+    <li><b>Reply traffic is automatic.</b> The NetworkPolicy video stresses this: traffic that an ingress rule lets in may answer back out; that reply is not checked against egress. Egress rules only govern connections the pod <i>starts</i>. Enforcement is <b>stateful</b>, like an AWS security group.</li>
+    <li><b>Port ranges</b>: add <code>endPort</code> next to <code>port</code> (stable since 1.25), for example <code>port: 32000</code>, <code>endPort: 32768</code>.</li>
+    <li><b>Named ports</b>: <code>port: http</code> matches the container port named <code>http</code> in the pod spec.</li>
+  </ul>
+
+  <div class="note careful"><span class="k">Careful</span><p>If the db pods' IP addresses change, nothing breaks, because the policy uses labels. If you write <code>ipBlock</code> with pod IPs, it will silently break the next time a pod restarts. Also, <code>ipBlock</code> may not see the original client IP of traffic that came through a load balancer or NodePort, because that traffic may be source-NATed on the way in.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Hands-on</div><h2>Demo: allow one namespace, block another</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Labels on namespaces and pods</li><li>A namespace-selector policy, applied</li><li>Why it did nothing at first: no policy agent</li><li>Installing Calico and seeing the block (a hang vs "connection refused")</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/u1KUft3fsCk?t=310">Cloud With Raj · NetPol 5:10</a><a class="watch" href="https://youtu.be/u1KUft3fsCk?t=389">NetPol 6:29</a><a class="watch" href="https://youtu.be/u1KUft3fsCk?t=520">NetPol 8:40</a><a class="watch" href="https://youtu.be/u1KUft3fsCk?t=602">NetPol 10:02</a></div>
+
+  <p>Goal of the demo: the pod in <code>namespace-b</code> (label <code>environment: test</code>) should accept traffic from <code>namespace-a</code> but not from <code>namespace-c</code>. Namespace-a carries the label <code>myspace: namespace-a</code>.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 250" role="img" aria-label="Namespace a with label myspace=namespace-a, namespace b with a pod labelled environment=test at 192.168.1.66, namespace c. The policy in namespace b allows traffic from namespace a and blocks namespace c">
+      <defs><marker id="np-ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="20" width="210" height="90" rx="12" class="d-box"/><text x="36" y="44" class="d-th">namespace-a</text><text x="36" y="64" class="d-tm">label myspace=namespace-a</text><rect x="40" y="72" width="170" height="28" rx="6" class="d-soft"/><text x="125" y="91" text-anchor="middle" class="d-tm">test-a</text>
+      <rect x="20" y="140" width="210" height="90" rx="12" class="d-box"/><text x="36" y="164" class="d-th">namespace-c</text><text x="36" y="184" class="d-tm">(no matching label)</text><rect x="40" y="192" width="170" height="28" rx="6" class="d-soft"/><text x="125" y="211" text-anchor="middle" class="d-tm">test-c</text>
+      <rect x="430" y="60" width="250" height="130" rx="12" class="d-box"/><text x="446" y="84" class="d-th">namespace-b</text>
+      <rect x="450" y="96" width="210" height="44" rx="8" class="d-soft"/><text x="555" y="116" text-anchor="middle" class="d-tm">pod environment=test</text><text x="555" y="132" text-anchor="middle" class="d-tm">192.168.1.66</text>
+      <text x="555" y="166" text-anchor="middle" class="d-ts">NetworkPolicy: ingress only from</text><text x="555" y="182" text-anchor="middle" class="d-ts">namespaces labelled myspace=namespace-a</text>
+      <line x1="210" y1="86" x2="446" y2="112" class="d-good" marker-end="url(#np-ar6)"/><text x="330" y="88" text-anchor="middle" class="d-t">curl → nginx page</text>
+      <line x1="210" y1="206" x2="380" y2="150" class="d-bad"/><line x1="372" y1="140" x2="392" y2="162" class="d-bad"/><line x1="392" y1="140" x2="372" y2="162" class="d-bad"/>
+      <text x="300" y="222" text-anchor="middle" class="d-t">curl hangs (Calico drops)</text>
+    </svg>
+    <figcaption>The demo's layout with the real labels and IP from the video.</figcaption>
+  </figure>
+
+  <ol class="steps">
+    <li><b>Look at the labels.</b> Policies match labels, so check them first.
+      <div class="term">
+        <p class="does"><span class="tag">Command</span>Show a namespace's labels, and add one if needed.</p>
+        <div class="code"><pre><code>kubectl describe namespace namespace-a
+kubectl get namespaces --show-labels
+kubectl label namespace namespace-a myspace=namespace-a
+kubectl get pods -n namespace-b --show-labels</code></pre><button class="copy" type="button">Copy</button></div>
+        <dl class="parts"><dt>describe namespace</dt><dd>shows <code>Labels: myspace=namespace-a</code> (plus the automatic <code>kubernetes.io/metadata.name=namespace-a</code>)</dd><dt>--show-labels</dt><dd>add a LABELS column</dd><dt>label namespace …</dt><dd>attach a label to the namespace</dd></dl>
+      </div>
+    </li>
+    <li><b>Write the policy</b> in namespace-b.
+      <div class="term">
+        <p class="does"><span class="tag">Policy</span>Pods labelled <code>environment: test</code> in namespace-b accept traffic only from pods in namespaces labelled <code>myspace: namespace-a</code>.</p>
+        <div class="code"><pre><code>apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-from-namespace-a
+  namespace: namespace-b
+spec:
+  podSelector:
+    matchLabels:
+      environment: test
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              myspace: namespace-a</code></pre><button class="copy" type="button">Copy</button></div>
+        <dl class="parts"><dt>metadata.namespace: namespace-b</dt><dd>the policy lives with the pods it protects</dd><dt>podSelector environment: test</dt><dd>apply it to the pods with this label in namespace-b</dd><dt>policyTypes: [Ingress]</dt><dd>only incoming traffic is controlled; outgoing stays open</dd><dt>from: - namespaceSelector</dt><dd>allowed sources: every pod in any namespace that has the label <code>myspace=namespace-a</code></dd></dl>
+        <div class="code"><pre><code>kubectl apply -f allow-from-namespace-a.yaml
+kubectl describe networkpolicy allow-from-namespace-a -n namespace-b</code></pre><button class="copy" type="button">Copy</button></div>
+        <p class="result"><b>You'll see</b> (tested): <code>PodSelector: environment=test</code>, <code>Allowing ingress traffic: To Port: &lt;any&gt; (traffic allowed to all ports) From: NamespaceSelector: myspace=namespace-a</code>, <code>Not affecting egress traffic</code>.</p>
+      </div>
+    </li>
+    <li><b>Test from namespace-c.</b> In the video, the curl from namespace-c <i>still worked</i>. Why? <b>NetworkPolicies need a network policy agent to be enforced, and one is not installed automatically.</b> The EKS cluster's VPC CNI (at the time) did not enforce policies, so the policy was only a stored record. Options the video lists: Weave, Calico, Antrea. It installs <b>Calico</b>, the open-source option, with a couple of <code>kubectl apply</code> commands from Calico's EKS guide.</li>
+    <li><b>Install an enforcer.</b> For EKS today you have two choices:
+      <div class="term">
+        <p class="does"><span class="tag">Command</span>Turn on network policy enforcement on EKS, either with the VPC CNI's built-in agent or with Calico in policy-only mode.</p>
+        <div class="code"><pre><code># Option 1: VPC CNI's own network policy agent (VPC CNI v1.14 or later)
+aws eks update-addon --cluster-name demo --addon-name vpc-cni \
+  --configuration-values '{"enableNetworkPolicy":"true"}'
+
+# Option 2: Calico policy-only on EKS (operator install)
+kubectl create -f https://raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/tigera-operator.yaml
+kubectl create -f - &lt;&lt;'EOF'
+apiVersion: operator.tigera.io/v1
+kind: Installation
+metadata:
+  name: default
+spec:
+  kubernetesProvider: EKS
+  cni:
+    type: AmazonVPC
+EOF</code></pre><button class="copy" type="button">Copy</button></div>
+        <dl class="parts"><dt>update-addon … enableNetworkPolicy</dt><dd>EKS add-on setting that starts a policy agent next to the VPC CNI; it uses eBPF to enforce standard NetworkPolicy</dd><dt>kubernetesProvider: EKS</dt><dd>tell the Calico operator it runs on EKS</dd><dt>cni.type: AmazonVPC</dt><dd>keep the AWS VPC CNI for addresses; Calico only enforces policy</dd></dl>
+        <p class="result"><b>You'll see</b> new agent pods (<code>aws-node</code> gets an extra container, or <code>calico-node-…</code> pods appear on every node).</p>
+      </div>
+    </li>
+    <li><b>Test again.</b>
+      <div class="term">
+        <p class="does"><span class="tag">Command</span>The "moment of truth": a from namespace-a, then from namespace-c.</p>
+        <div class="code"><pre><code>kubectl -n namespace-a exec test-a -- curl -s -m 5 192.168.1.66
+kubectl -n namespace-c exec test-c -- curl -s -m 5 192.168.1.66; echo "exit=$?"</code></pre><button class="copy" type="button">Copy</button></div>
+        <dl class="parts"><dt>-m 5</dt><dd>give up after 5 seconds instead of hanging forever (the video had no timeout, so the second call just hung)</dd><dt>echo "exit=$?"</dt><dd>print curl's exit code: 0 = success, 28 = timed out, 7 = could not connect</dd></dl>
+        <p class="result"><b>You'll see:</b> from namespace-a the nginx welcome page. From namespace-c, with Calico: nothing, then <code>exit=28</code> (packets are silently dropped). Tested on k3s, whose built-in policy controller rejects instead of dropping: <code>wget: can't connect to remote host (10.42.0.5): Connection refused</code>. Both mean "blocked by policy".</p>
+      </div>
+    </li>
+  </ol>
+
+  <div class="note tip"><span class="k">Try it locally</span><p>No cloud needed. k3s (and recent kind with kindnet) enforce NetworkPolicy out of the box. Create the three namespaces, run <code>kubectl -n namespace-$n run test-$n --image=nginx:1.29-alpine --labels=environment=test</code> for a, b and c, apply the policy above, and repeat the two tests. A free browser alternative is the Kubernetes playground at <a href="https://labex.io/playgrounds">labex.io/playgrounds</a>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Recipes</div><h2>OR vs AND, and the recipes you will reuse</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>One dash changes OR into AND</li><li>Default deny (ingress, and everything)</li><li>Allowing DNS so default-deny doesn't break name lookups</li><li>A complete policy set for a three-tier app (TaskBoard)</li><li>Blocking the cloud metadata endpoint</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/u1KUft3fsCk?t=680">Cloud With Raj · NetPol 11:20</a><a class="watch" href="https://youtu.be/u1KUft3fsCk?t=708">NetPol 11:48</a><a class="watch" href="https://youtu.be/u1KUft3fsCk?t=814">NetPol 13:34</a></div>
+
+  <p>The video points out two ways of writing the <code>from</code> list. They look almost the same and mean very different things.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 280" role="img" aria-label="Left: two list items under from, each with a dash, meaning OR: a pod from the namespace OR a pod with the label. Right: one list item containing both selectors, meaning AND: a pod with the label inside that namespace">
+      <rect x="20" y="20" width="320" height="240" rx="12" class="d-box"/><text x="36" y="46" class="d-th">TWO ITEMS → OR</text>
+      <text x="40" y="78" class="d-tm">from:</text>
+      <text x="56" y="100" class="d-tm">- namespaceSelector:</text>
+      <text x="88" y="120" class="d-tm">matchLabels: {team: blue}</text>
+      <text x="56" y="142" class="d-tm">- podSelector:</text>
+      <text x="88" y="162" class="d-tm">matchLabels: {app: web}</text>
+      <text x="40" y="198" class="d-t">any pod in a "team=blue" namespace,</text>
+      <text x="40" y="218" class="d-tb">OR</text>
+      <text x="40" y="238" class="d-t">any "app=web" pod in this namespace</text>
+      <rect x="360" y="20" width="320" height="240" rx="12" class="d-soft"/><text x="376" y="46" class="d-th">ONE ITEM → AND</text>
+      <text x="380" y="78" class="d-tm">from:</text>
+      <text x="396" y="100" class="d-tm">- namespaceSelector:</text>
+      <text x="428" y="120" class="d-tm">matchLabels: {team: blue}</text>
+      <text x="412" y="142" class="d-tm">podSelector:</text>
+      <text x="428" y="162" class="d-tm">matchLabels: {app: web}</text>
+      <text x="380" y="198" class="d-t">only "app=web" pods</text>
+      <text x="380" y="218" class="d-tb">AND</text>
+      <text x="380" y="238" class="d-t">only inside "team=blue" namespaces</text>
+    </svg>
+    <figcaption>Each dash starts a new allowed source (OR). Two selectors inside the same item must both match (AND). The only visible difference is one <code>-</code> and two spaces of indentation.</figcaption>
+  </figure>
+
+  <div class="note careful"><span class="k">The classic mistake</span><p>You meant AND ("web pods of the blue team") but typed a dash before <code>podSelector</code>. Now every pod in every blue namespace, plus every web pod locally, gets in. The policy applies cleanly and looks right at a glance. Always read <code>kubectl describe networkpolicy</code>: it prints the AND case as one <code>NamespaceSelector … PodSelector …</code> entry and the OR case as two separate entries.</p></div>
+
+  <h3><span class="dot"></span>Recipe 1: default deny</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Policy</span>Block all incoming traffic to every pod in the namespace, then open only what you need with more policies. Add <code>Egress</code> to block outgoing too.</p>
+    <div class="code"><pre><code>apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: taskboard
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>podSelector: {}</dt><dd>empty selector = every pod in the namespace</dd><dt>policyTypes: Ingress, Egress</dt><dd>both directions are now controlled…</dd><dt>(no ingress / egress rules)</dt><dd>…and nothing is allowed, so everything is denied</dd></dl>
+    <p class="result"><b>You'll see</b> (tested): name lookups break first. <code>nslookup web.namespace-b.svc.cluster.local</code> fails with exit code 1, because DNS is outgoing traffic too. Recipe 2 fixes that.</p>
+  </div>
+
+  <h3><span class="dot"></span>Recipe 2: allow DNS</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Policy</span>Let every pod in the namespace send DNS queries to CoreDNS in <code>kube-system</code>, and nothing else.</p>
+    <div class="code"><pre><code>apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: taskboard
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubernetes.io/metadata.name: kube-system</dt><dd>a label Kubernetes puts on every namespace automatically (its own name), so you can select a namespace without labelling it yourself</dd><dt>podSelector k8s-app: kube-dns (no dash)</dt><dd>AND: only the CoreDNS pods inside kube-system</dd><dt>UDP 53 and TCP 53</dt><dd>DNS uses UDP, and TCP for large answers; allow both</dd></dl>
+    <p class="result"><b>You'll see</b> (tested): <code>nslookup</code> now answers <code>Name: web.namespace-b.svc.cluster.local Address: 10.43.136.253</code>, while <code>wget http://web.namespace-b</code> still fails, because only DNS was opened.</p>
+  </div>
+
+  <h3><span class="dot"></span>Recipe 3: a full set for TaskBoard</h3>
+  <p>The course's running project, <b>TaskBoard</b>, has an nginx frontend (<code>taskboard-web</code>), a FastAPI API (<code>taskboard-api</code>, port 8000) and PostgreSQL (port 5432) in the namespace <code>taskboard</code>. With default deny and DNS in place, three more policies describe exactly the allowed paths:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Policy</span>Ingress controller → web on 8080; web → api on 8000; api → postgres on 5432. Prometheus may scrape the API's /metrics.</p>
+    <div class="code"><pre><code>apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-from-ingress
+  namespace: taskboard
+spec:
+  podSelector:
+    matchLabels:
+      app: taskboard-web
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - { protocol: TCP, port: 8080 }
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: taskboard-api
+      ports:
+        - { protocol: TCP, port: 8000 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-from-web-and-prometheus
+  namespace: taskboard
+spec:
+  podSelector:
+    matchLabels:
+      app: taskboard-api
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: taskboard-web
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - { protocol: TCP, port: 8000 }
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - { protocol: TCP, port: 5432 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-from-api
+  namespace: taskboard
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: taskboard-api
+      ports:
+        - { protocol: TCP, port: 5432 }</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>web-from-ingress</dt><dd>only pods of the ingress controller's namespace reach the frontend (change <code>ingress-nginx</code> to your controller's namespace, for example <code>envoy-gateway-system</code>); the frontend may only call the API</dd><dt>{ protocol: TCP, port: 8080 }</dt><dd>YAML "flow" style: the same as two indented lines; the unprivileged nginx image listens on 8080</dd><dt>api-from-web-and-prometheus</dt><dd>two sources (OR): web pods, or Prometheus pods in the monitoring namespace (AND inside that item)</dd><dt>egress → postgres 5432</dt><dd>the API may open connections only to the database (DNS comes from recipe 2, because policies add up)</dd><dt>postgres-from-api</dt><dd>the database accepts only the API</dd></dl>
+    <p class="result"><b>Check it:</b> <code>kubectl get netpol -n taskboard</code> lists five policies (deny, DNS and these three). From a throwaway pod: <code>kubectl -n taskboard run t --rm -it --image=busybox:1.37 -- wget -qO- -T 3 http://taskboard-api:8000/healthz</code> fails (the test pod has no allowed label); the web pod succeeds.</p>
+  </div>
+
+  <h3><span class="dot"></span>Recipe 4: everything except the metadata endpoint</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Policy</span>Allow pods to reach the internet but not the cloud instance metadata service at 169.254.169.254, a favourite target for stealing node credentials.</p>
+    <div class="code"><pre><code>apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-metadata
+  namespace: taskboard
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.169.254/32</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>cidr: 0.0.0.0/0</dt><dd>every IPv4 address…</dd><dt>except 169.254.169.254/32</dt><dd>…except this single address (the metadata service on AWS, GCP and Azure)</dd></dl>
+    <p class="result"><b>Note:</b> on its own this policy would undo a default-deny egress, because policies add up (allow-lists are unioned). Use it instead of default-deny egress where pods need the internet.</p>
+  </div>
+
+  <div class="tbl"><table><tr><th>Want</th><th>Write</th></tr>
+    <tr><td>Allow all ingress to some pods</td><td><code>ingress: [{}]</code> (one empty rule matches everything)</td></tr>
+    <tr><td>Allow from the same namespace only</td><td><code>from: [{podSelector: {}}]</code></td></tr>
+    <tr><td>Allow from every namespace</td><td><code>from: [{namespaceSelector: {}}]</code></td></tr>
+    <tr><td>Allow a port range</td><td><code>ports: [{protocol: TCP, port: 32000, endPort: 32768}]</code></td></tr>
+    <tr><td>Deny one specific source</td><td>Not possible with NetworkPolicy (no deny rules). Allow everyone else with <code>ipBlock … except</code>, or use Calico/Cilium/admin-policy deny rules.</td></tr>
+  </table></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Limits</div><h2>Beyond NetworkPolicy: security groups, L7 rules, service mesh</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Resources without pod IPs, like RDS, and why node security groups fall short</li><li>Pod security groups on EKS</li><li>Layer 7 policies in Cilium</li><li>Network policy vs service mesh: NLB vs ALB</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/kA0C44nTwjU?t=895">Cloud With Raj · 14:55</a><a class="watch" href="https://youtu.be/kA0C44nTwjU?t=1002">16:42</a><a class="watch" href="https://youtu.be/kA0C44nTwjU?t=1071">17:51</a></div>
+
+  <h3><span class="dot"></span>When the other side is an AWS service</h3>
+  <p>NetworkPolicy works on pod IPs. But what if your pod talks to an <b>RDS</b> database (AWS's managed database)? You want "only app-a's pods may reach RDS". One idea from the video: schedule app-a's pods on dedicated EC2 nodes (with <b>taints</b>, which keep other pods off), put a security group on those nodes, and let RDS accept that group. It gets complicated as the cluster grows, and in reality pods of different apps share nodes. Since every pod on a node inherits the node's security group, you cannot allow one pod and block its neighbour.</p>
+  <p>The answer is <b>security groups for pods</b>, a VPC CNI feature: each selected pod gets its own branch network interface with its own <b>security group</b> (AWS's stateful firewall). RDS then allows only that group. Benefits from the video: fine control in multi-tenant clusters, control of traffic from pods to AWS services outside the cluster, and easier migration from EC2 to EKS because you can reuse the EC2 app's security group. It only exists in the Amazon VPC CNI; switch to Calico or Antrea as the CNI and you lose it.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Config</span>Turn on pod ENIs and give app-a's web pods their own security group.</p>
+    <div class="code"><pre><code>aws iam attach-role-policy --role-name my-eks-cluster-role \
+  --policy-arn arn:aws:iam::aws:policy/AmazonEKSVPCResourceController
+kubectl set env daemonset aws-node -n kube-system ENABLE_POD_ENI=true
+
+cat &gt; sgp.yaml &lt;&lt;'EOF'
+apiVersion: vpcresources.k8s.aws/v1beta1
+kind: SecurityGroupPolicy
+metadata:
+  name: web-1-rds-access
+  namespace: app-a
+spec:
+  podSelector:
+    matchLabels:
+      app: web-1
+  securityGroups:
+    groupIds:
+      - sg-0aaaaaaaaaaaaaaaa
+EOF
+kubectl apply -f sgp.yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>AmazonEKSVPCResourceController</dt><dd>AWS-managed policy that lets EKS create branch interfaces for pods; attached to the cluster's IAM role</dd><dt>ENABLE_POD_ENI=true</dt><dd>tell the VPC CNI to use trunk/branch interfaces</dd><dt>kind: SecurityGroupPolicy</dt><dd>an AWS custom resource: "pods matching this selector get these security groups"</dd><dt>podSelector app: web-1</dt><dd>which pods in namespace app-a</dd><dt>groupIds</dt><dd>the security group(s) to attach; on the RDS side, allow inbound 5432 from this group</dd></dl>
+    <p class="result"><b>You'll see</b> new <code>web-1</code> pods with the annotation <code>vpc.amazonaws.com/pod-eni</code> showing their branch ENI. Works on most Nitro-based instance types (not the burstable t family); existing pods must be recreated.</p>
+  </div>
+
+  <h3><span class="dot"></span>Network policy vs service mesh</h3>
+  <p>The CNI video's last point. A NetworkPolicy sees IP addresses and ports: <b>layer 3 and 4</b>. A <b>service mesh</b> (Istio, Linkerd; see <a href="sidecars-service-mesh.html">Sidecars, init containers &amp; Istio</a>) works at <b>layer 7</b>: it does not care about IPs but sees application headers, paths and methods.</p>
+  <div class="compare">
+    <div style="--hue:var(--c10)"><h4>NetworkPolicy ≈ Network Load Balancer</h4><p>Decides on IP, namespace, label and port. Cheap, enforced in the kernel. Cannot tell <code>GET /tasks</code> from <code>DELETE /tasks</code>.</p></div>
+    <div style="--hue:var(--c7)"><h4>Service mesh ≈ Application Load Balancer</h4><p>Sees HTTP. Adds rate limiting, throttling, circuit breaking, proxy-to-proxy security (mTLS), tracing. More moving parts.</p></div>
+  </div>
+  <p>They are complements: many teams run default-deny NetworkPolicies <i>and</i> a mesh. Some CNIs add layer 7 themselves:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Policy</span>A Cilium-only policy: web pods may call the API, but only <code>GET /tasks</code>.</p>
+    <div class="code"><pre><code>apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: api-get-only
+  namespace: taskboard
+spec:
+  endpointSelector:
+    matchLabels:
+      app: taskboard-api
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: taskboard-web
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+          rules:
+            http:
+              - method: GET
+                path: "/tasks"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>cilium.io/v2 CiliumNetworkPolicy</dt><dd>Cilium's own policy type (only works with Cilium)</dd><dt>endpointSelector</dt><dd>like <code>podSelector</code>: the protected pods</dd><dt>fromEndpoints</dt><dd>allowed source pods</dd><dt>rules.http</dt><dd>layer 7 rule: Cilium's proxy checks method and path; other requests get HTTP 403</dd></dl>
+    <p class="result"><b>You'll see</b> <code>GET /tasks</code> succeed and <code>POST /tasks</code> return <code>Access denied</code> with status 403; <code>hubble observe --namespace taskboard</code> shows the verdicts.</p>
+  </div>
+  <div class="note tip"><span class="k">Cluster-wide rules</span><p>Plain NetworkPolicy is namespaced and allow-only. For "deny this for every namespace, and tenants cannot override it", use Calico's <code>GlobalNetworkPolicy</code>, Cilium's <code>CiliumClusterwideNetworkPolicy</code>, or the cluster-scoped admin policy API being developed by SIG Network's network-policy-api project (supported by some CNIs).</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Plan before you build</div><h2>IP planning on-premises</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The four address ranges of an on-premises cluster</li><li>How every node gets its own block of the pod CIDR</li><li>What happens when the pod CIDR is too small (CIDRNotAvailable)</li><li>Shrinking the block with <code>node-cidr-mask-size</code>, and why <code>maxPods</code> must follow</li><li>The MetalLB pool, distribution defaults, and the one command to run after every join</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/kubernetes-ip-calculator-on-premises/">Read · jhooq · IP planning</a></div>
+
+  <p>In a cloud, the provider decides most addresses. On-premises, every range is yours, and several must be chosen <b>before the first node boots</b>, because they cannot change later. The article built four small clusters with kind v0.33.0 (real kubeadm nodes, Kubernetes v1.37.0, containerd 2.3.4) and broke the addressing on purpose. Everything below with output comes from those runs.</p>
+
+  <h3><span class="dot"></span>The four ranges</h3>
+  <figure class="figure">
+    <svg viewBox="0 0 700 290" role="img" aria-label="The node VLAN 192.168.50.0/24 is a real network containing nodes, the control-plane VIP and the MetalLB pool. The pod CIDR 10.42.0.0/16 is split into a /24 per node. The service CIDR 10.43.0.0/16 is purely virtual">
+      <rect x="20" y="20" width="660" height="90" rx="12" class="d-box"/><text x="36" y="44" class="d-th">1 · NODE NETWORK (a real VLAN) · e.g. 192.168.50.0/24 · routed by your switches</text>
+      <rect x="40" y="56" width="150" height="40" rx="8" class="d-soft"/><text x="115" y="81" text-anchor="middle" class="d-tm">nodes .10–.60</text>
+      <rect x="205" y="56" width="150" height="40" rx="8" class="d-soft"/><text x="280" y="81" text-anchor="middle" class="d-tm">control-plane VIP .5</text>
+      <rect x="370" y="56" width="290" height="40" rx="8" class="d-soft"/><text x="515" y="74" text-anchor="middle" class="d-tm">4 · LoadBalancer pool .200–.209</text><text x="515" y="89" text-anchor="middle" class="d-ts">MetalLB answers for these</text>
+      <rect x="20" y="126" width="420" height="140" rx="12" class="d-box"/><text x="36" y="150" class="d-th">2 · POD CIDR 10.42.0.0/16 · routed by the CNI</text>
+      <rect x="40" y="164" width="120" height="40" rx="8" class="d-soft"/><text x="100" y="189" text-anchor="middle" class="d-tm">node1 10.42.0/24</text>
+      <rect x="170" y="164" width="120" height="40" rx="8" class="d-soft"/><text x="230" y="189" text-anchor="middle" class="d-tm">node2 10.42.1/24</text>
+      <rect x="300" y="164" width="120" height="40" rx="8" class="d-soft"/><text x="360" y="189" text-anchor="middle" class="d-tm">node3 10.42.2/24</text>
+      <text x="40" y="232" class="d-ts">… 256 blocks of /24 fit in a /16 → 256 nodes</text><text x="40" y="252" class="d-ts">fixed at install on kubeadm, RKE2, k3s, MKE, Tanzu</text>
+      <rect x="460" y="126" width="220" height="140" rx="12" class="d-box"/><text x="476" y="150" class="d-th">3 · SERVICE CIDR</text><text x="476" y="174" class="d-tm">10.43.0.0/16</text><text x="476" y="198" class="d-ts">virtual ClusterIPs only</text><text x="476" y="218" class="d-ts">.1 = API server</text><text x="476" y="238" class="d-ts">.10 = cluster DNS</text>
+      <text x="350" y="284" text-anchor="middle" class="d-ts">None of 2 and 3 may overlap 1, each other, or any network pods must reach (database VLAN, VPN office range).</text>
+    </svg>
+    <figcaption>The four ranges. Only the node network is known to your switches; the pod and service ranges exist only inside the cluster.</figcaption>
+  </figure>
+  <div class="tbl"><table><tr><th>Range</th><th>What lives in it</th><th>Who routes it</th><th>Change later?</th></tr>
+    <tr><td>Node network</td><td>nodes, control-plane virtual IP, LoadBalancer pool</td><td>your switches and routers</td><td>a normal VLAN; renumbering is painful but possible</td></tr>
+    <tr><td>Pod CIDR</td><td>one address per pod, a block per node</td><td>the CNI</td><td>fixed at install on most distributions</td></tr>
+    <tr><td>Service CIDR</td><td>ClusterIP addresses (virtual)</td><td>kube-proxy or the CNI</td><td>fixed at install on most distributions</td></tr>
+    <tr><td>LoadBalancer pool</td><td>one address per Service of type LoadBalancer</td><td>MetalLB or kube-vip on the node VLAN</td><td>yes, add a pool any time</td></tr>
+  </table></div>
+  <div class="note careful"><span class="k">Overlap trap</span><p>A pod that wants to reach 10.42.5.20 in your data centre will never leave the cluster if 10.42.0.0/16 is the pod CIDR: the address looks local, so traffic stays inside. Check every range against the company routing table, not just the cluster.</p></div>
+
+  <h3><span class="dot"></span>The pod CIDR and the block every node gets</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Config</span>The two settings, as a kind cluster config (kubeadm equivalents: <code>kubeadm init --pod-network-cidr=10.42.0.0/16 --service-cidr=10.43.0.0/16</code>).</p>
+    <div class="code"><pre><code>kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  podSubnet: "10.42.0.0/16"
+  serviceSubnet: "10.43.0.0/16"
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>podSubnet</dt><dd>the whole pod range; the controller manager cuts it into per-node blocks</dd><dt>serviceSubnet</dt><dd>the virtual range for ClusterIPs</dd><dt>nodes</dt><dd>one control-plane and two workers, each a container acting as a node</dd></dl>
+    <div class="code"><pre><code>kind create cluster --name onprem --config onprem.yaml
+kubectl get nodes -o custom-columns=NAME:.metadata.name,PODCIDR:.spec.podCIDR,PODS:.status.allocatable.pods
+kubectl -n kube-system get pod -l component=kube-controller-manager \
+  -o jsonpath='{.items[0].spec.containers[0].command}' | tr ',' '\n' | grep -i 'cidr\|mask'
+kubectl get servicecidr</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>custom-columns=…</dt><dd>print each node's name, its pod block (<code>.spec.podCIDR</code>) and how many pods it may run</dd><dt>jsonpath …command</dt><dd>read the controller manager's command-line flags from its pod</dd><dt>tr ',' '\n' | grep</dt><dd>one flag per line, keep the CIDR-related ones</dd><dt>get servicecidr</dt><dd>the ServiceCIDR object current Kubernetes uses to track the service range</dd></dl>
+    <p class="result"><b>You'll see:</b><br><code>onprem-control-plane 10.42.0.0/24 110</code> · <code>onprem-worker 10.42.1.0/24 110</code> · <code>onprem-worker2 10.42.2.0/24 110</code><br><code>"--allocate-node-cidrs=true"</code> <code>"--cluster-cidr=10.42.0.0/16"</code> (no mask flag, so the default /24 for IPv4 applies)<br><code>kubernetes 10.43.0.0/16</code>. Our own k3s test showed the same shape: <code>10.42.0.0/24 110</code>.</p>
+  </div>
+  <p>Pods take addresses from their node's block: six replicas that all landed on <code>onprem-worker2</code> got 10.42.2.2 to 10.42.2.7. Services take addresses from the other range: the API server's Service holds the first address (10.43.0.1) and cluster DNS the tenth (10.43.0.10). The 110 is the kubelet's <b>maxPods</b> default, confirmed with <code>kubectl get --raw /api/v1/nodes/onprem-worker/proxy/configz</code> (<code>"maxPods":110</code>).</p>
+  <div class="tbl"><table><tr><th>Question</th><th>Formula</th><th>With /16 and /24 per node</th></tr>
+    <tr><td>How many nodes fit?</td><td>2<sup>(node mask − pod prefix)</sup></td><td>2<sup>(24−16)</sup> = 256 nodes</td></tr>
+    <tr><td>Pods per node?</td><td>block size − 2, capped by maxPods</td><td>254 addresses, capped at 110</td></tr>
+    <tr><td>Pods in total?</td><td>nodes × pods per node</td><td>256 × 110 = 28,160</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>When the pod CIDR is too small</h3>
+  <p>"We'll never have more than three nodes, so a /24 is plenty." Plenty for pods, too small for nodes. With <code>podSubnet: "10.42.0.0/24"</code>:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>See the damage: workers without a pod block, the events, and the error in the controller manager log.</p>
+    <div class="code"><pre><code>kubectl get nodes -o custom-columns=NAME:.metadata.name,PODCIDR:.spec.podCIDR
+kubectl get events -A --field-selector reason=CIDRNotAvailable
+kubectl -n kube-system logs -l component=kube-controller-manager | grep -i cidr</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--field-selector reason=CIDRNotAvailable</dt><dd>only events with that reason</dd><dt>logs -l component=kube-controller-manager</dt><dd>logs of the component that hands out blocks</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>small-control-plane 10.42.0.0/24</code>, <code>small-worker &lt;none&gt;</code>, <code>small-worker2 &lt;none&gt;</code>; events <code>Node small-worker status is now: CIDRNotAvailable</code>; and in the log, repeated eight times in 8 seconds: <code>failed to allocate cidr from cluster cidr at idx:0: CIDR allocation failed; there are no remaining CIDRs left to allocate in the accepted range</code>. Both workers stay NotReady and even CoreDNS sat in ContainerCreating.</p>
+  </div>
+  <p>The first node took the whole /24 as its block. <code>kind create cluster</code> still reported success, because it only waits for the control plane; on real kubeadm, <code>kubeadm join</code> succeeds and the node simply never becomes Ready. The fix cannot be applied afterwards (the pod CIDR is an install-time value): three nodes with /24 blocks need at least a /22. The article's calculator says this input "holds 2 nodes, you plan 3 … Use a /23 pod CIDR, or a smaller block per node".</p>
+
+  <h3><span class="dot"></span>A smaller block per node, and maxPods</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Config</span>Shrink each node's block to /26 (64 addresses) through the controller manager, so the same /24 fits four nodes. Then lower the kubelet's pod limit to match.</p>
+    <div class="code"><pre><code>kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  podSubnet: "10.42.0.0/24"
+  serviceSubnet: "10.43.0.0/16"
+kubeadmConfigPatches:
+  - |
+    kind: ClusterConfiguration
+    controllerManager:
+      extraArgs:
+        node-cidr-mask-size: "26"
+  - |
+    kind: KubeletConfiguration
+    maxPods: 60
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubeadmConfigPatches</dt><dd>kind passes these snippets to kubeadm on each node</dd><dt>controllerManager.extraArgs node-cidr-mask-size: "26"</dt><dd>each node gets a /26 instead of the default /24</dd><dt>KubeletConfiguration maxPods: 60</dt><dd>our addition: tell the kubelet it may run at most 60 pods (a /26 has 62 usable)</dd></dl>
+    <p class="result"><b>You'll see</b> in the article's run (without the maxPods patch): <code>mask-control-plane 10.42.0.0/26 110</code>, <code>mask-worker 10.42.0.128/26 110</code>, <code>mask-worker2 10.42.0.64/26 110</code>. All three nodes came up, but each still advertises <b>110</b> pods with only 62 addresses. The mask and maxPods are independent settings on two components; pod number 63 would get no address.</p>
+  </div>
+  <div class="tbl"><table><tr><th>Block per node</th><th>Addresses</th><th>Usable for pods</th><th>Nodes in a /16</th><th>Sensible maxPods</th></tr>
+    <tr><td>/23 (OpenShift default)</td><td>512</td><td>510</td><td>128</td><td>250</td></tr>
+    <tr><td>/24 (kubeadm, RKE2, Talos)</td><td>256</td><td>254</td><td>256</td><td>110</td></tr>
+    <tr><td>/25</td><td>128</td><td>126</td><td>512</td><td>110</td></tr>
+    <tr><td>/26</td><td>64</td><td>62</td><td>1,024</td><td>60</td></tr>
+    <tr><td>/27</td><td>32</td><td>30</td><td>2,048</td><td>28</td></tr>
+  </table></div>
+  <p><b>Calico is the exception</b>: its IPAM hands out /26 blocks on demand and gives a busy node a second one. With 110 pods per node, plan two blocks per node, so a /16 holds 512 nodes, not 1,024. <b>Cilium</b>'s cluster-pool mode works per node like the table, with a mask that cannot be changed once set.</p>
+
+  <h3><span class="dot"></span>The node VLAN and the MetalLB pool</h3>
+  <p>On-premises there is no cloud load balancer, so each Service of type LoadBalancer needs a real address from the node VLAN, announced by <b>MetalLB</b> in layer 2 mode (it answers ARP requests for that address).</p>
+  <div class="term">
+    <p class="does"><span class="tag">Config</span>A MetalLB v0.16 pool of four addresses plus a layer 2 announcement.</p>
+    <div class="code"><pre><code>apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: lan-pool
+  namespace: metallb-system
+spec:
+  addresses:
+    - 172.18.255.200-172.18.255.203
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: lan
+  namespace: metallb-system</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>IPAddressPool</dt><dd>the addresses MetalLB may give to LoadBalancer Services</dd><dt>addresses: a-b</dt><dd>a range inside the node VLAN and <b>outside the DHCP range</b>, or two machines will one day answer for the same address</dd><dt>L2Advertisement</dt><dd>announce pool addresses with ARP on the local network (no pool listed = all pools)</dd></dl>
+    <p class="result"><b>You'll see</b> after creating five LoadBalancer Services: <code>lb1 … lb4</code> get <code>172.18.255.200</code>–<code>.203</code> within 15 seconds; <code>lb5 &lt;pending&gt;</code>. Only the Service's event says why: <code>Warning AllocationFailed metallb-controller Failed to allocate IP for "default/lb5": no available IPs</code>. Fix on a running cluster: add a second IPAddressPool.</p>
+  </div>
+  <p><b>Sizing the node VLAN:</b> nodes with growth + control-plane VIPs + LoadBalancer pool + 3 (network, broadcast, gateway), rounded up to a power of two. For 50 nodes, one VIP and a pool of ten: 61 addresses, a /26 (61 usable) that is full on day one. Take the /25.</p>
+
+  <h3><span class="dot"></span>Defaults per distribution</h3>
+  <div class="tbl"><table><tr><th>Distribution</th><th>CNI</th><th>Pod CIDR</th><th>Block per node</th><th>Nodes</th><th>Pods/node</th><th>Service CIDR</th></tr>
+    <tr><td>kubeadm</td><td>Flannel</td><td>10.244.0.0/16</td><td>/24</td><td>256</td><td>110</td><td>10.96.0.0/12</td></tr>
+    <tr><td>Rancher RKE2 / k3s</td><td>Canal</td><td>10.42.0.0/16</td><td>/24</td><td>256</td><td>110</td><td>10.43.0.0/16</td></tr>
+    <tr><td>Red Hat OpenShift</td><td>OVN-Kubernetes</td><td>10.128.0.0/14</td><td>/23</td><td>512</td><td>250</td><td>172.30.0.0/16</td></tr>
+    <tr><td>Mirantis MKE</td><td>Calico</td><td>192.168.0.0/16</td><td>/26, two per node</td><td>512</td><td>110</td><td>10.96.0.0/16</td></tr>
+    <tr><td>VMware Tanzu (TKG)</td><td>Antrea</td><td>100.96.0.0/11</td><td>/24</td><td>8,192</td><td>110</td><td>100.64.0.0/13</td></tr>
+    <tr><td>Talos Linux</td><td>Flannel</td><td>10.244.0.0/16</td><td>/24</td><td>256</td><td>110</td><td>10.96.0.0/12</td></tr>
+  </table></div>
+  <ul>
+    <li><b>MKE's 192.168.0.0/16</b> is the range of most office LANs and home routers. If pods must reach anything there, change it before installing.</li>
+    <li><b>OpenShift</b> reserves a /23 per node: a 50-node cluster takes 25,600 addresses of pod space. Its <code>hostPrefix</code> cannot change after install; the cluster network can only be widened.</li>
+    <li><b>Tanzu</b> uses 100.64.0.0/10 (carrier-grade NAT space), avoiding private-range collisions; make sure firewalls expect it inside the data centre.</li>
+    <li><b>RKE2's 10.42.0.0/16 and kubeadm's 10.244.0.0/16</b> sit inside 10.0.0.0/8, where most companies keep servers. Check the data centre's routing table.</li>
+  </ul>
+
+  <h3><span class="dot"></span>What broke, and the takeaways</h3>
+  <ul>
+    <li>A cluster "created successfully" with two dead nodes; only the PODCIDR column and the events told the truth.</li>
+    <li>The CIDR error lives in the controller manager log, which nobody tails; not on the node, not in the join output.</li>
+    <li>110 pods advertised on a 62-address node: the kubelet does not derive its limit from the block, and the scheduler believes the number.</li>
+    <li>The article's own readiness check misled: its STATUS/READY columns came from the last node condition (<code>Ready False</code> = NotReady). Plain <code>kubectl get nodes</code> is clearer.</li>
+    <li>The fifth LoadBalancer failed silently: no alert, just <code>&lt;pending&gt;</code>.</li>
+  </ul>
+  <div class="note key"><span class="k">Checklist</span><ul><li>Write down four ranges before installing and check each against every network the cluster must reach.</li><li>Pod CIDR size = nodes at the end of the cluster's life × block per node. A /16 with /24 blocks = 256 nodes; a /24 = one node.</li><li>If you shrink the block (node-cidr-mask-size, hostPrefix, Cilium's mask), lower maxPods to match.</li><li>Size the MetalLB pool for the Services you will have and reserve it in your IP management.</li><li>After every join run: <code>kubectl get nodes -o custom-columns=NAME:.metadata.name,PODCIDR:.spec.podCIDR,PODS:.status.allocatable.pods</code></li></ul></div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Operations</div><h2>Debugging, pitfalls and interviews</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A step-by-step routine for "pod A can't reach pod B"</li><li>Reading the symptom: hang, refused, or DNS failure</li><li>The pitfalls that bite in production</li><li>Questions interviewers ask</li></ul></div>
+
+  <h3><span class="dot"></span>The debugging routine</h3>
+  <ol class="steps">
+    <li><b>Is the target alive and ready?</b> <code>kubectl get pods -o wide -n NS</code> and <code>kubectl get endpointslices -n NS -l kubernetes.io/service-name=SVC</code>. A Service with no endpoints looks exactly like a network block.</li>
+    <li><b>Can you reach it at all, without policies in the way?</b> Use a debug pod in the source namespace.
+      <div class="term">
+        <p class="does"><span class="tag">Command</span>Start a throwaway pod full of network tools and test DNS, TCP and HTTP separately.</p>
+        <div class="code"><pre><code>kubectl -n namespace-c run nettest --rm -it --image=nicolaka/netshoot -- bash
+# inside the pod:
+nslookup web.namespace-b.svc.cluster.local
+nc -zv -w 3 web.namespace-b 80
+curl -sv -m 5 http://web.namespace-b/</code></pre><button class="copy" type="button">Copy</button></div>
+        <dl class="parts"><dt>--rm -it</dt><dd>interactive, deleted when you exit</dd><dt>nicolaka/netshoot</dt><dd>a popular image with dig, nslookup, curl, nc, tcpdump, iperf</dd><dt>nc -zv -w 3 HOST 80</dt><dd>only test whether TCP port 80 opens, 3-second timeout</dd><dt>curl -sv -m 5</dt><dd>verbose HTTP request, give up after 5 seconds</dd></dl>
+        <p class="result"><b>Read it:</b> DNS fails → egress to kube-dns is blocked (recipe 2). TCP times out → packets dropped (Calico, Cilium, AWS). "Connection refused" → either nothing listens on that port, or a rejecting policy controller (k3s). HTTP 403 with a body → a layer 7 policy or the app itself.</p>
+      </div>
+    </li>
+    <li><b>Which policies select the target and the source?</b>
+      <div class="term">
+        <p class="does"><span class="tag">Command</span>List policies, read them in plain words, and compare their selectors with the real labels.</p>
+        <div class="code"><pre><code>kubectl get networkpolicy -A
+kubectl describe networkpolicy -n namespace-b
+kubectl get pods -n namespace-b --show-labels
+kubectl get namespace namespace-a --show-labels</code></pre><button class="copy" type="button">Copy</button></div>
+        <dl class="parts"><dt>get networkpolicy -A</dt><dd>every policy and its pod selector (<code>&lt;none&gt;</code> = all pods)</dd><dt>describe</dt><dd>the policy rendered as sentences; shows AND vs OR clearly</dd><dt>--show-labels</dt><dd>catch typos: <code>env=test</code> vs <code>environment=test</code></dd></dl>
+        <p class="result"><b>You'll see</b> (tested): <code>namespace-c default-deny-all &lt;none&gt;</code>, <code>namespace-c allow-dns-egress &lt;none&gt;</code>, <code>namespace-b allow-from-namespace-a environment=test</code>.</p>
+      </div>
+    </li>
+    <li><b>Is anything enforcing policies?</b> Check the CNI agent pods (chapter 4). No agent, no enforcement: the policy is just stored data.</li>
+    <li><b>Watch the drops.</b> Cilium: <code>hubble observe --namespace namespace-b --verdict DROPPED</code>. Calico: its flow logs (recent versions include a flow viewer). AWS: VPC Flow Logs, and the network policy agent's logs.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Production pitfalls</h3>
+  <div class="tbl"><table><tr><th>Pitfall</th><th>What happens</th><th>Fix</th></tr>
+    <tr><td>Default-deny egress without DNS</td><td>Every name lookup fails; apps report "unknown host"</td><td>Always ship recipe 2 with default deny</td></tr>
+    <tr><td>CNI doesn't enforce (Flannel, older EKS)</td><td>Policies look applied and do nothing</td><td>Install Calico/Cilium or enable the VPC CNI agent; test a deny</td></tr>
+    <tr><td>Dash typo (OR instead of AND)</td><td>Far more sources allowed than intended</td><td>Read <code>describe</code>; keep a test that must fail</td></tr>
+    <tr><td>Namespace not labelled</td><td><code>namespaceSelector</code> matches nothing</td><td>Use the automatic <code>kubernetes.io/metadata.name</code> label</td></tr>
+    <tr><td><code>hostNetwork: true</code> pods</td><td>Use the node's IP; pod policies don't apply to them as you expect</td><td>Avoid hostNetwork for apps; use ipBlock for node IPs</td></tr>
+    <tr><td>Egress to the API server blocked</td><td>Operators and controllers fail to talk to Kubernetes</td><td>Allow egress to the API server's IP/port (443 or 6443)</td></tr>
+    <tr><td>Policies in the wrong namespace</td><td>Nothing changes</td><td>A policy only affects pods in its own namespace</td></tr>
+    <tr><td>Pod CIDR overlaps a company range</td><td>Pods can't reach that database/VPN</td><td>Plan ranges before install (chapter 11)</td></tr>
+  </table></div>
+
+  <div class="note interview"><span class="k">Interview questions</span><ul>
+    <li><b>CRI vs CNI?</b> CRI starts containers; CNI attaches them to the network (ADD/DEL/CHECK/VERSION).</li>
+    <li><b>Why doesn't my NetworkPolicy work?</b> No enforcing CNI, wrong namespace, label mismatch, or OR/AND confusion.</li>
+    <li><b>Is NetworkPolicy stateful?</b> Yes: replies to allowed connections are allowed; egress rules cover only connections the pod starts.</li>
+    <li><b>How do you isolate a namespace?</b> Default-deny ingress and egress, allow DNS, then allow specific flows by label.</li>
+    <li><b>NetworkPolicy vs service mesh?</b> L3/L4 by IP/label/port vs L7 by HTTP attributes with mTLS, retries, tracing; often used together.</li>
+    <li><b>How many nodes does a /16 pod CIDR support?</b> 256 with /24 blocks; more if you shrink the block, but then lower maxPods.</li>
+    <li><b>EKS pod reaches RDS: how to restrict?</b> Security groups for pods (SecurityGroupPolicy), since RDS is not a pod.</li>
+  </ul></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of each video (only the range this lesson uses) and every section of the reading, in order, and where this page explains it. Tap a time to open the video there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>3 videos · 46 min used · 1 reading</span></div>
+  <div class="vids">
+
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Container Network Interface (CNI) Simplified | Kubernetes Networking | Pod Security Group</b><small>Cloud With Raj · 19:24 · English · whole video</small></span></summary>
+    <div class="vbody">
+      <p>A slide talk. It starts from the container runtime (CRI) and explains why a separate CNI is needed to give containers IPs, the CNI operations and plugin chaining, then the Kubernetes networking requirements. It looks at the Amazon VPC CNI (pod IPs are VPC IPs) and custom networking with secondary ENIs, then the practical use of CNI: NetworkPolicies for multi-tenant clusters, pod security groups for AWS resources like RDS, and network policy vs service mesh.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>CRI runs containers; CNI connects them (ADD, DEL, CHECK, VERSION).</li><li>Pods get unique IPs, share them across containers, and talk without NAT.</li><li>VPC CNI: pod IP is the same throughout the VPC; custom networking borrows IPs from another subnet.</li><li>NetworkPolicy = L3/L4; service mesh = L7.</li><li>Pod security groups solve per-pod access to AWS services.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=0">0:00</a></td><td>Agenda: CNI, pod/host networking, Amazon VPC CNI, what to do with CNI, network policy, pod security groups, mesh vs policy (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=51">0:51</a></td><td>Moderate-to-advanced video; Kubernetes basics assumed</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=77">1:17</a></td><td>Big picture: CRI pulls images and runs containers (Docker, rkt, CRI-O); works for ECS too (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=131">2:11</a></td><td>Pods are accessed by IP; CRI has nothing to do with IPs</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=159">2:39</a></td><td>CNI: interface between runtime and network; configures routes (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=212">3:32</a></td><td>Runtime creates container then calls CNI: add/delete/check; CNI assigns IP</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=237">3:57</a></td><td>Under the hood: eth0, veth, bridge; you rarely handle them</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=290">4:50</a></td><td>Plugin chain: bridge, ipvlan, static; list of plugins on GitHub</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=318">5:18</a></td><td>CNI works with ECS, EKS, Mesos, Docker Swarm; plugins follow a spec (ADD, DEL, CHECK, VERSION)</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=370">6:10</a></td><td>Kubernetes networking requirements: pod IP, shared namespace, localhost (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=421">7:01</a></td><td>No NAT between pods; NAT explained; nodes reach pods without NAT</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=472">7:52</a></td><td>Available CNIs: Weave, Calico, Antrea, Amazon VPC CNI (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=506">8:26</a></td><td>VPC CNI: pod IP same throughout the VPC; flow logs, Direct Connect, pod SGs; open source (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=566">9:26</a></td><td>You can replace it with another CNI, but AWS supports the VPC CNI</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=593">9:53</a></td><td>Custom networking: subnet 1 out of IPs, pods get subnet 2 IPs (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=659">10:59</a></td><td>Secondary ENI; "up to 10 IPs per ENI" (really instance-dependent); add a CIDR to grow</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=718">11:58</a></td><td>"What can I do with CNI?" Think about your application teams (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=762">12:42</a></td><td>Multi-tenant cluster: web server 2 should not reach database 1</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=814">13:34</a></td><td>NetworkPolicy YAML: podSelector role=db, ingress/egress, ipBlock except, namespace and pod selectors (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=895">14:55</a></td><td>Egress to 10.0.0.0/24; what about resources without pod IPs, like RDS? (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=946">15:46</a></td><td>Node security groups + taints get complicated; pods share nodes</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=1002">16:42</a></td><td>Pod security groups: per-pod SGs, multi-tenant control, VPC CNI only, easy EC2 → EKS migration</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=1071">17:51</a></td><td>Network policy (L3/L4, like NLB) vs service mesh (L7, like ALB: rate limiting, circuit breaking, tracing) (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kA0C44nTwjU?t=1133">18:53</a></td><td>Outro and requests for topics (skipped)</td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Kubernetes Network Policy Tutorial - yaml explained + Demo Calico</b><small>Cloud With Raj · 15:35 · English · whole video</small></span></summary>
+    <div class="vbody">
+      <p>Restates the pod networking rules, motivates network policies with a multi-tenant example, then demos on EKS: three namespaces, pods reach each other, a namespace-selector policy is applied but has no effect until Calico is installed, after which namespace-c is blocked. Ends with OR vs AND selectors and a port/egress example from the docs.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>By default every pod reaches every pod, across namespaces and nodes.</li><li>Policies need an enforcing agent; it is not installed automatically.</li><li>Dash = OR; selectors in one item = AND.</li><li>Egress rules only cover connections the pod starts; replies are allowed.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=0">0:00</a></td><td>Intro: network policy explained simply, with a demo</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=26">0:26</a></td><td>Pod networking rules; pods in different namespaces reach each other by IP (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=79">1:19</a></td><td>Real-world: app A, app B, database namespace with Redis; all allowed by default (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=131">2:11</a></td><td>Goal: only app A reaches the database; policies control IP/port (L3/L4); multi-tenant and shared dev/test/prod</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=182">3:02</a></td><td>Demo on EKS: <code>kubectl get pods -A</code>, three namespaces (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=207">3:27</a></td><td><code>-o wide</code> shows pod IPs</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=232">3:52</a></td><td><code>kubectl -n namespace-a exec POD -- curl IP</code> explained</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=284">4:44</a></td><td>Response: nginx page; same from namespace-c</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=337">5:37</a></td><td>Diagram with real IPs and labels; objective (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=362">6:02</a></td><td><code>kubectl describe namespace namespace-a</code>: label myspace=namespace-a</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=389">6:29</a></td><td>The policy YAML: metadata, podSelector environment=test, policyTypes, namespaceSelector</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=493">8:13</a></td><td><code>kubectl apply -f</code>; curl from namespace-c still works</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=548">9:08</a></td><td>Why: policy agents are needed and not installed; Weave, Calico, Antrea (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=602">10:02</a></td><td>Install Calico with kubectl apply commands (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=627">10:27</a></td><td>a → b works; c → b hangs: policy enforced</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=680">11:20</a></td><td>Other selectors: ipBlock, pod labels (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=708">11:48</a></td><td>Dash = OR; no dash = AND (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=759">12:39</a></td><td>Docs example: ingress with port, egress to ipBlock on 5978 (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=814">13:34</a></td><td>Replies to allowed ingress are not governed by egress (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/u1KUft3fsCk?t=841">14:01</a></td><td>Sample saved on GitHub; course plug and outro (skipped)</td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" open style="--hue:var(--c3)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>Kubernetes Zero to Hero: The Complete Beginner’s Guide (2025 Edition)</b><small>Alta3 Research · 2:50:08 · English · range used: 2:15:08 → 2:26:29</small></span></summary>
+    <div class="vbody">
+      <p>Inside a long course, this part shows a ClusterIP Service tracking pod IPs while a Deployment scales, proves pod-to-pod access with a busybox client, calls the open state a security nightmare, and walks through the biggest NetworkPolicy example field by field with the helicopter-parent picture.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>The Service IP stays the same while endpoints follow the pods.</li><li>Every pod can reach every pod; that needs controlling.</li><li>Policies are namespaced; podSelector picks the "kid"; sources are OR; ports narrow further; egress mirrors ingress.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8108">2:15:08</a></td><td>ClusterIP Service has its own IP; <code>get pods -o wide</code>, <code>watch kubectl describe service demo-deploy</code> (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8144">2:15:44</a></td><td>Service IP 172.16.3.105 and three pod IPs in its description</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8171">2:16:11</a></td><td>Scale 3 → 1 → 10: endpoints follow; service IP never changes</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8225">2:17:05</a></td><td>Know the Service IP and you're gold; ground rules next</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8252">2:17:32</a></td><td>Client pod with busybox; exec in; wget instead of curl (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8303">2:18:23</a></td><td><code>wget demo-deploy</code> downloads index.html: pod-to-pod works</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8356">2:19:16</a></td><td>"Everybody loves everybody": a security nightmare; enter NetworkPolicy (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8383">2:19:43</a></td><td>The "nightmare manifest" chosen on purpose (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8410">2:20:10</a></td><td>Policies are namespaced like quotas and limit ranges</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8435">2:20:35</a></td><td>Spec: ingress and egress; helicopter parent analogy (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8488">2:21:28</a></td><td>policyTypes; podSelector with matchLabels role=db</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8566">2:22:46</a></td><td>Ingress sources: ipBlock and except (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8619">2:23:39</a></td><td>Cross-namespace access is open; namespaceSelector project=myproject</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8676">2:24:36</a></td><td>podSelector role=frontend, the most common; recap, all OR</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8730">2:25:30</a></td><td>Ports 6379; egress to the IP range on 5978; mix and match; test, test</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=8783">2:26:23</a></td><td>Start of the live policy demo (continues in another lesson's range)</td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" open style="--hue:var(--c4)">
+    <summary><span class="vnum">4</span><span class="vtitle"><b>Kubernetes IP Planning On-Premises (jhooq)</b><small>Rahul Wagh · reading · ~14 min · Nov 2026</small></span></summary>
+    <div class="vbody">
+      <p>Explains the four address ranges of an on-premises cluster and tests them on kind (kubeadm nodes, Kubernetes v1.37.0): per-node /24 blocks, the CIDRNotAvailable failure with a /24 pod CIDR, shrinking blocks with node-cidr-mask-size while maxPods stays 110, a four-address MetalLB pool with five Services, and the defaults of six distributions.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Nodes in the pod CIDR = 2^(node mask − pod prefix).</li><li>A too-small pod CIDR fails silently at join time.</li><li>Shrink the block → lower maxPods.</li><li>MetalLB pool is a hard count; extend with another pool.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Here</th></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-ip-calculator-on-premises/">TL;DR and intro</a></td><td>Four ranges, test setup (kind v0.33.0, v1.37.0, containerd 2.3.4), cloud companion post</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-ip-calculator-on-premises/">1. The four ranges</a></td><td>Table of ranges, routing, changeability; overlap warning</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-ip-calculator-on-premises/">2. Pod CIDR and per-node block</a></td><td>kind config, custom-columns output, controller-manager flags, maxPods 110, pod and service IPs, ServiceCIDR, sizing formulas</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-ip-calculator-on-premises/">3. Pod CIDR too small</a></td><td>/24 pod CIDR: workers &lt;none&gt;, CIDRNotAvailable events, log line; fix needs /22</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-ip-calculator-on-premises/">4. node-cidr-mask-size</a></td><td>/26 blocks, 110 pods still advertised; block table; Calico and Cilium differences</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-ip-calculator-on-premises/">5. Node VLAN and MetalLB pool</a></td><td>IPAddressPool + L2Advertisement, lb5 pending, AllocationFailed; VLAN sizing formula</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-ip-calculator-on-premises/">6. Defaults per distribution</a></td><td>kubeadm, RKE2, OpenShift, MKE, Tanzu, Talos; takeaways about collisions</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-ip-calculator-on-premises/">7. What broke</a></td><td>False success, hidden log, 110 on 62 addresses, misleading column, silent pending LB</td><td><a href="#ch11">ch 11</a>, <a href="#ch12">ch 12</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-ip-calculator-on-premises/">8. Conclusion</a></td><td>Five-point checklist</td><td><a href="#ch11">ch 11</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>BGP</dt><dd>Border Gateway Protocol; routers (and Calico nodes) tell each other which addresses live behind them.</dd>
+    <dt>Bridge</dt><dd>A virtual switch on a node that joins the pods' virtual cables.</dd>
+    <dt>Calico</dt><dd>A popular CNI and network policy engine (routing, VXLAN or eBPF).</dd>
+    <dt>Cilium</dt><dd>An eBPF-based CNI with L7 policies, kube-proxy replacement and Hubble flow visibility.</dd>
+    <dt>CIDR</dt><dd>A way to write an address range: 10.42.0.0/16 = the 65,536 addresses that share the first 16 bits.</dd>
+    <dt>ClusterIP</dt><dd>The default Service type: a stable virtual IP reachable inside the cluster.</dd>
+    <dt>CNI</dt><dd>Container Network Interface: the spec and plugins that attach containers to a network.</dd>
+    <dt>CRI</dt><dd>Container Runtime Interface: how the kubelet asks a runtime (containerd, CRI-O) to run containers.</dd>
+    <dt>Default deny</dt><dd>A policy that selects all pods and allows nothing, so only explicitly allowed traffic flows.</dd>
+    <dt>eBPF</dt><dd>Small programs run safely inside the Linux kernel; used by Cilium and others for fast networking.</dd>
+    <dt>Egress / ingress</dt><dd>Traffic leaving / entering the selected pods.</dd>
+    <dt>EndpointSlice</dt><dd>The object listing the pod IPs behind a Service.</dd>
+    <dt>ENI</dt><dd>Elastic Network Interface: a virtual network card on an EC2 instance.</dd>
+    <dt>ENIConfig</dt><dd>VPC CNI custom resource choosing the subnet and security groups for secondary ENIs.</dd>
+    <dt>Flannel</dt><dd>A simple overlay CNI that does not enforce NetworkPolicy.</dd>
+    <dt>ipBlock</dt><dd>A NetworkPolicy peer given as a CIDR, optionally with exceptions.</dd>
+    <dt>IPAM</dt><dd>IP Address Management: the part of a CNI that picks addresses.</dd>
+    <dt>kube-proxy</dt><dd>The node agent that turns Service IPs into pod IPs (iptables, IPVS, nftables).</dd>
+    <dt>maxPods</dt><dd>Kubelet setting: the most pods a node advertises (default 110).</dd>
+    <dt>MetalLB</dt><dd>Gives Services of type LoadBalancer real addresses on bare-metal networks.</dd>
+    <dt>Multi-tenant cluster</dt><dd>One cluster shared by several apps, teams or environments.</dd>
+    <dt>NAT</dt><dd>Network Address Translation: rewriting addresses in flight.</dd>
+    <dt>namespaceSelector</dt><dd>A NetworkPolicy peer: pods in namespaces with given labels.</dd>
+    <dt>Network namespace</dt><dd>A private copy of the Linux network stack; one per pod.</dd>
+    <dt>NetworkPolicy</dt><dd>A namespaced allow-list of ingress and egress traffic for selected pods.</dd>
+    <dt>node-cidr-mask-size</dt><dd>Controller manager flag: the size of each node's pod block (default /24).</dd>
+    <dt>OSI layers 3/4/7</dt><dd>Addresses / ports / application (HTTP) in the 7-layer network model.</dd>
+    <dt>Overlay</dt><dd>Wrapping pod packets in node packets (VXLAN, Geneve) so any network can carry them.</dd>
+    <dt>Pod CIDR</dt><dd>The address range for all pods, split into per-node blocks.</dd>
+    <dt>Pod security group</dt><dd>An AWS security group attached to individual pods (SecurityGroupPolicy).</dd>
+    <dt>podSelector</dt><dd>Label selector for pods: in <code>spec</code> it picks protected pods; in a rule it picks peers.</dd>
+    <dt>Prefix delegation</dt><dd>VPC CNI mode assigning /28 prefixes per ENI slot for more pods per node.</dd>
+    <dt>Service CIDR</dt><dd>The virtual range ClusterIPs come from.</dd>
+    <dt>Service mesh</dt><dd>Proxies next to apps that add L7 routing, mTLS, retries and tracing.</dd>
+    <dt>veth pair</dt><dd>A virtual cable with two ends: one in the pod, one on the node.</dd>
+    <dt>VXLAN</dt><dd>An overlay protocol that tunnels layer 2 frames over UDP.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>The container runtime started a container. What still has to happen before other pods can reach it, and who does it?</summary><div><p>It needs a network interface, an IP address and routes. The runtime calls the CNI plugin(s) with ADD; the plugins create the veth pair, attach it to a bridge or other data path, and an IPAM plugin assigns an address from the node's block.</p></div></details>
+  <details class="q"><summary>State the three Kubernetes networking rules.</summary><div><p>Every pod has its own IP (containers inside share it and use localhost); all pods reach all pods without NAT; all nodes reach all pods without NAT.</p></div></details>
+  <details class="q"><summary>You applied a NetworkPolicy, <code>kubectl describe</code> looks perfect, but traffic is not blocked. What is the first thing to check?</summary><div><p>Whether your CNI enforces policies at all (Flannel does not; the EKS VPC CNI needs <code>enableNetworkPolicy</code>). Then check namespace, labels and OR/AND.</p></div></details>
+  <details class="q"><summary>What command shows each node's pod block and pod limit?</summary><div><p><code>kubectl get nodes -o custom-columns=NAME:.metadata.name,PODCIDR:.spec.podCIDR,PODS:.status.allocatable.pods</code></p></div></details>
+  <details class="q"><summary>What is the difference between these two <code>from</code> lists: two items each starting with a dash, versus one item containing both a namespaceSelector and a podSelector?</summary><div><p>Two items = OR (either source). One item with both selectors = AND (pods with that label inside namespaces with that label).</p></div></details>
+  <details class="q"><summary>You add default-deny egress and all apps start failing with "unknown host". Why, and what YAML fixes it?</summary><div><p>DNS lookups are egress to CoreDNS on port 53, now blocked. Add an egress policy allowing UDP and TCP 53 to pods labelled <code>k8s-app: kube-dns</code> in the namespace labelled <code>kubernetes.io/metadata.name: kube-system</code>.</p></div></details>
+  <details class="q"><summary>A pod's ingress rule allows traffic from the web pods. Do you also need an egress rule on the protected pod for its replies?</summary><div><p>No. Enforcement is stateful: replies to allowed connections are allowed. Egress rules cover only connections the pod starts.</p></div></details>
+  <details class="q"><summary>How many nodes fit in a 10.244.0.0/16 pod CIDR with the default block, and what changes with node-cidr-mask-size 26?</summary><div><p>2^(24−16) = 256 nodes. With /26 blocks, 2^(26−16) = 1,024 nodes, but each node has only 62 pod addresses, so set maxPods to about 60.</p></div></details>
+  <details class="q"><summary>Your three-node kubeadm cluster used a /24 pod CIDR. Workers never become Ready. Where is the error and what is the fix?</summary><div><p>Events show CIDRNotAvailable; the controller manager log says "no remaining CIDRs left to allocate". The first node took the whole /24. Rebuild with at least a /22 (or smaller per-node blocks); the pod CIDR can't change after install.</p></div></details>
+  <details class="q"><summary>An EKS pod must reach an RDS database and no other app's pods may. NetworkPolicy can't select RDS. What do you use?</summary><div><p>Security groups for pods: enable <code>ENABLE_POD_ENI</code>, create a SecurityGroupPolicy selecting the app's pods, and allow that security group on RDS.</p></div></details>
+  <details class="q"><summary>Why might a Service of type LoadBalancer stay &lt;pending&gt; on a bare-metal cluster with MetalLB?</summary><div><p>The IPAddressPool is exhausted (or missing). <code>kubectl describe svc</code> shows "Failed to allocate IP … no available IPs". Add another IPAddressPool.</p></div></details>
+  <details class="q"><summary>When would you add a service mesh even though you already have NetworkPolicies?</summary><div><p>When you need L7 features: rules by HTTP method/path, mTLS between services, retries, rate limiting, circuit breaking, tracing. NetworkPolicy only sees IPs, labels and ports.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/kA0C44nTwjU">Container Network Interface (CNI) Simplified | Kubernetes Networking | Pod Security Group</a><small>Cloud With Raj · YouTube · a source of this page</small></li>
+    <li><a href="https://youtu.be/u1KUft3fsCk">Kubernetes Network Policy Tutorial - yaml explained + Demo Calico</a><small>Cloud With Raj · YouTube · a source of this page</small></li>
+    <li><a href="https://youtu.be/MTHGoGUFpvE?t=8108">Kubernetes Zero to Hero: The Complete Beginner’s Guide (2025 Edition)</a><small>Alta3 Research · YouTube · 2:15:08–2:26:29 · a source of this page</small></li>
+    <li><a href="https://jhooq.com/kubernetes-ip-calculator-on-premises/">Kubernetes IP Planning On-Premises</a><small>Rahul Wagh · jhooq.com · Nov 2026 · a source of this page</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/services-networking/network-policies/">Network Policies</a><small>Kubernetes docs · the example policy and semantics</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/services-networking/">Services, Load Balancing, and Networking (the network model)</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/cluster-administration/addons/">Installing Addons (networking and network policy)</a><small>Kubernetes docs · list of CNIs</small></li>
+    <li><a href="https://github.com/containernetworking/cni/blob/main/SPEC.md">CNI specification</a><small>containernetworking/cni · GitHub</small></li>
+    <li><a href="https://github.com/containernetworking/plugins">CNI reference plugins</a><small>containernetworking/plugins · GitHub</small></li>
+    <li><a href="https://docs.tigera.io/calico/latest/getting-started/kubernetes/self-managed-onprem/onpremises">Install Calico on on-premises deployments</a><small>Tigera docs · operator install</small></li>
+    <li><a href="https://docs.tigera.io/calico/latest/getting-started/kubernetes/managed-public-cloud/eks">Calico on Amazon EKS</a><small>Tigera docs</small></li>
+    <li><a href="https://docs.cilium.io/en/stable/gettingstarted/k8s-install-default/">Cilium quick installation</a><small>Cilium docs</small></li>
+    <li><a href="https://docs.cilium.io/en/stable/security/policy/language/">Cilium policy language (L7 rules)</a><small>Cilium docs</small></li>
+    <li><a href="https://github.com/flannel-io/flannel">Flannel</a><small>flannel-io · GitHub</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/managing-vpc-cni.html">Amazon VPC CNI</a><small>Amazon EKS User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/cni-custom-network.html">Custom networking for pods</a><small>Amazon EKS User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/security-groups-for-pods.html">Security groups for pods</a><small>Amazon EKS User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy.html">Restrict pod traffic with Kubernetes network policies (VPC CNI)</a><small>Amazon EKS User Guide</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/">kube-controller-manager flags (node-cidr-mask-size)</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/">Kubelet configuration (maxPods)</a><small>Kubernetes docs</small></li>
+    <li><a href="https://metallb.io/configuration/">MetalLB configuration</a><small>MetalLB docs</small></li>
+    <li><a href="https://kind.sigs.k8s.io/docs/user/configuration/">kind configuration</a><small>kind docs</small></li>
+    <li><a href="https://github.com/nicolaka/netshoot">netshoot</a><small>GitHub · network debugging image</small></li>
+    <li><a href="https://network-policy-api.sigs.k8s.io/">Network Policy API (admin/cluster-wide policies)</a><small>Kubernetes SIG Network</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="deployment-strategies.html"><small>← Previous</small><b>Deployment strategies</b></a>
+  <a class="next" href="security-rbac.html"><small>Next →</small><b>Security &amp; RBAC</b></a>
+</nav>
+</main>
 </div>
+
+<footer>Notes made from the videos and reading listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all tracks</a>.</footer>
 <script src="../assets/site.js"></script>
 </body>
 </html>

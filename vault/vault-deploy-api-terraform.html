@@ -1,34 +1,1771 @@
 <!doctype html>
-<html lang="en" data-stub="1">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Deploy Vault, the HTTP API, the UI &amp; Terraform · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Run HashiCorp Vault as a real server (raft storage, listener, api_addr, init, unseal, root token handling), drive it with curl through the HTTP API, tour the web UI, and feed short-lived AWS keys from Vault's AWS secrets engine into Terraform's AWS provider, explained for complete beginners.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body style="--hue:var(--c8)">
+
 <div class="topbar">
   <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
   <div class="crumbs"><a href="index.html">Topic 7 · HashiCorp Vault</a><span>/</span>Deploy Vault, the HTTP API, the UI &amp; Terraform</div>
   <button class="theme" type="button">☾ Dark</button>
 </div>
+
 <header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
   <div class="kicker">Topic 7 · Lesson 3</div>
-  <h1>Deploy Vault, the HTTP API, the UI &amp; Terraform</h1>
-  <p class="lede">Run a real server, use the API and UI, and feed AWS secrets to Terraform.</p>
-  <div class="meta"><span class="prio core">Core</span></div>
+  <h1>Run Vault for <em>real</em></h1>
+  <p class="lede">Until now Vault ran in <b>dev mode</b>: a practice copy that lives in memory and forgets everything when it stops. This lesson runs Vault the way companies do. You write a configuration file, start a server that saves data to disk, <b>initialise</b> it to get unseal keys and a root token, <b>unseal</b> it, and look after that root token. Then you drive the same server three ways: the command line, raw <b>HTTP API</b> calls with <code>curl</code>, and the <b>web UI</b>. Finally you use Vault with <b>Terraform</b>: Vault hands Terraform a brand-new AWS key that dies after a few minutes, so no long-lived AWS password ever sits in your code. Every command was run against Vault 2.2.2 and every Terraform file was checked with <code>terraform validate</code>.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">12 chapters</span><span class="chip">~95 min read</span><span class="chip">no experience needed</span><span class="chip">6 diagrams</span><span class="chip">Vault v2.2.2 · Terraform 1.17.3 · vault provider 5.14 · AWS provider 6.75</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/OyL4NpM_BPA"><img src="https://i.ytimg.com/vi/OyL4NpM_BPA/hqdefault.jpg" alt="" loading="lazy"><span><b>HashiCorp Vault Deploy Vault, HTTP API &amp; UI - Part 8 | HashiCorp Vault tutorial series</b><small>Rahul Wagh · 20:09 · whole video (0:00 → 20:09)</small></span></a>
+    <a class="source" href="https://jhooq.com/hashi-vault-aws-secret-terraform/"><span><b>Securing AWS secrets using HashiCorp Vault with Terraform?</b><small>jhooq · Rahul Wagh · article · ~12 min · install, dev vs server mode, AWS secrets engine with Terraform, dynamic credentials for an S3 bucket, destroy</small></span></a>
+  </div>
 </header>
-<div class="shelf">
-  <div class="note careful" style="max-width:760px"><span class="k">This lesson is being written</span><p>The full lesson (plain-words chapters, diagrams, runnable code, timestamp links, quiz) is on its way. Meanwhile, these are the sources it is built from.</p></div>
-  <ol class="refs" style="max-width:760px"><li><a href="https://www.youtube.com/watch?v=OyL4NpM_BPA">HashiCorp Vault Deploy Vault, HTTP API &amp; UI  - Part 8 | HashiCorp Vault tutorial series</a><small>Rahul Wagh · YouTube video</small></li><li><a href="https://jhooq.com/hashi-vault-aws-secret-terraform/">hashi vault aws secret terraform</a><small>jhooq.com article</small></li></ol>
-  <nav class="pager" aria-label="More lessons">
-    <a class="prev" href="vault-dynamic-policies-auth.html"><small>← Previous</small><b>Previous lesson</b></a>
-    <a class="next" href="lab-vault.html"><small>Next →</small><b>Next lesson</b></a>
-  </nav>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Leaving dev mode behind</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>The server config file, block by block</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Start the server (and keep it running)</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Initialise: unseal keys and root token</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Sealed, unsealed and auto-unseal</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Looking after the root token</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>A tour of the web UI</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>The HTTP API with curl</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Why Terraform should get AWS keys from Vault</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Workspace 1: the AWS secrets engine</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Workspace 2: dynamic keys into the AWS provider</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Production, debugging and interviews</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The problem</div><h2>Leaving dev mode behind</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What dev mode gave you for free, and why none of it is safe</li><li>How to stop the dev server and prove it is gone with <code>vault status</code></li><li>Why you must <code>unset VAULT_TOKEN</code> before you start a real server</li><li>Dev server versus real server, side by side</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=0">Rahul Wagh · 0:00</a><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=77">Rahul Wagh · 1:17</a></div>
+
+  <p><b>Vault</b> is a program that keeps secrets: database passwords, API keys, certificates, cloud keys. Programs and people ask Vault for a secret, prove who they are, and Vault decides whether to hand it over. It also writes down who asked for what.</p>
+  <p>In the earlier lessons (<a href="vault-basics.html">Install, dev mode, secrets &amp; engines</a> and <a href="vault-dynamic-policies-auth.html">Dynamic secrets, policies &amp; auth methods</a>) Vault ran with <code>vault server -dev</code>. That is <b>dev mode</b>, a "development server". It is built to make learning easy:</p>
+  <ul>
+    <li>It keeps everything <b>in memory</b> (RAM). When the process stops, every secret is gone.</li>
+    <li>It starts already <b>unsealed</b> (open), with a single unseal key printed on the screen.</li>
+    <li>It prints a <b>root token</b> (the master password) and logs you in with it automatically.</li>
+    <li>It listens on plain <b>HTTP</b> (no encryption) on <code>127.0.0.1:8200</code>, only reachable from the same machine.</li>
+  </ul>
+
+  <div class="story"><p>Dev mode is a cardboard practice safe in a classroom. The combination is written on the lid and the safe is already open, so everyone can practise putting things in and taking things out. At the end of the lesson the caretaker throws it away. A real server is a bank vault: thick walls (data on disk), a locked door every morning (sealed), several managers who each hold one key (unseal keys), and a guard who checks every visitor (tokens and policies).</p></div>
+
+  <h3><span class="dot"></span>Step 1: stop the dev server</h3>
+  <p>The video starts by stopping the dev server. It is running in the foreground of a terminal window, so you stop it the way you stop most foreground programs: press <kbd>Ctrl</kbd>+<kbd>C</kbd> in that window. Then, in another window, ask Vault for its status. The answer proves nothing is listening any more.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Check whether a Vault server answers at the address in <code>VAULT_ADDR</code>.</p>
+    <div class="code"><pre><code>vault status</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>vault</dt><dd>the Vault command-line program (the <b>CLI</b>, command-line interface). The same binary is both the server and the client.</dd><dt>status</dt><dd>asks the server <code>GET /v1/sys/seal-status</code> and prints whether it is initialised and sealed</dd></dl>
+    <p class="result"><b>You'll see</b> (server stopped): <code>Error checking seal status: Get "http://127.0.0.1:8200/v1/sys/seal-status": dial tcp 127.0.0.1:8200: connect: connection refused</code>. "Connection refused" means no program is listening on that port. That is exactly what you want here.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 2: forget the dev root token</h3>
+  <p>In dev mode you ran <code>export VAULT_TOKEN=...</code> so the CLI would send the dev root token with every request. That token belonged to the dead in-memory server. If it stays in your shell, every command against the new server sends a token the new server has never seen, and you get confusing <code>permission denied</code> errors. The video calls this "resetting the Vault token".</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Remove the old token from this shell session so it is not sent to the new server.</p>
+    <div class="code"><pre><code>unset VAULT_TOKEN
+echo "VAULT_TOKEN is now: '${VAULT_TOKEN}'"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>unset</dt><dd>a shell built-in that deletes an environment variable from the current shell</dd><dt>VAULT_TOKEN</dt><dd>the variable the Vault CLI reads to know which token to send in the <code>X-Vault-Token</code> header</dd><dt>echo …</dt><dd>prints the value so you can see it is empty</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>VAULT_TOKEN is now: ''</code>. If you also saved a token with <code>vault login</code>, it lives in the file <code>~/.vault-token</code>; delete it with <code>rm -f ~/.vault-token</code>.</p>
+  </div>
+
+  <div class="tbl"><table>
+    <tr><th>Feature</th><th>Dev server (<code>vault server -dev</code>)</th><th>Real server (<code>vault server -config=…</code>)</th></tr>
+    <tr><td>Where data lives</td><td>Memory only; lost on stop</td><td>Disk (integrated <b>raft</b> storage, or file, Consul…)</td></tr>
+    <tr><td>Start state</td><td>Initialised and unsealed</td><td>Not initialised; sealed after every restart</td></tr>
+    <tr><td>Unseal keys</td><td>1 key, printed</td><td>5 key shares by default, any 3 needed (you choose)</td></tr>
+    <tr><td>Root token</td><td>Printed and used automatically</td><td>Printed once at <code>init</code>; you store or revoke it</td></tr>
+    <tr><td>Network</td><td>HTTP on 127.0.0.1:8200</td><td>Whatever the <code>listener</code> block says; TLS in production</td></tr>
+    <tr><td>Web UI</td><td>On by default</td><td>Only if <code>ui = true</code></td></tr>
+    <tr><td>Use for</td><td>Learning, quick tests</td><td>Anything you care about</td></tr>
+  </table></div>
+  <div class="note key"><span class="k">Remember this</span><p>A real Vault server is defined by a <b>configuration file</b>. It starts <b>sealed</b>, must be <b>initialised once</b>, and must be <b>unsealed after every restart</b>. Chapters 2–5 walk through each of those steps exactly as the video does them.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Configuration</div><h2>The server config file, block by block</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What HCL is and why the file ends in <code>.hcl</code></li><li><code>storage "raft"</code>: where secrets are saved, <code>path</code> and <code>node_id</code></li><li><code>listener "tcp"</code>: which address and port Vault answers on, and what <code>tls_disable</code> really means</li><li><code>api_addr</code>, <code>cluster_addr</code>, <code>ui</code> and <code>disable_mlock</code></li><li>A production listener with TLS</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=129">Rahul Wagh · 2:09</a><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=181">Rahul Wagh · 3:01 storage</a><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=232">Rahul Wagh · 3:52 listener</a><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=335">Rahul Wagh · 5:35 api_addr</a></div>
+
+  <p>A real Vault server reads its settings from a text file written in <b>HCL</b> (HashiCorp Configuration Language). HCL is the same language Terraform uses: <b>blocks</b> with a type and a label in quotes, then settings inside curly braces, plus simple <code>key = value</code> lines. The video names the file <code>config.hcl</code>. The name does not matter; the <code>.hcl</code> ending just tells editors and people what is inside.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">config.hcl</span>The video's server configuration (taken from HashiCorp's "Deploy Vault" tutorial), with the listener already opened to the network as the video does at 8:10.</p>
+    <div class="code"><pre><code>storage "raft" {
+  path    = "./vault/data"
+  node_id = "node1"
+}
+
+listener "tcp" {
+  address     = "0.0.0.0:8200"
+  tls_disable = "true"
+}
+
+disable_mlock = true
+
+api_addr     = "http://127.0.0.1:8200"
+cluster_addr = "https://127.0.0.1:8201"
+ui           = true</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>storage "raft" { … }</dt><dd>the <b>storage backend</b>: where Vault saves its (encrypted) data. <b>Raft</b> is Vault's built-in "integrated storage". It writes to local disk and can copy data between several Vault servers so the cluster survives one machine dying.</dd>
+      <dt>path = "./vault/data"</dt><dd>the folder on disk for the raft files. <code>./</code> means "relative to the folder you start Vault from". You must create it first (chapter 3). In production use an absolute path such as <code>/opt/vault/data</code>.</dd>
+      <dt>node_id = "node1"</dt><dd>a name for this server inside the raft cluster. Any unique string works; the video uses "node one".</dd>
+      <dt>listener "tcp" { … }</dt><dd>how Vault accepts connections. One listener = one address and port where the API and UI are served.</dd>
+      <dt>address = "0.0.0.0:8200"</dt><dd>listen on port <b>8200</b> (Vault's default) on <b>every</b> network interface. The tutorial's original value is <code>127.0.0.1:8200</code> (only this machine). The video changes it so a browser on another computer can reach the EC2 server. Chapter 3 explains the difference.</dd>
+      <dt>tls_disable = "true"</dt><dd>turn off <b>TLS</b> (the "S" in HTTPS) so Vault speaks plain HTTP. Fine for a demo on a throwaway server; never for real secrets, because tokens and secrets would cross the network readable by anyone in between. The value may be written as a string or a bool.</dd>
+      <dt>disable_mlock = true</dt><dd><b>mlock</b> is a Linux call that stops memory from being swapped to disk (so secrets never land in the swap file). HashiCorp recommends turning mlock <i>off</i> when using raft storage, because raft memory-maps its database file and mlock would pin it all in RAM. On a production host, disable swap instead.</dd>
+      <dt>api_addr</dt><dd>the full URL <b>clients</b> should use to reach this server's API. Other Vault nodes also hand this URL out when they redirect a client to the active node. The video describes it as "the REST link". Set it to an address clients can really reach, e.g. <code>http://&lt;server-ip&gt;:8200</code>.</dd>
+      <dt>cluster_addr</dt><dd>the URL other Vault <b>servers</b> use to talk to this one (raft replication and request forwarding). It is always <code>https</code> (Vault creates its own certificates for this) and by convention uses port <b>8201</b>, the API port + 1.</dd>
+      <dt>ui = true</dt><dd>serve the web interface at <code>/ui</code> on the listener. Off by default on a real server.</dd>
+    </dl>
+    <p class="result"><b>So:</b> one file says where data goes (disk), where Vault listens (port 8200, every interface, plain HTTP), how it introduces itself (api_addr, cluster_addr), and that the browser UI is on.</p>
+    <div class="foot"><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=490">Rahul Wagh · 8:10 the pasted file</a></div>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 360" role="img" aria-label="Clients (CLI, curl, browser) reach the Vault server on port 8200 through the tcp listener; the server stores encrypted data in the raft folder on disk; other Vault nodes connect on port 8201 via cluster_addr">
+      <defs><marker id="vd-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="26" class="d-th">CLIENTS</text>
+      <rect x="20" y="40" width="150" height="44" rx="8" class="d-box"/><text x="95" y="67" text-anchor="middle" class="d-t">vault CLI</text>
+      <rect x="20" y="96" width="150" height="44" rx="8" class="d-box"/><text x="95" y="123" text-anchor="middle" class="d-t">curl (HTTP API)</text>
+      <rect x="20" y="152" width="150" height="44" rx="8" class="d-box"/><text x="95" y="179" text-anchor="middle" class="d-t">browser → /ui</text>
+      <line x1="172" y1="62" x2="252" y2="112" class="d-line" marker-end="url(#vd-ar1)"/>
+      <line x1="172" y1="118" x2="252" y2="118" class="d-line" marker-end="url(#vd-ar1)"/>
+      <line x1="172" y1="174" x2="252" y2="126" class="d-line" marker-end="url(#vd-ar1)"/>
+      <rect x="256" y="40" width="250" height="250" rx="14" class="d-soft"/>
+      <text x="381" y="64" text-anchor="middle" class="d-tb">vault server -config=config.hcl</text>
+      <rect x="274" y="80" width="214" height="60" rx="8" class="d-box"/>
+      <text x="381" y="104" text-anchor="middle" class="d-tb">listener "tcp"</text>
+      <text x="381" y="126" text-anchor="middle" class="d-tm">0.0.0.0:8200 · API + UI</text>
+      <rect x="274" y="152" width="214" height="52" rx="8" class="d-box"/>
+      <text x="381" y="174" text-anchor="middle" class="d-tb">core: seal, tokens, policies</text>
+      <text x="381" y="194" text-anchor="middle" class="d-ts">secrets engines, auth methods</text>
+      <rect x="274" y="216" width="214" height="56" rx="8" class="d-box"/>
+      <text x="381" y="240" text-anchor="middle" class="d-tb">storage "raft"</text>
+      <text x="381" y="260" text-anchor="middle" class="d-tm">node_id = node1</text>
+      <line x1="381" y1="272" x2="381" y2="306" class="d-hue" marker-end="url(#vd-ar1)"/>
+      <rect x="271" y="308" width="220" height="40" rx="8" class="d-box"/>
+      <text x="381" y="333" text-anchor="middle" class="d-tm">./vault/data (encrypted)</text>
+      <rect x="560" y="120" width="124" height="80" rx="10" class="d-box"/>
+      <text x="622" y="148" text-anchor="middle" class="d-tb">other node</text>
+      <text x="622" y="168" text-anchor="middle" class="d-ts">(only in a</text>
+      <text x="622" y="186" text-anchor="middle" class="d-ts">cluster)</text>
+      <line x1="508" y1="160" x2="556" y2="160" class="d-line d-dash" marker-start="url(#vd-ar1)" marker-end="url(#vd-ar1)"/>
+      <text x="532" y="150" text-anchor="middle" class="d-tm">:8201</text>
+      <text x="532" y="230" text-anchor="middle" class="d-ts">cluster_addr</text>
+    </svg>
+    <figcaption>What each block of <code>config.hcl</code> controls. Clients only ever talk to the listener on port 8200. Data reaches the disk already encrypted. Port 8201 matters only when several Vault servers form a cluster.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Other storage choices you will meet</h3>
+  <div class="tbl"><table>
+    <tr><th>Backend</th><th>Where data lives</th><th>When to use</th></tr>
+    <tr><td><code>raft</code> (integrated storage)</td><td>Local disk on each Vault server, replicated between them</td><td>HashiCorp's recommended default. 3 or 5 servers for high availability.</td></tr>
+    <tr><td><code>file</code></td><td>One folder on one machine</td><td>Single-server labs. The jhooq article uses it (chapter 9). No high availability.</td></tr>
+    <tr><td><code>consul</code></td><td>A separate Consul cluster</td><td>Older setups; needs a second system to run.</td></tr>
+    <tr><td><code>inmem</code></td><td>RAM</td><td>What dev mode uses. Never for real data.</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>What a production listener looks like</h3>
+  <p>The video turns TLS off "for experimental purposes only" and says that in production TLS must be on, so the UI and the REST endpoint are served over HTTPS. Here is that listener. You need a certificate (<code>.crt</code>, including any intermediate certificates) and its private key (<code>.key</code>), for example from your company's certificate authority or Let's Encrypt.</p>
+  <div class="term">
+    <p class="does"><span class="tag">config.hcl</span>The same server, production style: HTTPS, absolute paths, real addresses.</p>
+    <div class="code"><pre><code>storage "raft" {
+  path    = "/opt/vault/data"
+  node_id = "vault-1"
+}
+
+listener "tcp" {
+  address         = "0.0.0.0:8200"
+  cluster_address = "0.0.0.0:8201"
+  tls_cert_file   = "/opt/vault/tls/vault.crt"
+  tls_key_file    = "/opt/vault/tls/vault.key"
+  tls_min_version = "tls12"
+}
+
+disable_mlock = true
+
+api_addr     = "https://vault-1.example.internal:8200"
+cluster_addr = "https://vault-1.example.internal:8201"
+ui           = true</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>cluster_address</dt><dd>(inside the listener) the local interface and port to accept cluster traffic on</dd><dt>tls_cert_file</dt><dd>path to the server certificate (PEM). Vault presents it to every client.</dd><dt>tls_key_file</dt><dd>path to the matching private key. Readable only by the <code>vault</code> user.</dd><dt>tls_min_version</dt><dd>refuse old TLS versions; <code>tls12</code> is the default, <code>tls13</code> is stricter</dd><dt>https://vault-1…</dt><dd>use a DNS name that appears in the certificate, otherwise clients reject it</dd></dl>
+    <p class="result"><b>Clients then use</b> <code>export VAULT_ADDR=https://vault-1.example.internal:8200</code>. If the certificate comes from a private CA, also set <code>VAULT_CACERT=/path/to/ca.pem</code> so the CLI trusts it.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>If the server has TLS disabled but you set <code>VAULT_ADDR=https://…</code>, the CLI fails with <code>http: server gave HTTP response to HTTPS client</code>. The opposite mistake (server on HTTPS, client using <code>http://</code>) gives <code>Client sent an HTTP request to an HTTPS server</code>. The scheme in <code>VAULT_ADDR</code> must match the listener.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">First start</div><h2>Start the server, and keep it running</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Create the data folder and the config file with <code>mkdir</code>, <code>touch</code> and <code>vi</code></li><li>Why <code>127.0.0.1</code> only works from the same machine and <code>0.0.0.0</code> works from outside</li><li>Start with <code>vault server -config=config.hcl</code> and read its start-up banner</li><li>Point the CLI at it with <code>VAULT_ADDR</code></li><li>Run it properly as a systemd service, or in Docker</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=413">Rahul Wagh · 6:53</a><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=517">Rahul Wagh · 8:37 0.0.0.0</a><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=595">Rahul Wagh · 9:55 start</a><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=646">Rahul Wagh · 10:46 VAULT_ADDR</a></div>
+
+  <p>The video runs Vault on an <b>Ubuntu</b> virtual machine in AWS (an <b>EC2 instance</b>). Vault is already installed there from the earlier lessons; chapter 9 repeats the install commands. First you create the folder that <code>storage "raft"</code> points at, and an empty config file.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Make the data folder, create the config file and open it in the <code>vi</code> editor.</p>
+    <div class="code"><pre><code>mkdir -p vault/data
+touch config.hcl
+ls -l
+ls vault
+vi config.hcl</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mkdir -p vault/data</dt><dd>make folder <code>vault</code> and, inside it, <code>data</code>. <code>-p</code> creates parent folders as needed and does not complain if they already exist.</dd><dt>touch config.hcl</dt><dd>create an empty file (the video first types the command wrong, then fixes it)</dd><dt>ls -l</dt><dd>list the current folder in long form: you should see <code>config.hcl</code> (0 bytes) and the <code>vault</code> folder</dd><dt>ls vault</dt><dd>shows <code>data</code> inside <code>vault</code></dd><dt>vi config.hcl</dt><dd>open the file in <b>vi</b>. Press <kbd>i</kbd> to insert, paste the config from chapter 2, press <kbd>Esc</kbd>, type <code>:wq</code> and <kbd>Enter</kbd> to write and quit. Prefer <code>nano config.hcl</code> if vi feels hostile.</dd></dl>
+    <p class="result"><b>Check it</b> with <code>cat config.hcl</code>: the four parts (storage, listener, addresses, ui) should be printed in order, just as the video shows at 9:02.</p>
+  </div>
+
+  <h3><span class="dot"></span>127.0.0.1 or 0.0.0.0?</h3>
+  <p>A computer has several <b>network interfaces</b>: the <b>loopback</b> interface (<code>127.0.0.1</code>, also called <code>localhost</code>), which only programs on the same machine can reach, and one or more real interfaces with addresses other machines can reach (on EC2, a private IP like <code>172.31.5.20</code>, mapped to a public IP). The <code>address</code> in the listener is the interface Vault <b>binds</b> to (listens on).</p>
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="With address 127.0.0.1 only clients on the EC2 machine reach Vault; with 0.0.0.0 a laptop browser reaches it through the public IP if the security group allows port 8200">
+      <defs><marker id="vd-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="26" class="d-th">ADDRESS = "127.0.0.1:8200"</text>
+      <rect x="20" y="40" width="120" height="44" rx="8" class="d-box"/><text x="80" y="67" text-anchor="middle" class="d-t">your laptop</text>
+      <rect x="250" y="34" width="420" height="96" rx="12" class="d-soft"/>
+      <text x="262" y="54" class="d-tb">EC2 instance</text>
+      <rect x="270" y="66" width="150" height="50" rx="8" class="d-box"/><text x="345" y="96" text-anchor="middle" class="d-t">vault CLI (same box)</text>
+      <rect x="500" y="66" width="150" height="50" rx="8" class="d-box"/><text x="575" y="88" text-anchor="middle" class="d-tb">Vault</text><text x="575" y="106" text-anchor="middle" class="d-tm">lo 127.0.0.1 only</text>
+      <line x1="422" y1="91" x2="496" y2="91" class="d-good" marker-end="url(#vd-ar2)"/>
+      <line x1="142" y1="62" x2="246" y2="62" class="d-bad" marker-end="url(#vd-ar2)"/>
+      <text x="194" y="54" text-anchor="middle" class="d-ts">refused</text>
+      <text x="20" y="176" class="d-th">ADDRESS = "0.0.0.0:8200"</text>
+      <rect x="20" y="194" width="120" height="44" rx="8" class="d-box"/><text x="80" y="221" text-anchor="middle" class="d-t">your laptop</text>
+      <rect x="156" y="190" width="156" height="52" rx="8" class="d-box"/><text x="234" y="212" text-anchor="middle" class="d-tb">security group</text><text x="234" y="230" text-anchor="middle" class="d-tm">TCP 8200 from my IP</text>
+      <rect x="330" y="184" width="340" height="96" rx="12" class="d-soft"/>
+      <text x="342" y="204" class="d-tb">EC2 instance (public IP)</text>
+      <rect x="500" y="216" width="150" height="50" rx="8" class="d-box"/><text x="575" y="238" text-anchor="middle" class="d-tb">Vault</text><text x="575" y="256" text-anchor="middle" class="d-tm">all interfaces</text>
+      <line x1="142" y1="216" x2="152" y2="216" class="d-good" marker-end="url(#vd-ar2)"/>
+      <line x1="314" y1="216" x2="496" y2="236" class="d-good" marker-end="url(#vd-ar2)"/>
+      <text x="415" y="262" text-anchor="middle" class="d-ts">http://PUBLIC_IP:8200/ui</text>
+    </svg>
+    <figcaption>Binding to <code>127.0.0.1</code> means only programs on the server itself can connect. Binding to <code>0.0.0.0</code> accepts connections on every interface, so a browser elsewhere can reach the UI, provided the AWS <b>security group</b> (the instance's firewall) allows TCP port 8200.</figcaption>
+  </figure>
+  <div class="note careful"><span class="k">Careful</span><p><code>0.0.0.0</code> plus <code>tls_disable</code> plus a security group open to <code>0.0.0.0/0</code> publishes an unencrypted secrets server to the whole internet. For a demo, allow port 8200 only from <b>your own IP</b> (<code>x.x.x.x/32</code>) and delete the instance afterwards. The video calls 0.0.0.0 a "loopback address"; strictly, 0.0.0.0 means "all interfaces" and 127.0.0.1 is the loopback.</p></div>
+
+  <h3><span class="dot"></span>Start the server</h3>
+  <p>In dev mode you added <code>-dev</code>. Now you give the configuration file instead.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Start a real (non-dev) Vault server in the foreground using <code>config.hcl</code>.</p>
+    <div class="code"><pre><code>vault server -config=config.hcl</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>server</dt><dd>run Vault as a server, not as a client command</dd><dt>-config=config.hcl</dt><dd>read settings from this file. You may pass a folder instead; every <code>.hcl</code> and <code>.json</code> file in it is merged. You may also repeat <code>-config</code>.</dd></dl>
+    <pre><code>==&gt; Vault server configuration:
+
+             Api Address: http://127.0.0.1:8200
+                     Cgo: disabled
+         Cluster Address: https://127.0.0.1:8201
+              Listener 1: tcp (addr: "0.0.0.0:8200", cluster address: "0.0.0.0:8201", max_request_duration: "1m30s", max_request_size: "33554432", tls: "disabled")
+                   Mlock: supported: true, enabled: false
+           Recovery Mode: false
+                 Storage: raft (HA available)
+                 Version: Vault v2.2.2, built 2026-11-11T13:53:02Z
+
+==&gt; Vault server started! Log data will stream in below:
+
+[INFO]  proxy environment: http_proxy="" https_proxy="" no_proxy=""
+[INFO]  incrementing seal generation: generation=1
+[INFO]  core: Initializing version history cache for core</code></pre>
+    <p class="result"><b>Read the banner:</b> <i>Api Address</i> and <i>Cluster Address</i> echo your config; <i>Listener 1</i> confirms the port and <code>tls: "disabled"</code>; <i>Mlock enabled: false</i> matches <code>disable_mlock</code>; <i>Storage: raft (HA available)</i> means a cluster could be formed. The terminal now belongs to the server; leave it open.</p>
+  </div>
+
+  <h3><span class="dot"></span>Point the CLI at the server</h3>
+  <p>Open a <b>second</b> terminal (the first is busy running the server). The CLI needs to know where the server is. Without <code>VAULT_ADDR</code> it assumes <code>https://127.0.0.1:8200</code>, which fails here because TLS is off.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Tell the Vault CLI where the server is, then ask for its status.</p>
+    <div class="code"><pre><code>export VAULT_ADDR='http://127.0.0.1:8200'
+vault status
+echo "exit code: $?"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>export VAULT_ADDR=…</dt><dd>set the variable for this shell and every program it starts. Add it to <code>~/.bashrc</code> to keep it.</dd><dt>http://</dt><dd>must match the listener (TLS disabled → http)</dd><dt>$?</dt><dd>the exit code of the last command. <code>vault status</code> returns 0 = unsealed, 2 = sealed, 1 = error. Scripts use this.</dd></dl>
+    <pre><code>Key                     Value
+---                     -----
+Seal Type               shamir
+Initialized             false
+Sealed                  true
+Total Shares            0
+Threshold               0
+Unseal Progress         0/0
+Unseal Nonce            n/a
+Version                 2.2.2
+Storage Type            raft
+HA Enabled              true
+exit code: 2</code></pre>
+    <p class="result"><b>So:</b> the server is up ("Connection refused" is gone), but <b>Initialized false</b> and <b>Sealed true</b>. It cannot store or return anything yet. Chapter 4 fixes that.</p>
+  </div>
+
+  <h3><span class="dot"></span>Keeping it running: a systemd service</h3>
+  <p>The video admits the server only runs while that terminal is open: "I need to make it run as a background process (daemon) or as a service in the Linux system." On Linux the standard way is <b>systemd</b>, the program that starts and supervises services. The official <code>vault</code> package from HashiCorp's apt/yum repository already installs a <code>vault</code> user, a unit file at <code>/usr/lib/systemd/system/vault.service</code> and a config at <code>/etc/vault.d/vault.hcl</code>. You only edit the config and start the service.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Install your config where the packaged service expects it, then start Vault at boot and now.</p>
+    <div class="code"><pre><code>sudo mkdir -p /opt/vault/data
+sudo chown -R vault:vault /opt/vault
+sudo cp config.hcl /etc/vault.d/vault.hcl      # with path = "/opt/vault/data"
+sudo chown vault:vault /etc/vault.d/vault.hcl
+sudo chmod 640 /etc/vault.d/vault.hcl
+sudo systemctl enable --now vault
+systemctl status vault --no-pager
+sudo journalctl -u vault -f</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>chown -R vault:vault</dt><dd>the service runs as the unprivileged <code>vault</code> user, so it must own the data folder (otherwise: <code>failed to open bolt file … permission denied</code>)</dd><dt>chmod 640</dt><dd>owner can read/write, group can read, others nothing</dd><dt>systemctl enable --now</dt><dd><code>enable</code> = start at every boot; <code>--now</code> = also start it immediately</dd><dt>systemctl status</dt><dd>shows <code>active (running)</code> and the last log lines</dd><dt>journalctl -u vault -f</dt><dd>follow (<code>-f</code>) the service's logs; <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop watching</dd></dl>
+    <p class="result"><b>Remember:</b> a restarted service comes back <b>sealed</b>. After a reboot someone (or auto-unseal, chapter 5) must unseal it again.</p>
+  </div>
+
+  <h3><span class="dot"></span>Try it on your laptop with Docker</h3>
+  <p>No EC2 instance? The same configuration runs in Docker. This is exactly how the outputs on this page were produced (Docker 29, image <code>hashicorp/vault:2.2.2</code>). Since Vault 2.0 the image runs as the <code>vault</code> user, so the data volume must belong to that user.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Run a raft-backed Vault server in a container, with the config file from chapter 2 (change <code>path</code> to <code>"/vault/data"</code>).</p>
+    <div class="code"><pre><code>docker volume create vault-data
+docker run --rm --user root -v vault-data:/vault/data hashicorp/vault:2.2.2 \
+  chown -R vault:vault /vault/data
+
+docker run -d --name vault -p 8200:8200 \
+  -v "$PWD/config.hcl":/vault/config/config.hcl:ro \
+  -v vault-data:/vault/data \
+  hashicorp/vault:2.2.2 vault server -config=/vault/config/config.hcl
+
+docker logs vault | head -20
+export VAULT_ADDR='http://127.0.0.1:8200'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker volume create</dt><dd>a named storage area Docker keeps between container restarts (your "disk")</dd><dt>--user root … chown</dt><dd>a one-off container that hands the volume to the <code>vault</code> user (uid 100)</dd><dt>-d --name vault</dt><dd>run in the background and call the container <code>vault</code></dd><dt>-p 8200:8200</dt><dd>publish container port 8200 on your laptop's port 8200</dd><dt>:ro</dt><dd>mount the config read-only</dd><dt>vault server -config=…</dt><dd>the command run inside the container</dd></dl>
+    <p class="result"><b>Clean up later</b> with <code>docker rm -f vault &amp;&amp; docker volume rm vault-data</code>. The <a href="lab-vault.html">Vault lab</a> builds on this.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Initialisation</div><h2>Initialise: unseal keys and a root token</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What <code>vault operator init</code> creates and why it runs only once</li><li>Unseal key shares, the threshold, and the initial root token</li><li>Choosing the number of shares and protecting them with PGP</li><li>The same step through the HTTP API</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=697">Rahul Wagh · 11:37</a><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=750">Rahul Wagh · 12:30 init output</a></div>
+
+  <p><b>Initialising</b> is the one-time birth of a Vault server. Vault generates the keys that encrypt everything it will ever store, splits the most important one into pieces, and creates the first login. The video calls it "a mandatory step" and runs it right after exporting <code>VAULT_ADDR</code>. (The auto-captions say "operator initialize"; the real command is <code>vault operator init</code>.)</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Initialise this brand-new Vault: create the encryption keys, split the root key into 5 shares (any 3 can unseal), and create the initial root token.</p>
+    <div class="code"><pre><code>vault operator init</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>operator</dt><dd>the group of commands for running the server itself (init, unseal, seal, raft, rekey…)</dd><dt>init</dt><dd>initialise. With no flags: 5 key shares, threshold 3, output printed as text.</dd></dl>
+    <pre><code>Unseal Key 1: F17WxwlRpddnfJd52WiYY/1G4tPf…
+Unseal Key 2: B4osv1DSlysXAiC4zuhkHGWYnByr…
+Unseal Key 3: q9CPY9t0wR+wbszJkMGAXy9tNwAx…
+Unseal Key 4: LEVXEKAyaEJGevRYNZpzgEHIemo9…
+Unseal Key 5: r0pR4+j0KFTmTRgsg1i8DxkDk2x6…
+
+Initial Root Token: hvs.EXAMPLE-not-a-real-token
+
+Vault initialized with 5 key shares and a key threshold of 3. Please securely
+distribute the key shares printed above. When the Vault is re-sealed,
+restarted, or stopped, you must supply at least 3 of these keys to unseal it
+before it can start servicing requests.
+
+Vault does not store the generated root key. Without at least 3 keys to
+reconstruct the root key, Vault will remain permanently sealed!</code></pre>
+    <p class="result"><b>Two things to save right now:</b> the five <b>unseal keys</b> and the <b>Initial Root Token</b> (it starts with <code>hvs.</code>, "HashiCorp Vault service token"). This output is shown <b>once</b>. The video copies them into a notepad because the UI will ask for them; in real life each key goes to a different trusted person.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>"Without at least 3 keys … Vault will remain permanently sealed" is literal. If you lose more than two keys, nobody, including HashiCorp, can ever read that Vault's data again. And <code>init</code> works only once: running it again answers <code>Vault is already initialized</code>.</p></div>
+
+  <h3><span class="dot"></span>Choosing the numbers, and protecting the keys</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Initialise with your own share count and threshold, and encrypt each share for a named person with their PGP public key (variant of the command above; use it instead, not after).</p>
+    <div class="code"><pre><code>vault operator init \
+  -key-shares=5 \
+  -key-threshold=3 \
+  -pgp-keys="alice.asc,bob.asc,carol.asc,dave.asc,erin.asc" \
+  -root-token-pgp-key="ops-lead.asc" \
+  -format=json &gt; init.json</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-key-shares=5</dt><dd>how many pieces to cut the root key into (1–256)</dd><dt>-key-threshold=3</dt><dd>how many pieces are needed to put it back together (≤ shares). For a single-person lab, <code>-key-shares=1 -key-threshold=1</code> is common.</dd><dt>-pgp-keys</dt><dd>one public key file per share; share N is encrypted for key N, so only that person can read it</dd><dt>-root-token-pgp-key</dt><dd>encrypt the root token too</dd><dt>-format=json</dt><dd>machine-readable output (fields <code>unseal_keys_b64</code>, <code>unseal_keys_hex</code>, <code>root_token</code>)</dd><dt>&gt; init.json</dt><dd>save to a file. Move it somewhere safe immediately; never commit it to Git.</dd></dl>
+    <p class="result"><b>Result:</b> the same init, but nobody, not even the person who ran the command, ever sees the shares in plain text.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">HTTP API</span>The same initialisation with <code>curl</code> (chapter 8 explains the API). No token is needed because none exists yet.</p>
+    <div class="code"><pre><code>curl -s --request PUT \
+  --data '{"secret_shares": 5, "secret_threshold": 3}' \
+  http://127.0.0.1:8200/v1/sys/init | jq</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--request PUT</dt><dd>the HTTP method for "create/set" on this endpoint (POST works too)</dd><dt>--data '{…}'</dt><dd>the JSON body: <code>secret_shares</code> and <code>secret_threshold</code> are the API names for shares and threshold</dd><dt>/v1/sys/init</dt><dd>the initialisation endpoint</dd><dt>| jq</dt><dd>pretty-print the JSON (install <code>jq</code> with apt/brew)</dd></dl>
+    <p class="result"><b>You'll see</b> <code>{"keys": [5 hex strings], "keys_base64": [5 base64 strings], "root_token": "hvs.…"}</code>. Before init, <code>curl http://127.0.0.1:8200/v1/sys/init</code> returns <code>{"initialized":false}</code>; afterwards <code>{"initialized":true}</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Seal and unseal</div><h2>Sealed, unsealed, and auto-unseal</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What "sealed" really means: the data is there but Vault can't decrypt it</li><li>The key chain: unseal shares → root key → keyring → your data</li><li>Shamir's secret sharing in plain words</li><li>Unsealing with <code>vault operator unseal</code>, three times</li><li>Sealing on purpose, and auto-unseal with AWS KMS</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=775">Rahul Wagh · 12:55</a><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=827">Rahul Wagh · 13:47 sealed state</a><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=879">Rahul Wagh · 14:39 unseal command</a></div>
+
+  <p>The video explains the idea with a small diagram: you start the server, you initialise it and get unseal keys, and the server starts in a <b>sealed</b> (closed) state. While sealed, the data folder (<code>vault/data</code>) is there on disk, but Vault "cannot perform any read or write operations". To use it you move it to the <b>unsealed</b> state by entering unseal keys.</p>
+  <p>Why? Everything in <code>vault/data</code> is <b>encrypted</b>. The key that decrypts it is itself encrypted, and the key for <i>that</i> is never written to disk at all. At start-up Vault knows where the data is but has no way to read it. Unsealing is the act of rebuilding the missing key in memory.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Three of five unseal key shares are combined with Shamir's algorithm into the root key, which decrypts the keyring, whose encryption key decrypts the data in storage">
+      <defs><marker id="vd-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="24" class="d-th">5 SHARES (5 PEOPLE)</text>
+      <rect x="20" y="36" width="96" height="34" rx="8" class="d-soft"/><text x="68" y="58" text-anchor="middle" class="d-tm">key 1 ✓</text>
+      <rect x="20" y="78" width="96" height="34" rx="8" class="d-box"/><text x="68" y="100" text-anchor="middle" class="d-tm">key 2</text>
+      <rect x="20" y="120" width="96" height="34" rx="8" class="d-soft"/><text x="68" y="142" text-anchor="middle" class="d-tm">key 3 ✓</text>
+      <rect x="20" y="162" width="96" height="34" rx="8" class="d-box"/><text x="68" y="184" text-anchor="middle" class="d-tm">key 4</text>
+      <rect x="20" y="204" width="96" height="34" rx="8" class="d-soft"/><text x="68" y="226" text-anchor="middle" class="d-tm">key 5 ✓</text>
+      <line x1="118" y1="53" x2="176" y2="128" class="d-hue" marker-end="url(#vd-ar3)"/>
+      <line x1="118" y1="137" x2="176" y2="137" class="d-hue" marker-end="url(#vd-ar3)"/>
+      <line x1="118" y1="221" x2="176" y2="146" class="d-hue" marker-end="url(#vd-ar3)"/>
+      <rect x="180" y="108" width="120" height="58" rx="10" class="d-box"/>
+      <text x="240" y="132" text-anchor="middle" class="d-tb">Shamir</text>
+      <text x="240" y="152" text-anchor="middle" class="d-ts">any 3 of 5</text>
+      <line x1="302" y1="137" x2="340" y2="137" class="d-line" marker-end="url(#vd-ar3)"/>
+      <rect x="344" y="108" width="110" height="58" rx="10" class="d-fill"/>
+      <text x="399" y="134" text-anchor="middle" class="d-tw">root key</text>
+      <text x="399" y="153" text-anchor="middle" class="d-tw">(RAM only)</text>
+      <line x1="456" y1="137" x2="514" y2="137" class="d-line" marker-end="url(#vd-ar3)"/>
+      <text x="486" y="98" text-anchor="middle" class="d-tm">decrypts</text>
+      <rect x="518" y="108" width="162" height="58" rx="10" class="d-box"/>
+      <text x="599" y="132" text-anchor="middle" class="d-tb">keyring</text>
+      <text x="599" y="152" text-anchor="middle" class="d-ts">holds the encryption key</text>
+      <line x1="599" y1="168" x2="599" y2="206" class="d-line" marker-end="url(#vd-ar3)"/>
+      <text x="610" y="192" class="d-tm">decrypts</text>
+      <rect x="470" y="210" width="210" height="58" rx="10" class="d-soft"/>
+      <text x="575" y="234" text-anchor="middle" class="d-tb">storage (vault/data)</text>
+      <text x="575" y="254" text-anchor="middle" class="d-ts">secrets, tokens, policies</text>
+      <rect x="180" y="210" width="260" height="96" rx="10" class="d-box"/>
+      <text x="196" y="234" class="d-tb">On disk (always encrypted)</text>
+      <text x="196" y="256" class="d-t">keyring: encrypted by root key</text>
+      <text x="196" y="276" class="d-t">data: encrypted by keyring</text>
+      <text x="196" y="296" class="d-t">root key: NOT on disk</text>
+    </svg>
+    <figcaption>The key chain. Unsealing rebuilds the <b>root key</b> in memory from enough shares; the root key decrypts the <b>keyring</b>; the keyring's encryption key decrypts each record as it is read. Sealing (or a restart) throws the root key away again.</figcaption>
+  </figure>
+
+  <div class="story"><p>Imagine a bank vault whose door needs a code, and the code was cut into five strips of paper, one for each of five managers. Any three strips, laid side by side, reveal the code; two strips reveal nothing at all. No single manager can open the vault alone, and two managers on holiday don't stop the bank opening. That is <b>Shamir's secret sharing</b>, the maths Vault uses (seal type <code>shamir</code>).</p></div>
+
+  <h3><span class="dot"></span>Unseal from the command line</h3>
+  <p>The video mentions <code>vault operator unseal</code> but uses the UI instead, calling the command "not interactive enough". It is easy, though: run it once per key, with a different key each time, until the threshold is reached.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Give Vault one unseal key share. Repeat with different keys until progress reaches the threshold.</p>
+    <div class="code"><pre><code>vault operator unseal        # prompts for a key, input hidden
+vault operator unseal        # second, different key
+vault operator unseal        # third key: Vault unseals</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>operator unseal</dt><dd>submit one share. With no argument it asks for the key without echoing it, so it does not land in your shell history. (<code>vault operator unseal &lt;key&gt;</code> also works but leaves the key in history.)</dd><dt>-reset</dt><dd>(optional flag) throw away the shares entered so far and start again</dd></dl>
+    <pre><code>Key                     Value
+---                     -----
+Seal Type               shamir
+Initialized             true
+Sealed                  true
+Total Shares            5
+Threshold               3
+Unseal Progress         1/3
+Unseal Nonce            98bf83e4-54d8-ce6f-e11c-7743acbc8b58
+...
+(after the third key)
+Sealed                  false
+Cluster Name            vault-cluster-ff5e2201
+HA Enabled              true
+HA Mode                 standby
+Active Node Address     &lt;none&gt;
+Raft Committed Index    33</code></pre>
+    <p class="result"><b>Read it:</b> <i>Unseal Progress 1/3</i> after the first key, 2/3 after the second, then <b>Sealed false</b>. <i>HA Mode standby</i> right after unsealing is normal: a second later raft elects this single node leader and <code>vault status</code> shows <code>active</code>. The <i>Unseal Nonce</i> ties the shares of one unseal attempt together. Different people can enter their share from different computers.</p>
+  </div>
+
+  <h3><span class="dot"></span>Sealing on purpose</h3>
+  <p>If you suspect an intrusion, <b>seal</b> Vault: it drops the root key from memory and stops answering secret requests at once. A restart has the same effect.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Seal Vault immediately (needs a token with <code>sudo</code> on <code>sys/seal</code>, e.g. root).</p>
+    <div class="code"><pre><code>vault operator seal
+vault status | grep Sealed</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>operator seal</dt><dd>calls <code>PUT /v1/sys/seal</code></dd><dt>grep Sealed</dt><dd>show only the line that matters</dd></dl>
+    <p class="result"><b>You'll see</b> <code>Success! Vault is sealed.</code> then <code>Sealed true</code>. Any secret request now gets HTTP 503 <code>{"errors":["Vault is sealed"]}</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Auto-unseal: no humans at 3 a.m.</h3>
+  <p>Typing three keys after every reboot does not scale. With <b>auto-unseal</b> Vault asks a cloud key service (AWS KMS, Azure Key Vault, GCP Cloud KMS, an HSM, or another Vault's Transit engine) to decrypt the root key at start-up. You add a <code>seal</code> block to the config <i>before</i> running <code>init</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">config.hcl</span>Let AWS KMS unseal Vault automatically. The EC2 instance's IAM role needs <code>kms:Encrypt</code>, <code>kms:Decrypt</code> and <code>kms:DescribeKey</code> on this key.</p>
+    <div class="code"><pre><code>seal "awskms" {
+  region     = "eu-central-1"
+  kms_key_id = "alias/vault-unseal"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>seal "awskms"</dt><dd>use AWS Key Management Service instead of Shamir shares</dd><dt>region</dt><dd>the region of the KMS key</dd><dt>kms_key_id</dt><dd>the key's ID, ARN or alias. Credentials come from the instance role (never put access keys in this file).</dd></dl>
+    <p class="result"><b>Then</b> initialise with <code>vault operator init -recovery-shares=5 -recovery-threshold=3</code>. You get <b>recovery keys</b> instead of unseal keys: they cannot unseal Vault, but they are needed for sensitive operations such as generating a new root token.</p>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p>Sealed = data present, key missing. Unseal = rebuild the root key from <i>threshold</i> shares (or let KMS do it). Every restart re-seals a Shamir-sealed Vault.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Root token</div><h2>Looking after the root token</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What the root token can do, and why it should not live on</li><li>Log in, create an admin policy and a named admin login</li><li>Revoke the root token</li><li>Get a new root token in an emergency with <code>generate-root</code> (and what changed in Vault 2.0)</li><li>Turn on an audit device so every action is recorded</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=1010">Rahul Wagh · 16:50 root token login</a></div>
+
+  <p>The <b>root token</b> has the special <code>root</code> policy: it may do anything, and it never expires (<code>ttl 0s</code>). The video logs in with it and says "you are now logged in as a root user". That is fine for a first look. HashiCorp's guidance is stricter: use the initial root token only to set up a real admin login, then <b>revoke</b> it, and create a fresh one only in an emergency.</p>
+  <div class="story"><p>The root token is the building's master key. The locksmith uses it on day one to cut keys for each department head, then locks it in a sealed envelope in the safe (here: destroys it, because a new one can be made later if enough managers agree). Nobody carries the master key around in their pocket.</p></div>
+
+  <h3><span class="dot"></span>Step by step</h3>
+  <div class="term">
+    <p class="does"><span class="tag">admin.hcl</span>A policy for day-to-day administrators: manage auth methods, policies, secrets engines and leases, without being root.</p>
+    <div class="code"><pre><code># Manage auth methods
+path "auth/*" {
+  capabilities = ["create", "read", "update", "delete", "list", "sudo"]
+}
+path "sys/auth/*" {
+  capabilities = ["create", "update", "delete", "sudo"]
+}
+path "sys/auth" {
+  capabilities = ["read"]
+}
+
+# Manage ACL policies
+path "sys/policies/acl/*" {
+  capabilities = ["create", "read", "update", "delete", "list", "sudo"]
+}
+path "sys/policies/acl" {
+  capabilities = ["list"]
+}
+
+# Manage secrets engines
+path "sys/mounts/*" {
+  capabilities = ["create", "read", "update", "delete", "list", "sudo"]
+}
+path "sys/mounts" {
+  capabilities = ["read"]
+}
+
+# Read health and manage leases
+path "sys/health" {
+  capabilities = ["read", "sudo"]
+}
+path "sys/leases/*" {
+  capabilities = ["create", "read", "update", "delete", "list", "sudo"]
+}
+
+# Work with the KV v2 engine mounted at secret/
+path "secret/*" {
+  capabilities = ["create", "read", "update", "delete", "list"]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>path "…" { }</dt><dd>a rule for one API path; <code>*</code> matches anything after it</dd><dt>capabilities</dt><dd>what is allowed: <code>create</code> / <code>update</code> (write), <code>read</code>, <code>delete</code>, <code>list</code>, and <code>sudo</code> (needed for some root-protected paths such as <code>sys/auth/*</code>)</dd><dt>no rule = deny</dt><dd>Vault denies anything not explicitly allowed</dd></dl>
+    <p class="result"><b>So:</b> admins can run the platform but cannot, for example, seal Vault or read other teams' engines unless you add those paths.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Log in as root once, create the admin policy and an admin user, switch to that user, then revoke the root token.</p>
+    <div class="code"><pre><code>vault login                                   # paste the Initial Root Token
+vault policy write admin admin.hcl
+vault auth enable userpass
+vault write auth/userpass/users/ops-admin \
+    password='use-a-long-random-password' \
+    token_policies=admin
+vault login -method=userpass username=ops-admin
+vault token revoke "hvs.EXAMPLE-not-a-real-token"   # the old root token
+vault token lookup                             # check who you are now</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>vault login</dt><dd>asks for a token, checks it, and saves it in <code>~/.vault-token</code> so later commands use it</dd><dt>policy write admin admin.hcl</dt><dd>store the file as a policy named <code>admin</code></dd><dt>auth enable userpass</dt><dd>turn on username + password login at <code>auth/userpass/</code></dd><dt>users/ops-admin</dt><dd>create the user; <code>token_policies</code> are attached to every token it gets at login</dd><dt>-method=userpass</dt><dd>log in with username/password instead of a token (prompts for the password)</dd><dt>token revoke</dt><dd>kill a token immediately; tokens it created die too. Logged in as root you can use <code>vault token revoke -self</code>.</dd><dt>token lookup</dt><dd>show the current token's policies and TTL</dd></dl>
+    <p class="result"><b>You'll see</b> <code>Success! Revoked token (if it existed)</code>, and <code>vault token lookup</code> shows <code>policies [admin default]</code> with a TTL of 768h (32 days, the default) instead of <code>[root]</code> with <code>0s</code>. Production setups use an identity provider (OIDC, LDAP) instead of userpass.</p>
+  </div>
+
+  <h3><span class="dot"></span>Emergency: generating a new root token</h3>
+  <p>If you need root again (for example, every admin was locked out by a bad policy), a quorum of unseal-key holders (or recovery-key holders) can create a new root token together. Nobody can do it alone.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Start a root-token generation, let 3 key holders contribute, then decode the result.</p>
+    <div class="code"><pre><code>vault operator generate-root -init                # prints a Nonce and an OTP
+vault operator generate-root                      # each holder: enter their key
+vault operator generate-root                      # (3 times in total)
+vault operator generate-root                      # last one prints "Encoded Token"
+vault operator generate-root -decode="&lt;encoded token&gt;" -otp="&lt;OTP&gt;"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-init</dt><dd>start an attempt; Vault creates a one-time password (<b>OTP</b>, 28 characters) used to encrypt the new token</dd><dt>(no flag)</dt><dd>contribute one key share; progress goes 1/3, 2/3, 3/3</dd><dt>-decode, -otp</dt><dd>turn the encoded token into a usable <code>hvs.</code> token</dd><dt>-status / -cancel</dt><dd>check progress, or abandon the attempt</dd></dl>
+    <p class="result"><b>Vault 2.0 change:</b> the <code>sys/generate-root</code> and <code>sys/rekey</code> endpoints now require an authenticated token by default (tested: without one you get <code>Code: 403 … permission denied</code>). If nobody has a working token, an operator adds <code>enable_unauthenticated_access = ["generate-root"]</code> to the server config and restarts, then removes it again afterwards.</p>
+  </div>
+
+  <h3><span class="dot"></span>Record everything: the audit device</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Log every request and response (with secret values hashed) to a file.</p>
+    <div class="code"><pre><code>sudo mkdir -p /var/log/vault &amp;&amp; sudo chown vault:vault /var/log/vault
+vault audit enable file file_path=/var/log/vault/audit.log
+vault audit list</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>audit enable file</dt><dd>turn on the <code>file</code> audit device</dd><dt>file_path=</dt><dd>where to write JSON lines; <code>stdout</code> is handy in containers</dd><dt>audit list</dt><dd>show enabled devices</dd></dl>
+    <p class="result"><b>You'll see</b> <code>Success! Enabled the file audit device at: file/</code>. Careful: if every enabled audit device fails to write (disk full), Vault <b>refuses requests</b> rather than act unrecorded. Rotate the file with logrotate and monitor disk space.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"What do you do with the initial root token?" Use it to configure an auth method and admin policy, then revoke it. Generate a new one with <code>vault operator generate-root</code> and a quorum of key holders only for emergencies, and revoke it again when done. Unseal keys go to different people, ideally PGP-encrypted at init.</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Web UI</div><h2>A tour of the web UI</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Opening the UI at <code>http://PUBLIC_IP:8200/ui</code></li><li>Initialising and unsealing from the browser ("1 of 3 keys provided")</li><li>Signing in with a token, and the root-token warning</li><li>Every area of the current UI and the CLI command each one matches</li><li>Creating a secret by clicking</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=904">Rahul Wagh · 15:04</a><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=983">Rahul Wagh · 16:23 unseal in UI</a><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=1035">Rahul Wagh · 17:15 logged in</a></div>
+
+  <p>Because the config has <code>ui = true</code>, the server also serves a website. The video shows the EC2 console first (the instance, its <b>Public IPv4 address</b>), then opens a browser tab at <code>http://&lt;public-ip&gt;:8200/ui</code>. The screens below are from Vault 2.2.2; the video's older UI looked different but had the same steps.</p>
+  <ol class="steps">
+    <li><b>Open the UI.</b> Go to <code>http://&lt;public-ip&gt;:8200/ui</code> (or <code>http://127.0.0.1:8200/ui</code> locally). Your browser warns "Not secure" because it is plain HTTP.</li>
+    <li><b>If Vault is not initialised yet</b>, the UI shows an initialisation form with <i>Key shares</i> and <i>Key threshold</i>, does the same as <code>vault operator init</code>, and offers the keys and root token as a download. In the video Vault was already initialised from the CLI.</li>
+    <li><b>Unseal.</b> The page "Unseal Vault / Vault is sealed" has one field, <i>Unseal Key Portion</i>. Paste one key and click <b>Unseal</b>. Small text shows the progress (the video zooms in on "1 of 3 keys provided"). Paste a second key (2/3), then a third. Each key can come from a different person on a different computer.</li>
+    <li><b>Sign in.</b> The "Sign in to Vault" page has a <i>Method</i> list (Token, Userpass, LDAP, OIDC, GitHub, JWT, Okta, RADIUS, TLS Certificates). Keep <b>Token</b>, paste the root token, click <b>Sign in</b>.</li>
+    <li><b>Read the warning.</b> With a root token the UI says it will not store the token in your browser: refreshing or closing the window signs you out. That is a deliberate safety feature.</li>
+  </ol>
+
+  <h3><span class="dot"></span>What is where (Vault 2.2 UI)</h3>
+  <div class="tbl"><table>
+    <tr><th>UI area</th><th>What you find there</th><th>CLI equivalent</th></tr>
+    <tr><td><b>Dashboard</b></td><td>Version, table of secrets engines (path, type, accessor), cluster information (API_ADDR, default/max lease TTL, TLS Enabled/Disabled, storage type), quick actions (create ACL policy, API explorer, set up MFA)</td><td><code>vault status</code>, <code>vault secrets list</code></td></tr>
+    <tr><td><b>Secrets → Secrets engines</b></td><td>All mounts; <i>Enable new engine</i>; click a mount to browse, create, version and delete secrets</td><td><code>vault secrets enable</code>, <code>vault kv put/get</code></td></tr>
+    <tr><td><b>Access control → ACL policies</b></td><td>List, read and write policies in an editor</td><td><code>vault policy list/read/write</code></td></tr>
+    <tr><td><b>Access control → Leases</b></td><td>Dynamic-secret leases, renew or revoke them</td><td><code>vault lease lookup/renew/revoke</code></td></tr>
+    <tr><td><b>Access control → Authentication methods</b>, MFA, OIDC provider</td><td>Enable and configure userpass, AppRole, OIDC…</td><td><code>vault auth enable/list</code></td></tr>
+    <tr><td><b>Access control → Groups, Entities</b></td><td>Identities that link one person's several logins</td><td><code>vault read identity/entity/…</code></td></tr>
+    <tr><td><b>Operational tools</b></td><td>Wrap, lookup, unwrap, rewrap, random bytes, hash, and the <b>API explorer</b> (try every API endpoint in the browser)</td><td><code>vault write sys/wrapping/…</code>, <code>vault read sys/tools/random</code></td></tr>
+    <tr><td><b>Resilience and recovery</b></td><td>Snapshot and recovery features (some are Enterprise-only)</td><td><code>vault operator raft snapshot save</code></td></tr>
+    <tr><td><b>Monitoring → Client count, Raft storage</b></td><td>How many clients used Vault; the raft peers (node1, leader, voter)</td><td><code>vault operator raft list-peers</code></td></tr>
+    <tr><td>Top bar: console icon</td><td>A small web terminal that accepts <code>vault read</code>, <code>write</code>, <code>list</code>, <code>delete</code></td><td>(the CLI itself)</td></tr>
+    <tr><td>Top bar: user menu</td><td>Copy token, sign out, seal Vault (if allowed)</td><td><code>vault token lookup</code>, <code>vault operator seal</code></td></tr>
+  </table></div>
+  <p>The video's advice for this part: compare what you did on the command line in earlier lessons (enabling a secrets engine, its path) with what the UI offers, and match the concepts. That is exactly what the right-hand column is for.</p>
+
+  <h3><span class="dot"></span>Create a secret by clicking</h3>
+  <ol class="steps">
+    <li><b>Secrets → Secrets engines → Enable new engine.</b> Choose <b>KV</b>, keep <i>Path</i> = <code>secret</code> and version 2, click <b>Enable engine</b>. (CLI: <code>vault secrets enable -path=secret kv-v2</code>.)</li>
+    <li>Open <code>secret/</code> and click <b>Create secret</b>. <i>Path for this secret</i>: <code>taskboard/db</code>.</li>
+    <li>Add key <code>db_user</code> = <code>taskboard</code>, add another row <code>db_password</code> = <code>s3cr3t</code>, click <b>Save</b>.</li>
+    <li>The secret page shows version 1; <b>Create new version</b> keeps history (KV v2 stores old versions). (CLI: <code>vault kv get secret/taskboard/db</code>.)</li>
+  </ol>
+  <div class="note tip"><span class="k">Tip</span><p>Vault 2.0 renamed the UI's secrets URLs from <code>/ui/vault/secrets/…</code> to <code>/ui/vault/secrets-engines/…</code>. Old bookmarks and screenshots in tutorials use the former.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">HTTP API</div><h2>The HTTP API with curl, operation by operation</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>How every CLI command and UI click becomes an HTTP request to <code>/v1/…</code></li><li>The <code>X-Vault-Token</code> header, JSON bodies, and status codes</li><li>The video's call (<code>sys/init</code>) plus health, seal status, unseal, KV read/write/list/delete, policies, tokens, AppRole and userpass logins, and sealing</li><li>The <code>-output-curl-string</code> trick that writes the curl command for you</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=1061">Rahul Wagh · 17:41</a><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=1113">Rahul Wagh · 18:33 curl demo</a></div>
+
+  <p>The video's last topic is "accessing the REST API from the command line". An <b>API</b> (application programming interface) is a way for programs to talk to a program. Vault's API is <b>HTTP</b>: the same protocol your browser uses. A <b>REST</b> API means each thing has a URL, and the HTTP method says what to do with it. The <code>vault</code> CLI and the UI are just friendly clients of this API, so anything they do, <code>curl</code> can do. The video copies one curl command from HashiCorp's API documentation, runs it, and the answer says Vault "has already been configured" (initialised).</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 320" role="img" aria-label="A curl request with method, URL under /v1 and X-Vault-Token header reaches Vault's router, which checks the token's policies and passes the request to sys, auth or a secrets engine; the answer is JSON with an HTTP status code">
+      <defs><marker id="vd-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="40" width="232" height="130" rx="10" class="d-box"/>
+      <text x="36" y="64" class="d-tb">HTTP request</text>
+      <text x="36" y="88" class="d-tm">GET</text>
+      <text x="36" y="108" class="d-tm">/v1/secret/data/taskboard/db</text>
+      <text x="36" y="128" class="d-tm">X-Vault-Token: hvs.…</text>
+      <text x="36" y="148" class="d-tm">body: JSON (writes)</text>
+      <line x1="254" y1="105" x2="280" y2="105" class="d-line" marker-end="url(#vd-ar4)"/>
+      <rect x="284" y="70" width="130" height="70" rx="10" class="d-soft"/>
+      <text x="349" y="98" text-anchor="middle" class="d-tb">token + policy</text>
+      <text x="349" y="118" text-anchor="middle" class="d-ts">allowed? else 403</text>
+      <line x1="416" y1="92" x2="456" y2="54" class="d-line" marker-end="url(#vd-ar4)"/>
+      <line x1="416" y1="105" x2="456" y2="110" class="d-line" marker-end="url(#vd-ar4)"/>
+      <line x1="416" y1="118" x2="456" y2="166" class="d-line" marker-end="url(#vd-ar4)"/>
+      <rect x="460" y="30" width="220" height="44" rx="8" class="d-box"/><text x="472" y="57" class="d-t">sys/… (init, seal, mounts)</text>
+      <rect x="460" y="88" width="220" height="44" rx="8" class="d-box"/><text x="472" y="115" class="d-t">auth/… (login methods)</text>
+      <rect x="460" y="146" width="220" height="44" rx="8" class="d-box"/><text x="472" y="173" class="d-t">secret/, aws/ … (engines)</text>
+      <rect x="20" y="214" width="660" height="92" rx="10" class="d-box"/>
+      <text x="36" y="238" class="d-tb">Response</text>
+      <text x="36" y="262" class="d-tm">200 + JSON {"data": …} · 204 success, no body · 400 bad input</text>
+      <text x="36" y="284" class="d-tm">403 permission denied · 404 not found · 503 sealed</text>
+      <line x1="570" y1="192" x2="570" y2="210" class="d-line" marker-end="url(#vd-ar4)"/>
+    </svg>
+    <figcaption>Every Vault operation is one HTTP request. The path after <code>/v1/</code> picks the part of Vault (system, an auth method, or a secrets engine mounted at that path). The token decides whether you may.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Set up once</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Keep the address and a token in variables so every curl line stays short.</p>
+    <div class="code"><pre><code>export VAULT_ADDR='http://127.0.0.1:8200'
+export VAULT_TOKEN='hvs.EXAMPLE-not-a-real-token'   # your root or admin token</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>VAULT_ADDR</dt><dd>reused as <code>$VAULT_ADDR</code> in every curl command below</dd><dt>VAULT_TOKEN</dt><dd>sent as the <code>X-Vault-Token</code> header. (<code>Authorization: Bearer &lt;token&gt;</code> also works.)</dd></dl>
+    <p class="result"><b>Note:</b> unauthenticated endpoints (<code>sys/init</code>, <code>sys/seal-status</code>, <code>sys/health</code>, <code>sys/unseal</code>, login endpoints) work without the header.</p>
+  </div>
+
+  <h3><span class="dot"></span>1. Is it initialised? (the video's command)</h3>
+  <div class="term">
+    <p class="does"><span class="tag">curl</span>Ask whether Vault has been initialised.</p>
+    <div class="code"><pre><code>curl -s "$VAULT_ADDR/v1/sys/init"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>curl</dt><dd>a command-line HTTP client; with no method flag it sends GET</dd><dt>-s</dt><dd>silent: hide the progress meter</dd><dt>/v1/sys/init</dt><dd>API version 1, system backend, init endpoint</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>{"initialized":true}</code> on the video's server (<code>false</code> on a fresh one).</p>
+  </div>
+
+  <h3><span class="dot"></span>2. Seal status and health</h3>
+  <div class="term">
+    <p class="does"><span class="tag">curl</span>Read the seal state, and the health endpoint that load balancers and monitors use.</p>
+    <div class="code"><pre><code>curl -s "$VAULT_ADDR/v1/sys/seal-status" | jq
+curl -s -o /dev/null -w '%{http_code}\n' "$VAULT_ADDR/v1/sys/health"
+curl -s "$VAULT_ADDR/v1/sys/health?sealedcode=200&amp;uninitcode=200" | jq</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>seal-status</dt><dd>the data behind <code>vault status</code>: <code>sealed</code>, <code>t</code> (threshold), <code>n</code> (shares), <code>progress</code></dd><dt>-o /dev/null -w '%{http_code}'</dt><dd>throw the body away and print only the HTTP status code</dd><dt>sys/health</dt><dd>answers with a <b>status code that encodes the state</b> (table below)</dd><dt>?sealedcode=200…</dt><dd>override codes so a check always gets 200 but still reads the JSON</dd></dl>
+    <pre><code>{"type":"shamir","initialized":true,"sealed":false,"t":3,"n":5,"progress":0,
+ "version":"2.2.2","storage_type":"raft", ...}
+200</code></pre>
+    <p class="result"><b>Health codes:</b> <code>200</code> initialised, unsealed, active · <code>429</code> unsealed standby · <code>472</code> DR secondary · <code>473</code> performance standby · <code>501</code> not initialised · <code>503</code> sealed. Measured on this server: 501 before init, 200 after unseal, 503 after sealing.</p>
+  </div>
+
+  <h3><span class="dot"></span>3. Unseal over HTTP</h3>
+  <div class="term">
+    <p class="does"><span class="tag">curl</span>Submit one unseal key share (repeat with different keys up to the threshold).</p>
+    <div class="code"><pre><code>curl -s --request PUT --data '{"key": "&lt;unseal key 1&gt;"}' \
+  "$VAULT_ADDR/v1/sys/unseal" | jq '{sealed, progress, t}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--request PUT</dt><dd>send the key</dd><dt>{"key": …}</dt><dd>one share, base64 or hex as printed by init. Add <code>"reset": true</code> to start over.</dd><dt>jq '{…}'</dt><dd>keep only three fields of the answer</dd></dl>
+    <pre><code>{"sealed": true,  "progress": 1, "t": 3}
+{"sealed": true,  "progress": 2, "t": 3}
+{"sealed": false, "progress": 0, "t": 3}</code></pre>
+    <p class="result"><b>So:</b> progress counts up; at the threshold <code>sealed</code> flips to false and progress resets to 0.</p>
+  </div>
+
+  <h3><span class="dot"></span>4. Who am I?</h3>
+  <div class="term">
+    <p class="does"><span class="tag">curl</span>Look up the token you are sending.</p>
+    <div class="code"><pre><code>curl -s -H "X-Vault-Token: $VAULT_TOKEN" \
+  "$VAULT_ADDR/v1/auth/token/lookup-self" | jq '.data | {display_name, policies, ttl, orphan}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-H "X-Vault-Token: …"</dt><dd>the authentication header</dd><dt>auth/token/lookup-self</dt><dd>the token auth method's "describe my own token" endpoint</dd></dl>
+    <p class="result"><b>Root token:</b> <code>{"display_name":"root","policies":["root"],"ttl":0,"orphan":true}</code>. TTL 0 means it never expires.</p>
+  </div>
+
+  <h3><span class="dot"></span>5. Enable a secrets engine</h3>
+  <div class="term">
+    <p class="does"><span class="tag">curl</span>Mount the KV version 2 engine at <code>secret/</code> (CLI: <code>vault secrets enable -path=secret kv-v2</code>).</p>
+    <div class="code"><pre><code>curl -s -w '%{http_code}\n' -H "X-Vault-Token: $VAULT_TOKEN" \
+  --request POST --data '{"type": "kv", "options": {"version": "2"}}' \
+  "$VAULT_ADDR/v1/sys/mounts/secret"
+curl -s -H "X-Vault-Token: $VAULT_TOKEN" "$VAULT_ADDR/v1/sys/mounts" | jq '.data | keys'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>sys/mounts/secret</dt><dd>"mount something at path <code>secret</code>"</dd><dt>"type": "kv"</dt><dd>the key/value engine</dd><dt>"version": "2"</dt><dd>KV v2: keeps versions, uses <code>/data/</code> and <code>/metadata/</code> sub-paths</dd><dt>-w '%{http_code}'</dt><dd>print the status, because success has no body</dd></dl>
+    <p class="result"><b>You'll see</b> <code>204</code> (success, no content), then a list such as <code>["cubbyhole/", "identity/", "secret/", "sys/", …]</code> (Vault 2.2 also lists a built-in <code>agent-registry/</code>).</p>
+  </div>
+
+  <h3><span class="dot"></span>6. Write, read, list and delete a secret</h3>
+  <div class="term">
+    <p class="does"><span class="tag">curl</span>Write the TaskBoard database login into KV v2, read it back, list the folder, then delete the latest version.</p>
+    <div class="code"><pre><code># write (CLI: vault kv put secret/taskboard/db db_user=taskboard db_password=s3cr3t)
+curl -s -H "X-Vault-Token: $VAULT_TOKEN" --request POST \
+  --data '{"data": {"db_user": "taskboard", "db_password": "s3cr3t"}}' \
+  "$VAULT_ADDR/v1/secret/data/taskboard/db" | jq .data
+
+# read (CLI: vault kv get secret/taskboard/db)
+curl -s -H "X-Vault-Token: $VAULT_TOKEN" \
+  "$VAULT_ADDR/v1/secret/data/taskboard/db" | jq .data.data
+
+# list keys under taskboard/ (CLI: vault kv list secret/taskboard)
+curl -s -H "X-Vault-Token: $VAULT_TOKEN" --request LIST \
+  "$VAULT_ADDR/v1/secret/metadata/taskboard" | jq .data
+
+# soft-delete the latest version (CLI: vault kv delete secret/taskboard/db)
+curl -s -w '%{http_code}\n' -H "X-Vault-Token: $VAULT_TOKEN" --request DELETE \
+  "$VAULT_ADDR/v1/secret/data/taskboard/db"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>secret/data/…</dt><dd>KV v2 puts the secret's values under <code>data/</code> (the CLI hides this; the API does not)</dd><dt>{"data": {…}}</dt><dd>the body wraps your key/value pairs in a <code>data</code> object</dd><dt>.data.data</dt><dd>the read answer has <code>data.data</code> (your values) and <code>data.metadata</code> (version, times)</dd><dt>--request LIST</dt><dd>Vault's own HTTP verb for listing (GET with <code>?list=true</code> also works)</dd><dt>secret/metadata/…</dt><dd>listing and version history live under <code>metadata/</code></dd><dt>DELETE</dt><dd>soft delete: marks the latest version deleted; <code>vault kv undelete</code> brings it back, <code>destroy</code> erases it</dd></dl>
+    <pre><code>{"created_time":"2026-12-05T05:58:31.23Z","custom_metadata":null,"deletion_time":"","destroyed":false,"version":1}
+{"db_password":"s3cr3t","db_user":"taskboard"}
+{"keys":["db"]}
+204</code></pre>
+    <p class="result"><b>So:</b> write returns the new version number, read returns your values, list returns key names only (never values), delete returns 204.</p>
+  </div>
+
+  <h3><span class="dot"></span>7. Write a policy</h3>
+  <div class="term">
+    <p class="does"><span class="tag">curl</span>Create a policy that may only read TaskBoard secrets (CLI: <code>vault policy write taskboard-read file.hcl</code>).</p>
+    <div class="code"><pre><code>curl -s -w '%{http_code}\n' -H "X-Vault-Token: $VAULT_TOKEN" --request PUT \
+  --data '{"policy": "path \"secret/data/taskboard/*\" {\n  capabilities = [\"read\"]\n}\n"}' \
+  "$VAULT_ADDR/v1/sys/policies/acl/taskboard-read"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>sys/policies/acl/&lt;name&gt;</dt><dd>where ACL policies live</dd><dt>"policy": "…"</dt><dd>the HCL policy as one JSON string; inner quotes escaped as <code>\"</code>, new lines as <code>\n</code></dd></dl>
+    <p class="result"><b>You'll see</b> <code>204</code>. Reading it back (<code>GET</code> on the same URL) returns <code>{"name":"taskboard-read","policy":"path \"secret/data/taskboard/*\" {…}"}</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>8. Machine login with AppRole</h3>
+  <p><b>AppRole</b> is the login method for programs: a <b>role ID</b> (like a username, not secret) and a <b>secret ID</b> (like a password). The app trades both for a short-lived token.</p>
+  <div class="term">
+    <p class="does"><span class="tag">curl</span>Enable AppRole, create a role for the TaskBoard API, fetch its two IDs, log in, and use the app token.</p>
+    <div class="code"><pre><code>H="X-Vault-Token: $VAULT_TOKEN"
+curl -s -H "$H" --request POST --data '{"type": "approle"}' "$VAULT_ADDR/v1/sys/auth/approle"
+curl -s -H "$H" --request POST \
+  --data '{"token_policies": ["taskboard-read"], "token_ttl": "20m", "token_max_ttl": "1h"}' \
+  "$VAULT_ADDR/v1/auth/approle/role/taskboard-api"
+
+ROLE_ID=$(curl -s -H "$H" "$VAULT_ADDR/v1/auth/approle/role/taskboard-api/role-id" | jq -r .data.role_id)
+SECRET_ID=$(curl -s -H "$H" --request POST "$VAULT_ADDR/v1/auth/approle/role/taskboard-api/secret-id" | jq -r .data.secret_id)
+
+APP_TOKEN=$(curl -s --request POST \
+  --data "{\"role_id\": \"$ROLE_ID\", \"secret_id\": \"$SECRET_ID\"}" \
+  "$VAULT_ADDR/v1/auth/approle/login" | jq -r .auth.client_token)
+
+curl -s -H "X-Vault-Token: $APP_TOKEN" "$VAULT_ADDR/v1/secret/data/taskboard/db" | jq -c .data.data
+curl -s -w ' %{http_code}\n' -H "X-Vault-Token: $APP_TOKEN" --request POST \
+  --data '{"data": {"x": "y"}}' "$VAULT_ADDR/v1/secret/data/taskboard/db"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>sys/auth/approle</dt><dd>enable the AppRole auth method at <code>auth/approle/</code></dd><dt>role/taskboard-api</dt><dd>create a role; tokens it issues get <code>taskboard-read</code>, live 20 minutes, renewable up to 1 hour</dd><dt>role-id</dt><dd>fixed ID of the role (GET)</dd><dt>secret-id</dt><dd>a new secret ID each POST; deliver it to the app separately (CI variable, wrapped token)</dd><dt>auth/approle/login</dt><dd>no token needed; returns <code>auth.client_token</code></dd><dt>jq -r</dt><dd>raw output (no quotes) so it can go into a shell variable</dd></dl>
+    <pre><code>{"db_password":"s3cr3t","db_user":"taskboard"}
+{"errors":["1 error occurred:\n\t* permission denied\n\n"]} 403</code></pre>
+    <p class="result"><b>So:</b> the app token can read (policy allows <code>read</code>) but writing gets <b>403 permission denied</b>. The login answer also shows <code>"policies":["default","taskboard-read"]</code> and <code>"lease_duration":1200</code> (20 minutes).</p>
+  </div>
+
+  <h3><span class="dot"></span>9. Tokens and userpass</h3>
+  <div class="term">
+    <p class="does"><span class="tag">curl</span>Create a limited token, revoke it, and log in as a human with userpass.</p>
+    <div class="code"><pre><code># create a 1-hour token with one policy (CLI: vault token create -policy=taskboard-read -ttl=1h)
+NEW=$(curl -s -H "$H" --request POST --data '{"policies": ["taskboard-read"], "ttl": "1h"}' \
+  "$VAULT_ADDR/v1/auth/token/create" | jq -r .auth.client_token)
+
+# revoke it (CLI: vault token revoke &lt;token&gt;)
+curl -s -w '%{http_code}\n' -H "$H" --request POST --data "{\"token\": \"$NEW\"}" \
+  "$VAULT_ADDR/v1/auth/token/revoke"
+
+# userpass: enable, create a user, log in
+curl -s -H "$H" --request POST --data '{"type": "userpass"}' "$VAULT_ADDR/v1/sys/auth/userpass"
+curl -s -H "$H" --request POST --data '{"password": "change-me-please", "token_policies": ["taskboard-read"]}' \
+  "$VAULT_ADDR/v1/auth/userpass/users/alice"
+curl -s --request POST --data '{"password": "change-me-please"}' \
+  "$VAULT_ADDR/v1/auth/userpass/login/alice" | jq -c '.auth | {policies, lease_duration, metadata}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>auth/token/create</dt><dd>child token of the caller; dies when the parent is revoked</dd><dt>auth/token/revoke</dt><dd>revoke by token value (use <code>revoke-accessor</code> with the accessor if you don't hold the token)</dd><dt>users/alice</dt><dd>create or update a user</dd><dt>login/alice</dt><dd>log in; password in the body, never in the URL</dd></dl>
+    <p class="result"><b>You'll see</b> <code>204</code> for the revoke, and <code>{"policies": ["default", "taskboard-read"], "lease_duration": 2764800, "metadata": {"username": "alice"}}</code>: 2,764,800 seconds is the 32-day default TTL.</p>
+  </div>
+
+  <h3><span class="dot"></span>10. Seal over HTTP</h3>
+  <div class="term">
+    <p class="does"><span class="tag">curl</span>Seal Vault (root or a token with <code>sudo</code> on <code>sys/seal</code>).</p>
+    <div class="code"><pre><code>curl -s -w '%{http_code}\n' -H "X-Vault-Token: $VAULT_TOKEN" --request POST "$VAULT_ADDR/v1/sys/seal"
+curl -s -w ' %{http_code}\n' -H "X-Vault-Token: $VAULT_TOKEN" "$VAULT_ADDR/v1/secret/data/taskboard/db"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>sys/seal</dt><dd>seal now</dd><dt>second line</dt><dd>try to read a secret afterwards</dd></dl>
+    <p class="result"><b>You'll see</b> <code>204</code>, then <code>{"errors":["Vault is sealed"]} 503</code>. Unseal again with step 3.</p>
+  </div>
+
+  <h3><span class="dot"></span>Let the CLI write the curl for you</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Print the exact HTTP call a CLI command would make, instead of running it.</p>
+    <div class="code"><pre><code>vault secrets enable -output-curl-string -path=aws aws
+vault kv put -output-curl-string secret/taskboard/db a=b</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-output-curl-string</dt><dd>a flag every CLI command accepts; for KV commands the token must be able to read the path, because the CLI first checks whether the engine is KV v1 or v2</dd></dl>
+    <pre><code>curl -X POST -H "X-Vault-Request: true" -H "X-Vault-Token: $(vault print token)" -d '{"type":"aws","description":"","config":{"options":null,"default_lease_ttl":"0s","max_lease_ttl":"0s","force_no_cache":false,"seal_wrap":null},"local":false,"seal_wrap":false,"external_entropy_access":false,"options":null}' http://127.0.0.1:8200/v1/sys/mounts/aws
+curl -X PUT -H "X-Vault-Request: true" -H "X-Vault-Token: $(vault print token)" -d '{"data":{"a":"b"},"options":{}}' http://127.0.0.1:8200/v1/secret/data/taskboard/db</code></pre>
+    <p class="result"><b>Use it</b> whenever you need to call Vault from a language or tool without a Vault library: run the CLI once with this flag, copy the method, path and body. The UI's <b>API explorer</b> (Operational tools) does the same in the browser.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Never put tokens or passwords in a URL or query string; they end up in proxy and server logs. Send them in headers or the JSON body, as above. And <code>curl -k</code> (skip certificate checks) is for a five-minute test only.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Vault + Terraform</div><h2>Why Terraform should get its AWS keys from Vault</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The danger of long-lived AWS keys in Terraform files</li><li>Three best practices: short-lived, least privilege, never plain text</li><li>The whole design in one picture: two Terraform workspaces and Vault in the middle</li><li>Installing Vault on every operating system the article covers</li><li>The article's two ways to start Vault (dev and file-backed server) and what they print</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/hashi-vault-aws-secret-terraform/">Read · jhooq · intro</a><a class="watch" href="https://youtu.be/OyL4NpM_BPA?t=1165">Rahul Wagh · 19:25 next project</a></div>
+
+  <p>The video ends by announcing the next step: a small project where Terraform and Vault work together on AWS, creating "a dynamic secret from AWS". The jhooq article is that project.</p>
+  <p><b>Terraform</b> creates cloud resources from code (see the <a href="../terraform/index.html">Terraform topic</a>). To create anything in AWS it needs an <b>access key ID</b> and a <b>secret access key</b>: a username and password for programs. The easy way is to type them into the Terraform file or a <code>terraform.tfvars</code> file. It works, and it is dangerous:</p>
+  <ul>
+    <li>Normal IAM user keys are <b>long-lived</b>: they work until someone deletes them, often years.</li>
+    <li>Files get committed to Git, copied to laptops, pasted into chats. Anyone who finds the key can use your AWS account.</li>
+    <li>The key usually has broad permissions "to be safe", so a leak exposes everything.</li>
+  </ul>
+  <p>The article's three best practices:</p>
+  <ol>
+    <li><b>Generate short-lived AWS secrets</b>, so a leaked key is useless minutes later.</li>
+    <li><b>Scope them with least privilege</b>: give each key only the IAM permissions the job needs.</li>
+    <li><b>Never store them as plain text.</b></li>
+  </ol>
+  <p>Ways to do that include HashiCorp Vault, AWS Secrets Manager and Ansible Vault; for a Terraform shop, Vault fits well because the Terraform <b>vault provider</b> can ask Vault for a key during <code>terraform plan</code>.</p>
+
+  <div class="story"><p>Instead of giving the cleaner a permanent key to the whole office, the receptionist (Vault) prints a visitor badge that opens only the storeroom (least privilege) and stops working at 10:02 (short-lived). Tomorrow the cleaner gets a new badge. If someone steals today's badge, it is plastic by lunchtime.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 380" role="img" aria-label="Workspace 1 configures Vault's AWS secrets engine with a parent IAM key and a role; workspace 2 reads the role through the vault provider; Vault calls IAM to create a temporary user and key; the AWS provider uses that key to create an S3 bucket; when the lease ends Vault deletes the user">
+      <defs><marker id="vd-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="236" height="120" rx="12" class="d-box"/>
+      <text x="36" y="54" class="d-tb">Workspace 1 (admin)</text>
+      <text x="36" y="76" class="d-tm">tf_aws_secrets_roles/</text>
+      <text x="36" y="98" class="d-tm">vault_aws_secret_backend</text>
+      <text x="36" y="118" class="d-tm">vault_aws_secret_backend_role</text>
+      <text x="36" y="138" class="d-ts">outputs: backend, role</text>
+      <line x1="258" y1="90" x2="288" y2="90" class="d-line" marker-end="url(#vd-ar5)"/>
+      <text x="273" y="80" text-anchor="middle" class="d-tm">①</text>
+      <rect x="292" y="30" width="180" height="150" rx="12" class="d-soft"/>
+      <text x="382" y="54" text-anchor="middle" class="d-tb">Vault</text>
+      <text x="382" y="78" text-anchor="middle" class="d-t">AWS secrets engine</text>
+      <text x="382" y="98" text-anchor="middle" class="d-ts">parent IAM key (stored)</text>
+      <text x="382" y="118" text-anchor="middle" class="d-ts">role: S3 policy only</text>
+      <text x="382" y="138" text-anchor="middle" class="d-ts">lease 120 s, max 240 s</text>
+      <text x="382" y="162" text-anchor="middle" class="d-tm">…/creds/&lt;role&gt;</text>
+      <rect x="530" y="30" width="150" height="70" rx="12" class="d-box"/>
+      <text x="605" y="58" text-anchor="middle" class="d-tb">AWS IAM</text>
+      <text x="605" y="80" text-anchor="middle" class="d-ts">③ new user vault-…</text>
+      <line x1="474" y1="60" x2="526" y2="60" class="d-hue" marker-end="url(#vd-ar5)"/>
+      <text x="500" y="50" text-anchor="middle" class="d-tm">③</text>
+      <rect x="20" y="210" width="236" height="140" rx="12" class="d-box"/>
+      <text x="36" y="234" class="d-tb">Workspace 2</text>
+      <text x="36" y="256" class="d-tm">setup_s3_bucket/</text>
+      <text x="36" y="278" class="d-tm">terraform_remote_state</text>
+      <text x="36" y="298" class="d-tm">vault_aws_access_credentials</text>
+      <text x="36" y="318" class="d-tm">provider "aws" { keys }</text>
+      <line x1="120" y1="152" x2="120" y2="206" class="d-line d-dash" marker-end="url(#vd-ar5)"/>
+      <text x="128" y="184" class="d-ts">reads state</text>
+      <line x1="258" y1="270" x2="340" y2="184" class="d-line" marker-end="url(#vd-ar5)"/>
+      <text x="276" y="214" class="d-tm">② ask</text>
+      <line x1="356" y1="184" x2="262" y2="290" class="d-hue" marker-end="url(#vd-ar5)"/>
+      <text x="322" y="252" class="d-tm">④ key</text>
+      <rect x="430" y="250" width="250" height="100" rx="12" class="d-soft"/>
+      <text x="555" y="276" text-anchor="middle" class="d-tb">AWS S3</text>
+      <text x="555" y="298" text-anchor="middle" class="d-t">taskboard-vault-demo-… bucket</text>
+      <text x="555" y="320" text-anchor="middle" class="d-ts">+ public access block + objects</text>
+      <line x1="258" y1="330" x2="426" y2="314" class="d-line" marker-end="url(#vd-ar5)"/>
+      <text x="342" y="346" text-anchor="middle" class="d-tm">⑤ create with temp key</text>
+      <line x1="605" y1="102" x2="605" y2="246" class="d-bad d-dash"/>
+      <text x="597" y="176" text-anchor="end" class="d-ts">⑥ lease ends:</text>
+      <text x="597" y="194" text-anchor="end" class="d-ts">Vault deletes</text>
+      <text x="597" y="212" text-anchor="end" class="d-ts">the IAM user</text>
+    </svg>
+    <figcaption>The article's design. Workspace 1 is run once by an admin. Workspace 2 is what everyday Terraform runs look like: it never sees a permanent key, only one Vault minted seconds ago that disappears soon after.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Install Vault (section 1 of the article)</h3>
+  <p>The article installs Vault from HashiCorp's official package repositories. Pick your system.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Ubuntu / Debian</span>Trust HashiCorp's signing key, add their apt repository, install Vault.</p>
+    <div class="code"><pre><code>sudo apt update &amp;&amp; sudo apt install -y gpg wget lsb-release
+wget -O- https://apt.releases.hashicorp.com/gpg | \
+  gpg --dearmor | sudo tee /usr/share/keyrings/hashicorp-archive-keyring.gpg &gt; /dev/null
+gpg --no-default-keyring --keyring /usr/share/keyrings/hashicorp-archive-keyring.gpg --fingerprint
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" | \
+  sudo tee /etc/apt/sources.list.d/hashicorp.list
+sudo apt update &amp;&amp; sudo apt install -y vault</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>gpg</dt><dd>GNU Privacy Guard, used to check package signatures</dd><dt>wget -O- …/gpg</dt><dd>download HashiCorp's public signing key to standard output</dd><dt>gpg --dearmor</dt><dd>convert the text key into the binary format apt wants</dd><dt>tee /usr/share/keyrings/…</dt><dd>write it (as root) to the keyring folder</dd><dt>--fingerprint</dt><dd>print the key's fingerprint so you can compare it with the one on HashiCorp's site</dd><dt>signed-by=…</dt><dd>trust this key <i>only</i> for this repository</dd><dt>$(lsb_release -cs)</dt><dd>your Ubuntu codename, e.g. <code>noble</code></dd></dl>
+    <p class="result"><b>Then</b> <code>vault -v</code> prints <code>Vault v2.2.2 (…)</code> (the article showed 1.9.0 in 2021).</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Other systems</span>CentOS/RHEL, Fedora, Amazon Linux and macOS, as listed in the article.</p>
+    <div class="code"><pre><code># CentOS / RHEL
+sudo yum install -y yum-utils
+sudo yum-config-manager --add-repo https://rpm.releases.hashicorp.com/RHEL/hashicorp.repo
+sudo yum -y install vault
+
+# Fedora
+sudo dnf install -y dnf-plugins-core
+sudo dnf config-manager --add-repo https://rpm.releases.hashicorp.com/fedora/hashicorp.repo
+sudo dnf -y install vault
+
+# Amazon Linux
+sudo yum install -y yum-utils
+sudo yum-config-manager --add-repo https://rpm.releases.hashicorp.com/AmazonLinux/hashicorp.repo
+sudo yum -y install vault
+
+# macOS (Homebrew)
+brew tap hashicorp/tap
+brew install hashicorp/tap/vault</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>yum-utils / dnf-plugins-core</dt><dd>provide the <code>config-manager</code> command that adds repositories</dd><dt>--add-repo …hashicorp.repo</dt><dd>register HashiCorp's RPM repository (it includes the signing key URL)</dd><dt>brew tap hashicorp/tap</dt><dd>add HashiCorp's own Homebrew formula collection; the core Homebrew <code>vault</code> formula is no longer updated since the licence change, so use the tap</dd></dl>
+    <p class="result"><b>Check:</b> <code>vault -v</code>. On Fedora 41+ with dnf5 the repo command is <code>sudo dnf config-manager addrepo --from-repofile=https://<wbr>rpm.releases.hashicorp.com/<wbr>fedora/<wbr>hashicorp.repo</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Start Vault (section 2 of the article): dev or server</h3>
+  <p>The article shows both modes. For this project dev mode is enough on a laptop. Its banner (Vault 2.2.2):</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Start a dev server (in memory, unsealed, root token printed).</p>
+    <div class="code"><pre><code>vault server -dev</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-dev</dt><dd>development mode. Optional extras: <code>-dev-root-token-id=&lt;value&gt;</code> picks the root token; <code>-dev-listen-address=0.0.0.0:8200</code> changes the bind address.</dd></dl>
+    <pre><code>==&gt; Vault server configuration:
+             Api Address: http://127.0.0.1:8200
+                 Storage: inmem
+                 Version: Vault v2.2.2, built 2026-11-11T13:53:02Z
+...
+WARNING! dev mode is enabled! In this mode, Vault runs entirely in-memory
+and starts unsealed with a single unseal key. The root token is already
+authenticated to the CLI, so you can immediately begin using Vault.
+
+    $ export VAULT_ADDR='http://127.0.0.1:8200'
+
+Unseal Key: w4QdaQPNUzZf…
+Root Token: hvs.EXAMPLE-not-a-real-token
+
+Development mode should NOT be used in production installations!</code></pre>
+    <p class="result"><b>Note the two values</b> you need next: the address and the <b>Root Token</b>. The article stresses: never run dev mode in production.</p>
+  </div>
+  <p>For staging or production the article uses server mode with a config file and the <b>file</b> storage backend:</p>
+  <div class="term">
+    <p class="does"><span class="tag">config file</span>The article's server config (saved e.g. as <code>/home/vagrant/vault-config/config/file</code>; any name works).</p>
+    <div class="code"><pre><code>storage "file" {
+  path = "vault/data"
+}
+
+listener "tcp" {
+  address     = "127.0.0.1:8200"
+  tls_disable = 1
+}
+
+ui = true</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>storage "file"</dt><dd>one folder on one machine; simple, no clustering</dd><dt>tls_disable = 1</dt><dd>1 means true (HTTP only)</dd><dt>(no api_addr)</dt><dd>missing, so Vault logs a warning (below)</dd><dt>(no disable_mlock)</dt><dd>mlock is on; that needs permission to lock memory</dd></dl>
+    <pre><code>$ vault server -config=/home/vagrant/vault-config/config/file
+==&gt; Vault server configuration:
+              Listener 1: tcp (addr: "127.0.0.1:8200", cluster address: "127.0.0.1:8201", ..., tls: "disabled")
+                   Mlock: supported: true, enabled: true
+                 Storage: file
+[WARN]  no `api_addr` value specified in config or in VAULT_API_ADDR; falling back to detection if possible, but this value should be manually set</code></pre>
+    <p class="result"><b>Then</b>, as the article says, you still must <code>vault operator init</code> and unseal before use (chapters 4–5). In a container or a host that limits locked memory, this exact file fails with <code>Error initializing core: Failed to lock memory: cannot allocate memory</code> (reproduced here). Fix: add <code>disable_mlock = true</code> (and disable swap), or grant the permission (<code>sudo setcap cap_ipc_lock=+ep $(readlink -f $(which vault))</code> on a VM).</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Workspace 1</div><h2>Workspace 1: Terraform configures the AWS secrets engine</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The IAM user Vault itself needs, with a minimal policy</li><li>The four environment variables: <code>TF_VAR_aws_access_key</code>, <code>TF_VAR_aws_secret_key</code>, <code>VAULT_ADDR</code>, <code>VAULT_TOKEN</code></li><li>The complete <code>main.tf</code>: vault provider, <code>vault_aws_secret_backend</code> (2-minute leases), <code>vault_aws_secret_backend_role</code></li><li>Fixing the article's over-broad <code>iam:*</code> policy</li><li>The same setup with the Vault CLI and with curl</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/hashi-vault-aws-secret-terraform/">Read · jhooq · sections 3–4</a></div>
+
+  <h3><span class="dot"></span>Step 0: an IAM user for Vault</h3>
+  <p>Vault creates and deletes IAM users on your behalf, so Vault itself needs one AWS key: the <b>parent</b> (or "root config") credentials. Give that user permission to manage only users whose names start with <code>vault-</code> (Vault's default username prefix), as HashiCorp's AWS secrets engine docs recommend.</p>
+  <div class="note careful"><span class="k">Careful: real AWS</span><p>These steps create real IAM users and an S3 bucket. IAM is free and a tiny S3 bucket costs cents, but keys are powerful: do this in a personal sandbox account, never in production, and run the clean-up in chapter 11. You need the AWS CLI v2 configured with an admin profile for step 0.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">vault-root-policy.json</span>The permissions Vault's parent key needs for <code>credential_type = "iam_user"</code>. Replace <code>123456789012</code> with your account ID.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "iam:AttachUserPolicy",
+        "iam:CreateAccessKey",
+        "iam:CreateUser",
+        "iam:DeleteAccessKey",
+        "iam:DeleteUser",
+        "iam:DeleteUserPolicy",
+        "iam:DetachUserPolicy",
+        "iam:GetUser",
+        "iam:ListAccessKeys",
+        "iam:ListAttachedUserPolicies",
+        "iam:ListGroupsForUser",
+        "iam:ListUserPolicies",
+        "iam:PutUserPolicy",
+        "iam:AddUserToGroup",
+        "iam:RemoveUserFromGroup",
+        "iam:TagUser"
+      ],
+      "Resource": ["arn:aws:iam::123456789012:user/vault-*"]
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>iam:CreateUser / DeleteUser</dt><dd>make and remove the temporary users</dd><dt>CreateAccessKey / DeleteAccessKey</dt><dd>issue and revoke their keys</dd><dt>PutUserPolicy / DeleteUserPolicy</dt><dd>attach the role's inline <code>policy_document</code> to each user</dd><dt>Attach/DetachUserPolicy, groups, TagUser</dt><dd>needed if the role uses <code>policy_arns</code>, <code>iam_groups</code> or tags</dd><dt>Resource …user/vault-*</dt><dd>only users whose name starts with <code>vault-</code>; the parent key cannot touch your human users</dd></dl>
+    <p class="result"><b>So:</b> even if Vault's own key leaked, it could only manage <code>vault-*</code> users. It cannot reach S3 at all by itself.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Create the parent IAM user, attach the policy, and make its access key (run with your admin AWS profile).</p>
+    <div class="code"><pre><code>aws iam create-user --user-name tf-vault-parent
+aws iam put-user-policy --user-name tf-vault-parent \
+  --policy-name vault-manage-vault-users \
+  --policy-document file://vault-root-policy.json
+aws iam create-access-key --user-name tf-vault-parent</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-user</dt><dd>a new IAM user for Vault. Its name deliberately does <b>not</b> start with <code>vault-</code>, so the policy below does not let Vault delete or change its own user.</dd><dt>put-user-policy</dt><dd>attach the JSON as an inline policy</dd><dt>file://</dt><dd>read the policy from a local file</dd><dt>create-access-key</dt><dd>prints <code>AccessKeyId</code> and <code>SecretAccessKey</code>; the secret is shown only once</dd></dl>
+    <p class="result"><b>You'll see</b> JSON with <code>"AccessKeyId": "AKIA…"</code> and <code>"SecretAccessKey": "…"</code>. These are the only long-lived AWS keys in the whole design, and they live inside Vault, not in Terraform files.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 1: environment variables (section 3)</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Hand the parent key to Terraform as variables, and tell the vault provider where Vault is and which token to use.</p>
+    <div class="code"><pre><code>export TF_VAR_aws_access_key='AKIAIOSFODNN7EXAMPLE'
+export TF_VAR_aws_secret_key='wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'
+export VAULT_ADDR='http://127.0.0.1:8200'
+export VAULT_TOKEN='hvs.EXAMPLE-not-a-real-token'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>TF_VAR_&lt;name&gt;</dt><dd>Terraform turns any <code>TF_VAR_x</code> environment variable into the input variable <code>x</code>, so the values never appear in a file</dd><dt>VAULT_ADDR</dt><dd>read by the vault provider (and the CLI)</dd><dt>VAULT_TOKEN</dt><dd>the token the provider uses; the article uses the dev root token. Better: a token with a policy limited to managing the <code>…-path</code> mount.</dd></dl>
+    <p class="result"><b>Tip:</b> start the line with a space (with <code>HISTCONTROL=ignorespace</code>) or read the value with <code>read -s</code> so secrets stay out of shell history.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 2: the complete main.tf (sections 4.1–4.3)</h3>
+  <p>The article builds the file in three pieces (the engine with 2-minute leases, the role, then the full file). Here is the full file, updated for Terraform 1.17 and vault provider 5.14, in a folder named <code>tf_aws_secrets_roles</code>. Two changes from the article are explained after it.</p>
+  <div class="term">
+    <p class="does"><span class="tag">tf_aws_secrets_roles/main.tf</span>Mount Vault's AWS secrets engine with the parent key, set 2/4-minute leases, and create a role that issues IAM users allowed to touch only the demo S3 buckets.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.11"
+
+  required_providers {
+    vault = {
+      source  = "hashicorp/vault"
+      version = "~&gt; 5.14"
+    }
+  }
+
+  backend "local" {
+    path = "terraform.tfstate"
+  }
+}
+
+variable "aws_access_key" {
+  type        = string
+  description = "Access key ID of the IAM user that Vault uses to create other IAM users"
+}
+
+variable "aws_secret_key" {
+  type        = string
+  description = "Secret key of that IAM user (write-only: never stored in plan or state)"
+  sensitive   = true
+  ephemeral   = true
+}
+
+variable "name" {
+  type    = string
+  default = "dynamic-aws-creds-vault-admin"
+}
+
+variable "region" {
+  type    = string
+  default = "eu-central-1"
+}
+
+# Reads VAULT_ADDR and VAULT_TOKEN from the environment.
+provider "vault" {}
+
+resource "vault_aws_secret_backend" "aws" {
+  path        = "${var.name}-path"
+  description = "Dynamic AWS credentials for Terraform"
+  region      = var.region
+
+  access_key            = var.aws_access_key
+  secret_key_wo         = var.aws_secret_key
+  secret_key_wo_version = 1
+
+  default_lease_ttl_seconds = 120
+  max_lease_ttl_seconds     = 240
+}
+
+resource "vault_aws_secret_backend_role" "admin" {
+  backend         = vault_aws_secret_backend.aws.path
+  name            = "${var.name}-role"
+  credential_type = "iam_user"
+
+  policy_document = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "OnlyTheDemoBuckets"
+        Effect = "Allow"
+        Action = ["s3:*"]
+        Resource = [
+          "arn:aws:s3:::taskboard-vault-demo-*",
+          "arn:aws:s3:::taskboard-vault-demo-*/*",
+        ]
+      }
+    ]
+  })
+}
+
+output "backend" {
+  value = vault_aws_secret_backend.aws.path
+}
+
+output "role" {
+  value = vault_aws_secret_backend_role.admin.name
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>required_version "&gt;= 1.11"</dt><dd>write-only arguments and ephemeral variables need Terraform 1.11 or newer</dd>
+      <dt>required_providers vault</dt><dd>download the official <code>hashicorp/vault</code> provider; <code>~&gt; 5.14</code> means 5.14 or any later 5.x</dd>
+      <dt>backend "local"</dt><dd>keep state in <code>terraform.tfstate</code> in this folder; workspace 2 reads it</dd>
+      <dt>variable "aws_access_key"</dt><dd>filled from <code>TF_VAR_aws_access_key</code>; the article's version is <code>variable "aws_access_key" {}</code></dd>
+      <dt>sensitive = true</dt><dd>hide the value in plan output</dd>
+      <dt>ephemeral = true</dt><dd>Terraform may use the value during the run but never saves it to the plan file or state</dd>
+      <dt>variable "name"</dt><dd>a prefix for the mount path and role; the article's default <code>dynamic-aws-creds-vault-admin</code></dd>
+      <dt>provider "vault" {}</dt><dd>empty block: address and token come from <code>VAULT_ADDR</code> / <code>VAULT_TOKEN</code></dd>
+      <dt>vault_aws_secret_backend</dt><dd>= <code>vault secrets enable -path=… aws</code> plus <code>vault write …/config/root</code></dd>
+      <dt>path = "${var.name}-path"</dt><dd>mount at <code>dynamic-aws-creds-vault-admin-path/</code></dd>
+      <dt>region</dt><dd>region for IAM/STS calls (provider default <code>us-east-1</code>)</dd>
+      <dt>access_key</dt><dd>parent key ID, stored by Vault</dd>
+      <dt>secret_key_wo</dt><dd>parent secret, sent to Vault but <b>write-only</b>: never read back, never in state. The article used <code>secret_key</code>, which puts the secret into <code>terraform.tfstate</code> in plain text.</dd>
+      <dt>secret_key_wo_version</dt><dd>Terraform can't see a write-only value change, so bump this number when you rotate the secret</dd>
+      <dt>default_lease_ttl_seconds = 120</dt><dd>each generated key lives 2 minutes unless renewed</dd>
+      <dt>max_lease_ttl_seconds = 240</dt><dd>it can never live longer than 4 minutes, even if renewed</dd>
+      <dt>vault_aws_secret_backend_role</dt><dd>= <code>vault write …/roles/&lt;name&gt;</code>: what kind of credentials and which permissions</dd>
+      <dt>backend = …path</dt><dd>the reference also tells Terraform to create the engine first</dd>
+      <dt>credential_type = "iam_user"</dt><dd>each request creates a real IAM user with an access key. Alternatives: <code>assumed_role</code> and <code>federation_token</code> return temporary STS keys</dd>
+      <dt>policy_document = jsonencode({…})</dt><dd>the inline IAM policy given to each user, written as HCL and converted to JSON (the article uses a heredoc <code>&lt;&lt;EOF … EOF</code>, which works too)</dd>
+      <dt>Resource taskboard-vault-demo-*</dt><dd>only buckets with this name prefix, and the objects inside them</dd>
+      <dt>output "backend" / "role"</dt><dd>published values workspace 2 reads through <code>terraform_remote_state</code></dd>
+    </dl>
+    <p class="result"><b>Why the policy changed:</b> the article's role allows <code>"iam:*", "ec2:*", "s3:*"</code> on <code>"*"</code> (its first snippet: <code>iam:*</code> and <code>s3:*</code>), while saying the role should "only have S3 roles". <code>iam:*</code> lets the temporary key create a permanent admin user for itself, which defeats the whole design (privilege escalation). Creating a bucket needs only S3 permissions.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Download the provider and create the two Vault objects.</p>
+    <div class="code"><pre><code>cd tf_aws_secrets_roles
+terraform init
+terraform fmt -check &amp;&amp; terraform validate
+terraform apply</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>init</dt><dd>install <code>hashicorp/vault</code> into <code>.terraform/</code> and write <code>.terraform.lock.hcl</code></dd><dt>fmt -check</dt><dd>fail if the files are not in canonical format</dd><dt>validate</dt><dd>check syntax and argument names against the provider schema (both passed for every file on this page)</dd><dt>apply</dt><dd>show the plan, ask for <code>yes</code>, then create</dd></dl>
+    <pre><code>Plan: 2 to add, 0 to change, 0 to destroy.
+
+Changes to Outputs:
+  + backend = "dynamic-aws-creds-vault-admin-path"
+  + role    = "dynamic-aws-creds-vault-admin-role"
+vault_aws_secret_backend.aws: Creating...
+vault_aws_secret_backend.aws: Creation complete after 0s [id=dynamic-aws-creds-vault-admin-path]
+vault_aws_secret_backend_role.admin: Creating...
+vault_aws_secret_backend_role.admin: Creation complete after 0s [id=dynamic-aws-creds-vault-admin-path/roles/dynamic-aws-creds-vault-admin-role]
+
+Apply complete! Resources: 2 added, 0 changed, 0 destroyed.
+
+Outputs:
+
+backend = "dynamic-aws-creds-vault-admin-path"
+role = "dynamic-aws-creds-vault-admin-role"</code></pre>
+    <p class="result"><b>Checked:</b> after this apply, <code>grep</code> finds the access key ID in <code>terraform.tfstate</code> but not the secret key, thanks to <code>secret_key_wo</code>. Note the article says the two resources are "created in AWS"; they are created in <b>Vault</b>. Nothing exists in AWS until someone asks for credentials.</p>
+  </div>
+
+  <h3><span class="dot"></span>The same thing without Terraform</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Vault CLI</span>Configure the engine and role by hand, then ask for a key.</p>
+    <div class="code"><pre><code>vault secrets enable -path=aws aws
+vault write aws/config/root \
+    access_key="$TF_VAR_aws_access_key" \
+    secret_key="$TF_VAR_aws_secret_key" \
+    region=eu-central-1
+vault write aws/config/lease lease=2m lease_max=4m
+vault write aws/roles/s3-demo credential_type=iam_user policy_document=@s3-demo-policy.json
+vault read aws/creds/s3-demo</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>secrets enable -path=aws aws</dt><dd>mount the engine at <code>aws/</code></dd><dt>aws/config/root</dt><dd>the parent key</dd><dt>aws/config/lease</dt><dd>engine-wide default (<code>lease</code>) and maximum (<code>lease_max</code>) for generated keys</dd><dt>aws/roles/s3-demo</dt><dd>the role; <code>@file</code> reads the policy JSON from a file</dd><dt>read aws/creds/s3-demo</dt><dd>each read creates a new IAM user and returns its key</dd></dl>
+    <pre><code>Key                Value
+---                -----
+lease_id           aws/creds/s3-demo/8Ixv3ZtUe7c7mGfTb2vXyTQ1
+lease_duration     2m
+lease_renewable    true
+access_key         AKIA…
+secret_key         …
+session_token      &lt;nil&gt;</code></pre>
+    <p class="result"><b>Lease commands:</b> <code>vault lease renew &lt;lease_id&gt;</code> extends it (never past 4m); <code>vault lease revoke &lt;lease_id&gt;</code> deletes the IAM user now; <code>vault lease revoke -prefix aws/creds/s3-demo</code> kills every key the role ever issued. Over HTTP the read is <code>curl -H "X-Vault-Token: $VAULT_TOKEN" $VAULT_ADDR/v1/aws/creds/s3-demo</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Workspace 2</div><h2>Workspace 2: dynamic keys into the AWS provider</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Reading workspace 1's outputs with <code>terraform_remote_state</code></li><li>The <code>vault_aws_access_credentials</code> data source and feeding its keys to <code>provider "aws"</code></li><li>Creating the bucket, blocking public access, uploading files (with today's resource names)</li><li>Apply, verify, destroy</li><li>Keeping the temporary keys out of state with an <b>ephemeral resource</b></li><li>Lease timing and IAM's "eventual consistency"</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/hashi-vault-aws-secret-terraform/">Read · jhooq · sections 5–6</a></div>
+
+  <p>Now the everyday side. Create a second folder, <code>setup_s3_bucket</code>, next to the first, with a <code>main.tf</code> and an <code>uploads/</code> folder holding two small text files (the article uploads <code>jhooq-test1.txt</code> and <code>jhooq-test2.txt</code>; their output shows <code>test1.txt</code> and <code>test2.txt</code>).</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Make the folder layout and two test files.</p>
+    <div class="code"><pre><code>mkdir -p setup_s3_bucket/uploads
+echo "hello from vault-issued keys" &gt; setup_s3_bucket/uploads/test1.txt
+echo "second file"                  &gt; setup_s3_bucket/uploads/test2.txt
+tree .</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mkdir -p</dt><dd>create the folder and <code>uploads/</code> inside it</dd><dt>echo … &gt; file</dt><dd>write a line of text into a new file</dd><dt>tree</dt><dd>draw the folder tree (or use <code>ls -R</code>)</dd></dl>
+    <pre><code>.
+├── setup_s3_bucket
+│   └── uploads
+│       ├── test1.txt
+│       └── test2.txt
+└── tf_aws_secrets_roles
+    ├── main.tf
+    └── terraform.tfstate</code></pre>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">setup_s3_bucket/main.tf</span>Read the backend and role names from workspace 1, get fresh AWS keys from Vault, and create a private S3 bucket with two files using those keys.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.11"
+
+  required_providers {
+    vault = {
+      source  = "hashicorp/vault"
+      version = "~&gt; 5.14"
+    }
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.75"
+    }
+  }
+}
+
+variable "path" {
+  type        = string
+  description = "State file of the workspace that created the AWS secrets engine"
+  default     = "../tf_aws_secrets_roles/terraform.tfstate"
+}
+
+variable "region" {
+  type    = string
+  default = "eu-central-1"
+}
+
+provider "vault" {}
+
+# 1. Read the outputs (backend path and role name) of the first workspace.
+data "terraform_remote_state" "admin" {
+  backend = "local"
+
+  config = {
+    path = var.path
+  }
+}
+
+# 2. Ask Vault for brand-new, short-lived AWS keys.
+data "vault_aws_access_credentials" "creds" {
+  backend = data.terraform_remote_state.admin.outputs.backend
+  role    = data.terraform_remote_state.admin.outputs.role
+  region  = var.region
+}
+
+# 3. Hand those keys to the AWS provider.
+provider "aws" {
+  region     = var.region
+  access_key = data.vault_aws_access_credentials.creds.access_key
+  secret_key = data.vault_aws_access_credentials.creds.secret_key
+}
+
+resource "aws_s3_bucket" "demo" {
+  bucket_prefix = "taskboard-vault-demo-"
+  force_destroy = true
+}
+
+resource "aws_s3_bucket_public_access_block" "demo" {
+  bucket = aws_s3_bucket.demo.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_object" "upload" {
+  for_each = fileset("${path.module}/uploads", "*")
+
+  bucket = aws_s3_bucket.demo.id
+  key    = each.value
+  source = "${path.module}/uploads/${each.value}"
+  etag   = filemd5("${path.module}/uploads/${each.value}")
+}
+
+output "bucket" {
+  value = aws_s3_bucket.demo.bucket
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>required_providers aws ~&gt; 6.75</dt><dd>the AWS provider, 6.75 or newer 6.x (6.75.0 is current)</dd>
+      <dt>variable "path"</dt><dd>where workspace 1's state file is. The article uses <code>var.path</code> without showing the variable; this declares it.</dd>
+      <dt>data "terraform_remote_state"</dt><dd>read another workspace's <b>outputs</b>. <code>backend = "local"</code> + <code>path</code> = a state file on disk (with S3 remote state you'd give bucket and key).</dd>
+      <dt>…outputs.backend / .role</dt><dd>the two outputs from chapter 10</dd>
+      <dt>data "vault_aws_access_credentials"</dt><dd>calls <code>GET …-path/creds/…-role</code> on Vault during plan; Vault creates the IAM user and returns a key</dd>
+      <dt>region</dt><dd>region the key is checked against (default <code>us-east-1</code>)</dd>
+      <dt>type (optional)</dt><dd><code>"creds"</code> (default, IAM user keys) or <code>"sts"</code> (temporary STS keys with a <code>security_token</code>, for <code>assumed_role</code> / <code>federation_token</code> roles; then also set <code>token = …security_token</code> in the AWS provider)</dd>
+      <dt>provider "aws" { access_key, secret_key }</dt><dd>configure the AWS provider with values that did not exist a second ago. This is the heart of the project.</dd>
+      <dt>aws_s3_bucket</dt><dd>the bucket. <code>bucket_prefix</code> lets AWS add a unique suffix (bucket names are global; the article's fixed name <code>jhooq-s3-bucket</code> is already taken). The prefix matches the role's policy.</dd>
+      <dt>force_destroy = true</dt><dd>allow <code>terraform destroy</code> to delete a bucket that still contains objects</dd>
+      <dt>(no acl)</dt><dd>the article sets <code>acl = "private"</code>; that argument is deprecated in AWS provider 6 and new buckets are private by default with ACLs disabled</dd>
+      <dt>aws_s3_bucket_public_access_block</dt><dd>four switches that refuse any public ACL or bucket policy, now or later</dd>
+      <dt>aws_s3_object</dt><dd>uploads a file. The article's <code>aws_s3_bucket_object</code> still works but is deprecated in favour of this name.</dd>
+      <dt>for_each = fileset(…)</dt><dd>one object per file found in <code>uploads/</code>; <code>each.value</code> is the file name</dd>
+      <dt>etag = filemd5(…)</dt><dd>re-upload when the file's content changes</dd>
+    </dl>
+    <p class="result"><b>So:</b> no AWS key appears anywhere in this folder. The only thing workspace 2 needs is a Vault token allowed to read <code>…-path/creds/…-role</code>.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Create the bucket with Vault-issued keys, look at it, then destroy it.</p>
+    <div class="code"><pre><code>cd ../setup_s3_bucket
+terraform init
+terraform apply
+aws s3 ls | grep taskboard-vault-demo
+aws s3 ls "s3://$(terraform output -raw bucket)/"
+terraform destroy</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>init</dt><dd>installs both providers</dd><dt>apply</dt><dd>reads state, gets keys from Vault, plans 4 resources, asks for <code>yes</code></dd><dt>aws s3 ls</dt><dd>list buckets with your own admin profile to verify (the article checks in the S3 console instead)</dd><dt>terraform output -raw bucket</dt><dd>print the generated bucket name without quotes</dd><dt>destroy</dt><dd>asks Vault for a <i>new</i> key, then deletes objects, access block and bucket</dd></dl>
+    <pre><code>Plan: 4 to add, 0 to change, 0 to destroy.
+  Enter a value: yes
+
+aws_s3_bucket.demo: Creating...
+aws_s3_bucket.demo: Creation complete after 2s [id=taskboard-vault-demo-20261205061522771300000001]
+aws_s3_object.upload["test2.txt"]: Creating...
+aws_s3_bucket_public_access_block.demo: Creating...
+aws_s3_object.upload["test1.txt"]: Creating...
+aws_s3_bucket_public_access_block.demo: Creation complete after 1s [id=taskboard-vault-demo-20261205061522771300000001]
+aws_s3_object.upload["test2.txt"]: Creation complete after 1s [id=test2.txt]
+aws_s3_object.upload["test1.txt"]: Creation complete after 1s [id=test1.txt]
+
+Apply complete! Resources: 4 added, 0 changed, 0 destroyed.</code></pre>
+    <p class="result"><b>Destroy</b> ends with <code>Destroy complete! Resources: 4 destroyed.</code> (the article shows the bucket's attributes, such as <code>arn:aws:s3:::jhooq-s3-bucket</code> and <code>region = "eu-central-1"</code>, each turning <code>-&gt; null</code>). The apply output above follows the article's shape; this page's own run was against a local Vault without a real AWS account, where the data source correctly fails as shown in the next card.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">What failure looks like</span>The error you get when Vault's parent key is wrong (reproduced with a fake key).</p>
+    <div class="code"><pre><code>terraform plan</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>plan</dt><dd>the data source runs during plan, so key problems show up here</dd></dl>
+    <pre><code>Error: error reading AWS credentials from Vault: Error making API request.
+
+URL: GET http://127.0.0.1:8200/v1/dynamic-aws-creds-vault-admin-path/creds/dynamic-aws-creds-vault-admin-role?role_arn=
+Code: 400. Errors:
+
+* Error creating IAM user: operation error IAM: CreateUser, https response error StatusCode: 403, RequestID: 9f782fe2-…, api error InvalidClientTokenId: The security token included in the request is invalid.
+
+  with data.vault_aws_access_credentials.creds,
+  on main.tf line 39, in data "vault_aws_access_credentials" "creds":</code></pre>
+    <p class="result"><b>Read it from the inside out:</b> AWS IAM rejected <i>Vault's</i> key (<code>InvalidClientTokenId</code>), so Vault couldn't create a user, so it answered 400, so the data source failed. Fix the parent key with <code>vault write &lt;path&gt;/config/root …</code> or by bumping <code>secret_key_wo_version</code> in workspace 1. An <code>AccessDenied … iam:CreateUser</code> instead means the parent key works but lacks the chapter-10 policy.</p>
+  </div>
+
+  <h3><span class="dot"></span>Better: keep the temporary keys out of state</h3>
+  <p>A <b>data source</b>'s results are saved in <code>terraform.tfstate</code>. So the temporary key ends up there in plain text. It expires in minutes, which limits the damage, but Terraform 1.10+ has a cleaner tool: an <b>ephemeral resource</b>, a value that exists only while Terraform runs and is never written to plan or state. Vault provider 5.x offers <code>ephemeral "vault_aws_access_credentials"</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">setup_s3_bucket_ephemeral/main.tf</span>The same idea with an ephemeral resource: keys fetched at plan and again at apply, never stored.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.11"
+
+  required_providers {
+    vault = {
+      source  = "hashicorp/vault"
+      version = "~&gt; 5.14"
+    }
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.75"
+    }
+  }
+}
+
+variable "region" {
+  type    = string
+  default = "eu-central-1"
+}
+
+provider "vault" {}
+
+data "terraform_remote_state" "admin" {
+  backend = "local"
+  config = {
+    path = "../tf_aws_secrets_roles/terraform.tfstate"
+  }
+}
+
+# Opened during plan and again during apply; never written to plan or state.
+ephemeral "vault_aws_access_credentials" "creds" {
+  mount  = data.terraform_remote_state.admin.outputs.backend
+  role   = data.terraform_remote_state.admin.outputs.role
+  region = var.region
+}
+
+provider "aws" {
+  region     = var.region
+  access_key = ephemeral.vault_aws_access_credentials.creds.access_key
+  secret_key = ephemeral.vault_aws_access_credentials.creds.secret_key
+}
+
+resource "aws_s3_bucket" "demo" {
+  bucket_prefix = "taskboard-vault-demo-"
+  force_destroy = true
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ephemeral "…" "creds"</dt><dd>a new block type (not <code>data</code>, not <code>resource</code>)</dd><dt>mount</dt><dd>the ephemeral version names the engine path <code>mount</code> (the data source calls it <code>backend</code>)</dd><dt>ephemeral.vault_aws_access_credentials.creds.*</dt><dd>how you reference it; allowed in provider blocks and other ephemeral contexts, not in normal resource arguments</dd></dl>
+    <p class="result"><b>Validated</b> with Terraform 1.17.3. Run <code>grep -c secret_key terraform.tfstate</code> after an apply: 0.</p>
+  </div>
+
+  <h3><span class="dot"></span>Timing traps</h3>
+  <figure class="figure">
+    <svg viewBox="0 0 700 250" role="img" aria-label="Timeline: key issued at 0 seconds, default lease ends at 120 seconds, maximum at 240 seconds; a short apply finishes in time; a long apply is still running when the key is deleted and fails">
+      <defs><marker id="vd-ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <line x1="60" y1="60" x2="660" y2="60" class="d-line" marker-end="url(#vd-ar6)"/>
+      <text x="60" y="44" text-anchor="middle" class="d-tm">0 s</text>
+      <text x="300" y="44" text-anchor="middle" class="d-tm">120 s</text>
+      <text x="540" y="44" text-anchor="middle" class="d-tm">240 s</text>
+      <line x1="60" y1="54" x2="60" y2="66" class="d-line"/><line x1="300" y1="54" x2="300" y2="66" class="d-line"/><line x1="540" y1="54" x2="540" y2="66" class="d-line"/>
+      <text x="64" y="84" class="d-ts">key issued (IAM user created)</text>
+      <text x="304" y="84" class="d-ts">lease ends: user deleted</text>
+      <text x="544" y="84" class="d-ts">max (if renewed)</text>
+      <rect x="60" y="104" width="160" height="34" rx="8" class="d-soft"/>
+      <text x="140" y="126" text-anchor="middle" class="d-t">short apply: OK</text>
+      <rect x="60" y="152" width="520" height="34" rx="8" class="d-box"/>
+      <line x1="300" y1="152" x2="300" y2="186" class="d-bad"/>
+      <text x="180" y="174" text-anchor="middle" class="d-t">long apply (e.g. an RDS database)</text>
+      <text x="440" y="174" text-anchor="middle" class="d-tb">key revoked → errors</text>
+      <rect x="60" y="200" width="40" height="34" rx="8" class="d-box"/>
+      <line x1="62" y1="217" x2="98" y2="217" class="d-hue d-dash"/>
+      <text x="110" y="222" class="d-ts">first seconds: new IAM key may not work yet (IAM is eventually consistent)</text>
+    </svg>
+    <figcaption>Two timing traps. A key that is too short-lived dies in the middle of a long apply. A brand-new IAM user's key can take a few seconds to be accepted everywhere in AWS.</figcaption>
+  </figure>
+  <ul>
+    <li><b>Lease too short.</b> 120 s is great for a demo bucket. An apply that creates a database or an EKS cluster runs for 10–20 minutes; when the lease (or the 240 s maximum) ends, Vault deletes the IAM user and the apply fails half-way with <code>InvalidClientTokenId</code> or <code>ExpiredToken</code>. Size the lease to the longest apply (e.g. 30–60 minutes) and keep the max small.</li>
+    <li><b>The provider's child token.</b> The vault provider does not use your token directly: it creates a short-lived <b>child token</b> (lifetime <code>max_lease_ttl_seconds</code>, default 1200 s = 20 minutes, set in <code>provider "vault"</code>) and revokes it at the end of the run. Leases created under it, including the AWS key, die with it. That is a feature: keys never outlive the run.</li>
+    <li><b>Eventual consistency.</b> IAM changes take a few seconds to spread. If the first AWS call fails with <code>InvalidClientTokenId</code> although everything is right, re-run, or switch the role to <code>credential_type = "assumed_role"</code> (Vault returns STS credentials for an existing role, valid immediately) and read them with <code>type = "sts"</code>.</li>
+  </ul>
+  <div class="note tip"><span class="k">Clean-up checklist</span><p>1) <code>terraform destroy</code> in <code>setup_s3_bucket</code>. 2) <code>terraform destroy</code> in <code>tf_aws_secrets_roles</code> (unmounts the engine; Vault revokes any leases, deleting leftover <code>vault-*</code> users). 3) <code>aws iam list-users --query "Users[?starts_with(UserName,'vault-')].UserName"</code> should print an empty list (the parent user's name doesn't start with <code>vault-</code>). 4) Delete it: <code>aws iam delete-access-key --user-name tf-vault-parent --access-key-id AKIA…</code>, <code>aws iam delete-user-policy --user-name tf-vault-parent --policy-name vault-manage-vault-users</code>, <code>aws iam delete-user --user-name tf-vault-parent</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Going deeper</div><h2>Production, debugging and interviews</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A production checklist: cluster, TLS, auto-unseal, audit, backups, monitoring, upgrades</li><li>A 3-node raft cluster config with <code>retry_join</code></li><li>Snapshots for backup and restore</li><li>Every error met on this page, its cause and its fix</li><li>Interview questions with model answers</li></ul></div>
+
+  <h3><span class="dot"></span>From demo to production</h3>
+  <div class="lstack">
+    <div class="layer" style="--hue:var(--c1)"><span class="ln">1</span><span class="lt"><b>3 or 5 servers</b><span>Raft needs a majority (quorum): 3 nodes survive 1 failure, 5 survive 2. Spread them across availability zones.</span></span><em>HA</em></div>
+    <div class="layer" style="--hue:var(--c2)"><span class="ln">2</span><span class="lt"><b>TLS everywhere</b><span>Real certificates on the listener; clients verify them; no <code>tls_disable</code>.</span></span><em>encryption</em></div>
+    <div class="layer" style="--hue:var(--c3)"><span class="ln">3</span><span class="lt"><b>Auto-unseal</b><span>KMS or HSM so restarts don't need humans; recovery keys split between people.</span></span><em>availability</em></div>
+    <div class="layer" style="--hue:var(--c4)"><span class="ln">4</span><span class="lt"><b>No standing root token</b><span>Admins log in through OIDC/LDAP with admin policies; root only via generate-root.</span></span><em>access</em></div>
+    <div class="layer" style="--hue:var(--c5)"><span class="ln">5</span><span class="lt"><b>Audit devices (two)</b><span>File plus syslog/socket, so one failing device doesn't block Vault.</span></span><em>evidence</em></div>
+    <div class="layer" style="--hue:var(--c6)"><span class="ln">6</span><span class="lt"><b>Backups</b><span>Scheduled <code>vault operator raft snapshot save</code>, stored encrypted off the cluster, restores tested.</span></span><em>recovery</em></div>
+    <div class="layer" style="--hue:var(--c7)"><span class="ln">7</span><span class="lt"><b>Monitoring</b><span><code>/v1/sys/health</code> for load balancers; telemetry to Prometheus; alerts on sealed, leader changes, lease counts, audit failures.</span></span><em>operations</em></div>
+    <div class="layer" style="--hue:var(--c8)"><span class="ln">8</span><span class="lt"><b>Hardened hosts</b><span>Dedicated VMs, swap off, firewall to 8200/8201 only, run as the <code>vault</code> user, OS patched.</span></span><em>platform</em></div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">/etc/vault.d/vault.hcl</span>Node 1 of a three-node raft cluster that finds its peers automatically.</p>
+    <div class="code"><pre><code>storage "raft" {
+  path    = "/opt/vault/data"
+  node_id = "vault-1"
+
+  retry_join {
+    leader_api_addr = "https://vault-2.example.internal:8200"
+  }
+  retry_join {
+    leader_api_addr = "https://vault-3.example.internal:8200"
+  }
+}
+
+listener "tcp" {
+  address       = "0.0.0.0:8200"
+  tls_cert_file = "/opt/vault/tls/vault.crt"
+  tls_key_file  = "/opt/vault/tls/vault.key"
+}
+
+seal "awskms" {
+  region     = "eu-central-1"
+  kms_key_id = "alias/vault-unseal"
+}
+
+disable_mlock = true
+api_addr      = "https://vault-1.example.internal:8200"
+cluster_addr  = "https://vault-1.example.internal:8201"
+ui            = true</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>retry_join</dt><dd>at start-up, keep trying to join the cluster through one of these nodes; add one block per other node (or use <code>auto_join</code> with AWS tags)</dd><dt>node_id</dt><dd>unique per node (vault-1, vault-2, vault-3)</dd><dt>seal "awskms"</dt><dd>all nodes share the same KMS key, so each unseals itself</dd></dl>
+    <p class="result"><b>Then:</b> initialise <b>one</b> node (<code>vault operator init -recovery-shares=5 -recovery-threshold=3</code>); the others join and unseal automatically. <code>vault operator raft list-peers</code> should show one <code>leader</code> and two <code>follower</code> voters. On this page's single node it shows <code>node1  127.0.0.1:8201  leader  true</code>.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run it</span>Back up the whole Vault (raft) and restore it.</p>
+    <div class="code"><pre><code>vault operator raft snapshot save "vault-$(date +%F-%H%M).snap"
+vault operator raft snapshot restore vault-2026-12-05-0600.snap</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>snapshot save</dt><dd>writes a consistent, encrypted snapshot of all data (needs a token with access to <code>sys/storage/raft/snapshot</code>)</dd><dt>$(date +%F-%H%M)</dt><dd>timestamp in the file name</dd><dt>snapshot restore</dt><dd>replaces the cluster's data with the snapshot (use <code>-force</code> only when restoring to a different cluster with different keys you also have)</dd></dl>
+    <p class="result"><b>Measured:</b> the snapshot of this page's demo Vault was 38,841 bytes. The snapshot is encrypted with Vault's keys, so you also need the unseal/recovery keys (or the KMS key) to use it.</p>
+  </div>
+
+  <h3><span class="dot"></span>Troubleshooting table</h3>
+  <div class="tbl"><table>
+    <tr><th>You see</th><th>Cause</th><th>Fix</th></tr>
+    <tr><td><code>dial tcp 127.0.0.1:8200: connect: connection refused</code></td><td>No server running, wrong port, or Vault bound to another interface</td><td>Start it; check <code>VAULT_ADDR</code>; <code>ss -ltnp | grep 8200</code></td></tr>
+    <tr><td><code>http: server gave HTTP response to HTTPS client</code></td><td><code>VAULT_ADDR</code> is https but TLS is disabled (also the default address is https)</td><td><code>export VAULT_ADDR=http://…</code> or enable TLS</td></tr>
+    <tr><td>UI unreachable from your laptop, works with curl on the server</td><td>Listener on <code>127.0.0.1</code>, or security group closed</td><td><code>address = "0.0.0.0:8200"</code>; allow TCP 8200 from your IP</td></tr>
+    <tr><td><code>failed to open bolt file: open …/vault.db: permission denied</code></td><td>Data folder not owned by the user Vault runs as (hit while testing this page in Docker)</td><td><code>chown -R vault:vault</code> the folder/volume</td></tr>
+    <tr><td><code>Failed to lock memory: cannot allocate memory</code></td><td>mlock on, but the process may not lock memory</td><td><code>disable_mlock = true</code> (swap off), or <code>setcap cap_ipc_lock=+ep</code></td></tr>
+    <tr><td><code>[WARN] no `api_addr` value specified</code></td><td>Missing <code>api_addr</code></td><td>Set it to the URL clients use</td></tr>
+    <tr><td><code>Vault is sealed</code> / HTTP 503</td><td>Restarted or sealed</td><td>Unseal with threshold keys; consider auto-unseal</td></tr>
+    <tr><td><code>Vault is already initialized</code></td><td>Running init twice</td><td>Nothing to do; use your saved keys</td></tr>
+    <tr><td><code>permission denied</code> / 403</td><td>No token, expired token, old dev token still exported, or policy lacks the path (KV v2 needs <code>secret/data/…</code>)</td><td><code>vault token lookup</code>; <code>vault token capabilities &lt;path&gt;</code>; fix the policy</td></tr>
+    <tr><td><code>InvalidClientTokenId</code> from <code>CreateUser</code></td><td>Vault's parent AWS key is wrong or deleted</td><td>Rewrite <code>…/config/root</code></td></tr>
+    <tr><td><code>AccessDenied … iam:CreateUser</code></td><td>Parent key lacks permissions</td><td>Attach the chapter-10 policy</td></tr>
+    <tr><td>Apply fails half-way with <code>ExpiredToken</code> / <code>InvalidClientTokenId</code></td><td>Lease (or provider child token) ended mid-apply</td><td>Longer <code>default_lease_ttl_seconds</code>; raise provider <code>max_lease_ttl_seconds</code></td></tr>
+    <tr><td><code>BucketAlreadyExists</code></td><td>S3 names are global</td><td><code>bucket_prefix</code> or a unique name</td></tr>
+  </table></div>
+
+  <div class="note interview"><span class="k">Interview angle</span><p><b>"Dev mode vs server mode?"</b> Dev: in-memory, auto-unsealed, root token printed, HTTP. Server: config file, persistent storage, starts sealed, init once, unseal every restart.<br><b>"What is sealing and why Shamir?"</b> Data is encrypted by a keyring encrypted by a root key that is never stored; Shamir splits it so no single person can open Vault and losing a few shares isn't fatal.<br><b>"How would you give Terraform AWS access without static keys?"</b> Vault AWS secrets engine (or OIDC from the CI system to an IAM role); short TTLs; least-privilege role; ephemeral resources so keys never land in state; Vault token for Terraform with a narrow policy.<br><b>"What does a 429 from /sys/health mean?"</b> An unsealed standby node; load balancers should send traffic to the 200 (active) node.<br><b>"Raft cluster of 4 nodes?"</b> Still tolerates only 1 failure (quorum 3), so use odd numbers.</p></div>
+  <div class="note tip"><span class="k">Licence note</span><p>Vault has been under the Business Source License since version 1.15 (2023): free to use, including in production, but not to offer as a competing hosted product. <b>OpenBao</b> is the community fork of the last open-source version under the Linux Foundation; its CLI (<code>bao</code>) and API are largely compatible with what you learned here.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the video and every section of the article, in order, and where this page explains it. Tap a time or a section name to open the original there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>1 video · 20 min · 1 article</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c8)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>HashiCorp Vault Deploy Vault, HTTP API &amp; UI - Part 8 | HashiCorp Vault tutorial series</b><small>Rahul Wagh · 20:09 · whole video used</small></span></summary>
+    <div class="vbody">
+      <p>The last part of a Vault series. On an Ubuntu EC2 instance the presenter stops the dev server, unsets the dev token, writes a <code>config.hcl</code> with raft storage, a TCP listener with TLS disabled, <code>api_addr</code>, <code>cluster_addr</code> and <code>ui = true</code>, changes the listen address to <code>0.0.0.0:8200</code> so the server can be reached remotely, starts <code>vault server -config</code>, exports <code>VAULT_ADDR</code>, runs <code>vault operator init</code> (5 keys + root token), explains sealing, unseals in the web UI with 3 keys, logs in with the root token, and runs one curl call from HashiCorp's API docs. He closes by announcing a Terraform + Vault + AWS project (the article).</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>A real server = config file + persistent storage; it starts sealed.</li><li>Use <code>0.0.0.0</code> to reach a remote server; TLS must be on in production.</li><li><code>vault operator init</code> once: save the unseal keys and root token.</li><li>Unseal needs threshold keys (3 of 5); CLI or UI.</li><li>Everything is also reachable through the HTTP API with curl.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=0">0:00</a></td><td>Goal: deploy Vault in production mode and look at the UI; so far only dev mode was used (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=25">0:25</a></td><td>First instruction: stop the dev server with Ctrl+C (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=51">0:51</a></td><td>The old <code>-dev</code> command in the terminal; stop it; <code>vault status</code> → "connection refused" (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=77">1:17</a></td><td>Unset the <code>VAULT_TOKEN</code> exported in dev mode so the dev token is no longer used (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=103">1:43</a></td><td>Runs <code>unset VAULT_TOKEN</code> (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=129">2:09</a></td><td>Create the production config file with a <code>.hcl</code> extension (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=155">2:35</a></td><td>Storage: dev mode kept everything in memory; production stores on disk (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=181">3:01</a></td><td><code>storage "raft"</code> from HashiCorp's docs; the disk path (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=206">3:26</a></td><td>Folder structure <code>vault/data</code>; <code>node_id</code> "node1" (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=232">3:52</a></td><td>The listener; Ubuntu as the OS; first reachable on localhost (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=259">4:19</a></td><td>Address <code>127.0.0.1</code>; disabling TLS (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=284">4:44</a></td><td>Production should use HTTPS; this demo won't (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=310">5:10</a></td><td>UI over plain HTTP; <code>tls_disable = "true"</code> (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=335">5:35</a></td><td>Real production: TLS on; <code>api_addr</code> is the REST address (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=360">6:00</a></td><td>REST API on port 8200; the cluster address (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=387">6:27</a></td><td><code>ui = true</code>; the server is on AWS and will be opened by public IP (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=413">6:53</a></td><td>Terminal: create the vault and data folders (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=438">7:18</a></td><td><code>mkdir</code>; <code>touch config.hcl</code> (typo corrected); <code>ls</code> (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=464">7:44</a></td><td>Empty config file and data folder; open <code>config.hcl</code> in vi and paste (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=490">8:10</a></td><td>The pasted config; address changed to <code>0.0.0.0:8200</code> for the remote EC2 instance (<a href="#ch2">ch 2</a>, <a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=517">8:37</a></td><td>Without 0.0.0.0 the UI and API can't be reached from another system (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=542">9:02</a></td><td>Save and quit; <code>cat</code> the file to check (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=569">9:29</a></td><td>Recap of storage, folders and the 0.0.0.0 change (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=595">9:55</a></td><td>Start in "production mode": <code>vault server -config=…</code> instead of <code>-dev</code> (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=621">10:21</a></td><td>Pastes the start command; the server runs (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=646">10:46</a></td><td>Export <code>VAULT_ADDR</code> in a second terminal; mandatory (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=672">11:12</a></td><td>Running in the foreground is only for the demo; it should be a daemon/service (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=697">11:37</a></td><td>Exports the address (after a wrong paste); <code>vault status</code> works; next, initialise (<a href="#ch3">ch 3</a>, <a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=723">12:03</a></td><td><code>vault operator init</code> gives unseal keys and a root token (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=750">12:30</a></td><td>Runs init: five unseal keys plus the root token; write them down (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=775">12:55</a></td><td>Saves them in a notepad; what "seal" and "unseal" mean (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=801">13:21</a></td><td>Diagram: start the server, initialise, receive unseal keys (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=827">13:47</a></td><td>Sealed state: storage exists but no reads or writes (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=853">14:13</a></td><td>The keys move Vault to unsealed; the UI will be used to show it (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=879">14:39</a></td><td><code>vault operator unseal</code> exists but "not interactive enough"; switch to the UI (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=904">15:04</a></td><td>The EC2 instance on AWS running Vault and its public IP (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=930">15:30</a></td><td>Opens <code>http://&lt;ip&gt;:8200/ui</code> (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=957">15:57</a></td><td>The UI asks for unseal keys on first access (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=983">16:23</a></td><td>First key → "1 of 3 keys provided"; second key → 2 of 3 (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=1010">16:50</a></td><td>Third key; then the root token; Log In (<a href="#ch6">ch 6</a>, <a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=1035">17:15</a></td><td>Logged in as root; the UI mirrors the CLI work of earlier parts (engines, paths) (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=1061">17:41</a></td><td>Compare CLI and UI; the REST API from the command line; HashiCorp's API docs (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=1086">18:06</a></td><td>The docs list endpoints at the server's address (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=1113">18:33</a></td><td>Copies and runs one curl command: Vault reports it is already initialised (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=1139">18:59</a></td><td>Use the API docs for development and troubleshooting; series wrap-up (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=1165">19:25</a></td><td>Next: Terraform + Vault on AWS creating a dynamic AWS secret (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OyL4NpM_BPA?t=1191">19:51</a></td><td>Channel outro and request for comments (skipped: channel promotion)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c10)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Securing AWS secrets using HashiCorp Vault with Terraform?</b><small>jhooq · Rahul Wagh · article · Dec 2021, updated Oct 2026 · ~12 min</small></span></summary>
+    <div class="vbody">
+      <p>Explains why plain-text, long-lived AWS keys in Terraform are risky, lists three best practices, then installs Vault, starts it in dev or file-backed server mode, exports four environment variables, and uses two Terraform workspaces: one creates Vault's AWS secrets engine (2-minute leases) and a role, the other reads that role's outputs through remote state, gets dynamic credentials with <code>vault_aws_access_credentials</code>, and uses them in the AWS provider to create and destroy an S3 bucket with uploaded files.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Short-lived, least-privilege, never plain text.</li><li>Workspace 1: <code>vault_aws_secret_backend</code> + <code>vault_aws_secret_backend_role</code>.</li><li>Workspace 2: <code>terraform_remote_state</code> → <code>vault_aws_access_credentials</code> → <code>provider "aws"</code>.</li><li>Corrections on this page: drop <code>iam:*</code>, write-only secret key, current S3 resource names, ephemeral credentials.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/hashi-vault-aws-secret-terraform/">Intro</a></td><td>Plain-text keys discouraged; long-lived keys; three best practices; Vault, AWS Secrets Manager, Ansible Vault; outline</td><td><a href="#ch9">ch 9</a></td></tr>
+        <tr><td>1. Install HashiCorp Vault</td><td>Ubuntu/Debian (GPG key, fingerprint, repo), CentOS, Fedora, Amazon Linux, macOS Homebrew</td><td><a href="#ch9">ch 9</a></td></tr>
+        <tr><td>1.1 Verify the installation</td><td><code>vault -v</code> → v1.9.0</td><td><a href="#ch9">ch 9</a></td></tr>
+        <tr><td>2.1 Dev server</td><td><code>vault server -dev</code>, log with address, unseal key, root token; never in production</td><td><a href="#ch9">ch 9</a>, <a href="#ch1">ch 1</a></td></tr>
+        <tr><td>2.2 Server mode</td><td>Config with <code>storage "file"</code>, listener, <code>ui</code>; start with <code>-config</code>; api_addr warning; init and unseal</td><td><a href="#ch9">ch 9</a>, <a href="#ch3">ch 3</a>–<a href="#ch5">5</a></td></tr>
+        <tr><td>3. Export secrets and Vault variables</td><td><code>TF_VAR_aws_access_key</code>, <code>TF_VAR_aws_secret_key</code>, <code>VAULT_ADDR</code>, <code>VAULT_TOKEN</code></td><td><a href="#ch10">ch 10</a></td></tr>
+        <tr><td>4.1 AWS engine, 2-minute secrets</td><td><code>vault_aws_secret_backend</code>, default lease 120 s, max 240 s</td><td><a href="#ch10">ch 10</a></td></tr>
+        <tr><td>4.2 IAM role only for S3</td><td><code>vault_aws_secret_backend_role</code>, <code>iam_user</code>, policy document</td><td><a href="#ch10">ch 10</a> (policy corrected)</td></tr>
+        <tr><td>4.3 Apply the configuration</td><td>Full <code>main.tf</code> in <code>tf_aws_secrets_roles</code>, local backend, outputs; init and apply output</td><td><a href="#ch10">ch 10</a></td></tr>
+        <tr><td>5.1 Retrieve the state file</td><td><code>terraform_remote_state</code> with local backend</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td>5.2 Retrieve dynamic credentials</td><td><code>vault_aws_access_credentials</code> with backend and role from remote state</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td>5.3 Set up the S3 bucket</td><td><code>provider "aws"</code> with Vault keys, bucket, objects from <code>uploads/</code>, public access block; apply output</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td>5.4 Verify the bucket</td><td>Find it in the S3 console</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td>6. Delete the bucket</td><td><code>terraform destroy</code> and its output</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td>7. Conclusion</td><td>Dynamic secrets with Terraform; Terraform + secrets + IAM policies</td><td><a href="#ch9">ch 9</a>–<a href="#ch11">11</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>api_addr</dt><dd>The URL clients use to reach a Vault server's API.</dd>
+    <dt>AppRole</dt><dd>Auth method for machines: role ID + secret ID → token.</dd>
+    <dt>Audit device</dt><dd>Where Vault records every request and response (file, syslog, socket).</dd>
+    <dt>Auth method</dt><dd>A way to log in to Vault (token, userpass, AppRole, OIDC…).</dd>
+    <dt>Auto-unseal</dt><dd>Letting a cloud KMS or HSM unseal Vault at start-up.</dd>
+    <dt>AWS secrets engine</dt><dd>Vault engine that creates AWS credentials on demand.</dd>
+    <dt>Bind address</dt><dd>The network interface and port a server listens on.</dd>
+    <dt>Child token</dt><dd>A token created by another token; revoked when its parent is.</dd>
+    <dt>cluster_addr</dt><dd>The URL other Vault servers use to reach this one (port 8201).</dd>
+    <dt>Data source</dt><dd>Terraform block that reads something; its result is saved in state.</dd>
+    <dt>Dev mode</dt><dd>In-memory, auto-unsealed Vault for learning only.</dd>
+    <dt>Dynamic secret</dt><dd>A credential created when asked for, with a lease, then revoked.</dd>
+    <dt>Ephemeral resource</dt><dd>Terraform block whose value exists only during a run; never saved to plan or state.</dd>
+    <dt>Eventual consistency</dt><dd>A change takes a short time to be visible everywhere (IAM).</dd>
+    <dt>HCL</dt><dd>HashiCorp Configuration Language, used by Vault configs, policies and Terraform.</dd>
+    <dt>Initialise (init)</dt><dd>One-time creation of a Vault's keys, unseal shares and root token.</dd>
+    <dt>Keyring</dt><dd>Stored (encrypted) set of the keys that encrypt Vault's data.</dd>
+    <dt>KV v2</dt><dd>Versioned key/value secrets engine; API paths use <code>data/</code> and <code>metadata/</code>.</dd>
+    <dt>Lease</dt><dd>The lifetime attached to a dynamic secret or token; renewable up to a max.</dd>
+    <dt>Listener</dt><dd>Config block defining the address, port and TLS for the API/UI.</dd>
+    <dt>mlock</dt><dd>Linux call that stops memory from being swapped to disk.</dd>
+    <dt>OTP</dt><dd>One-time password used to protect a newly generated root token.</dd>
+    <dt>Policy</dt><dd>HCL rules listing which paths a token may use and how.</dd>
+    <dt>Quorum</dt><dd>The majority of raft nodes needed for the cluster to work.</dd>
+    <dt>Raft (integrated storage)</dt><dd>Vault's built-in replicated storage on local disk.</dd>
+    <dt>Recovery keys</dt><dd>Shares created with auto-unseal; needed for sensitive operations, not to unseal.</dd>
+    <dt>Remote state</dt><dd>Reading another Terraform workspace's outputs from its state.</dd>
+    <dt>REST API</dt><dd>HTTP interface where each resource has a URL and the method says what to do.</dd>
+    <dt>Root key</dt><dd>The key that decrypts the keyring; rebuilt in memory when unsealing; never stored.</dd>
+    <dt>Root token</dt><dd>Token with the <code>root</code> policy: unlimited, never expires.</dd>
+    <dt>Seal / unseal</dt><dd>Drop / rebuild the root key in memory; sealed Vault can't read its data.</dd>
+    <dt>Security group</dt><dd>AWS firewall attached to an EC2 instance.</dd>
+    <dt>Shamir's secret sharing</dt><dd>Splitting a secret into N shares so any T rebuild it and fewer reveal nothing.</dd>
+    <dt>Snapshot</dt><dd>Point-in-time backup of raft storage.</dd>
+    <dt>systemd</dt><dd>Linux service manager that starts, stops and restarts services.</dd>
+    <dt>TLS</dt><dd>Encryption for network connections (HTTPS).</dd>
+    <dt>Token</dt><dd>Vault's credential; sent in the <code>X-Vault-Token</code> header.</dd>
+    <dt>TTL</dt><dd>Time to live: how long a token or lease is valid.</dd>
+    <dt>Write-only argument</dt><dd>Terraform argument sent to the provider but never stored in state (Terraform 1.11+).</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>You stopped the dev server and started a real one, but every command says "permission denied". What did you forget?</summary><div><p>The old dev root token is still in <code>VAULT_TOKEN</code> (or <code>~/.vault-token</code>). Run <code>unset VAULT_TOKEN</code>, then log in with the new server's root token after init.</p></div></details>
+  <details class="q"><summary>Name the five settings in the video's config file and what each does.</summary><div><p><code>storage "raft"</code> (path + node_id: where encrypted data lives), <code>listener "tcp"</code> (address/port, <code>tls_disable</code>), <code>api_addr</code> (URL for clients), <code>cluster_addr</code> (URL for other nodes, 8201), <code>ui = true</code> (web UI). The tutorial also sets <code>disable_mlock = true</code> for raft.</p></div></details>
+  <details class="q"><summary>The UI works with curl on the EC2 box but not from your laptop. Two likely causes?</summary><div><p>The listener is bound to <code>127.0.0.1</code> (change to <code>0.0.0.0:8200</code>), or the security group doesn't allow TCP 8200 from your IP.</p></div></details>
+  <details class="q"><summary>What command would you run to start Vault with a config file, and what to point the CLI at it?</summary><div><p><code>vault server -config=config.hcl</code>, then in another terminal <code>export VAULT_ADDR='http://127.0.0.1:8200'</code> and <code>vault status</code>.</p></div></details>
+  <details class="q"><summary>After <code>vault operator init</code> with defaults, how many keys do you get and how many are needed? What happens if you lose three?</summary><div><p>5 shares, threshold 3. Losing three leaves only two: Vault can never be unsealed again and the data is lost.</p></div></details>
+  <details class="q"><summary>Explain "sealed" to a non-technical manager.</summary><div><p>The data is on disk but locked; the key to unlock it isn't stored anywhere. Several managers each hold a piece; three together recreate it in memory. A restart forgets the key again.</p></div></details>
+  <details class="q"><summary>What curl command shows whether Vault is initialised, and what HTTP code does <code>/v1/sys/health</code> return when sealed?</summary><div><p><code>curl -s $VAULT_ADDR/v1/sys/init</code> → <code>{"initialized":true}</code>. Sealed → <code>503</code> (200 active, 429 standby, 501 not initialised).</p></div></details>
+  <details class="q"><summary>How do you read a KV v2 secret at <code>secret/taskboard/db</code> with curl, and why does the URL differ from the CLI path?</summary><div><p><code>curl -H "X-Vault-Token: $VAULT_TOKEN" $VAULT_ADDR/v1/secret/data/taskboard/db</code>. KV v2 stores values under <code>data/</code> and history under <code>metadata/</code>; the CLI inserts <code>data/</code> for you.</p></div></details>
+  <details class="q"><summary>What should happen to the initial root token, and how do you get root access again later?</summary><div><p>Use it to set up an admin auth method and policy, then revoke it. Later, a quorum of unseal/recovery key holders runs <code>vault operator generate-root</code> (in Vault 2.x this needs an authenticated token unless <code>enable_unauthenticated_access</code> allows it).</p></div></details>
+  <details class="q"><summary>In the article's design, what lives in workspace 1, what in workspace 2, and how do they connect?</summary><div><p>Workspace 1: the AWS secrets engine (parent key, leases) and the role. Workspace 2: <code>terraform_remote_state</code> reads workspace 1's outputs, <code>vault_aws_access_credentials</code> gets a fresh key, <code>provider "aws"</code> uses it to manage S3.</p></div></details>
+  <details class="q"><summary>What is wrong with the article's role policy, and with storing the parent secret via <code>secret_key</code>?</summary><div><p><code>iam:*</code> (and <code>ec2:*</code>) on <code>*</code> lets a "temporary" key create permanent admin users: privilege escalation. Only S3 on the demo bucket prefix is needed. <code>secret_key</code> lands in state in plain text; <code>secret_key_wo</code> (write-only) does not.</p></div></details>
+  <details class="q"><summary>A 15-minute apply fails half-way with <code>InvalidClientTokenId</code>. The first 2 minutes worked. Why, and what do you change?</summary><div><p>The key's lease (120 s, max 240 s) ended and Vault deleted the IAM user. Raise <code>default_lease_ttl_seconds</code> and <code>max_lease_ttl_seconds</code> to cover the longest apply (and the provider's <code>max_lease_ttl_seconds</code> child-token lifetime if needed).</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/OyL4NpM_BPA">HashiCorp Vault Deploy Vault, HTTP API &amp; UI - Part 8 | HashiCorp Vault tutorial series</a><small>Rahul Wagh · YouTube · video · a source of this page</small></li>
+    <li><a href="https://jhooq.com/hashi-vault-aws-secret-terraform/">Securing AWS secrets using HashiCorp Vault with Terraform?</a><small>jhooq · Rahul Wagh · article · a source of this page</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/configuration">Vault server configuration</a><small>HashiCorp · official docs (api_addr, cluster_addr, ui, disable_mlock)</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/configuration/storage/raft">Integrated storage (Raft) backend</a><small>HashiCorp · official docs (path, node_id, retry_join)</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/configuration/listener/tcp">TCP listener</a><small>HashiCorp · official docs (address, tls_disable, tls_cert_file)</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/concepts/seal">Seal/Unseal</a><small>HashiCorp · concepts (Shamir, root key, keyring, auto-unseal)</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/configuration/seal/awskms">AWS KMS seal</a><small>HashiCorp · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/commands/operator/init">vault operator init</a><small>HashiCorp · CLI reference</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/commands/operator/generate-root">vault operator generate-root</a><small>HashiCorp · CLI reference</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/concepts/tokens">Tokens (including root tokens)</a><small>HashiCorp · concepts</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/api-docs">Vault HTTP API</a><small>HashiCorp · API reference (the docs the video uses)</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/api-docs/system/health">/sys/health</a><small>HashiCorp · API reference (status codes)</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2">KV secrets engine v2 API</a><small>HashiCorp · API reference</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/secrets/aws">AWS secrets engine</a><small>HashiCorp · official docs (parent IAM policy, credential types, leases)</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/audit/file">File audit device</a><small>HashiCorp · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/commands/operator/raft">vault operator raft</a><small>HashiCorp · CLI reference (list-peers, snapshot)</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/install">Install Vault</a><small>HashiCorp · official install instructions</small></li>
+    <li><a href="https://github.com/hashicorp/vault/releases/tag/v2.0.0">Vault v2.0.0 release notes</a><small>GitHub · authenticated generate-root/rekey, UI path rename, container user</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/vault/latest/docs/resources/aws_secret_backend">vault_aws_secret_backend</a><small>Terraform Registry · vault provider docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/vault/latest/docs/resources/aws_secret_backend_role">vault_aws_secret_backend_role</a><small>Terraform Registry · vault provider docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/vault/latest/docs/data-sources/aws_access_credentials">vault_aws_access_credentials</a><small>Terraform Registry · data source docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/vault/latest/docs">Vault provider (child token, max_lease_ttl_seconds)</a><small>Terraform Registry · provider docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/resources/ephemeral">Ephemeral resources</a><small>HashiCorp · Terraform language docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/state/remote-state-data">terraform_remote_state data source</a><small>HashiCorp · Terraform language docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_object">aws_s3_object</a><small>Terraform Registry · AWS provider docs</small></li>
+    <li><a href="https://openbao.org/">OpenBao</a><small>Linux Foundation · open-source Vault fork</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="vault-dynamic-policies-auth.html"><small>← Previous</small><b>Dynamic secrets, policies &amp; auth methods</b></a>
+  <a class="next" href="lab-vault.html"><small>Next →</small><b>Lab: secrets for an app, done properly</b></a>
+</nav>
+</main>
 </div>
+
+<footer>Notes made from the video and article listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all topics</a>.</footer>
 <script src="../assets/site.js"></script>
 </body>
 </html>
