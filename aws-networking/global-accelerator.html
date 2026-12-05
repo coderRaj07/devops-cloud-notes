@@ -1,34 +1,1089 @@
 <!doctype html>
-<html lang="en" data-stub="1">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Global Accelerator · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="AWS Global Accelerator for complete beginners: two static anycast IP addresses, the AWS edge network and backbone, listeners, endpoint groups per region, traffic dials, endpoint weights, health checks and failover, client IP preservation, standard vs custom routing accelerators, Global Accelerator vs CloudFront. Built like the video: VPCs and web servers in Frankfurt and Mumbai, an Application Load Balancer in each, one accelerator in front. Every step also as AWS CLI (us-west-2 API region) and Terraform.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body style="--hue:var(--c10)">
+
 <div class="topbar">
   <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
   <div class="crumbs"><a href="index.html">Topic 9 · AWS Networking</a><span>/</span>Global Accelerator</div>
   <button class="theme" type="button">☾ Dark</button>
 </div>
+
 <header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span><span style="background:var(--c10)"></span><span style="background:var(--c11)"></span><span style="background:var(--c12)"></span></div>
   <div class="kicker">Topic 9 · Lesson 11</div>
-  <h1>Global Accelerator</h1>
-  <p class="lede">Route users over the AWS backbone to the nearest healthy region.</p>
-  <div class="meta"><span class="prio opt">Optional</span><span class="skipnote">Skip unless you serve users in several regions.</span></div>
+  <h1>Two addresses, the nearest healthy <em>region</em></h1>
+  <p class="lede">Your app runs in two regions, Frankfurt and Mumbai. Users everywhere should reach the closer one, quickly, and if one region breaks they should land on the other without changing anything on their side. AWS Global Accelerator does that with two fixed IP addresses that are announced from AWS edge locations all over the world. A user's packets enter the AWS network at the nearest edge and ride the private AWS backbone to the closest healthy region. This lesson builds it like the video: a VPC with web servers in each region, an Application Load Balancer in each, then one accelerator with a listener and two endpoint groups. Then it goes further: traffic dials, weights, health checks and failover, client IP preservation, custom routing accelerators, Global Accelerator versus CloudFront, AWS CLI and Terraform.</p>
+  <span class="skipnote">you serve users from a single region only, or your traffic is cacheable web content (CloudFront fits better).</span>
+  <div class="meta"><span class="prio opt">Optional</span><span class="chip">11 chapters</span><span class="chip">~80 min read</span><span class="chip">no experience needed</span><span class="chip">6 diagrams</span><span class="chip">AWS CLI v2 · Terraform 1.x · AWS provider 6.x</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/CUYvzTd9vKE"><img src="https://i.ytimg.com/vi/CUYvzTd9vKE/hqdefault.jpg" alt="" loading="lazy"><span><b>AWS Global Accelerator : Demo - Part 23</b><small>Rahul Wagh · 1:06:10 · whole video (followed by its chapter list; see the note in chapter 1)</small></span></a>
+  </div>
 </header>
-<div class="shelf">
-  <div class="note careful" style="max-width:760px"><span class="k">This lesson is being written</span><p>The full lesson (plain-words chapters, diagrams, runnable code, timestamp links, quiz) is on its way. Meanwhile, these are the sources it is built from.</p></div>
-  <ol class="refs" style="max-width:760px"><li><a href="https://www.youtube.com/watch?v=CUYvzTd9vKE">AWS Global Accelerator : Demo - Part 23</a><small>Rahul Wagh · YouTube video</small></li></ol>
-  <nav class="pager" aria-label="More lessons">
-    <a class="prev" href="site-to-site-vpn.html"><small>← Previous</small><b>Previous lesson</b></a>
-    <a class="next" href="cloud-wan.html"><small>Next →</small><b>Next lesson</b></a>
-  </nav>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Why Global Accelerator exists</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Accelerators, listeners, endpoint groups</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>VPCs and web servers in two regions</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>An Application Load Balancer in each</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Create the accelerator</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Listeners: ports, protocols, affinity</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Endpoint groups, dials and weights</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Health checks, failover, client IPs</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Custom routing accelerators</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>GA vs CloudFront, and cost</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Terraform, production, clean-up</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The idea</div><h2>Why Global Accelerator exists</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why a user far from your region gets a slow, wobbly connection</li><li>What "anycast" means, in plain words</li><li>How Global Accelerator moves your traffic onto the AWS backbone early</li><li>The demo this lesson builds</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/CUYvzTd9vKE?t=0">Rahul Wagh · 0:00 · intro</a></div>
+
+  <div class="note tip"><span class="k">How this page was made</span><p>The video's transcript could not be downloaded when this lesson was written. This page follows the video's own chapter list (Intro · Setup VPC in Frankfurt and Mumbai · Setup Application Load Balancer · Create AWS Global Accelerator) and its description, with a timestamp link to each chapter, and explains each step from the official AWS Global Accelerator, VPC and Elastic Load Balancing documentation. Names such as <code>ga-demo</code> are this page's own.</p></div>
+
+  <p>When you open a website, your computer sends small chunks of data called <b>packets</b>. They hop from router to router across the <b>public internet</b>: your home router, your internet provider, other providers, undersea cables, and finally the data centre. Each provider decides on its own where to send the packet next, usually by what is cheapest for <i>it</i>, not fastest for you. Over long distances that means many hops, congested links, and <b>packet loss</b> (packets that get dropped and must be resent). The result is high and jumpy <b>latency</b> (the time a packet takes) and slow downloads.</p>
+  <p>AWS owns a huge private network: fibre between all its regions and more than a hundred <b>edge locations</b> (smaller sites in big cities, the same ones CloudFront uses). <b>AWS Global Accelerator</b> lets your users jump onto that private network at the edge location nearest to them. From there their traffic rides the <b>AWS global backbone</b> to your application, instead of crossing the whole internet.</p>
+  <div class="story"><p>Think of driving across a country to visit a friend. On ordinary roads you meet traffic lights, roadworks and detours chosen by each town. Global Accelerator is a motorway entrance in every town: you join at the slip road around the corner, then stay on one smooth private motorway that ends at your friend's door. And your friend's address never changes, even if they move house: the motorway company forwards you to the new place automatically.</p></div>
+
+  <h3><span class="dot"></span>Anycast: one address, many places</h3>
+  <p>Normally an IP address belongs to one place. With <b>anycast</b>, the same IP address is announced from many locations at once, and the internet's routing (BGP) carries each user to the <i>closest</i> one. Global Accelerator gives you <b>two static anycast IPv4 addresses</b>. Every AWS edge location announces them. A user in Sydney and a user in Berlin type the same address; the Sydney user enters AWS in Sydney, the Berlin user in Frankfurt.</p>
+  <p>"Static" matters as much as "anycast". The two addresses stay the same for as long as the accelerator exists, even when you swap load balancers, add regions or rebuild servers behind it. That helps when customers must <b>allow-list</b> your IPs in their firewalls, when devices have IPs hard-coded, or when DNS caching would otherwise slow down a failover.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Two paths from a user in Sydney to an application in Mumbai. Top: over the public internet through several providers, many hops, variable latency and loss. Bottom: the user reaches the nearest AWS edge location in Sydney via the anycast static IP, then the traffic travels on the AWS global backbone to the Application Load Balancer in Mumbai.">
+      <defs><marker id="ga-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="120" width="120" height="70" rx="12" class="d-soft"/>
+      <text x="70" y="150" text-anchor="middle" class="d-tb">User</text>
+      <text x="70" y="170" text-anchor="middle" class="d-ts">Sydney</text>
+      <rect x="560" y="120" width="130" height="70" rx="12" class="d-soft"/>
+      <text x="625" y="146" text-anchor="middle" class="d-tb">ALB</text>
+      <text x="625" y="166" text-anchor="middle" class="d-ts">ap-south-1</text>
+      <text x="625" y="182" text-anchor="middle" class="d-ts">Mumbai</text>
+      <text x="200" y="30" class="d-th">WITHOUT: PUBLIC INTERNET</text>
+      <circle cx="210" cy="70" r="14" class="d-box"/><text x="210" y="75" text-anchor="middle" class="d-ts">ISP</text>
+      <circle cx="300" cy="50" r="14" class="d-box"/><text x="300" y="55" text-anchor="middle" class="d-ts">IX</text>
+      <circle cx="390" cy="78" r="14" class="d-box"/><text x="390" y="83" text-anchor="middle" class="d-ts">T1</text>
+      <circle cx="470" cy="48" r="14" class="d-box"/><text x="470" y="53" text-anchor="middle" class="d-ts">T2</text>
+      <path d="M100 118 L198 78 M224 66 L286 54 M314 54 L376 74 M404 74 L456 52 M484 52 L590 118" class="d-bad d-dash"/>
+      <text x="350" y="108" text-anchor="middle" class="d-ts">many hops, each network picks its own path: jitter and loss</text>
+      <text x="200" y="232" class="d-th">WITH: GLOBAL ACCELERATOR</text>
+      <rect x="170" y="246" width="130" height="56" rx="10" class="d-box"/>
+      <text x="235" y="268" text-anchor="middle" class="d-tb">Edge location</text>
+      <text x="235" y="288" text-anchor="middle" class="d-ts">Sydney (anycast IP)</text>
+      <path d="M90 192 L190 244" class="d-hue" marker-end="url(#ga-ar1)"/>
+      <path d="M300 274 L520 274 L600 192" class="d-good" marker-end="url(#ga-ar1)"/>
+      <text x="410" y="266" text-anchor="middle" class="d-ts">AWS global backbone</text>
+      <text x="410" y="294" text-anchor="middle" class="d-tm">private, monitored, uncongested</text>
+      <text x="70" y="236" class="d-ts">one short</text>
+      <text x="70" y="252" class="d-ts">internet hop</text>
+    </svg>
+    <figcaption>Without Global Accelerator, packets cross many independent networks. With it, they enter AWS at the closest edge location (thanks to anycast) and stay on the AWS backbone until they reach your load balancer.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>What Global Accelerator gives you</h3>
+  <ul>
+    <li><b>Performance</b>: shorter time on the public internet, fewer hops, less loss. AWS measures improvements up to around 60% for far-away users; the gain is biggest for distant users and long-lived or chatty connections. You can compare from your own browser with the <a href="https://speedtest.globalaccelerator.aws/">Global Accelerator speed comparison tool</a>.</li>
+    <li><b>Static IPs</b>: two fixed addresses that never change, from AWS's pool or your own (BYOIP).</li>
+    <li><b>Fast regional failover</b>: health checks run continuously, and traffic moves to a healthy region within seconds, without waiting for DNS caches to expire.</li>
+    <li><b>Traffic control</b>: send a chosen percentage of traffic to each region (traffic dials) and to each endpoint (weights), for blue/green deployments and migrations.</li>
+    <li><b>Any TCP or UDP</b>: not only websites. Games, VoIP, IoT (MQTT), custom protocols.</li>
+    <li><b>DDoS protection</b>: AWS Shield Standard is included at the edge.</li>
+  </ul>
+
+  <h3><span class="dot"></span>The demo network</h3>
+  <p>The video's description promises to show why Global Accelerator is faster than DNS-based routing (chapters 4 and 8 answer that), a complete networking walkthrough (VPC, subnets, route tables, internet gateway), load balancers in front of EC2 in two regions, and a live traffic-flow demo. The chapters build this, in order: a VPC with web servers in <b>Frankfurt</b> (<code>eu-central-1</code>) and in <b>Mumbai</b> (<code>ap-south-1</code>); an <b>Application Load Balancer</b> (ALB) in front of the servers in each region; then one <b>accelerator</b> whose listener sends port 80 traffic to an endpoint group in each region. A European user lands in Frankfurt, an Asian user in Mumbai, and either region can carry everyone if the other fails.</p>
+  <div class="note key"><span class="k">Remember this</span><p>Global Accelerator = <b>two static anycast IPs</b> + the <b>AWS edge and backbone</b> + <b>health-checked routing</b> to the nearest healthy region. It is a network-layer (TCP/UDP) service: it does not cache content or look inside HTTP requests.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Vocabulary</div><h2>Accelerators, listeners, endpoint groups and endpoints</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The four objects you create, from the top down</li><li>Which AWS resources can be endpoints</li><li>Standard vs custom routing accelerators in one paragraph</li><li>Why every Global Accelerator CLI call goes to us-west-2</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/CUYvzTd9vKE?t=0">Rahul Wagh · 0:00 · intro</a></div>
+
+  <div class="lstack">
+    <div class="layer" style="--hue:var(--c1)"><span class="ln">1</span><span class="lt"><b>Accelerator</b><span>The top object. Owns the two static IPs (four with dual-stack) and a DNS name like <code>a1234abcd5678ef90.<wbr>awsglobalaccelerator.<wbr>com</code>. Global, not in a region.</span></span><em>accelerator/…</em></div>
+    <div class="layer" style="--hue:var(--c2)"><span class="ln">2</span><span class="lt"><b>Listener</b><span>Which traffic to accept: protocol (TCP, UDP, or both with two listeners) and port or port ranges, plus client affinity. One accelerator can have several listeners.</span></span><em>TCP 80</em></div>
+    <div class="layer" style="--hue:var(--c3)"><span class="ln">3</span><span class="lt"><b>Endpoint group</b><span>One per AWS region per listener. Holds the endpoints in that region, the <b>traffic dial</b> (percentage of traffic this region may take) and the <b>health check</b> settings.</span></span><em>eu-central-1</em></div>
+    <div class="layer" style="--hue:var(--c4)"><span class="ln">4</span><span class="lt"><b>Endpoint</b><span>The thing that finally receives the traffic: an Application Load Balancer, Network Load Balancer, EC2 instance or Elastic IP address. Each has a <b>weight</b> (0–255) inside its group.</span></span><em>ALB arn</em></div>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Object hierarchy. An accelerator with two static IPs has a listener on TCP port 80. The listener has two endpoint groups: eu-central-1 with traffic dial 100 percent and ap-south-1 with traffic dial 100 percent. Each endpoint group contains an Application Load Balancer endpoint with weight 128, and each ALB has EC2 targets.">
+      <defs><marker id="ga-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="230" y="14" width="240" height="56" rx="10" class="d-soft"/>
+      <text x="350" y="38" text-anchor="middle" class="d-tb">Accelerator ga-demo</text>
+      <text x="350" y="58" text-anchor="middle" class="d-tm">75.2.10.20 · 99.83.30.40</text>
+      <rect x="260" y="92" width="180" height="44" rx="10" class="d-box"/>
+      <text x="350" y="119" text-anchor="middle" class="d-tb">Listener TCP 80</text>
+      <rect x="40" y="160" width="260" height="56" rx="10" class="d-box"/>
+      <text x="56" y="182" class="d-th">ENDPOINT GROUP eu-central-1</text>
+      <text x="56" y="202" class="d-ts">dial 100% · health check HTTP /</text>
+      <rect x="400" y="160" width="260" height="56" rx="10" class="d-box"/>
+      <text x="416" y="182" class="d-th">ENDPOINT GROUP ap-south-1</text>
+      <text x="416" y="202" class="d-ts">dial 100% · health check HTTP /</text>
+      <rect x="70" y="238" width="200" height="50" rx="10" class="d-soft"/>
+      <text x="170" y="260" text-anchor="middle" class="d-tb">ALB frankfurt</text>
+      <text x="170" y="278" text-anchor="middle" class="d-ts">weight 128 → 2 EC2</text>
+      <rect x="430" y="238" width="200" height="50" rx="10" class="d-soft"/>
+      <text x="530" y="260" text-anchor="middle" class="d-tb">ALB mumbai</text>
+      <text x="530" y="278" text-anchor="middle" class="d-ts">weight 128 → 2 EC2</text>
+      <line x1="350" y1="70" x2="350" y2="90" class="d-line" marker-end="url(#ga-ar2)"/>
+      <line x1="300" y1="136" x2="200" y2="158" class="d-line" marker-end="url(#ga-ar2)"/>
+      <line x1="400" y1="136" x2="500" y2="158" class="d-line" marker-end="url(#ga-ar2)"/>
+      <line x1="170" y1="216" x2="170" y2="236" class="d-line" marker-end="url(#ga-ar2)"/>
+      <line x1="530" y1="216" x2="530" y2="236" class="d-line" marker-end="url(#ga-ar2)"/>
+    </svg>
+    <figcaption>The demo's objects. The accelerator and listener are global; each endpoint group belongs to one region and points at resources in that region.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Two kinds of accelerator</h3>
+  <div class="compare">
+    <div style="--hue:var(--c2)"><h4>Standard accelerator</h4><p>The demo. Global Accelerator picks the best healthy endpoint for each user (nearest region, then dials and weights). Endpoints: ALB, NLB, EC2, Elastic IP. Used for web apps, APIs, any TCP/UDP service.</p></div>
+    <div style="--hue:var(--c9)"><h4>Custom routing accelerator</h4><p>You decide. Each listener port maps to one specific EC2 instance and port in a VPC subnet, so your own logic (a game matchmaker) can send a user to an exact server. Chapter 9.</p></div>
+  </div>
+
+  <h3><span class="dot"></span>Where the API lives</h3>
+  <p>Global Accelerator is a global service whose control-plane API is hosted in <b>US West (Oregon), <code>us-west-2</code></b>. Every <code>aws globalaccelerator</code> command needs <code>--region us-west-2</code>, even though your load balancers are in Frankfurt and Mumbai. In the console, the Global Accelerator page opens on Oregon automatically. (Network Manager, from the <a href="cloud-wan.html">Cloud WAN</a> lesson, works the same way.)</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Check access and list the accelerators in the account.</p>
+    <div class="code"><pre><code>aws globalaccelerator list-accelerators --region us-west-2</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws globalaccelerator</dt><dd>the CLI command group for standard accelerators (custom routing ones use the same group with <code>…-custom-routing-…</code> commands)</dd><dt>list-accelerators</dt><dd>every standard accelerator with its IPs, DNS name and status</dd><dt>--region us-west-2</dt><dd>the only region that serves this API</dd></dl>
+    <div class="code"><pre><code>{
+    "Accelerators": []
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> empty on a new account. <code>AccessDeniedException</code> means your IAM identity needs <code>globalaccelerator:*</code> (the managed policy <code>GlobalAcceleratorFullAccess</code>), plus <code>elasticloadbalancing:<wbr>DescribeLoadBalancers</code> and <code>ec2:Describe*</code> to pick endpoints.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Demo, step 1</div><h2>A VPC and web servers in Frankfurt and in Mumbai</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What each region needs before Global Accelerator can use it</li><li>Console: "VPC and more" with two public subnets in two zones</li><li>Security groups for the load balancer and the web servers</li><li>A user-data script that makes each server say which region it is in</li><li>The whole region as one AWS CLI script</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/CUYvzTd9vKE?t=145">Rahul Wagh · 2:25 · VPC setup</a></div>
+
+  <p>The video's longest chapter (about 37 minutes) prepares the two regions. Global Accelerator does not create servers; it sends traffic to things you already run. So each region needs the classic web tier you met in <a href="vpc-internet-nat.html">Build a VPC</a> and <a href="../aws/autoscaling-alb.html">Auto Scaling &amp; the ALB</a>:</p>
+  <ul>
+    <li>a <b>VPC</b> with its own CIDR (this page uses <code>10.10.0.0/16</code> in Frankfurt and <code>10.20.0.0/16</code> in Mumbai; they don't have to differ for Global Accelerator, but different ranges keep the door open for peering later);</li>
+    <li><b>two public subnets in two Availability Zones</b>, because an Application Load Balancer needs at least two zones;</li>
+    <li>an <b>internet gateway</b> and a public route table with <code>0.0.0.0/0 → igw</code>;</li>
+    <li>two <b>security groups</b>: one for the ALB (HTTP from anywhere) and one for the servers (HTTP only from the ALB's group);</li>
+    <li>two <b>EC2 instances</b> running a web server whose page shows the region, so you can see where Global Accelerator sent you.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Console click-path (repeat in each region)</h3>
+  <ol class="steps">
+    <li>Region selector → <b>Europe (Frankfurt)</b>. Search <b>VPC</b> → <b>Create VPC</b> → <b>VPC and more</b>.</li>
+    <li>Name tag auto-generation: <code>ga-frankfurt</code>. IPv4 CIDR <code>10.10.0.0/16</code>.</li>
+    <li><b>Number of Availability Zones</b>: 2. <b>Public subnets</b>: 2. <b>Private subnets</b>: 0 (keep the demo cheap). <b>NAT gateways</b>: None. <b>VPC endpoints</b>: None.</li>
+    <li><b>Create VPC</b>. The wizard creates the VPC, both subnets, the internet gateway and the public route table with the internet route.</li>
+    <li><b>Security groups → Create security group</b> <code>ga-alb-sg</code> in this VPC: inbound <b>HTTP 80</b> from <code>0.0.0.0/0</code>.</li>
+    <li>Create <code>ga-web-sg</code>: inbound <b>HTTP 80</b> with source = the security group <code>ga-alb-sg</code>. (Add SSH only if you need to log in; EC2 Instance Connect or Session Manager are better.)</li>
+    <li><b>EC2 → Launch instances</b>: name <code>ga-web-frankfurt-1</code>, Amazon Linux 2023, <code>t3.micro</code>, the new VPC, a public subnet in zone a, auto-assign public IP enabled, security group <code>ga-web-sg</code>, and under <b>Advanced details → User data</b> the script below. Launch a second one (<code>-2</code>) in the other zone.</li>
+    <li>Switch to <b>Asia Pacific (Mumbai)</b> and repeat everything with <code>ga-mumbai</code> and <code>10.20.0.0/16</code>.</li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">User data</span>Runs once at first boot: installs a web server and writes a page showing the region, zone and instance ID, read from the instance metadata service (IMDSv2).</p>
+    <div class="code"><pre><code>#!/bin/bash
+dnf install -y httpd
+TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" \
+  -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+md() { curl -s -H "X-aws-ec2-metadata-token: $TOKEN" "http://169.254.169.254/latest/meta-data/$1"; }
+REGION=$(md placement/region)
+AZ=$(md placement/availability-zone)
+ID=$(md instance-id)
+cat &gt; /var/www/html/index.html &lt;&lt;EOF
+&lt;h1&gt;Hello from $REGION&lt;/h1&gt;
+&lt;p&gt;zone $AZ · instance $ID&lt;/p&gt;
+EOF
+systemctl enable --now httpd</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>#!/bin/bash</dt><dd>user data starting with a shebang is run as a root shell script by cloud-init</dd>
+      <dt>dnf install -y httpd</dt><dd>install the Apache web server on Amazon Linux 2023</dd>
+      <dt>curl -X PUT …/api/token</dt><dd>IMDSv2: first get a short-lived session token (required by default on new instances)</dd>
+      <dt>md()</dt><dd>a tiny helper that reads one metadata path with that token</dd>
+      <dt>placement/region, availability-zone, instance-id</dt><dd>where this server is, and its ID</dd>
+      <dt>cat &gt; index.html &lt;&lt;EOF</dt><dd>write the page; the variables are filled in</dd>
+      <dt>systemctl enable --now httpd</dt><dd>start Apache now and at every boot</dd>
+    </dl>
+    <p class="result"><b>So:</b> each server answers with e.g. <code>Hello from eu-central-1 · zone eu-central-1b · instance i-0abc…</code>. Later, the page tells you which region Global Accelerator chose for you.</p>
+  </div>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <p>Save the user data above as <code>web.sh</code>, then run this script once with <code>REGION=eu-central-1 CIDR=10.10 NAME=frankfurt</code> and once with <code>REGION=ap-south-1 CIDR=10.20 NAME=mumbai</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>One region of the demo: VPC, two public subnets, internet gateway, route table, two security groups and two web servers.</p>
+    <div class="code"><pre><code>#!/usr/bin/env bash
+set -euo pipefail
+: "${REGION:?}" "${CIDR:?}" "${NAME:?}"          # e.g. eu-central-1 10.10 frankfurt
+export AWS_REGION=$REGION
+
+VPC=$(aws ec2 create-vpc --cidr-block "$CIDR.0.0/16" \
+  --tag-specifications "ResourceType=vpc,Tags=[{Key=Name,Value=ga-$NAME}]" \
+  --query Vpc.VpcId --output text)
+IGW=$(aws ec2 create-internet-gateway --query InternetGateway.InternetGatewayId --output text)
+aws ec2 attach-internet-gateway --vpc-id "$VPC" --internet-gateway-id "$IGW"
+RT=$(aws ec2 create-route-table --vpc-id "$VPC" --query RouteTable.RouteTableId --output text)
+aws ec2 create-route --route-table-id "$RT" --destination-cidr-block 0.0.0.0/0 --gateway-id "$IGW" &gt;/dev/null
+
+SUBNETS=()
+i=0
+for AZ in $(aws ec2 describe-availability-zones --query 'AvailabilityZones[0:2].ZoneName' --output text); do
+  S=$(aws ec2 create-subnet --vpc-id "$VPC" --availability-zone "$AZ" --cidr-block "$CIDR.$i.0/24" \
+    --tag-specifications "ResourceType=subnet,Tags=[{Key=Name,Value=ga-$NAME-public-$AZ}]" \
+    --query Subnet.SubnetId --output text)
+  aws ec2 modify-subnet-attribute --subnet-id "$S" --map-public-ip-on-launch
+  aws ec2 associate-route-table --route-table-id "$RT" --subnet-id "$S" &gt;/dev/null
+  SUBNETS+=("$S"); i=$((i+1))
+done
+
+ALB_SG=$(aws ec2 create-security-group --vpc-id "$VPC" --group-name ga-alb-sg \
+  --description "ALB: HTTP from anywhere" --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$ALB_SG" --protocol tcp --port 80 --cidr 0.0.0.0/0 &gt;/dev/null
+WEB_SG=$(aws ec2 create-security-group --vpc-id "$VPC" --group-name ga-web-sg \
+  --description "Web: HTTP from the ALB only" --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$WEB_SG" --protocol tcp --port 80 \
+  --source-group "$ALB_SG" &gt;/dev/null
+
+for n in 0 1; do
+  aws ec2 run-instances \
+    --image-id resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
+    --instance-type t3.micro --subnet-id "${SUBNETS[$n]}" --security-group-ids "$WEB_SG" \
+    --user-data file://web.sh \
+    --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=ga-web-$NAME-$((n+1))}]" \
+    --query 'Instances[0].InstanceId' --output text
+done
+echo "VPC=$VPC SUBNETS=${SUBNETS[*]} ALB_SG=$ALB_SG WEB_SG=$WEB_SG"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>: "${REGION:?}" …</dt><dd>stop with an error if one of the three variables is missing</dd>
+      <dt>create-vpc / internet gateway / route table / create-route</dt><dd>the VPC and its path to the internet</dd>
+      <dt>AvailabilityZones[0:2]</dt><dd>the first two zones; an ALB needs subnets in at least two</dd>
+      <dt>create-subnet --cidr-block $CIDR.$i.0/24</dt><dd><code>10.10.0.0/24</code> and <code>10.10.1.0/24</code> (256 addresses each)</dd>
+      <dt>--map-public-ip-on-launch</dt><dd>public IPs for instances, so they can download packages without a NAT gateway</dd>
+      <dt>ga-alb-sg</dt><dd>port 80 from the whole internet: the ALB is the public front door</dd>
+      <dt>ga-web-sg … --source-group</dt><dd>port 80 only from members of the ALB's security group, so nobody can skip the load balancer</dd>
+      <dt>run-instances … --user-data file://web.sh</dt><dd>two Amazon Linux 2023 servers, one per zone, built by the script above</dd>
+    </dl>
+    <p class="result"><b>You'll see</b> two instance IDs and a summary line such as <code>VPC=vpc-0f1e… SUBNETS=subnet-0aa… subnet-0bb… ALB_SG=sg-01… WEB_SG=sg-02…</code>. Keep these for chapter 4.</p>
+  </div>
+  <div class="note careful"><span class="k">Cost</span><p>Four <code>t3.micro</code> instances, two ALBs and an accelerator are not all free-tier. Expect a few dollars a day; chapter 11 has the clean-up. Public IPv4 addresses are also billed (about $0.005 per hour each).</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Demo, step 2</div><h2>An Application Load Balancer in each region</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why the endpoints are load balancers and not the servers directly</li><li>Target group, ALB and listener, in the console</li><li>The same with <code>aws elbv2</code></li><li>Testing each region on its own before adding Global Accelerator</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/CUYvzTd9vKE?t=2353">Rahul Wagh · 39:13 · ALB setup</a></div>
+
+  <p>The video's next chapter puts an <b>Application Load Balancer</b> in front of the servers in each region. Global Accelerator could point straight at EC2 instances, but an ALB is the usual endpoint: it spreads traffic over many servers and zones, checks their health, terminates HTTPS with an ACM certificate (<a href="acm.html">Certificate Manager</a>), and Auto Scaling can add servers behind it. Global Accelerator then only has to choose a <i>region</i>; the ALB chooses the <i>server</i>. The ALB itself is explained in <a href="../aws/autoscaling-alb.html">Auto Scaling &amp; the ALB</a>.</p>
+
+  <h3><span class="dot"></span>Console click-path (each region)</h3>
+  <ol class="steps">
+    <li><b>EC2 → Target groups → Create target group</b>: type <b>Instances</b>, name <code>ga-tg-frankfurt</code>, protocol <b>HTTP</b> port <b>80</b>, the <code>ga-frankfurt</code> VPC, health check path <code>/</code>. <b>Next</b>.</li>
+    <li>Select both <code>ga-web-frankfurt-*</code> instances → <b>Include as pending below</b> → <b>Create target group</b>.</li>
+    <li><b>Load balancers → Create load balancer → Application Load Balancer</b>: name <code>ga-alb-frankfurt</code>, scheme <b>Internet-facing</b>, IP type IPv4.</li>
+    <li><b>Network mapping</b>: the VPC and both public subnets. <b>Security groups</b>: remove the default, choose <code>ga-alb-sg</code>.</li>
+    <li><b>Listeners and routing</b>: HTTP 80 → forward to <code>ga-tg-frankfurt</code>. <b>Create load balancer</b>.</li>
+    <li>Wait for state <b>Active</b> and the targets to show <b>healthy</b>. Copy the ALB's <b>DNS name</b> and open it in a browser: "Hello from eu-central-1". Refresh: the instance ID changes between the two servers.</li>
+    <li>Repeat in Mumbai: <code>ga-tg-mumbai</code>, <code>ga-alb-mumbai</code>. Its page says "Hello from ap-south-1".</li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the target group, register the two servers, create the ALB and its HTTP listener (one region).</p>
+    <div class="code"><pre><code>export AWS_REGION=eu-central-1
+VPC=vpc-0f1e2d3c4b5a69788; ALB_SG=sg-0123456789abcdef0
+SUBNETS="subnet-0aa11bb22cc33dd44 subnet-0ee55ff66aa77bb88"
+
+TG=$(aws elbv2 create-target-group --name ga-tg-frankfurt --protocol HTTP --port 80 \
+  --vpc-id "$VPC" --target-type instance --health-check-path / \
+  --query 'TargetGroups[0].TargetGroupArn' --output text)
+
+IDS=$(aws ec2 describe-instances --filters "Name=tag:Name,Values=ga-web-frankfurt-*" \
+  "Name=instance-state-name,Values=running" --query 'Reservations[].Instances[].InstanceId' --output text)
+aws elbv2 register-targets --target-group-arn "$TG" --targets $(for i in $IDS; do echo "Id=$i"; done)
+
+ALB=$(aws elbv2 create-load-balancer --name ga-alb-frankfurt --type application \
+  --scheme internet-facing --subnets $SUBNETS --security-groups "$ALB_SG" \
+  --query 'LoadBalancers[0].LoadBalancerArn' --output text)
+aws elbv2 create-listener --load-balancer-arn "$ALB" --protocol HTTP --port 80 \
+  --default-actions Type=forward,TargetGroupArn="$TG" &gt;/dev/null
+
+aws elbv2 wait load-balancer-available --load-balancer-arns "$ALB"
+DNS=$(aws elbv2 describe-load-balancers --load-balancer-arns "$ALB" \
+  --query 'LoadBalancers[0].DNSName' --output text)
+echo "$ALB"; curl -s "http://$DNS/"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>create-target-group … --target-type instance</dt><dd>a group of EC2 instances on HTTP port 80, health-checked on <code>/</code></dd>
+      <dt>describe-instances --filters</dt><dd>find the running demo servers in this region by their Name tag</dd>
+      <dt>register-targets --targets Id=…</dt><dd>add them to the target group</dd>
+      <dt>create-load-balancer --type application --scheme internet-facing</dt><dd>a public ALB in the two subnets, protected by <code>ga-alb-sg</code></dd>
+      <dt>create-listener … Type=forward</dt><dd>HTTP 80 on the ALB forwards to the target group</dd>
+      <dt>wait load-balancer-available</dt><dd>block until the ALB is active (a few minutes)</dd>
+      <dt>curl -s http://$DNS/</dt><dd>fetch the page through the ALB</dd>
+    </dl>
+    <div class="code"><pre><code>arn:aws:elasticloadbalancing:eu-central-1:111122223333:loadbalancer/app/ga-alb-frankfurt/50dc6c495c0c9188
+&lt;h1&gt;Hello from eu-central-1&lt;/h1&gt;
+&lt;p&gt;zone eu-central-1a · instance i-0a1b2c3d4e5f60718&lt;/p&gt;</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> write down both ALB ARNs. They are what you add as endpoints in chapter 7. If <code>curl</code> hangs, the targets are probably still <code>initial</code> or <code>unhealthy</code>: check <code>aws elbv2 describe-target-health --target-group-arn $TG</code>.</p>
+  </div>
+  <div class="note tip"><span class="k">Internal ALBs work too</span><p>Global Accelerator can also reach <b>internal</b> (private) ALBs and EC2 instances in private subnets, as long as the VPC has an internet gateway attached. The accelerator then becomes the only public way in, which is a neat security pattern: no public load balancer at all.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Why put an ALB behind Global Accelerator instead of using Route 53 latency routing to two ALBs?" Static anycast IPs (no DNS changes for clients or allow-lists), failover in seconds without DNS caching, traffic on the AWS backbone from the nearest edge, and per-region traffic dials. Route 53 latency routing is cheaper and fine when DNS TTLs and public-internet paths are acceptable.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Demo, step 3</div><h2>Create the accelerator</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The console wizard: accelerator, listener, endpoint groups, endpoints</li><li>IPv4 or dual-stack, AWS-provided or your own IPs</li><li><code>create-accelerator</code> and reading its static IPs and DNS name</li><li>Testing from the browser and with curl</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/CUYvzTd9vKE?t=3524">Rahul Wagh · 58:44 · create GA</a></div>
+
+  <p>With an ALB answering in each region, the last chapter of the video creates the accelerator itself. The console does it in one wizard with four steps. Chapters 6 and 7 look at the listener and endpoint-group steps in depth; here is the whole path first.</p>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>Search <b>Global Accelerator</b> and open it (the console switches to US West (Oregon) by itself). Click <b>Create accelerator</b>.</li>
+    <li><b>Accelerator name</b>: <code>ga-demo</code>. <b>Accelerator type</b>: <b>Standard</b>. <b>IP address type</b>: <b>IPv4</b> (dual-stack adds two IPv6 addresses and needs dual-stack endpoints). <b>IP address pool</b>: Amazon's pool (or your BYOIP range). <b>Next</b>.</li>
+    <li><b>Listeners</b>: port <code>80</code>, protocol <b>TCP</b>, client affinity <b>None</b>. <b>Next</b>.</li>
+    <li><b>Endpoint groups</b>: add one for <b>eu-central-1</b> and one for <b>ap-south-1</b>. Keep traffic dial <code>100</code>. Health check settings can stay default (they only apply to EC2 and Elastic IP endpoints, see chapter 8). <b>Next</b>.</li>
+    <li><b>Endpoints</b>: in the eu-central-1 group choose <b>Application Load Balancer</b> → <code>ga-alb-frankfurt</code>, weight <code>128</code>, keep <b>Preserve client IP address</b> on. In ap-south-1 → <code>ga-alb-mumbai</code>, weight <code>128</code>. <b>Next</b>.</li>
+    <li>Review → <b>Create accelerator</b>. Status shows <b>In progress</b> for a few minutes, then <b>Deployed</b>.</li>
+    <li>On the accelerator page copy the two <b>static IP addresses</b> and the <b>DNS name</b>. Open <code>http://&lt;static IP&gt;/</code> in a browser: you see "Hello from eu-central-1" if you are nearer to Frankfurt, "Hello from ap-south-1" if nearer to Mumbai.</li>
+  </ol>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the accelerator and wait until it is deployed; print its IPs and DNS name.</p>
+    <div class="code"><pre><code>export AWS_REGION=us-west-2
+
+ACC=$(aws globalaccelerator create-accelerator \
+  --name ga-demo \
+  --ip-address-type IPV4 \
+  --enabled \
+  --tags Key=project,Value=ga-demo \
+  --query Accelerator.AcceleratorArn --output text)
+echo "$ACC"
+
+until [ "$(aws globalaccelerator describe-accelerator --accelerator-arn "$ACC" \
+          --query Accelerator.Status --output text)" = "DEPLOYED" ]; do sleep 20; done
+
+aws globalaccelerator describe-accelerator --accelerator-arn "$ACC" \
+  --query 'Accelerator.{DNS:DnsName,IPs:IpSets[0].IpAddresses,Status:Status,Enabled:Enabled}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>create-accelerator</dt><dd>a standard accelerator; the CLI fills in the required idempotency token for you</dd>
+      <dt>--ip-address-type IPV4</dt><dd>two static IPv4 addresses; <code>DUAL_STACK</code> adds two IPv6 addresses</dd>
+      <dt>(optional) --ip-addresses</dt><dd>one or two addresses from a BYOIP range you provisioned</dd>
+      <dt>--enabled</dt><dd>start accepting traffic as soon as it has listeners and endpoints</dd>
+      <dt>--tags</dt><dd>labels for cost reports</dd>
+      <dt>until … Status = DEPLOYED</dt><dd><code>IN_PROGRESS</code> while the IPs are set up at every edge; there is no <code>wait</code> command</dd>
+      <dt>IpSets[0].IpAddresses</dt><dd>the two static IPs</dd>
+    </dl>
+    <div class="code"><pre><code>arn:aws:globalaccelerator::111122223333:accelerator/1234abcd-abcd-1234-abcd-1234abcdefgh
+{
+    "DNS": "a1234abcd5678ef90.awsglobalaccelerator.com",
+    "IPs": [ "75.2.10.20", "99.83.30.40" ],
+    "Status": "DEPLOYED",
+    "Enabled": true
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the accelerator ARN has no region (it is global). The DNS name resolves to both static IPs. The IPs here are examples; yours will differ. The listener and endpoint groups come next.</p>
+  </div>
+
+  <h3><span class="dot"></span>Two IPs, two network zones</h3>
+  <p>The two addresses are not copies of each other. Each one is served by a separate <b>network zone</b>: an isolated set of edge infrastructure, a bit like Availability Zones for the edge. If one address becomes unreachable on a client's network (for example because a provider filters it), the other still works. That is why you publish <b>both</b>: as two A records in DNS, or both in a customer's allow-list. The DNS name already returns both.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>Test the accelerator from your laptop through its DNS name and through each static IP.</p>
+    <div class="code"><pre><code>dig +short a1234abcd5678ef90.awsglobalaccelerator.com
+curl -s http://a1234abcd5678ef90.awsglobalaccelerator.com/
+curl -s http://75.2.10.20/
+curl -s http://99.83.30.40/</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>dig +short</dt><dd>ask DNS which addresses the name points to</dd><dt>curl -s</dt><dd>fetch the page quietly (no progress bar)</dd></dl>
+    <div class="code"><pre><code>75.2.10.20
+99.83.30.40
+&lt;h1&gt;Hello from eu-central-1&lt;/h1&gt;
+&lt;p&gt;zone eu-central-1b · instance i-0b2c3d4e5f6071829&lt;/p&gt;
+...</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> from Europe you land in Frankfurt; a friend in India gets Mumbai from the same IPs. This is the "live traffic flow" the video ends with. To try both sides yourself, run the same <code>curl</code> from a small instance or CloudShell in each region. To see your own domain instead, create a Route 53 <b>alias</b> record (or CNAME) to the accelerator's DNS name, see <a href="route53.html">Route 53</a>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Traffic in</div><h2>Listeners: ports, protocols and client affinity</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a listener matches</li><li>TCP vs UDP, port ranges, several listeners</li><li>Client affinity: NONE vs SOURCE_IP</li><li>Port overrides: listen on 443, send to 8443</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/CUYvzTd9vKE?t=3524">Rahul Wagh · 58:44 · listener</a></div>
+
+  <p>A <b>listener</b> tells the accelerator which incoming connections to accept on its static IPs. It has three settings:</p>
+  <ul>
+    <li><b>Protocol</b>: <code>TCP</code> or <code>UDP</code>. HTTP and HTTPS are TCP. A listener has one protocol; if you need both (DNS, some games), create two listeners.</li>
+    <li><b>Port ranges</b>: one or more ports or ranges, e.g. <code>80</code>, <code>443</code>, <code>10000-10100</code>. Up to 10 ranges per listener. Ports can't overlap between listeners of the same protocol.</li>
+    <li><b>Client affinity</b>: <code>NONE</code> (default) lets each new connection pick the best endpoint, using a hash of source IP, source port, destination IP, destination port and protocol. <code>SOURCE_IP</code> uses only the source and destination IP and protocol, so the same user keeps going to the same endpoint, useful for stateful apps that keep sessions in memory.</li>
+  </ul>
+  <p>Global Accelerator does not terminate TLS. For HTTPS, the listener is TCP 443 and the ALB (or your server) holds the certificate. Encryption stays end to end.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Add the demo's listener: TCP port 80, no affinity.</p>
+    <div class="code"><pre><code>export AWS_REGION=us-west-2
+LIS=$(aws globalaccelerator create-listener \
+  --accelerator-arn "$ACC" \
+  --protocol TCP \
+  --port-ranges FromPort=80,ToPort=80 \
+  --client-affinity NONE \
+  --query Listener.ListenerArn --output text)
+echo "$LIS"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--accelerator-arn</dt><dd>which accelerator</dd><dt>--protocol TCP</dt><dd>TCP or UDP</dd><dt>--port-ranges FromPort=80,ToPort=80</dt><dd>one port; add more ranges separated by spaces, e.g. <code>FromPort=<wbr>443,<wbr>ToPort=<wbr>443</code></dd><dt>--client-affinity NONE</dt><dd>or <code>SOURCE_IP</code> for sticky users</dd></dl>
+    <p class="result"><b>You'll see</b> <code>arn:aws:globalaccelerator::111122223333:<wbr>accelerator/<wbr>1234abcd-…/<wbr>listener/<wbr>0123abcd</code>. Add HTTPS later with <code>update-listener --port-ranges FromPort=80,ToPort=80 FromPort=<wbr>443,<wbr>ToPort=<wbr>443</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Port overrides</h3>
+  <p>By default the accelerator sends traffic to the endpoint on the <i>same</i> port it arrived on. A <b>port override</b>, set on the endpoint group, changes that: listen on 443 publicly, send to 8443 on the endpoints. Useful when servers can't bind to low ports, or when one fleet serves several listener ports.</p>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Does Global Accelerator do HTTP routing like path-based rules?" No. It works at layer 4 (TCP/UDP) and never reads HTTP. Path or host rules belong on the ALB behind it; caching belongs to CloudFront.</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Traffic out</div><h2>Endpoint groups, traffic dials and endpoint weights</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>One endpoint group per region, and how the region is chosen</li><li>The traffic dial: send only part of a region's traffic</li><li>Endpoint weights inside a region</li><li>Blue/green and region migration recipes</li><li><code>create-endpoint-group</code> and <code>update-endpoint-group</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/CUYvzTd9vKE?t=3524">Rahul Wagh · 58:44 · endpoint groups</a></div>
+
+  <p>An <b>endpoint group</b> collects the endpoints of <b>one region</b> for <b>one listener</b>. The demo has two: eu-central-1 with the Frankfurt ALB, ap-south-1 with the Mumbai ALB. For each new connection, a standard accelerator decides in two steps:</p>
+  <ol class="steps">
+    <li><b>Which region?</b> The endpoint group closest to the edge location where the user entered, among groups that have healthy endpoints. The <b>traffic dial</b> (0–100%, default 100) limits how much of the traffic that would go to a region actually goes there; the rest spills to the next-closest group.</li>
+    <li><b>Which endpoint in that region?</b> Healthy endpoints in the group share the traffic in proportion to their <b>weight</b> (0–255, default 128). Weight 0 means "send nothing to this one".</li>
+  </ol>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 340" role="img" aria-label="Routing decision. A user in Europe enters the Frankfurt edge. Step one chooses the region: the nearest endpoint group is eu-central-1 with traffic dial 80 percent, so 80 percent stays and 20 percent spills to ap-south-1. Step two chooses the endpoint: inside eu-central-1, ALB blue has weight 192 and ALB green weight 64, so 75 percent and 25 percent.">
+      <defs><marker id="ga-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="130" width="130" height="70" rx="12" class="d-soft"/>
+      <text x="75" y="160" text-anchor="middle" class="d-tb">EU users</text>
+      <text x="75" y="180" text-anchor="middle" class="d-ts">via Frankfurt edge</text>
+      <text x="200" y="30" class="d-th">STEP 1 · REGION (traffic dial)</text>
+      <rect x="190" y="50" width="200" height="70" rx="12" class="d-box"/>
+      <text x="290" y="76" text-anchor="middle" class="d-tb">eu-central-1 group</text>
+      <text x="290" y="96" text-anchor="middle" class="d-tm">dial 80%</text>
+      <text x="290" y="112" text-anchor="middle" class="d-ts">nearest to these users</text>
+      <rect x="190" y="220" width="200" height="70" rx="12" class="d-box"/>
+      <text x="290" y="246" text-anchor="middle" class="d-tb">ap-south-1 group</text>
+      <text x="290" y="266" text-anchor="middle" class="d-tm">dial 100%</text>
+      <text x="290" y="282" text-anchor="middle" class="d-ts">next nearest</text>
+      <path d="M140 150 L188 90" class="d-hue" marker-end="url(#ga-ar3)"/>
+      <path d="M140 180 L188 250" class="d-line d-dash" marker-end="url(#ga-ar3)"/>
+      <text x="120" y="118" class="d-tm">80%</text>
+      <text x="125" y="228" class="d-tm">20%</text>
+      <text x="470" y="30" class="d-th">STEP 2 · ENDPOINT (weight)</text>
+      <rect x="460" y="40" width="220" height="44" rx="10" class="d-soft"/>
+      <text x="570" y="67" text-anchor="middle" class="d-t">ALB blue · weight 192</text>
+      <rect x="460" y="96" width="220" height="44" rx="10" class="d-soft"/>
+      <text x="570" y="123" text-anchor="middle" class="d-t">ALB green · weight 64</text>
+      <path d="M390 76 L458 62" class="d-hue" marker-end="url(#ga-ar3)"/>
+      <path d="M390 94 L458 118" class="d-hue" marker-end="url(#ga-ar3)"/>
+      <text x="420" y="58" class="d-tm">75%</text>
+      <text x="420" y="124" class="d-tm">25%</text>
+      <rect x="460" y="232" width="220" height="44" rx="10" class="d-soft"/>
+      <text x="570" y="259" text-anchor="middle" class="d-t">ALB mumbai · weight 128</text>
+      <path d="M390 255 L458 255" class="d-line" marker-end="url(#ga-ar3)"/>
+      <text x="440" y="310" class="d-ts">weights split traffic inside a group:</text>
+      <text x="440" y="326" class="d-ts">192 / (192 + 64) = 75%</text>
+    </svg>
+    <figcaption>Two dials. The traffic dial on an endpoint group decides how much of a region's traffic it keeps (the rest goes to the next region). Weights decide how the kept traffic is split between endpoints in that region.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the two endpoint groups of the demo, each with its region's ALB as the endpoint.</p>
+    <div class="code"><pre><code>export AWS_REGION=us-west-2
+ALB_FRA=arn:aws:elasticloadbalancing:eu-central-1:111122223333:loadbalancer/app/ga-alb-frankfurt/50dc6c495c0c9188
+ALB_BOM=arn:aws:elasticloadbalancing:ap-south-1:111122223333:loadbalancer/app/ga-alb-mumbai/7a1b2c3d4e5f6a7b
+
+aws globalaccelerator create-endpoint-group \
+  --listener-arn "$LIS" \
+  --endpoint-group-region eu-central-1 \
+  --traffic-dial-percentage 100 \
+  --endpoint-configurations EndpointId=$ALB_FRA,Weight=128,ClientIPPreservationEnabled=true \
+  --query 'EndpointGroup.{Arn:EndpointGroupArn,Region:EndpointGroupRegion,Dial:TrafficDialPercentage}'
+
+aws globalaccelerator create-endpoint-group \
+  --listener-arn "$LIS" \
+  --endpoint-group-region ap-south-1 \
+  --traffic-dial-percentage 100 \
+  --endpoint-configurations EndpointId=$ALB_BOM,Weight=128,ClientIPPreservationEnabled=true \
+  --query 'EndpointGroup.{Arn:EndpointGroupArn,Region:EndpointGroupRegion,Dial:TrafficDialPercentage}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>create-endpoint-group</dt><dd>one call per region</dd>
+      <dt>--listener-arn</dt><dd>the listener from chapter 6</dd>
+      <dt>--endpoint-group-region</dt><dd>the region whose resources this group holds</dd>
+      <dt>--traffic-dial-percentage 100</dt><dd>keep all traffic that is routed here</dd>
+      <dt>--endpoint-configurations EndpointId=…,Weight=128</dt><dd>the ALB's ARN and its weight; for EC2 use the instance ID, for an Elastic IP its allocation ID</dd>
+      <dt>ClientIPPreservationEnabled=true</dt><dd>the ALB sees the real user IP (chapter 8)</dd>
+      <dt>(optional) --health-check-*, --threshold-count, --port-overrides</dt><dd>health checks for EC2/EIP endpoints and port mapping</dd>
+    </dl>
+    <div class="code"><pre><code>{
+    "Arn": "arn:aws:globalaccelerator::111122223333:accelerator/1234abcd-…/listener/0123abcd/endpoint-group/098765zyxwvu",
+    "Region": "eu-central-1",
+    "Dial": 100.0
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> a minute later the accelerator serves both regions. <code>aws globalaccelerator describe-<wbr>endpoint-<wbr>group --endpoint-group-arn …</code> shows each endpoint's <code>HealthState</code>: <code>INITIAL</code>, then <code>HEALTHY</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Using the dials</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Drain Frankfurt for maintenance: set its traffic dial to 0, so its users go to Mumbai; later restore 100.</p>
+    <div class="code"><pre><code>aws globalaccelerator update-endpoint-group --region us-west-2 \
+  --endpoint-group-arn "$EG_FRA" --traffic-dial-percentage 0
+
+# ... maintenance ...
+aws globalaccelerator update-endpoint-group --region us-west-2 \
+  --endpoint-group-arn "$EG_FRA" --traffic-dial-percentage 100</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>update-endpoint-group</dt><dd>change dial, endpoints, health checks or port overrides of a group</dd><dt>--traffic-dial-percentage 0</dt><dd>new connections avoid this region; existing ones finish</dd></dl>
+    <p class="result"><b>So:</b> within seconds <code>curl http://75.2.10.20/</code> from Europe answers "Hello from ap-south-1" (slower, it's far away), and switches back after the second command.</p>
+  </div>
+  <div class="tbl"><table>
+    <tr><th>Goal</th><th>Recipe</th></tr>
+    <tr><td>Blue/green inside a region</td><td>Two ALBs in one group; move weights 255/0 → 128/128 → 0/255 (update-endpoint-group with the full endpoint list each time).</td></tr>
+    <tr><td>Canary a new region</td><td>Add the group with dial 10, watch errors, raise to 100.</td></tr>
+    <tr><td>Region maintenance or migration</td><td>Dial the old region to 0; users move to the next-nearest region.</td></tr>
+    <tr><td>Active/passive (DR)</td><td>Not built in as a flag. Use dial 0 on the passive region and raise it when needed, or rely on health-check failover with both active.</td></tr>
+  </table></div>
+  <div class="note careful"><span class="k">Careful</span><p><code>update-endpoint-group -<wbr>-<wbr>endpoint-<wbr>configurations</code> <b>replaces</b> the whole list. Leave one endpoint out and it is removed. Use <code>add-endpoints</code> / <code>remove-endpoints</code> for one-at-a-time changes.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">When things break</div><h2>Health checks, failover and client IP preservation</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Who checks health: the ALB, or Global Accelerator itself</li><li>What happens when one endpoint, one region, or everything is unhealthy</li><li>Testing a regional failover safely</li><li>Client IP preservation and what it changes in security groups and logs</li><li>Flow logs for the accelerator</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/CUYvzTd9vKE?t=3524">Rahul Wagh · 58:44 · create GA</a></div>
+
+  <p>Global Accelerator only sends traffic to <b>healthy</b> endpoints. Where the health information comes from depends on the endpoint type:</p>
+  <div class="compare">
+    <div style="--hue:var(--c4)"><h4>ALB and NLB endpoints</h4><p>Global Accelerator uses the load balancer's own target health. An ALB is healthy while it has at least one healthy target. The endpoint group's health-check fields are ignored. Tune checks on the target group (<a href="../aws/autoscaling-alb.html">ALB lesson</a>).</p></div>
+    <div style="--hue:var(--c8)"><h4>EC2 and Elastic IP endpoints</h4><p>Global Accelerator checks them itself, using the endpoint group's settings: protocol TCP, HTTP or HTTPS, port, path, interval 10 or 30 seconds, and a threshold count (default 3) of results in a row to change state.</p></div>
+  </div>
+
+  <h3><span class="dot"></span>What happens on failure</h3>
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Three failure cases. Case one: one Frankfurt server fails; the ALB stays healthy and stops sending to that server; users notice nothing. Case two: all Frankfurt targets fail; the Frankfurt ALB endpoint becomes unhealthy and European users are routed to the Mumbai endpoint group within seconds, with the same static IP. Case three: every endpoint everywhere is unhealthy; Global Accelerator fails open and sends traffic to all endpoints.">
+      <defs><marker id="ga-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="14" width="680" height="80" rx="12" class="d-box"/>
+      <text x="26" y="38" class="d-th">CASE 1 · ONE SERVER DOWN</text>
+      <text x="26" y="62" class="d-t">The ALB marks that target unhealthy and stops sending to it.</text>
+      <text x="26" y="82" class="d-ts">The ALB endpoint stays healthy (it still has a healthy target): Global Accelerator changes nothing.</text>
+      <rect x="10" y="106" width="680" height="96" rx="12" class="d-soft"/>
+      <text x="26" y="130" class="d-th">CASE 2 · WHOLE REGION DOWN</text>
+      <rect x="26" y="142" width="150" height="46" rx="8" class="d-box"/>
+      <text x="101" y="164" text-anchor="middle" class="d-tb">EU users</text>
+      <text x="101" y="180" text-anchor="middle" class="d-tm">75.2.10.20</text>
+      <rect x="250" y="142" width="170" height="46" rx="8" class="d-box"/>
+      <text x="335" y="164" text-anchor="middle" class="d-tb">eu-central-1</text>
+      <text x="335" y="180" text-anchor="middle" class="d-ts">ALB unhealthy</text>
+      <rect x="500" y="142" width="170" height="46" rx="8" class="d-box"/>
+      <text x="585" y="164" text-anchor="middle" class="d-tb">ap-south-1</text>
+      <text x="585" y="180" text-anchor="middle" class="d-ts">healthy: takes over</text>
+      <line x1="176" y1="158" x2="248" y2="158" class="d-bad d-dash" marker-end="url(#ga-ar4)"/>
+      <path d="M176 176 C300 206 420 206 498 176" class="d-good" marker-end="url(#ga-ar4)"/>
+      <text x="440" y="134" class="d-ts">same IP, seconds, no DNS change</text>
+      <rect x="10" y="214" width="680" height="76" rx="12" class="d-box"/>
+      <text x="26" y="238" class="d-th">CASE 3 · NOTHING HEALTHY ANYWHERE</text>
+      <text x="26" y="262" class="d-t">Fail open: traffic is sent to all endpoints, as if all were healthy.</text>
+      <text x="26" y="280" class="d-ts">Better a chance of an answer than certain failure; often the health check is what broke.</text>
+    </svg>
+    <figcaption>Failover happens at the level the problem is: the ALB handles a bad server, Global Accelerator handles a bad region. Clients keep the same IP throughout, so there is no DNS cache to wait for.</figcaption>
+  </figure>
+  <p>How fast? For EC2/EIP endpoints, roughly <i>interval × threshold</i> (10 s × 3 = 30 s at the fastest settings). For ALBs, as fast as the target group notices all targets failing. In both cases the switch itself is near-instant because no DNS record has to change. Existing TCP connections to the failed region break; clients reconnect and land in the healthy region.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Test a regional failover safely: stop the web server on both Frankfurt instances (here with Systems Manager), watch the endpoint turn unhealthy, and curl through the accelerator.</p>
+    <div class="code"><pre><code>IDS=$(aws ec2 describe-instances --region eu-central-1 \
+  --filters "Name=tag:Name,Values=ga-web-frankfurt-*" "Name=instance-state-name,Values=running" \
+  --query 'Reservations[].Instances[].InstanceId' --output text)
+aws ssm send-command --region eu-central-1 --instance-ids $IDS \
+  --document-name AWS-RunShellScript --parameters 'commands=["systemctl stop httpd"]'
+# (or simply stop the instances in the console)
+
+watch -n 5 "aws globalaccelerator describe-endpoint-group --region us-west-2 \
+  --endpoint-group-arn $EG_FRA --query 'EndpointGroup.EndpointDescriptions[].HealthState' --output text"
+
+while true; do curl -s --max-time 2 http://75.2.10.20/ | head -1; sleep 1; done</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>describe-instances --filters</dt><dd>the two Frankfurt web servers</dd>
+      <dt>ssm send-command AWS-RunShellScript</dt><dd>run a shell command on them without SSH (needs the SSM agent and an instance role with <code>AmazonSSMManagedInstanceCore</code>)</dd>
+      <dt>watch -n 5 "…HealthState"</dt><dd>every 5 s print the endpoint's health: <code>HEALTHY</code> → <code>UNHEALTHY</code></dd>
+      <dt>while true; curl … | head -1</dt><dd>one request per second through the static IP, print the heading</dd>
+    </dl>
+    <div class="code"><pre><code>&lt;h1&gt;Hello from eu-central-1&lt;/h1&gt;
+&lt;h1&gt;Hello from eu-central-1&lt;/h1&gt;
+&lt;h1&gt;Hello from ap-south-1&lt;/h1&gt;
+&lt;h1&gt;Hello from ap-south-1&lt;/h1&gt;</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> after the ALB's targets fail their health checks, the same IP answers from Mumbai. Start httpd again (<code>systemctl start httpd</code>) and traffic returns to Frankfurt once the targets are healthy. Stop the loop with Ctrl+C.</p>
+  </div>
+
+  <h3><span class="dot"></span>Client IP preservation</h3>
+  <p>Global Accelerator proxies connections: the user connects to the edge, and the edge connects onwards to your endpoint. Without extra work, your endpoint would see the connection coming from a Global Accelerator address, not from the user. <b>Client IP preservation</b> keeps the user's real source IP all the way to the endpoint. It is supported for ALB and EC2 instance endpoints (and for Network Load Balancer endpoints, added later); Elastic IP endpoints don't support it. New ALB endpoints have it on by default.</p>
+  <ul>
+    <li><b>Why you want it</b>: application logs, rate limiting, geo rules and WAF rules on the ALB (<a href="waf.html">WAF</a>) see real users.</li>
+    <li><b>Security groups</b>: the ALB's security group must allow the users' addresses (here <code>0.0.0.0/0</code> on port 80), because that is what arrives.</li>
+    <li><b>Network interfaces</b>: Global Accelerator places its own elastic network interfaces in the endpoint's subnets, with a security group named <code>GlobalAccelerator</code>. Don't delete or edit them; the VPC must have an internet gateway attached.</li>
+    <li><b>Without preservation</b>: for HTTP you can still read the user IP from the <code>X-Forwarded-For</code> header that the ALB adds, but only the Global Accelerator address appears at the network level.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Flow logs</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Turn on flow logs for the accelerator, written to an S3 bucket.</p>
+    <div class="code"><pre><code>aws globalaccelerator update-accelerator-attributes --region us-west-2 \
+  --accelerator-arn "$ACC" \
+  --flow-logs-enabled \
+  --flow-logs-s3-bucket ga-demo-flowlogs-111122223333 \
+  --flow-logs-s3-prefix ga-demo/</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>update-accelerator-attributes</dt><dd>accelerator-level settings</dd><dt>--flow-logs-enabled</dt><dd>record each flow: client IP and port, accelerator IP, endpoint, bytes, packets</dd><dt>--flow-logs-s3-bucket / -prefix</dt><dd>where to write; the bucket policy must allow log delivery (the docs list the exact policy)</dd></dl>
+    <p class="result"><b>So:</b> gzip files appear under <code>ga-demo/<wbr>AWSLogs/<wbr>111122223333/<wbr>globalaccelerator/…</code> after a few minutes of traffic; query them with Athena.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How is Global Accelerator failover different from Route 53 failover?" Route 53 changes DNS answers, and clients keep using cached answers until the TTL expires (and some ignore TTLs). Global Accelerator keeps the same anycast IPs and switches the backend at the edge, so failover takes seconds and needs nothing from the client.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">The other kind</div><h2>Custom routing accelerators</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>When "best endpoint" is the wrong answer</li><li>How listener ports map to one instance and port</li><li>Allowing traffic (it is denied by default)</li><li>The CLI calls to build one and read its port map</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/CUYvzTd9vKE?t=3524">Rahul Wagh · 58:44 · create GA</a></div>
+
+  <p>A standard accelerator chooses the endpoint for you. Some applications need the opposite: <i>your</i> code decides exactly which server a user goes to. A multiplayer game's <b>matchmaker</b> puts four players into one game session running on one particular server; a VoIP service puts both callers on one media server. They still want the static IPs and the AWS backbone. That is a <b>custom routing accelerator</b>.</p>
+  <div class="story"><p>A standard accelerator is a hotel receptionist who gives you any free room. A custom routing accelerator is a receptionist with a fixed table: "door number 10017 leads to room 12 on the third floor". The matchmaker looks up the table and tells each player "go to door 10017"; they all end up in the same room.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 280" role="img" aria-label="Custom routing port mapping. The accelerator listener has a port range 10000 to 20000. Each listener port maps to one private IP and destination port in a VPC subnet: port 10000 to 10.30.1.4 port 7777, port 10001 to 10.30.1.4 port 7778, port 10002 to 10.30.1.5 port 7777. The matchmaker reads the mapping and tells players which accelerator IP and port to use.">
+      <defs><marker id="ga-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="20" width="200" height="240" rx="12" class="d-soft"/>
+      <text x="26" y="44" class="d-th">ACCELERATOR</text>
+      <text x="26" y="66" class="d-tm">static IP 75.2.40.50</text>
+      <text x="26" y="86" class="d-ts">listener TCP/UDP 10000-20000</text>
+      <rect x="26" y="104" width="168" height="34" rx="6" class="d-box"/>
+      <text x="110" y="126" text-anchor="middle" class="d-tm">port 10000</text>
+      <rect x="26" y="148" width="168" height="34" rx="6" class="d-box"/>
+      <text x="110" y="170" text-anchor="middle" class="d-tm">port 10001</text>
+      <rect x="26" y="192" width="168" height="34" rx="6" class="d-box"/>
+      <text x="110" y="214" text-anchor="middle" class="d-tm">port 10002</text>
+      <rect x="440" y="20" width="250" height="240" rx="12" class="d-box"/>
+      <text x="456" y="44" class="d-th">SUBNET 10.30.1.0/24 (eu-west-1)</text>
+      <rect x="456" y="104" width="218" height="34" rx="6" class="d-soft"/>
+      <text x="565" y="126" text-anchor="middle" class="d-tm">10.30.1.4 : 7777</text>
+      <rect x="456" y="148" width="218" height="34" rx="6" class="d-soft"/>
+      <text x="565" y="170" text-anchor="middle" class="d-tm">10.30.1.4 : 7778</text>
+      <rect x="456" y="192" width="218" height="34" rx="6" class="d-soft"/>
+      <text x="565" y="214" text-anchor="middle" class="d-tm">10.30.1.5 : 7777</text>
+      <text x="456" y="246" class="d-ts">destination ports 7777-7778</text>
+      <line x1="194" y1="121" x2="454" y2="121" class="d-hue" marker-end="url(#ga-ar5)"/>
+      <line x1="194" y1="165" x2="454" y2="165" class="d-hue" marker-end="url(#ga-ar5)"/>
+      <line x1="194" y1="209" x2="454" y2="209" class="d-hue" marker-end="url(#ga-ar5)"/>
+      <text x="324" y="96" text-anchor="middle" class="d-ts">fixed, deterministic map</text>
+      <text x="324" y="250" text-anchor="middle" class="d-ts">matchmaker reads it via API</text>
+    </svg>
+    <figcaption>In a custom routing accelerator every listener port leads to exactly one private IP and port in a subnet. There are no health checks and no load balancing: your application chooses the server and hands the player the matching accelerator port.</figcaption>
+  </figure>
+
+  <ul>
+    <li><b>Endpoints are VPC subnets</b>, not load balancers. Every address in the subnet × every destination port gets one listener port, so the listener's port range must be big enough.</li>
+    <li><b>Traffic is denied by default.</b> You allow the whole subnet, or specific instance IPs and ports, as servers come and go.</li>
+    <li><b>No health checks, no failover.</b> Your matchmaker must know which servers are alive.</li>
+    <li>Client IP is always preserved; security groups on the instances must allow the players.</li>
+  </ul>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Build a small custom routing accelerator for game servers on ports 7777–7778 in one subnet, allow all of it, and print the port map.</p>
+    <div class="code"><pre><code>export AWS_REGION=us-west-2
+CACC=$(aws globalaccelerator create-custom-routing-accelerator --name ga-game \
+  --query Accelerator.AcceleratorArn --output text)
+CLIS=$(aws globalaccelerator create-custom-routing-listener --accelerator-arn "$CACC" \
+  --port-ranges FromPort=10000,ToPort=20000 --query Listener.ListenerArn --output text)
+CEG=$(aws globalaccelerator create-custom-routing-endpoint-group --listener-arn "$CLIS" \
+  --endpoint-group-region eu-west-1 \
+  --destination-configurations FromPort=7777,ToPort=7778,Protocols=UDP,TCP \
+  --query EndpointGroup.EndpointGroupArn --output text)
+aws globalaccelerator add-custom-routing-endpoints --endpoint-group-arn "$CEG" \
+  --endpoint-configurations EndpointId=subnet-0game1234abcd5678
+aws globalaccelerator allow-custom-routing-traffic --endpoint-group-arn "$CEG" \
+  --endpoint-id subnet-0game1234abcd5678 --allow-all-traffic-to-endpoint
+aws globalaccelerator list-custom-routing-port-mappings --accelerator-arn "$CACC" \
+  --query 'PortMappings[0:3].[AcceleratorPort,DestinationSocketAddress.IpAddress,DestinationSocketAddress.Port]' \
+  --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>create-custom-routing-accelerator</dt><dd>like <code>create-accelerator</code>, but the custom routing kind</dd>
+      <dt>create-custom-routing-listener --port-ranges</dt><dd>the public port range; no protocol here, it comes from the destination configuration</dd>
+      <dt>create-custom-routing-endpoint-group --destination-configurations</dt><dd>the ports the game servers listen on, and for which protocols</dd>
+      <dt>add-custom-routing-endpoints EndpointId=subnet-…</dt><dd>the subnet whose instances receive traffic</dd>
+      <dt>allow-custom-routing-traffic --allow-all-traffic-to-endpoint</dt><dd>open every address/port in the subnet; or list <code>-<wbr>-<wbr>destination-<wbr>addresses</code> and <code>--destination-ports</code> to open only some</dd>
+      <dt>list-custom-routing-port-mappings</dt><dd>the full table "accelerator port → private IP:port"; your matchmaker caches it</dd>
+    </dl>
+    <div class="code"><pre><code>10000   10.30.1.0   7777
+10001   10.30.1.0   7778
+10002   10.30.1.1   7777</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> to send a player to the server at <code>10.30.1.4:7777</code>, look up its accelerator port in the map and give the player "75.2.40.50 port N". A /24 with two ports needs 512 listener ports.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Choosing</div><h2>Global Accelerator vs CloudFront (and Route 53), and what it costs</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Both use AWS edge locations: what each one does there</li><li>A side-by-side table</li><li>When to combine them</li><li>The two parts of the bill</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/CUYvzTd9vKE?t=0">Rahul Wagh · 0:00 · intro</a></div>
+
+  <p>Beginners often mix up Global Accelerator and <b>CloudFront</b> (the content delivery network from <a href="../aws/s3-security-cloudfront.html">Securing S3, CloudFront &amp; static websites</a>), because both "use the edge". The difference is what happens at the edge.</p>
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Comparison of what happens at the edge. CloudFront: the user's HTTPS request ends at the edge, which serves cached content or fetches from the origin; works at layer 7 with HTTP. Global Accelerator: the user's TCP or UDP connection is passed through the edge onto the AWS backbone to the endpoint in a region; no caching; works at layer 4 with static IPs.">
+      <defs><marker id="ga-ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="28" class="d-th">CLOUDFRONT · LAYER 7 (HTTP/HTTPS)</text>
+      <rect x="20" y="40" width="110" height="60" rx="10" class="d-soft"/>
+      <text x="75" y="68" text-anchor="middle" class="d-tb">User</text>
+      <text x="75" y="86" text-anchor="middle" class="d-ts">GET /logo.png</text>
+      <rect x="200" y="36" width="220" height="68" rx="10" class="d-box"/>
+      <text x="310" y="58" text-anchor="middle" class="d-tb">Edge: TLS ends here</text>
+      <text x="310" y="76" text-anchor="middle" class="d-ts">cache hit → answer at once</text>
+      <text x="310" y="94" text-anchor="middle" class="d-ts">cache miss → ask origin</text>
+      <rect x="520" y="40" width="160" height="60" rx="10" class="d-box"/>
+      <text x="600" y="66" text-anchor="middle" class="d-tb">Origin</text>
+      <text x="600" y="84" text-anchor="middle" class="d-ts">S3, ALB, any HTTP</text>
+      <line x1="130" y1="70" x2="198" y2="70" class="d-hue" marker-end="url(#ga-ar6)"/>
+      <line x1="420" y1="70" x2="518" y2="70" class="d-line d-dash" marker-end="url(#ga-ar6)"/>
+      <text x="470" y="62" text-anchor="middle" class="d-ts">only on miss</text>
+      <text x="20" y="168" class="d-th">GLOBAL ACCELERATOR · LAYER 4 (TCP/UDP)</text>
+      <rect x="20" y="180" width="110" height="60" rx="10" class="d-soft"/>
+      <text x="75" y="208" text-anchor="middle" class="d-tb">User</text>
+      <text x="75" y="226" text-anchor="middle" class="d-ts">any TCP/UDP</text>
+      <rect x="200" y="176" width="220" height="68" rx="10" class="d-box"/>
+      <text x="310" y="198" text-anchor="middle" class="d-tb">Edge: static anycast IP</text>
+      <text x="310" y="216" text-anchor="middle" class="d-ts">no cache, payload untouched</text>
+      <text x="310" y="234" text-anchor="middle" class="d-ts">picks healthy region</text>
+      <rect x="520" y="180" width="160" height="60" rx="10" class="d-box"/>
+      <text x="600" y="206" text-anchor="middle" class="d-tb">Endpoint</text>
+      <text x="600" y="224" text-anchor="middle" class="d-ts">ALB, NLB, EC2, EIP</text>
+      <line x1="130" y1="210" x2="198" y2="210" class="d-hue" marker-end="url(#ga-ar6)"/>
+      <line x1="420" y1="210" x2="518" y2="210" class="d-good" marker-end="url(#ga-ar6)"/>
+      <text x="470" y="202" text-anchor="middle" class="d-ts">every packet</text>
+      <text x="350" y="276" text-anchor="middle" class="d-ts">Both enter AWS at the nearest edge; only CloudFront answers from the edge itself.</text>
+    </svg>
+    <figcaption>CloudFront is a cache and HTTP proxy at the edge. Global Accelerator is a network on-ramp: every packet still goes to your endpoint, but over the AWS backbone, to the nearest healthy region.</figcaption>
+  </figure>
+  <div class="tbl"><table>
+    <tr><th></th><th>Global Accelerator</th><th>CloudFront</th><th>Route 53 latency/failover</th></tr>
+    <tr><td>Layer</td><td>4: TCP, UDP</td><td>7: HTTP, HTTPS, WebSocket</td><td>DNS answers</td></tr>
+    <tr><td>Caching</td><td>None</td><td>Yes, the main point</td><td>None</td></tr>
+    <tr><td>Client addresses</td><td>2 static anycast IPs (BYOIP possible)</td><td>A DNS name with many changing IPs</td><td>Your endpoints' own addresses</td></tr>
+    <tr><td>Failover speed</td><td>Seconds, no client change</td><td>Origin failover per request (origin groups)</td><td>DNS TTL plus client caching</td></tr>
+    <tr><td>TLS</td><td>Passed through to the endpoint</td><td>Terminated at the edge (ACM in us-east-1)</td><td>Not involved</td></tr>
+    <tr><td>Best for</td><td>Non-HTTP (games, VoIP, IoT), allow-listed IPs, fast multi-region failover, dynamic APIs</td><td>Websites, images, video, static and cacheable content</td><td>Cheap regional routing when DNS delays are fine</td></tr>
+    <tr><td>Price shape</td><td>Hourly fee + premium per GB</td><td>Per GB out + per request</td><td>Per hosted zone + per query</td></tr>
+  </table></div>
+  <p>They are not rivals. A common pattern puts CloudFront in front of the website (cacheable HTML, images) and Global Accelerator in front of a TCP or UDP service (a game server, an MQTT broker) of the same company. Putting CloudFront <i>behind</i> Global Accelerator is not supported, and rarely useful.</p>
+
+  <h3><span class="dot"></span>What it costs</h3>
+  <ul>
+    <li><b>Fixed fee</b>: about <b>$0.025 per accelerator-hour</b> (roughly $18 a month) while it exists, even with no traffic and even when disabled.</li>
+    <li><b>Data Transfer-Premium (DT-Premium)</b>: a fee per GB in the dominant direction (in or out, whichever is bigger that hour), which depends on the edge region and the endpoint region; typically a few cents per GB, more for routes involving Asia-Pacific, South America or Africa.</li>
+    <li>Plus the usual EC2/ALB data-transfer charges of the endpoints themselves.</li>
+  </ul>
+  <div class="note careful"><span class="k">Check before you build</span><p>Prices change and vary by region pair; see the <a href="https://aws.amazon.com/global-accelerator/pricing/">Global Accelerator pricing page</a>. Delete the demo accelerator (chapter 11) when you're done: it bills by the hour whether or not anyone uses it.</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">As code, and in production</div><h2>Terraform, production rules, and clean-up</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The accelerator, listener and both endpoint groups in Terraform</li><li>Production pitfalls and best practices</li><li>Debugging checklist</li><li>Deleting everything in the right order</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/CUYvzTd9vKE?t=3524">Rahul Wagh · 58:44 · create GA</a></div>
+
+  <p>The Terraform resources are named <code>aws_<wbr>globalaccelerator_<wbr>*</code> (lessons <a href="../terraform/terraform-on-aws.html">Terraform on AWS</a> and <a href="../terraform/modules.html">Modules</a>). This configuration assumes the two ALBs from chapter 4 exist and adds the accelerator in front of them.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span><code>main.tf</code>: look up both ALBs, then create the accelerator, a TCP 80 listener and one endpoint group per region.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.6"
+  required_providers {
+    aws = { source = "hashicorp/aws", version = "~&gt; 6.0" }
+  }
+}
+
+# Global Accelerator's API is in us-west-2; the ALB lookups set their own region (provider 6.x)
+provider "aws" {
+  region = "us-west-2"
+}
+
+locals {
+  regions = {
+    frankfurt = { region = "eu-central-1", alb = "ga-alb-frankfurt", dial = 100 }
+    mumbai    = { region = "ap-south-1",   alb = "ga-alb-mumbai",    dial = 100 }
+  }
+}
+
+data "aws_lb" "alb" {
+  for_each = local.regions
+  region   = each.value.region
+  name     = each.value.alb
+}
+
+resource "aws_s3_bucket" "flowlogs" {
+  bucket_prefix = "ga-demo-flowlogs-"
+  force_destroy = true
+}
+
+resource "aws_globalaccelerator_accelerator" "this" {
+  name            = "ga-demo"
+  ip_address_type = "IPV4"
+  enabled         = true
+
+  attributes {
+    flow_logs_enabled   = false          # set true after adding the delivery bucket policy
+    flow_logs_s3_bucket = aws_s3_bucket.flowlogs.bucket
+    flow_logs_s3_prefix = "ga-demo/"
+  }
+
+  tags = { project = "ga-demo" }
+}
+
+resource "aws_globalaccelerator_listener" "http" {
+  accelerator_arn = aws_globalaccelerator_accelerator.this.arn
+  protocol        = "TCP"
+  client_affinity = "NONE"
+
+  port_range {
+    from_port = 80
+    to_port   = 80
+  }
+}
+
+resource "aws_globalaccelerator_endpoint_group" "this" {
+  for_each                = local.regions
+  listener_arn            = aws_globalaccelerator_listener.http.arn
+  endpoint_group_region   = each.value.region
+  traffic_dial_percentage = each.value.dial
+
+  # used only for EC2 / Elastic IP endpoints; ALBs report their own target health
+  health_check_protocol         = "HTTP"
+  health_check_port             = 80
+  health_check_path             = "/"
+  health_check_interval_seconds = 30
+  threshold_count               = 3
+
+  endpoint_configuration {
+    endpoint_id                    = data.aws_lb.alb[each.key].arn
+    weight                         = 128
+    client_ip_preservation_enabled = true
+  }
+}
+
+output "static_ips" {
+  value = aws_globalaccelerator_accelerator.this.ip_sets[0].ip_addresses
+}
+output "dns_name" {
+  value = aws_globalaccelerator_accelerator.this.dns_name
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>version = "~&gt; 6.0"</dt><dd>AWS provider 6.x, whose <code>region</code> argument lets the ALB lookups run in Frankfurt and Mumbai from one provider</dd>
+      <dt>provider region us-west-2</dt><dd>Global Accelerator resources must be managed through us-west-2</dd>
+      <dt>locals.regions</dt><dd>one entry per region: region code, ALB name, traffic dial; add a region by adding a line</dd>
+      <dt>data "aws_lb" "alb"</dt><dd>find each existing ALB by name in its region, to get its ARN</dd>
+      <dt>aws_s3_bucket.flowlogs</dt><dd>a bucket for flow logs (S3 resources take the provider region; any region works for flow logs)</dd>
+      <dt>aws_globalaccelerator_accelerator</dt><dd>the accelerator; <code>ip_address_type</code> <code>IPV4</code> or <code>DUAL_STACK</code>; optional <code>ip_addresses</code> for BYOIP</dd>
+      <dt>attributes { flow_logs_* }</dt><dd>flow log settings; turning them on also needs a bucket policy allowing log delivery</dd>
+      <dt>aws_globalaccelerator_listener</dt><dd>TCP 80, no client affinity; repeat <code>port_range</code> blocks for more ports</dd>
+      <dt>aws_globalaccelerator_endpoint_group (for_each)</dt><dd>one group per region from the map</dd>
+      <dt>traffic_dial_percentage</dt><dd>0–100; change a value in <code>locals</code> and apply to drain or canary a region</dd>
+      <dt>health_check_*</dt><dd>the group's own checks, only used for EC2/EIP endpoints</dd>
+      <dt>endpoint_configuration</dt><dd>the ALB ARN, weight, and client IP preservation; add more blocks for more endpoints</dd>
+      <dt>outputs</dt><dd>the two static IPs and the DNS name</dd>
+    </dl>
+    <div class="code"><pre><code>terraform init
+terraform apply
+# Plan: 5 to add, 0 to change, 0 to destroy.
+# ...
+# Outputs:
+# dns_name   = "a1234abcd5678ef90.awsglobalaccelerator.com"
+# static_ips = ["75.2.10.20", "99.83.30.40"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> five resources (bucket, accelerator, listener, two endpoint groups); the accelerator takes a few minutes to deploy. <code>terraform destroy</code> disables and deletes it in the right order for you.</p>
+  </div>
+
+  <h3><span class="dot"></span>Production rules</h3>
+  <ul>
+    <li><b>Publish both IPs</b> everywhere (DNS A records, partner allow-lists). One alone loses the network-zone redundancy.</li>
+    <li><b>Keep the accelerator for life.</b> Deleting it releases the static IPs for good (unless they are BYOIP). Change endpoints instead.</li>
+    <li><b>Health checks that mean something</b>: the ALB target group should check a real health path (<code>/healthz</code> that touches the database), not just <code>/</code>, or a broken region will look healthy.</li>
+    <li><b>Capacity for failover</b>: if Mumbai must carry Frankfurt's users, it needs the room. Auto Scaling groups with enough maximum size, tested.</li>
+    <li><b>Security</b>: with client IP preservation, ALB security groups see real client IPs. Put AWS WAF on the ALBs; Shield Advanced can protect the accelerator itself.</li>
+    <li><b>Cross-account</b>: an accelerator in a central account can use endpoints in other accounts through <b>cross-account attachments</b>, so one team owns the IPs and application teams own the load balancers.</li>
+    <li><b>Infrastructure as code</b>: traffic dials and weights live in Terraform variables, so a region drain is a reviewed one-line change.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Debugging checklist</h3>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Check</th></tr>
+    <tr><td>Static IP times out</td><td>Accelerator <code>Enabled</code> and <code>DEPLOYED</code>? Listener port matches? Endpoint groups exist with endpoints?</td></tr>
+    <tr><td>All traffic goes to the far region</td><td>Near endpoint <code>UNHEALTHY</code> (<code>describe-<wbr>endpoint-<wbr>group</code>), or its traffic dial is 0</td></tr>
+    <tr><td>Endpoint unhealthy but ALB DNS works</td><td>ALB target group has no healthy targets in some zones? For EC2 endpoints: the group's health-check port/path and the instance security group</td></tr>
+    <tr><td>Connections reset only with client IP preservation</td><td>ALB/instance security group must allow the client IPs; don't touch the <code>GlobalAccelerator</code> security group and ENIs; VPC needs an internet gateway</td></tr>
+    <tr><td>Users in one country slow</td><td>Use the speed comparison tool and flow logs to see which edge and region they hit</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Clean up</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Disable the accelerator, delete endpoint groups and the listener, then the accelerator.</p>
+    <div class="code"><pre><code>export AWS_REGION=us-west-2
+aws globalaccelerator update-accelerator --accelerator-arn "$ACC" --no-enabled &gt;/dev/null
+until [ "$(aws globalaccelerator describe-accelerator --accelerator-arn "$ACC" \
+          --query Accelerator.Status --output text)" = "DEPLOYED" ]; do sleep 20; done
+
+for L in $(aws globalaccelerator list-listeners --accelerator-arn "$ACC" \
+            --query 'Listeners[].ListenerArn' --output text); do
+  for G in $(aws globalaccelerator list-endpoint-groups --listener-arn "$L" \
+              --query 'EndpointGroups[].EndpointGroupArn' --output text); do
+    aws globalaccelerator delete-endpoint-group --endpoint-group-arn "$G"
+  done
+  aws globalaccelerator delete-listener --listener-arn "$L"
+done
+aws globalaccelerator delete-accelerator --accelerator-arn "$ACC"
+
+# then, in each region: delete the ALB, target group, instances and VPC
+aws elbv2 delete-load-balancer --region eu-central-1 --load-balancer-arn "$ALB_FRA"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>update-accelerator --no-enabled</dt><dd>stop accepting traffic; required before deletion</dd>
+      <dt>until … DEPLOYED</dt><dd>disabling is itself a change that must finish deploying</dd>
+      <dt>list-listeners / list-endpoint-groups</dt><dd>find the children</dd>
+      <dt>delete-endpoint-group, delete-listener</dt><dd>children first</dd>
+      <dt>delete-accelerator</dt><dd>removes it and releases the static IPs; the hourly fee stops</dd>
+      <dt>elbv2 delete-load-balancer …</dt><dd>then the regional pieces: ALBs, target groups (<code>delete-target-group</code>), instances (<code>terminate-instances</code>), and the VPCs</dd>
+    </dl>
+    <p class="result"><b>So:</b> <code>aws globalaccelerator list-accelerators</code> returns an empty list again. The custom routing accelerator from chapter 9 is deleted the same way with the <code>…-custom-routing-…</code> commands.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"A partner must allow-list your API's IPs, and you need active-active in two regions with fast failover. Design it." Global Accelerator with two static IPs (both given to the partner), one endpoint group per region with an ALB, real health checks on the target groups, client IP preservation plus WAF on the ALBs, traffic dials for maintenance, everything in Terraform.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>The video's chapters, in order, and where this page explains each. Tap a time to open the video there.</p>
+  <div class="note tip"><span class="k">About this table</span><p>The video's transcript was not available when this page was written, so the table lists the video's own chapter markers rather than a minute-by-minute timeline. The content of each part is explained from the official AWS documentation for the same steps.</p></div>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>1 video · 66 min</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>AWS Global Accelerator : Demo - Part 23</b><small>Rahul Wagh · 1:06:10 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>A console demo in four chapters (as listed in the chapter markers and the video description): an introduction to Global Accelerator and why it beats DNS-based routing, building a VPC with web servers in Frankfurt and in Mumbai, putting an Application Load Balancer in front of each region's servers, and creating the accelerator with endpoint groups for both regions.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Global Accelerator gives two static anycast IPs served from AWS edge locations.</li><li>Traffic enters AWS at the nearest edge and rides the AWS backbone to the closest healthy region.</li><li>Each region you serve is an endpoint group; an ALB in each region is the usual endpoint.</li><li>Prepare the regions first (VPC, subnets in two zones, servers, ALB), then add the accelerator on top.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>Video chapter</th><th>Covered in</th></tr>
+        <tr><td><a href="https://youtu.be/CUYvzTd9vKE?t=0">0:00</a></td><td>Intro</td><td><a href="#ch1">ch 1</a>, <a href="#ch2">ch 2</a>, <a href="#ch10">ch 10</a></td></tr>
+        <tr><td><a href="https://youtu.be/CUYvzTd9vKE?t=145">2:25</a></td><td>Setup VPC in Frankfurt and Mumbai</td><td><a href="#ch3">ch 3</a></td></tr>
+        <tr><td><a href="https://youtu.be/CUYvzTd9vKE?t=2353">39:13</a></td><td>Setup Application LoadBalancer</td><td><a href="#ch4">ch 4</a></td></tr>
+        <tr><td><a href="https://youtu.be/CUYvzTd9vKE?t=3524">58:44</a></td><td>Create AWS Global Accelerator</td><td><a href="#ch5">ch 5</a>–<a href="#ch8">ch 8</a>, <a href="#ch11">ch 11</a></td></tr>
+      </table></div>
+      <p>Chapters 9 (custom routing accelerators) and 10 (comparison with CloudFront, pricing) add material beyond the video's chapter list.</p>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Accelerator</dt><dd>The top Global Accelerator object; owns the static IPs and a DNS name.</dd>
+    <dt>Anycast</dt><dd>One IP address announced from many places; each user reaches the nearest one.</dd>
+    <dt>AWS global backbone</dt><dd>AWS's private fibre network between regions and edge locations.</dd>
+    <dt>BYOIP</dt><dd>Bring your own IP: use an address range you own as the accelerator's static IPs.</dd>
+    <dt>Client affinity</dt><dd>Listener setting: <code>NONE</code> (per connection) or <code>SOURCE_IP</code> (same user, same endpoint).</dd>
+    <dt>Client IP preservation</dt><dd>The endpoint sees the user's real source IP instead of a Global Accelerator address.</dd>
+    <dt>Custom routing accelerator</dt><dd>An accelerator that maps each listener port to one specific instance IP and port in a subnet.</dd>
+    <dt>DT-Premium</dt><dd>Data Transfer-Premium: Global Accelerator's per-GB fee for the dominant traffic direction.</dd>
+    <dt>Dual-stack</dt><dd>An accelerator with two IPv4 and two IPv6 static addresses.</dd>
+    <dt>Edge location</dt><dd>An AWS site in a large city where traffic enters the AWS network (shared with CloudFront).</dd>
+    <dt>Endpoint</dt><dd>What receives the traffic: ALB, NLB, EC2 instance or Elastic IP (or a subnet for custom routing).</dd>
+    <dt>Endpoint group</dt><dd>The endpoints of one region for one listener, with a traffic dial and health-check settings.</dd>
+    <dt>Fail open</dt><dd>If no endpoint is healthy anywhere, traffic is sent to all endpoints anyway.</dd>
+    <dt>Listener</dt><dd>Protocol (TCP/UDP) and port ranges the accelerator accepts.</dd>
+    <dt>Network zone</dt><dd>Isolated edge infrastructure serving one of the two static IPs.</dd>
+    <dt>Port override</dt><dd>Endpoint-group setting that maps a listener port to a different endpoint port.</dd>
+    <dt>Standard accelerator</dt><dd>The usual kind: routes each user to the best healthy endpoint automatically.</dd>
+    <dt>Traffic dial</dt><dd>Percentage (0–100) of the traffic routed to a region that the region actually keeps.</dd>
+    <dt>Weight</dt><dd>Endpoint setting (0–255) that splits a region's traffic between its endpoints.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Why can a user in Sydney and a user in Berlin use the same IP address and still reach different edge locations?</summary><div><p>The static IPs are anycast: every edge location announces them, and internet routing (BGP) carries each user to the nearest announcement.</p></div></details>
+  <details class="q"><summary>What are the four objects of a standard accelerator, from top to bottom?</summary><div><p>Accelerator (static IPs) → listener (protocol, ports) → endpoint group (one region, traffic dial, health checks) → endpoint (ALB, NLB, EC2, Elastic IP, with a weight).</p></div></details>
+  <details class="q"><summary>What command would you run to create the demo's listener, and in which region?</summary><div><p><code>aws globalaccelerator create-listener --region us-west-2 --accelerator-arn … --protocol TCP --port-ranges FromPort=80,ToPort=80 --client-affinity NONE</code>. All Global Accelerator API calls go to us-west-2.</p></div></details>
+  <details class="q"><summary>You must take Frankfurt down for an hour. What command moves its users to Mumbai without touching DNS?</summary><div><p><code>aws globalaccelerator update-endpoint-group --region us-west-2 --endpoint-group-arn &lt;frankfurt-group&gt; -<wbr>-<wbr>traffic-<wbr>dial-<wbr>percentage 0</code>, then set it back to 100 afterwards.</p></div></details>
+  <details class="q"><summary>An endpoint group has two ALBs with weights 192 and 64. What share does each get?</summary><div><p>75% and 25%: each weight divided by the sum (192 + 64 = 256).</p></div></details>
+  <details class="q"><summary>You changed the health-check path on the endpoint group, but nothing changed for your ALB endpoint. Why?</summary><div><p>For ALB and NLB endpoints Global Accelerator uses the load balancer's own target health; the group's health-check settings apply only to EC2 and Elastic IP endpoints. Change the target group's health check instead.</p></div></details>
+  <details class="q"><summary>Every endpoint in every region is unhealthy. What does Global Accelerator do?</summary><div><p>It fails open and sends traffic to all endpoints, on the theory that the health checks themselves may be what is broken.</p></div></details>
+  <details class="q"><summary>Why is Global Accelerator failover faster than Route 53 DNS failover?</summary><div><p>The client keeps using the same anycast IPs; the switch happens at the edge. With DNS failover, clients and resolvers keep cached answers until the TTL expires.</p></div></details>
+  <details class="q"><summary>Your app logs show Global Accelerator addresses instead of user IPs at the network level. What setting fixes it, and what else must you check?</summary><div><p>Enable client IP preservation on the endpoint (<code>ClientIPPreservationEnabled=<wbr>true</code>). Then make sure the endpoint's security group allows the real client addresses, and leave the <code>GlobalAccelerator</code> security group and ENIs alone.</p></div></details>
+  <details class="q"><summary>A game studio's matchmaker must send four players to one exact server. Which accelerator type, and what are its endpoints?</summary><div><p>A custom routing accelerator. Its endpoints are VPC subnets; each listener port maps to one instance IP and port, and traffic must be explicitly allowed.</p></div></details>
+  <details class="q"><summary>Website images are slow for users abroad. Global Accelerator or CloudFront?</summary><div><p>CloudFront: images are cacheable HTTP content, served from the edge cache. Global Accelerator does not cache; it suits non-HTTP traffic, static IPs and fast regional failover.</p></div></details>
+  <details class="q"><summary>Which commands, in which order, delete an accelerator?</summary><div><p><code>update-accelerator --no-enabled</code>, wait for <code>DEPLOYED</code>, <code>delete-endpoint-group</code> for each group, <code>delete-listener</code> for each listener, then <code>delete-accelerator</code> (all with <code>--region us-west-2</code>).</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/CUYvzTd9vKE">AWS Global Accelerator : Demo - Part 23</a><small>Rahul Wagh · YouTube · whole video, by its chapter list · the source of this page</small></li>
+    <li><a href="https://docs.aws.amazon.com/global-accelerator/latest/dg/what-is-global-accelerator.html">What is AWS Global Accelerator?</a><small>AWS docs · concepts</small></li>
+    <li><a href="https://docs.aws.amazon.com/global-accelerator/latest/dg/introduction-how-it-works.html">How AWS Global Accelerator works</a><small>AWS docs · static IPs, network zones, traffic flow, health checks</small></li>
+    <li><a href="https://docs.aws.amazon.com/global-accelerator/latest/dg/getting-started.html">Getting started with a standard accelerator</a><small>AWS docs · console steps</small></li>
+    <li><a href="https://docs.aws.amazon.com/global-accelerator/latest/dg/about-endpoint-groups-traffic-dial.html">Adjusting traffic flow with traffic dials</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/global-accelerator/latest/dg/about-endpoints-endpoint-weights.html">Endpoint weights</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/global-accelerator/latest/dg/preserve-client-ip-address.html">Preserve client IP addresses</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/global-accelerator/latest/dg/work-with-custom-routing-accelerators.html">Custom routing accelerators</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/global-accelerator/latest/dg/monitoring-global-accelerator.flow-logs.html">Flow logs</a><small>AWS docs · fields and bucket policy</small></li>
+    <li><a href="https://aws.amazon.com/global-accelerator/pricing/">AWS Global Accelerator pricing</a><small>AWS · fixed fee and DT-Premium</small></li>
+    <li><a href="https://speedtest.globalaccelerator.aws/">Global Accelerator speed comparison tool</a><small>AWS · test from your browser</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/globalaccelerator/index.html">aws globalaccelerator</a><small>AWS CLI reference · create-accelerator, create-listener, create-endpoint-group, update-endpoint-group</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/elbv2/create-load-balancer.html">aws elbv2 create-load-balancer</a><small>AWS CLI reference · target groups and listeners on the same site</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/globalaccelerator_accelerator">aws_globalaccelerator_accelerator</a><small>Terraform AWS provider docs (listener and endpoint group pages linked there)</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/globalaccelerator_endpoint_group">aws_globalaccelerator_endpoint_group</a><small>Terraform AWS provider docs</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="site-to-site-vpn.html"><small>← Previous</small><b>Site-to-Site VPN</b></a>
+  <a class="next" href="cloud-wan.html"><small>Next →</small><b>AWS Cloud WAN</b></a>
+</nav>
+</main>
 </div>
+
+<footer>Notes made from the videos listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all tracks</a>.</footer>
 <script src="../assets/site.js"></script>
 </body>
 </html>

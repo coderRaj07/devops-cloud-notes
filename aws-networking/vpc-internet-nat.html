@@ -594,52 +594,30 @@ aws ec2 create-route --route-table-id "$RT_APP" \
 <section class="chapter" id="ch9" style="--hue:var(--c9)">
   <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Step 5</div><h2>Hands-on: a NAT gateway for a private subnet</h2></div>
   <div class="ch-bar"></div>
-  <div class="learn"><b>In this chapter</b><ul><li>A private test instance that can't reach the internet (yet)</li><li>Allocating an Elastic IP and creating the NAT gateway in the public subnet</li><li>Adding <code>0.0.0.0/0 → nat-…</code> to the private route table</li><li>Proving it works: outbound succeeds, inbound still impossible</li><li>The second NAT gateway for zone b, and the per-AZ route tables</li><li>Troubleshooting a NAT setup</li></ul></div>
-  <div class="watchrow"><a class="watch" href="https://youtu.be/ydxEeVAqVdo">Rahul Wagh · Part 14 · NAT gateway</a></div>
-  <div class="note tip"><span class="k">About this chapter's source</span><p>The transcript of Rahul Wagh's NAT gateway video (Part 14) wasn't available when this page was written. This chapter therefore follows the official AWS documentation for the same task (Elastic IP, NAT gateway in a public subnet, private route) on the network built in this lesson, explained step by step. Watch the video for the author's own console walkthrough.</p></div>
-  <p>The network from chapters 2–6 has two public subnets routed to the Internet Gateway and two private app subnets whose route table has only the local route. Now we give the private side its one-way door.</p>
+  <div class="learn"><b>In this chapter</b><ul><li>The demo network: test VPC, public and private subnet, IGW, two route tables</li><li>Creating the NAT gateway: subnet, connectivity type (public vs private), Elastic IP</li><li>Adding <code>0.0.0.0/0 → nat-…</code> to the private route table</li><li>Two instances with an Apache user-data script, one public, one private</li><li>Testing: browser, SSH hop to the private instance, <code>curl</code> and <code>ping</code></li><li>Removing the route to prove what the NAT gateway does</li><li>A second NAT gateway for zone b, and troubleshooting</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/ydxEeVAqVdo?t=0">Rahul Wagh · Part 14 · 0:00</a><a class="watch" href="https://youtu.be/ydxEeVAqVdo?t=409">Rahul Wagh · 6:49 · NAT gateway</a><a class="watch" href="https://youtu.be/ydxEeVAqVdo?t=620">Rahul Wagh · 10:20 · NAT route</a><a class="watch" href="https://youtu.be/ydxEeVAqVdo?t=722">Rahul Wagh · 12:02 · EC2</a><a class="watch" href="https://youtu.be/ydxEeVAqVdo?t=966">Rahul Wagh · 16:06 · test</a></div>
 
-  <h3><span class="dot"></span>Step 1: a private instance to test with</h3>
-  <p>Launch an instance in <code>app-a</code> <b>without</b> a public IP. To log in to it you need one of the doors from chapter 7. The quickest for a test is to SSH to the public instance from chapter 6 and hop from there (a bastion in miniature; <a href="bastion-full-vpc.html">the next lesson</a> does this properly). Copy the key to the public instance, or better, use SSH agent forwarding so the private key never leaves your laptop.</p>
-  <div class="term">
-    <p class="does"><span class="tag">AWS CLI</span>A private instance whose security group accepts SSH only from the public instance's group, then a hop to it.</p>
-    <div class="code"><pre><code>SG_PRIV=$(aws ec2 create-security-group --group-name private-ec2-sg \
-  --description "SSH from the public instance only" --vpc-id "$VPC_ID" \
-  --query GroupId --output text)
-aws ec2 authorize-security-group-ingress --group-id "$SG_PRIV" \
-  --protocol tcp --port 22 --source-group "$SG_SSH"
+  <p>Rahul Wagh's NAT video opens with the problem from chapter 7: in a VPC with public and private subnets, a resource in the private subnet can't download new packages or updates. AWS's answer is the NAT gateway: through it an EC2 instance can connect out to the internet, but the reverse path, a user trying to reach the instance through the NAT gateway, is not possible. He calls it a <b>one-way route</b> through which private-subnet resources can go outside.</p>
 
-PRIV_INSTANCE=$(aws ec2 run-instances --image-id "$AMI" --instance-type t3.micro \
-  --key-name test-key-pair --subnet-id "$APP_A" --security-group-ids "$SG_PRIV" \
-  --no-associate-public-ip-address \
-  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=test-ec2-private}]' \
-  --query 'Instances[0].InstanceId' --output text)
-aws ec2 wait instance-running --instance-ids "$PRIV_INSTANCE"
-PRIV_IP=$(aws ec2 describe-instances --instance-ids "$PRIV_INSTANCE" \
-  --query 'Reservations[0].Instances[0].PrivateIpAddress' --output text)
-
-<span class="c"># on your laptop: load the key into the agent and jump through the public instance</span>
-ssh-add test-key-pair.pem
-ssh -A -J ubuntu@"$PUB_IP" ubuntu@"$PRIV_IP"</code></pre><button class="copy" type="button">Copy</button></div>
-    <dl class="parts"><dt>--source-group "$SG_SSH"</dt><dd>only interfaces in the public instance's group may SSH in</dd><dt>--subnet-id "$APP_A"</dt><dd>the private subnet in zone a</dd><dt>--no-associate-public-ip-address</dt><dd>no public address: part 3 of the four is deliberately missing</dd><dt>PrivateIpAddress</dt><dd>its <code>10.0.11.x</code> address, the only one it has</dd><dt>ssh-add</dt><dd>puts the key into your laptop's SSH agent</dd><dt>-J ubuntu@PUB_IP</dt><dd><b>jump host</b>: connect to the public instance first, then on to the private one, in one command</dd><dt>-A</dt><dd>agent forwarding, so the hop can use your laptop's key without copying it</dd></dl>
-    <p class="result"><b>You'll see</b> a prompt <code>ubuntu@ip-<wbr>10-<wbr>0-<wbr>11-<wbr>57:<wbr>~$</code>. Now try <code>curl -s --max-time 10 https:<wbr>/<wbr>/<wbr>checkip.<wbr>amazonaws.<wbr>com</code>: it <b>times out</b>, and <code>sudo apt update</code> hangs on "Connecting to archive.ubuntu.com". The private subnet has no way out. That's the problem the NAT gateway solves.</p>
-  </div>
+  <h3><span class="dot"></span>Step 1: the demo network</h3>
+  <p>The first part of the video builds the same skeleton as chapters 2–5, in <code>eu-central-1</code>: a VPC <code>test-vpc</code> with <code>12.0.0.0/16</code> (use a private range, chapter 2), a public subnet <code>12.0.1.0/24</code> and a private subnet <code>12.0.2.0/24</code>, both in <code>eu-central-1a</code>, an Internet Gateway <code>igw-test-public</code> attached to the VPC, a public route table <code>test-rt-public</code> with <code>0.0.0.0/0 → igw</code> associated with the public subnet, and a private route table <code>test-rt-private</code> with no internet route associated with the private subnet. If you followed chapter 5 you already have this (as <code>public-a</code>, <code>app-a</code>, <code>rt-public</code>, <code>rt-private</code>).</p>
 
   <h3><span class="dot"></span>Step 2: create the NAT gateway</h3>
+  <p>The NAT gateway gives the private subnet a route to the internet, but it must itself be reachable from the internet side, so it is placed in the <b>public</b> subnet, the one whose route table points at the Internet Gateway.</p>
   <ol class="steps">
-    <li>VPC console → <b>Elastic IPs</b> → <b>Allocate Elastic IP address</b> → Amazon's pool of IPv4 addresses → <b>Allocate</b>. Tag it <code>nat-eip-a</code>. (You can also let the next step allocate one for you.)</li>
-    <li><b>NAT gateways</b> → <b>Create NAT gateway</b>. <b>Name</b> <code>nat-a</code>. <b>Availability mode</b>: <b>Zonal</b>. <b>Subnet</b>: <code>public-a</code>, <b>a public subnet</b>, never the private one. <b>Connectivity type</b>: <b>Public</b>. <b>Elastic IP allocation ID</b>: the one you just allocated. <b>Create NAT gateway</b>.</li>
-    <li>Its <b>State</b> shows <b>Pending</b> for a minute or two, then <b>Available</b>. Billing starts now.</li>
+    <li>VPC console → left menu <b>NAT gateways</b> → <b>Create NAT gateway</b>. <b>Name</b>: <code>test-nat-gateway</code>.</li>
+    <li><b>Availability mode</b> (added since the video): <b>Zonal</b>. <b>Subnet</b>: ask yourself which subnet has access to the internet. Only the public one: choose <code>test-subnet-public</code> (<code>public-a</code>).</li>
+    <li><b>Connectivity type</b>: <b>Public</b> or <b>Private</b>. The video explains the difference with a diagram of an account holding several VPCs. With <b>public</b>, an EC2 instance in the private subnet can reach the internet to download packages and updates. With <b>private</b>, it can go outside its VPC but <b>not</b> to the internet: it can only reach other VPCs (and, via a transit gateway or VPN, on-premises networks). The demo chooses <b>Public</b>, because it will <code>curl</code> Google from a private instance.</li>
+    <li><b>Elastic IP allocation ID</b>: pick an existing one or click <b>Allocate Elastic IP</b>, which creates one and selects it. Leave the tags. <b>Create NAT gateway</b>.</li>
+    <li>The state is <b>Pending</b> for a few minutes, then <b>Available</b>. Billing starts now.</li>
   </ol>
-  <p>(The <b>Private</b> connectivity type is a different tool: a NAT gateway with no internet access, used to translate addresses towards other VPCs or your data centre when ranges overlap. For internet access always choose <b>Public</b>.)</p>
 
   <h3><span class="dot"></span>Step 3: route the private subnet to it</h3>
+  <p>The NAT gateway exists, but the private subnet doesn't know about it yet. Open <b>Route tables</b> → the private table: its routes show only the local route, and its <b>Subnet associations</b> tab shows the private subnet.</p>
   <ol class="steps">
-    <li><b>Route tables</b> → <code>rt-private</code> → <b>Routes → Edit routes → Add route</b>.</li>
-    <li>Destination <code>0.0.0.0/0</code>, Target <b>NAT Gateway</b> → <code>nat-a</code>. <b>Save changes</b>.</li>
-    <li>Back on the private instance: <code>curl -s https:<wbr>/<wbr>/<wbr>checkip.<wbr>amazonaws.<wbr>com</code> now prints the <b>NAT gateway's Elastic IP</b>, and <code>sudo apt update</code> works.</li>
+    <li><b>Edit routes → Add route</b>. Destination <code>0.0.0.0/0</code>: "the internet". How do we get there? Through the NAT gateway: Target <b>NAT Gateway</b> → <code>test-nat-gateway</code>. <b>Save changes</b>.</li>
+    <li>Compare the two tables, which is the whole difference between public and private subnets: the <b>private</b> table's default route goes to <code>nat-…</code>, the <b>public</b> table's to <code>igw-…</code>.</li>
   </ol>
-
   <div class="term">
     <p class="does"><span class="tag">AWS CLI</span>Steps 2 and 3 from a terminal: Elastic IP, NAT gateway in the public subnet, wait, private route.</p>
     <div class="code"><pre><code>EIP_ALLOC=$(aws ec2 allocate-address --domain vpc \
@@ -665,15 +643,74 @@ aws ec2 describe-nat-gateways --nat-gateway-ids "$NAT_ID" \
     <p class="result"><b>You'll see</b> <code>available  subnet-0pub…  3.94.10.20  10.0.1.143</code>. From the private instance, <code>curl -s https:<wbr>/<wbr>/<wbr>checkip.<wbr>amazonaws.<wbr>com</code> → <code>3.94.10.20</code>.</p>
   </div>
 
-  <h3><span class="dot"></span>Step 4: prove the door is one-way</h3>
-  <ul>
-    <li><b>Outbound works</b>: <code>sudo apt update</code>, <code>curl -sI https://github.com</code>, <code>ping -c 3 8.8.8.8</code> from the private instance all succeed. (NAT gateways forward ICMP echo too.)</li>
-    <li><b>Inbound still impossible</b>: from your laptop, there is no address to even try. The instance has no public IP, and sending something to the NAT gateway's Elastic IP that isn't a reply to a connection started inside is simply dropped.</li>
-    <li><b>Flow logs agree</b>: on the NAT gateway's network interface you see the private instance's flows going out with <code>pkt-srcaddr</code> = <code>10.0.11.57</code>, and replies coming back (<a href="firewalls-flowlogs.html#ch10">custom format fields</a>).</li>
-  </ul>
+  <h3><span class="dot"></span>Step 4: two instances with Apache</h3>
+  <p>To test, the video launches one instance in each subnet with the same key pair and installs the Apache web server through <b>user data</b> (a script EC2 runs on first boot; see <a href="../aws/ec2-userdata-sg-templates.html">User data, security groups &amp; launch templates</a>).</p>
+  <ol class="steps">
+    <li><b>Launch instances</b>: name <code>test-ec2-public</code>, <b>Ubuntu</b>, <code>t2.micro</code>. <b>Create new key pair</b> <code>nat-gateway-demo-key</code> (the private key downloads; the same key is reused for the private instance). <b>Network settings → Edit</b>: <code>test-vpc</code>, the <b>public</b> subnet, <b>Auto-assign public IP: Enable</b>. Security group: SSH 22 is there by default; <b>Add security group rule</b> HTTP 80 from Anywhere. Storage 8 GiB. <b>Advanced details → User data</b>: the script below. Launch.</li>
+    <li><b>Launch instances</b> again: <code>test-ec2-private</code>, Ubuntu, <code>t2.micro</code>, key <code>nat-gateway-demo-key</code>, <code>test-vpc</code>, the <b>private</b> subnet, <b>Auto-assign public IP: Disable</b> (a private-subnet instance should not have one). Security group: SSH 22 and HTTP 80. The same user data. Launch.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">User data</span>The video's boot script: update, install Apache, write an index page showing the host name, restart Apache.</p>
+    <div class="code"><pre><code>#!/bin/bash
+apt-get update -y
+apt-get install -y apache2
+echo "&lt;h1&gt;Hello from $(hostname -f)&lt;/h1&gt;" &gt; /var/www/html/index.html
+systemctl restart apache2</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>#!/bin/bash</dt><dd>run the script with bash, as root, once at first boot</dd><dt>apt-get update / install -y apache2</dt><dd>refresh the package list and install Apache without prompts; both need <b>outbound internet</b></dd><dt>$(hostname -f)</dt><dd>the instance's host name, e.g. <code>ip-<wbr>12-<wbr>0-<wbr>1-<wbr>75.<wbr>eu-<wbr>central-<wbr>1.<wbr>compute.<wbr>internal</code>, which contains its <b>private</b> IP</dd><dt>systemctl restart apache2</dt><dd>reload so the new page is served</dd></dl>
+    <p class="result"><b>Notice</b> the private instance's script also downloads packages. It works only because the NAT route from Step 3 already exists when the instance boots. Launch it before adding the route and Apache never installs (check <code>/<wbr>var/<wbr>log/<wbr>cloud-<wbr>init-<wbr>output.<wbr>log</code>).</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>The private instance from the CLI (its security group accepts SSH only from the public instance's group), then a hop to it without copying the key anywhere.</p>
+    <div class="code"><pre><code>SG_PRIV=$(aws ec2 create-security-group --group-name private-ec2-sg \
+  --description "SSH from the public instance only" --vpc-id "$VPC_ID" \
+  --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$SG_PRIV" \
+  --protocol tcp --port 22 --source-group "$SG_SSH"
 
-  <h3><span class="dot"></span>Step 5: high availability, a gateway per zone</h3>
-  <p>One gateway in zone a is the single point of failure from chapter 8. For the standard design, repeat Steps 2–3 for zone b, and split the private route table so each zone uses its own gateway:</p>
+PRIV_INSTANCE=$(aws ec2 run-instances --image-id "$AMI" --instance-type t3.micro \
+  --key-name test-key-pair --subnet-id "$APP_A" --security-group-ids "$SG_PRIV" \
+  --no-associate-public-ip-address \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=test-ec2-private}]' \
+  --query 'Instances[0].InstanceId' --output text)
+aws ec2 wait instance-running --instance-ids "$PRIV_INSTANCE"
+PRIV_IP=$(aws ec2 describe-instances --instance-ids "$PRIV_INSTANCE" \
+  --query 'Reservations[0].Instances[0].PrivateIpAddress' --output text)
+
+<span class="c"># on your laptop: load the key into the agent and jump through the public instance</span>
+ssh-add test-key-pair.pem
+ssh -A -J ubuntu@"$PUB_IP" ubuntu@"$PRIV_IP"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--source-group "$SG_SSH"</dt><dd>only interfaces in the public instance's group may SSH in</dd><dt>--subnet-id "$APP_A"</dt><dd>the private subnet in zone a</dd><dt>--no-associate-public-ip-address</dt><dd>no public address: part 3 of the four is deliberately missing</dd><dt>PrivateIpAddress</dt><dd>its <code>10.0.11.x</code> address, the only one it has</dd><dt>ssh-add</dt><dd>puts the key into your laptop's SSH agent</dd><dt>-J ubuntu@PUB_IP</dt><dd><b>jump host</b>: connect to the public instance first, then on to the private one, in one command</dd><dt>-A</dt><dd>agent forwarding, so the hop can use your laptop's key without copying it</dd></dl>
+    <p class="result"><b>You'll see</b> a prompt like <code>ubuntu@ip-<wbr>10-<wbr>0-<wbr>11-<wbr>57:<wbr>~$</code>: you are on the private instance, reached through the public one. (Add <code>--user-data file://apache.sh</code> to <code>run-instances</code> to install Apache as in the video.)</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 5: test it</h3>
+  <ol class="steps">
+    <li><b>The public instance</b>: copy its public IPv4 address into a browser tab. The Apache page appears, showing the host name with the instance's <b>private</b> IP.</li>
+    <li><b>SSH to the public instance</b>: <b>Connect → SSH client</b> shows the commands. On your laptop <code>chmod 400 nat-<wbr>gateway-<wbr>demo-<wbr>key.<wbr>pem</code> (the downloaded key is read-write; SSH wants read-only), then the <code>ssh -i …</code> command, answer <code>yes</code>.</li>
+    <li><b>Hop to the private instance</b>. It has no public IP (open it in the console: the public IPv4 field is empty), so you can't reach it from your laptop, only from inside the VPC. The video copies the private key onto the public instance: <code>cat</code> the key on the laptop, create a file on the public instance with <code>vi</code>, paste, save, <code>chmod 400</code>, then use the private instance's <b>Connect → SSH client</b> command, which contains its <b>private</b> IP. The safer way, with nothing copied: <code>ssh -A -J</code> from the card above.</li>
+    <li>The prompt shows the private address (in the video <code>12.0.2.98</code>). Now <code>curl www.google.com</code> prints Google's HTML, and <code>ping google.com</code> gets replies. The private instance reaches the internet through the NAT gateway.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">bash</span>Run these on the private instance.</p>
+    <div class="code"><pre><code>hostname -I                              <span class="c"># private address only, e.g. 10.0.11.57</span>
+curl -s https://checkip.amazonaws.com    <span class="c"># the NAT gateway's Elastic IP</span>
+curl -s www.google.com | head -c 200; echo
+ping -c 3 google.com
+sudo apt-get update</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>hostname -I</dt><dd>the instance's own addresses: no public one</dd><dt>checkip</dt><dd>what the internet sees: the NAT gateway's Elastic IP, not the instance</dd><dt>curl www.google.com</dt><dd>the video's test; <code>head -c 200</code> shows just the start of the HTML</dd><dt>ping</dt><dd>NAT gateways forward ICMP echo too</dd><dt>apt-get update</dt><dd>the real reason for NAT: package updates</dd></dl>
+    <p class="result"><b>You'll see</b> <code>10.0.11.57</code>, then e.g. <code>3.94.10.20</code>, then <code>&lt;!doctype html&gt;&lt;html itemscope=…</code>, then <code>3 packets transmitted, 3 received</code>, then the package lists downloading.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 6: take the route away</h3>
+  <p>The video's last test proves which piece does the work. In <b>Route tables</b> → the private table → <b>Edit routes</b>, <b>remove</b> the <code>0.0.0.0/0 → nat-…</code> route and save. Back on the private instance, <code>ping google.com</code> now gets no replies at all. The NAT gateway still exists, but without a route nothing sends traffic to it. Put the route back (<code>aws ec2 create-route … --nat-gateway-id</code>) and it works again. The lesson in one line: <b>a gateway does nothing until a route points at it</b>, exactly as with the Internet Gateway in chapter 3.</p>
+  <ul>
+    <li><b>Inbound is still impossible</b> throughout: the private instance has no public IP, and anything sent to the NAT gateway's Elastic IP that isn't a reply to a connection started inside is dropped.</li>
+    <li><b>Flow logs agree</b>: on the NAT gateway's network interface you see the private instance's flows going out with <code>pkt-srcaddr</code> = its private address, and the replies coming back (<a href="firewalls-flowlogs.html#ch10">custom format fields</a>).</li>
+  </ul>
+  <p>The video ends with a channel-membership announcement (Terraform versions for members), skipped here; chapter 12 has the Terraform.</p>
+
+  <h3><span class="dot"></span>Step 7: high availability, a gateway per zone</h3>
+  <p>One gateway in zone a is the single point of failure from chapter 8. For the standard design, repeat Steps 2–3 for zone b (the video stops at one gateway), and split the private route table so each zone uses its own gateway:</p>
   <div class="term">
     <p class="does"><span class="tag">AWS CLI</span>A second NAT gateway in public-b and a separate route table for app-b.</p>
     <div class="code"><pre><code>EIP_ALLOC_B=$(aws ec2 allocate-address --domain vpc --query AllocationId --output text)
@@ -1366,9 +1403,59 @@ aws ec2 delete-vpc --vpc-id "$VPC_ID"</code></pre><button class="copy" type="but
   <details class="vdet" open style="--hue:var(--c3)">
     <summary><span class="vnum">3</span><span class="vtitle"><b>Mastering AWS: NAT Gateway Setup in Your VPC - A Step-by-Step Tutorial (Part-14)</b><small>Rahul Wagh · 23:38 · whole video</small></span></summary>
     <div class="vbody">
-      <p>A console tutorial that adds a NAT gateway to a VPC so instances in a private subnet can reach the internet. Its transcript could not be downloaded for this page, so <a href="#ch9">chapter 9</a> covers the same task from the AWS documentation (Elastic IP, NAT gateway in a public subnet, <code>0.0.0.0/0 → nat</code> in the private route table, testing from a private instance through a jump host) and <a href="#ch8">chapter 8</a> explains the concepts.</p>
+      <p>A console walkthrough in eu-central-1. It rebuilds the test VPC (12.0.0.0/16) with a public (12.0.1.0/24) and private (12.0.2.0/24) subnet in eu-central-1a, an Internet Gateway and two route tables, then creates a public-connectivity NAT gateway in the public subnet with a new Elastic IP (explaining the private connectivity type), adds <code>0.0.0.0/0 → nat</code> to the private route table, launches a public and a private Ubuntu instance with an Apache user-data script, hops from the public instance to the private one over SSH, shows <code>curl</code> and <code>ping</code> working, and finally removes the NAT route to show that the ping stops.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>A NAT gateway is a one-way route out for private subnets.</li><li>Create it in the public subnet, with public connectivity and an Elastic IP.</li><li>Private connectivity reaches other VPCs only, never the internet.</li><li>The private route table's <code>0.0.0.0/0</code> must point at the NAT gateway; without that route the gateway does nothing.</li><li>Reach private instances through a host in the public subnet (next lesson: bastion hosts).</li></ul>
       <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
-        <tr><td><a href="https://youtu.be/ydxEeVAqVdo">0:00</a></td><td>Whole video: NAT gateway setup for a private subnet (<a href="#ch8">ch 8</a>, <a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=0">0:00</a></td><td>Why NAT: private-subnet resources can't download packages or updates (<a href="#ch8">ch 8</a>, <a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=25">0:25</a></td><td>NAT lets EC2 reach out; the reverse path is impossible: a one-way route (<a href="#ch8">ch 8</a>, <a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=50">0:50</a></td><td>Create VPC: VPC only, test-vpc, 12.0.0.0/16, default tenancy (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=76">1:16</a></td><td>Subnets: default ones ignored; create in test-vpc (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=102">1:42</a></td><td>Public subnet in eu-central-1a, 12.0.1.0/24 (256 addresses) (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=130">2:10</a></td><td>Add the private subnet, also in 1a, 12.0.2.0/24 (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=155">2:35</a></td><td>Both subnets created; next the internet gateway (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=181">3:01</a></td><td>IGW lets public-subnet resources reach and be reached from the internet (<a href="#ch9">ch 9</a>, <a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=207">3:27</a></td><td>Create igw-test-public, attach it to test-vpc (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=234">3:54</a></td><td>Two route tables: public and private (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=259">4:19</a></td><td>Create test-rt-public in test-vpc (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=284">4:44</a></td><td>Not public yet: edit routes, add 0.0.0.0/0 (<a href="#ch9">ch 9</a>, <a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=310">5:10</a></td><td>Target the IGW; associate the public subnet (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=335">5:35</a></td><td>Public table ready; private table without an IGW route (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=361">6:01</a></td><td>Create test-rt-private, associate the private subnet; no routes changed (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=412">6:52</a></td><td>NAT gateway goes in the public subnet and gives the private subnet a way out (<a href="#ch8">ch 8</a>, <a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=437">7:17</a></td><td>NAT gateways → Create: name test-nat-gateway; which subnet has internet access? (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=463">7:43</a></td><td>Select the public subnet; connectivity type public or private (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=489">8:09</a></td><td>Public connectivity: a private instance can reach the internet (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=515">8:35</a></td><td>Private connectivity: no internet, only other VPCs in the account (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=566">9:26</a></td><td>Choose public; allocate an Elastic IP (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=592">9:52</a></td><td>Create; pending for a few minutes (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=618">10:18</a></td><td>Available; the private route table must now be updated (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=644">10:44</a></td><td>The private table's routes and association; the subnet doesn't know about NAT yet (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=669">11:09</a></td><td>Edit routes: 0.0.0.0/0 → the NAT gateway; save (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=695">11:35</a></td><td>Private table → NAT, public table → IGW: the key difference (<a href="#ch9">ch 9</a>, <a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=721">12:01</a></td><td>Next: EC2 instances in both subnets (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=748">12:28</a></td><td>test-ec2-public: Ubuntu, t2.micro, new key nat-gateway-demo-key (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=799">13:19</a></td><td>test-vpc, public subnet, public IP enabled (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=825">13:45</a></td><td>Security group: SSH 22 plus HTTP 80 from anywhere; 8 GB (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=850">14:10</a></td><td>User data installs Apache and writes the host name into index.html (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=877">14:37</a></td><td>test-ec2-private: Ubuntu, t2.micro, same key (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=902">15:02</a></td><td>test-vpc, private subnet (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=929">15:29</a></td><td>No public IP; SSH and HTTP 80; Apache user data too (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=979">16:19</a></td><td>Public instance's IP in a browser: Apache page with its private IP (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=1005">16:45</a></td><td>Plan: SSH to the public instance, then hop to the private one (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=1030">17:10</a></td><td>Connect instructions; chmod the key (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=1056">17:36</a></td><td>chmod 400, key now read-only (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=1082">18:02</a></td><td>SSH into the public instance (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=1107">18:27</a></td><td>Copy the private key's contents with cat (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=1133">18:53</a></td><td>Create the key file on the public instance with vi; chmod 400 (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=1184">19:44</a></td><td>Private instance's Connect command uses its private IP (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=1209">20:09</a></td><td>The private instance has no public IP; SSH via the public one (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=1236">20:36</a></td><td>Logged in; host name shows 12.0.2.98 (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=1262">21:02</a></td><td>curl www.google.com returns HTML; ping google.com (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=1291">21:31</a></td><td>Requests go through: internet access via the NAT gateway (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=1318">21:58</a></td><td>Remove the NAT route from the private table (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=1343">22:23</a></td><td>ping fails: the gateway exists but no route sends traffic to it (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo?t=1369">22:49</a></td><td>Membership announcement: promotion, skipped</td></tr>
       </table></div>
     </div>
   </details>
