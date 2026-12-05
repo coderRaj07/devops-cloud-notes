@@ -1,34 +1,1132 @@
 <!doctype html>
-<html lang="en" data-stub="1">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Image layers &amp; multi-stage builds · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="How a Docker image is built from read-only layers, how to see them with docker history and docker image inspect, how the build cache works and why instruction order matters, .dockerignore, and multi-stage builds that shrink real Node, Python and Go images from 1.4–1.7 GB to between 8 and 250 MB, with measured sizes and every line explained.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body style="--hue:var(--c4)">
+
 <div class="topbar">
   <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
   <div class="crumbs"><a href="index.html">Topic 1 · Linux, Containers &amp; Docker</a><span>/</span>Image layers &amp; multi-stage builds</div>
   <button class="theme" type="button">☾ Dark</button>
 </div>
+
 <header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
   <div class="kicker">Topic 1 · Lesson 4</div>
-  <h1>Image layers &amp; multi-stage builds</h1>
-  <p class="lede">How layers and caching work, and how multi-stage builds shrink images from gigabytes to megabytes.</p>
-  <div class="meta"><span class="prio core">Core</span></div>
+  <h1>Image layers &amp; <em>multi-stage</em> builds</h1>
+  <p class="lede">A Docker image is not one big file. It is a stack of thin, read-only layers, one for each step in your Dockerfile. Once you can see those layers, you understand why some builds take a second and others take minutes, why some images weigh 1.7 GB and others 8 MB, and how one trick, the multi-stage build, throws away everything your app needed to be built but does not need to run. Every size on this page was measured on a real machine.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">12 chapters</span><span class="chip">~95 min read</span><span class="chip">no experience needed</span><span class="chip">5 diagrams</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/ajetvJmBvFo"><img src="https://i.ytimg.com/vi/ajetvJmBvFo/hqdefault.jpg" alt="" loading="lazy"><span><b>Day 3/40 - Multi Stage Docker Build - Docker Tutorial For Beginners - CKA Full Course 2024</b><small>Tech Tutorials with Piyush · 19:01 · whole video (0:00–19:01) · a React app served by nginx, plus docker logs, exec and inspect</small></span></a>
+    <a class="source" href="https://youtu.be/1tHCVIO8Q04"><img src="https://i.ytimg.com/vi/1tHCVIO8Q04/hqdefault.jpg" alt="" loading="lazy"><span><b>Docker Layers and Multistage Builds | Docker Optimization | Reduce Layer Size</b><small>Cloud With Raj · 8:07 · whole video (0:00–8:07) · layers, docker history, why size matters, multi-stage in Go</small></span></a>
+  </div>
 </header>
-<div class="shelf">
-  <div class="note careful" style="max-width:760px"><span class="k">This lesson is being written</span><p>The full lesson (plain-words chapters, diagrams, runnable code, timestamp links, quiz) is on its way. Meanwhile, these are the sources it is built from.</p></div>
-  <ol class="refs" style="max-width:760px"><li><a href="https://www.youtube.com/watch?v=ajetvJmBvFo">Day 3/40 - Multi Stage Docker Build - Docker Tutorial For Beginners - CKA Full Course 2024</a><small>Tech Tutorials with Piyush · YouTube video</small></li><li><a href="https://www.youtube.com/watch?v=1tHCVIO8Q04">Docker Layers and Multistage Builds | Docker Optimization | Reduce Layer Size</a><small>Cloud With Raj · YouTube video</small></li></ol>
-  <nav class="pager" aria-label="More lessons">
-    <a class="prev" href="dockerize-a-project.html"><small>← Previous</small><b>Previous lesson</b></a>
-    <a class="next" href="lab-docker.html"><small>Next →</small><b>Next lesson</b></a>
-  </nav>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>An image is a stack of layers</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>See the layers: history and inspect</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Why image size matters</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>The build cache and instruction order</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Make each layer smaller</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>.dockerignore: what never gets in</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Multi-stage builds, the idea</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Example 1: a React app on nginx</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Example 2: a Python API</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Example 3: a Go binary on scratch</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Look inside: logs, exec, inspect</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Production habits and interviews</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<div class="note key"><span class="k">How the numbers on this page were measured</span><p>All builds were run on an Apple-silicon Mac (<code>linux/arm64</code>) with Docker Engine 29.5.2, BuildKit and the containerd image store, in December 2026, using <code>python:3.13</code>, <code>golang:1.27</code>, <code>node:24</code> and <code>nginx:1.30-alpine</code>. Your numbers will differ by a few megabytes (newer base images, a different CPU type), but the ratios will be the same. Sizes the video presenters measured on their machines are labelled as theirs.</p></div>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The big idea</div><h2>An image is a stack of layers</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a Dockerfile is, in one sentence</li><li>Why every instruction in it creates a layer</li><li>What "read-only" layers and the thin writable container layer are</li><li>Copy-on-write, and why ten containers from one image cost almost nothing</li><li>How layers are shared between different images</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/1tHCVIO8Q04?t=0">Cloud With Raj · 0:00</a><a class="watch" href="https://youtu.be/1tHCVIO8Q04?t=52">Cloud With Raj · 0:52</a></div>
+
+  <p>In the previous lesson you wrote a <b>Dockerfile</b> and built an image from it. A Dockerfile is a plain text file that lists, one per line, every command a person would type to set up your application from nothing: pick an operating system, copy the code in, install the libraries, say how to start it. Docker reads the file top to bottom and turns it into an <b>image</b>: a frozen, ready-to-run package of your app plus everything it needs.</p>
+  <p>Here is the kind of Dockerfile Raj shows on his slide: a tiny Python web program with a <code>requirements.txt</code> file listing one outside library.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Dockerfile</span>The simple single-stage Python Dockerfile from the video, rebuilt here as a complete file. Every line is one <b>instruction</b>.</p>
+    <div class="code"><pre><code><span class="c"># Dockerfile — a simple Python web app</span>
+FROM python:3.8
+WORKDIR /code
+COPY requirements.txt .
+RUN pip install -r requirements.txt
+COPY server.py .
+CMD ["python", "server.py"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>FROM python:3.8</dt><dd>start from the official Python 3.8 image: a Debian Linux system with Python already installed. This is the <b>base image</b>. (Python 3.8 stopped getting security fixes in October 2024; use 3.12 or 3.13 for anything new.)</dd><dt>WORKDIR /code</dt><dd>create the folder <code>/code</code> inside the image and make it the current folder for the next lines</dd><dt>COPY requirements.txt .</dt><dd>copy the list of libraries from your laptop into <code>/code</code> (the <code>.</code> means "the current folder")</dd><dt>RUN pip install -r requirements.txt</dt><dd>run a command while building: install every library in the list</dd><dt>COPY server.py .</dt><dd>copy the program itself</dd><dt>CMD ["python", "server.py"]</dt><dd>the command to run when someone starts a container from this image; it does nothing during the build</dd></dl>
+    <p class="result"><b>You see:</b> when you build it, Docker prints one numbered step per instruction (<code>[1/5] FROM …</code>, <code>[2/5] WORKDIR /code</code> …) and finishes with <code>exporting layers</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Each instruction leaves a layer behind</h3>
+  <p>When Docker carries out an instruction that changes files (<code>FROM</code>, <code>COPY</code>, <code>ADD</code>, <code>RUN</code>, and <code>WORKDIR</code> when it creates a folder), it records <i>only the files that changed</i> in that step and saves them as a <b>layer</b>. A layer is like a zip file of differences: "these files were added, these were changed, these were deleted". Instructions that only set information (<code>CMD</code>, <code>ENV</code>, <code>EXPOSE</code>, <code>USER</code>, <code>LABEL</code>) don't create files; they only update the image's settings, and they show up as 0-byte entries in the history.</p>
+  <p>The finished image is simply all those layers stacked in order, plus a small settings file (the <b>image config</b>) that says which command to run, which user, which ports, and so on. Raj calls the layers "intermediate images", which is the name older Docker versions used for them.</p>
+
+  <div class="story"><p>Think of the old overhead projectors teachers used, with transparent plastic sheets. The bottom sheet has a map of a country. The next sheet, laid on top, adds the rivers. The next adds the cities. You never draw on the map sheet itself; you only add new sheets, and what you see is all the sheets looked at together from above. Each sheet is a layer. The map at the bottom is the base image. If you want to "remove" a city, you can't scratch it off the sheet below; you lay a new sheet on top with a white sticker over it. The city is hidden, but the sheet with it is still in the pile, still weighing the same.</p></div>
+
+  <h3><span class="dot"></span>Read-only layers, plus one writable layer when it runs</h3>
+  <p>Image layers are <b>read-only</b>: once built, they never change. When you start a container, Docker puts one extra, empty, <b>writable container layer</b> on top of the stack (Raj calls it "a thin writable container layer"). Anything the running program writes (log files, uploads, temporary files) goes into that top layer only. When you delete the container, that layer is deleted with it, and the image underneath is exactly as it was.</p>
+  <p>If the program changes a file that lives in a lower layer, the file is first copied up into the writable layer and then changed there. This is called <b>copy-on-write</b>. The lower layer keeps the original, untouched. The piece of Linux that makes a stack of folders look like one folder is called a <b>union filesystem</b>; Docker uses one called <b>overlayfs</b> (the <code>overlay2</code> storage driver, or the <code>overlayfs</code> snapshotter when the containerd image store is on).</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 380" role="img" aria-label="Left: an image made of five read-only layers stacked from the base image at the bottom to the COPY server.py layer at the top. Right: two running containers each add their own thin writable layer on top of the same shared image layers.">
+      <defs><marker id="lm-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="26" class="d-th">IMAGE (read-only, shared)</text>
+      <rect x="20" y="300" width="300" height="46" rx="8" class="d-box"/><text x="34" y="320" class="d-tb">FROM python:3.8</text><text x="34" y="337" class="d-tm">Debian + Python · ~880 MB</text>
+      <rect x="20" y="248" width="300" height="46" rx="8" class="d-box"/><text x="34" y="268" class="d-tb">WORKDIR /code</text><text x="34" y="285" class="d-tm">an empty folder · ~0 B</text>
+      <rect x="20" y="196" width="300" height="46" rx="8" class="d-box"/><text x="34" y="216" class="d-tb">COPY requirements.txt</text><text x="34" y="233" class="d-tm">one small file · bytes</text>
+      <rect x="20" y="144" width="300" height="46" rx="8" class="d-box"/><text x="34" y="164" class="d-tb">RUN pip install …</text><text x="34" y="181" class="d-tm">installed libraries · ~10 MB</text>
+      <rect x="20" y="92" width="300" height="46" rx="8" class="d-box"/><text x="34" y="112" class="d-tb">COPY server.py</text><text x="34" y="129" class="d-tm">your code · a few KB</text>
+      <rect x="20" y="40" width="300" height="46" rx="8" class="d-soft"/><text x="34" y="60" class="d-tb">image config (CMD, ENV, USER…)</text><text x="34" y="77" class="d-tm">settings, not files</text>
+      <text x="400" y="26" class="d-th">TWO RUNNING CONTAINERS</text>
+      <rect x="380" y="60" width="140" height="46" rx="8" class="d-soft"/><text x="394" y="80" class="d-tb">writable layer A</text><text x="394" y="97" class="d-tm">container 1</text>
+      <rect x="540" y="60" width="140" height="46" rx="8" class="d-soft"/><text x="554" y="80" class="d-tb">writable layer B</text><text x="554" y="97" class="d-tm">container 2</text>
+      <line x1="450" y1="108" x2="450" y2="170" class="d-hue" marker-end="url(#lm-ar1)"/>
+      <line x1="610" y1="108" x2="610" y2="170" class="d-hue" marker-end="url(#lm-ar1)"/>
+      <rect x="380" y="174" width="300" height="80" rx="8" class="d-box"/><text x="530" y="204" text-anchor="middle" class="d-tb">the same five image layers</text><text x="530" y="226" text-anchor="middle" class="d-ts">stored once on disk, used by both</text>
+      <line x1="322" y1="214" x2="376" y2="214" class="d-line d-dash" marker-end="url(#lm-ar1)"/>
+      <text x="380" y="290" class="d-ts">A write to /code/server.py in container 1:</text>
+      <text x="380" y="310" class="d-ts">the file is copied up into layer A, then changed.</text>
+      <text x="380" y="330" class="d-ts">Container 2 and the image still see the original.</text>
+      <text x="374" y="356" class="d-th">deleting a container deletes only its layer</text>
+    </svg>
+    <figcaption>One image, two containers. The image layers are read-only and stored once. Each container gets its own thin writable layer on top, and copy-on-write keeps every change out of the shared layers.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Layers are shared between images, too</h3>
+  <p>Every layer is identified by a <b>digest</b>: a long fingerprint (<code>sha256:3d97…</code>) calculated from its contents. Two layers with the same contents have the same digest, so Docker stores them once. If ten of your images all start <code>FROM python:3.13-slim</code>, the Python layers sit on your disk once and are downloaded once. When you push an image to a registry, Docker only uploads the layers the registry doesn't already have; when a server pulls it, it only downloads the layers it is missing. That is why the second deployment of a new version is usually much faster than the first: only the top layer or two, your code, has changed.</p>
+
+  <div class="note key"><span class="k">Remember this</span><p>Image = ordered stack of read-only layers + a settings file. One file-changing instruction = one layer holding only that step's changes. Container = image + one thin writable layer. Layers are found by digest and shared, so what changes rarely should sit at the bottom.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Look inside</div><h2>See the layers: docker history and docker image inspect</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Build an image and read its size with <code>docker images</code></li><li>The two size columns in Docker 29 (disk usage vs content size)</li><li>List every layer and its size with <code>docker history</code></li><li>Read the layer digests and settings with <code>docker image inspect</code></li><li>Raj's finding: the base image was almost all of the 893 MB</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/1tHCVIO8Q04?t=108">Cloud With Raj · 1:48</a><a class="watch" href="https://youtu.be/1tHCVIO8Q04?t=162">Cloud With Raj · 2:42</a></div>
+
+  <p>Raj starts with no images at all (<code>docker images</code> prints an empty table), builds his Python example, and finds the result is <b>893 MB</b>, even though the Dockerfile "is just installing this requirements file which has only one external library and then copying this Python file". To find out where the weight is, he lists the layers. Here is the same experiment on a current Python version, measured for this page.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">bash</span>Build an image from the Dockerfile in the current folder, give it a name, then list your images with their sizes.</p>
+    <div class="code"><pre><code>docker build -t sample-python-image .
+docker images</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker build</dt><dd>read a Dockerfile and build an image</dd><dt>-t sample-python-image</dt><dd><b>tag</b>: the name (and optionally <code>:version</code>) to give the image; without <code>:version</code> Docker adds <code>:latest</code></dd><dt>.</dt><dd>the <b>build context</b>: the folder whose files <code>COPY</code> may use (chapter 6). Docker looks for a file called <code>Dockerfile</code> in it</dd><dt>docker images</dt><dd>list local images (same as <code>docker image ls</code>)</dd></dl>
+    <p class="result"><b>You see</b> (measured, Docker 29 with the containerd image store):</p>
+    <div class="code"><pre><code>IMAGE                        ID             DISK USAGE   CONTENT SIZE   EXTRA
+layers-multistage-py:naive   d89d53e8fff6       1.66GB          420MB
+python:3.13                  0bb0e853c470       1.63GB          421MB
+python:3.13-slim             168d3a5d10f2        204MB         45.5MB</code></pre></div>
+  </div>
+
+  <h3><span class="dot"></span>Two different "sizes"</h3>
+  <p>Older Docker versions, and Raj's video, show one <code>SIZE</code> column: the size of all layers unpacked on disk. Docker 29 with the containerd image store (the default for new installs) shows two:</p>
+  <div class="tbl"><table>
+    <tr><th>Column</th><th>What it means</th><th>When it matters</th></tr>
+    <tr><td><b>CONTENT SIZE</b></td><td>the size of the compressed layer files, exactly what is sent over the network on <code>docker push</code> and <code>docker pull</code></td><td>download time on a new server, registry storage bills</td></tr>
+    <tr><td><b>DISK USAGE</b></td><td>everything this image uses on your disk: the compressed files plus the unpacked layers</td><td>how full your laptop or build server gets</td></tr>
+    <tr><td><code>SIZE</code> (classic store)</td><td>unpacked size of all layers</td><td>same idea as the unpacked part of DISK USAGE</td></tr>
+  </table></div>
+  <p>Shared layers are counted in every image that uses them, so adding up the column overstates the real total. <code>docker system df</code> gives the true total, with shared space counted once.</p>
+
+  <h3><span class="dot"></span>docker history: one line per layer</h3>
+  <div class="term">
+    <p class="does"><span class="tag">bash</span>Show every layer of an image, newest first, with the instruction that created it and how much it added.</p>
+    <div class="code"><pre><code>docker history layers-multistage-py:naive</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker history</dt><dd>print the build history (layers) of an image</dd><dt>layers-multistage-py:naive</dt><dd>the image name and tag; here, the "naive" Python image built in chapter 9</dd><dt>--no-trunc</dt><dd>(optional) print the full command instead of cutting it at 45 characters</dd><dt>--format 'table {{.CreatedBy}}\t{{.Size}}'</dt><dd>(optional) choose the columns, using Go template syntax</dd></dl>
+    <p class="result"><b>You see</b> (measured, lines shortened):</p>
+    <div class="code"><pre><code>IMAGE          CREATED          CREATED BY                                      SIZE
+d89d53e8fff6   1 minute ago     CMD ["uvicorn" "app.main:app" "--host" "0.0.…   0B
+&lt;missing&gt;      1 minute ago     RUN /bin/sh -c pip install -r requirements.t…   37.5MB
+&lt;missing&gt;      1 minute ago     COPY . . # buildkit                             20.5kB
+&lt;missing&gt;      5 hours ago      WORKDIR /app                                    8.19kB
+&lt;missing&gt;      10 days ago      CMD ["python3"]                                 0B
+&lt;missing&gt;      10 days ago      RUN /bin/sh -c set -eux;   wget -O python.ta…   77.5MB
+&lt;missing&gt;      10 days ago      ENV PYTHON_VERSION=3.13.18                      0B
+&lt;missing&gt;      10 days ago      RUN /bin/sh -c set -eux;  apt-get update;  a…   20.5MB
+&lt;missing&gt;      11 days ago      RUN /bin/sh -c set -ex;  apt-get update;  ap…   681MB
+&lt;missing&gt;      11 days ago      RUN /bin/sh -c set -eux;  apt-get update;  a…   208MB
+&lt;missing&gt;      11 days ago      RUN /bin/sh -c set -eux;  apt-get update;  a…   63.7MB
+&lt;missing&gt;      12 days ago      # debian.sh --arch 'arm64' out/ 'trixie' '@1…   156MB</code></pre></div>
+  </div>
+  <p>Read it from the bottom up, because the bottom is the first layer. The bottom eight lines come from the <code>python:3.13</code> base image: a 156 MB Debian system, then 64 + 208 + 681 MB of compilers, header files and libraries (the full Python image is built on the big <code>buildpack-deps</code> image, made for compiling things), then Python itself (77.5 MB). Only the top four lines are ours, and together they add about 38 MB. Raj sees exactly the same pattern with <code>python:3.8</code>: "the work directory /code doesn't take any space", the <code>RUN pip install</code> line adds 9.74 MB, the <code>CMD</code> adds nothing, and "most of the space is taken by the base image".</p>
+  <ul>
+    <li><b><code>&lt;missing&gt;</code></b> in the IMAGE column is normal. With BuildKit, layers are not separate images any more, so they have no image ID to show.</li>
+    <li><b>0B</b> lines are settings (<code>CMD</code>, <code>ENV</code>, <code>EXPOSE</code>, <code>USER</code>): no files, no size.</li>
+    <li>The sizes here are <b>unpacked</b> sizes, so they add up to roughly the unpacked part of DISK USAGE, not to CONTENT SIZE.</li>
+  </ul>
+
+  <h3><span class="dot"></span>docker image inspect: digests and settings</h3>
+  <div class="term">
+    <p class="does"><span class="tag">bash</span>Print an image's metadata as JSON, or pick out single fields with a template.</p>
+    <div class="code"><pre><code>docker image inspect layers-multistage-py:multi --format '{{len .RootFS.Layers}} layers, user={{.Config.User}}'
+docker image inspect layers-multistage-py:multi --format '{{json .RootFS.Layers}}'
+docker image inspect layers-multistage-py:multi --format '{{json .Config}}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker image inspect NAME</dt><dd>without <code>--format</code>, print the whole metadata document as JSON (dozens of fields)</dd><dt>--format '…'</dt><dd>a Go template: <code>{{.Field}}</code> prints one field, <code>{{json .Field}}</code> prints it as JSON, <code>{{len …}}</code> counts a list</dd><dt>.RootFS.Layers</dt><dd>the list of layer digests, bottom layer first; these are what registries store and share</dd><dt>.Config</dt><dd>the settings part: <code>User</code>, <code>Env</code>, <code>Cmd</code>, <code>Entrypoint</code>, <code>ExposedPorts</code>, <code>WorkingDir</code></dd></dl>
+    <p class="result"><b>You see</b> (measured):</p>
+    <div class="code"><pre><code>8 layers, user=app
+["sha256:3d971ddbca237031066ab6609a11ae2e9e5b109da24d5c5d94d2e584dd94bd54","sha256:280a…", …]
+{"User":"app","ExposedPorts":{"8000/tcp":{}},"Env":["PATH=/opt/venv/bin:/usr/local/bin:…",
+ "PYTHON_VERSION=3.13.18","PYTHONDONTWRITEBYTECODE=1","PYTHONUNBUFFERED=1"],
+ "Cmd":["uvicorn","app.main:app","--host","0.0.0.0","--port","8000"],"WorkingDir":"/app"}</code></pre></div>
+  </div>
+  <div class="note tip"><span class="k">Tip</span><p><code>docker history</code> answers "which step made this image fat?". <code>docker image inspect</code> answers "what will this image do when it starts, and as which user?". For a file-by-file view of each layer, the free open-source tool <b>dive</b> (<code>dive IMAGE</code>) shows the files each layer adds and highlights wasted space.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">The why</div><h2>Why image size matters</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What happens when a container dies or needs a copy on a new server</li><li>The five real costs of a big image</li><li>Raj's two rules: smaller layers, fewer layers</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/1tHCVIO8Q04?t=187">Cloud With Raj · 3:07</a><a class="watch" href="https://youtu.be/1tHCVIO8Q04?t=214">Cloud With Raj · 3:34</a></div>
+
+  <p>On your laptop, a 1.7 GB image is mildly annoying. In production it is a real problem. Raj's point: when your app needs to <b>scale</b> (more copies because more users arrived), or a running container dies and must be replaced, a tool called a <b>container orchestrator</b> (Kubernetes, which you meet in Topic 2) starts a new container, often on a server that has never seen your image. Before anything can start, that server must download the image. "One of the big factors of how fast the container orchestrator can create another running container from the image is the size of the container image."</p>
+
+  <div class="story"><p>Imagine a food truck that has to move to a new street corner every time the crowd moves. If the truck carries only the grill and today's ingredients, it can be open in five minutes. If it also tows the factory that built the grill, it takes an hour, and the customers have gone home. A big image is the truck towing the factory.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="A traffic spike causes the orchestrator to schedule a new container on a fresh node. The node must pull the image from the registry before starting it. A 423 MB compressed image takes about 34 seconds at 100 Mbit per second, a 29 MB image about 2.3 seconds.">
+      <defs><marker id="lm-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="150" height="60" rx="10" class="d-box"/><text x="95" y="56" text-anchor="middle" class="d-tb">traffic spike</text><text x="95" y="76" text-anchor="middle" class="d-tm">or a crash</text>
+      <rect x="200" y="30" width="150" height="60" rx="10" class="d-soft"/><text x="275" y="56" text-anchor="middle" class="d-tb">orchestrator</text><text x="275" y="76" text-anchor="middle" class="d-tm">"start 1 more copy"</text>
+      <rect x="380" y="30" width="140" height="60" rx="10" class="d-soft"/><text x="450" y="56" text-anchor="middle" class="d-tb">new node</text><text x="450" y="76" text-anchor="middle" class="d-tm">image not cached</text>
+      <rect x="550" y="30" width="130" height="60" rx="10" class="d-box"/><text x="615" y="56" text-anchor="middle" class="d-tb">registry</text><text x="615" y="76" text-anchor="middle" class="d-tm">stores layers</text>
+      <line x1="170" y1="60" x2="198" y2="60" class="d-line" marker-end="url(#lm-ar2)"/>
+      <line x1="350" y1="60" x2="378" y2="60" class="d-line" marker-end="url(#lm-ar2)"/>
+      <line x1="548" y1="68" x2="522" y2="68" class="d-hue" marker-end="url(#lm-ar2)"/><text x="530" y="112" class="d-th">pull</text>
+      <text x="20" y="150" class="d-tb">Time to download at 100 Mbit/s (≈12.5 MB per second)</text>
+      <rect x="20" y="166" width="560" height="28" rx="6" class="d-soft"/><text x="30" y="185" class="d-t">naive React image · 423 MB compressed</text><text x="590" y="185" class="d-th">≈ 34 s</text>
+      <rect x="20" y="206" width="38" height="28" rx="6" class="d-fill"/><text x="68" y="225" class="d-t">multi-stage React image · 28.8 MB</text><text x="590" y="225" class="d-th">≈ 2.3 s</text>
+      <rect x="20" y="246" width="4" height="28" rx="2" class="d-fill"/><text x="34" y="265" class="d-t">Go binary on scratch · 2.29 MB</text><text x="590" y="265" class="d-th">≈ 0.2 s</text>
+    </svg>
+    <figcaption>Why size matters when scaling. Before a new copy of your app can start on a fresh server, the compressed layers must be downloaded. Times are simple arithmetic from the measured content sizes in chapters 8 and 10 (assumed 100 Mbit/s link; real pulls also unpack, which adds time).</figcaption>
+  </figure>
+
+  <p>The full list of costs of a big image:</p>
+  <ol>
+    <li><b>Slow scaling and recovery.</b> Every new server downloads the image before starting it (the diagram above).</li>
+    <li><b>Slow pipelines.</b> Every CI run pushes the image, every deploy pulls it.</li>
+    <li><b>Money.</b> Registries charge for storage and for data sent out; servers need bigger disks.</li>
+    <li><b>Security.</b> Every extra program inside (compilers, <code>curl</code>, a package manager, a shell) is something an attacker can use and something a vulnerability scanner will report. A smaller image has a smaller <b>attack surface</b>.</li>
+    <li><b>Clarity.</b> When an image holds only what the app needs, you know exactly what is running in production.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Raj's two rules</h3>
+  <div class="compare">
+    <div style="--hue:var(--c4)"><h4>1 · Reduce the size of each layer</h4><p>The biggest layer is usually the base image, so start from a small one (<code>-slim</code>, <code>alpine</code>, distroless or even nothing). Then keep each <code>RUN</code> tidy (chapter 5).</p></div>
+    <div style="--hue:var(--c7)"><h4>2 · Reduce the number of layers</h4><p>Don't ship the layers that were only needed to <i>build</i> the app. Multi-stage builds (chapters 7–10) do this: the final image gets only the finished product.</p></div>
+  </div>
+  <div class="note careful"><span class="k">A common misunderstanding</span><p>"Fewer layers" does not mean "cram every command into one line to save layers". An empty layer costs nothing, and modern Docker handles 30 layers fine (the practical limit is about 125 layers). What matters is <b>what is in</b> the layers you ship. Merging commands helps only when a later command deletes what an earlier one created (chapter 5); multi-stage helps because whole build stages are left out.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Speed</div><h2>The build cache and why instruction order matters</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What the build cache is and how Docker decides to reuse a layer</li><li>The one rule: once a step misses the cache, every step after it rebuilds</li><li>A measured example: 9.2 seconds wasted on every code change, and the fix</li><li>The correct order for any Dockerfile</li><li>How to force a fresh build and how to read the cache in build output</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/ajetvJmBvFo?t=240">Piyush · 4:00</a><a class="watch" href="https://youtu.be/1tHCVIO8Q04?t=80">Cloud With Raj · 1:20</a></div>
+
+  <p>Because each layer is saved, Docker can reuse it next time. When you build again, Docker walks down the Dockerfile and, for each instruction, asks: "have I already built exactly this step, on top of exactly the same layers below?" If yes, it takes the saved layer and prints <code>CACHED</code>. This store of saved layers is the <b>build cache</b>, and it is the reason a rebuild can take one second instead of five minutes.</p>
+
+  <h3><span class="dot"></span>How Docker decides "exactly the same"</h3>
+  <ul>
+    <li>For most instructions (<code>RUN</code>, <code>ENV</code>, <code>WORKDIR</code>…), the <b>text of the instruction</b> must be identical and the layer below must be the same. Docker does <i>not</i> re-check what a <code>RUN</code> command would download: <code>RUN apt-get update</code> stays cached for months even though the package lists online have changed.</li>
+    <li>For <code>COPY</code> and <code>ADD</code>, Docker also computes a <b>checksum</b> of the files being copied (their contents and permissions). If any copied file changed, even by one character, the step misses the cache.</li>
+    <li>For <code>FROM</code>, the base image's digest must be the same. If you pull a newer <code>python:3.13-slim</code>, everything rebuilds.</li>
+  </ul>
+
+  <div class="note key"><span class="k">The one rule</span><p>The cache works top to bottom, and it breaks like a row of dominoes. As soon as one step misses the cache, <b>every step after it is rebuilt</b>, even if those steps didn't change, because each layer sits on top of the one before it.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Two Dockerfiles after a one-line code change. Naive order: FROM and WORKDIR cached, then COPY . . misses because a file changed, so pip install runs again for 9.2 seconds. Good order: FROM, WORKDIR, COPY requirements.txt and pip install are all cached, only COPY app runs, in 0.0 seconds.">
+      <defs><marker id="lm-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="26" class="d-th">NAIVE ORDER · you edited app/main.py</text>
+      <rect x="20" y="40" width="310" height="40" rx="8" class="d-box"/><text x="34" y="65" class="d-t">FROM python:3.13</text><text x="316" y="65" text-anchor="end" class="d-th">CACHED</text>
+      <rect x="20" y="88" width="310" height="40" rx="8" class="d-box"/><text x="34" y="113" class="d-t">WORKDIR /app</text><text x="316" y="113" text-anchor="end" class="d-th">CACHED</text>
+      <rect x="20" y="136" width="310" height="40" rx="8" class="d-soft"/><text x="34" y="161" class="d-tb">COPY . .</text><text x="316" y="161" text-anchor="end" class="d-th">files changed → MISS</text>
+      <rect x="20" y="184" width="310" height="40" rx="8" class="d-soft"/><text x="34" y="209" class="d-tb">RUN pip install …</text><text x="316" y="209" text-anchor="end" class="d-th">rebuilt · 9.2 s</text>
+      <line x1="345" y1="156" x2="345" y2="222" class="d-bad" marker-end="url(#lm-ar3)"/>
+      <text x="20" y="252" class="d-ts">Your code is copied in before the libraries are installed,</text>
+      <text x="20" y="270" class="d-ts">so every code edit reinstalls every library.</text>
+      <text x="380" y="26" class="d-th">GOOD ORDER · same edit</text>
+      <rect x="380" y="40" width="300" height="40" rx="8" class="d-box"/><text x="394" y="65" class="d-t">FROM python:3.13-slim</text><text x="666" y="65" text-anchor="end" class="d-th">CACHED</text>
+      <rect x="380" y="88" width="300" height="40" rx="8" class="d-box"/><text x="394" y="113" class="d-t">COPY requirements.txt .</text><text x="666" y="113" text-anchor="end" class="d-th">CACHED</text>
+      <rect x="380" y="136" width="300" height="40" rx="8" class="d-box"/><text x="394" y="161" class="d-t">RUN pip install …</text><text x="666" y="161" text-anchor="end" class="d-th">CACHED</text>
+      <rect x="380" y="184" width="300" height="40" rx="8" class="d-soft"/><text x="394" y="209" class="d-tb">COPY app/ ./app/</text><text x="666" y="209" text-anchor="end" class="d-th">rebuilt · 0.0 s</text>
+      <text x="380" y="252" class="d-ts">The library list didn't change, so the slow</text>
+      <text x="380" y="270" class="d-ts">install stays cached. Only the code layer is new.</text>
+      <text x="20" y="310" class="d-tb">Rule: put what changes least at the top, what changes most at the bottom.</text>
+    </svg>
+    <figcaption>The cache breaks like dominoes. Both builds were run for real after adding one comment line to <code>app/main.py</code>; the timings come from <code>docker build --progress=plain</code>.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The measured experiment</h3>
+  <p>The naive Dockerfile below copies the whole project before installing libraries. After one comment line was added to <code>app/main.py</code>, the rebuild output was:</p>
+  <div class="term">
+    <p class="does"><span class="tag">bash</span>Rebuild and print every step in plain text (instead of the collapsing progress display), so you can see which steps were cached.</p>
+    <div class="code"><pre><code>echo '# edit 1' &gt;&gt; app/main.py
+docker build --progress=plain -f Dockerfile.naive -t layers-multistage-py:naive .</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>echo '# edit 1' &gt;&gt; app/main.py</dt><dd>add a harmless comment line to the end of the code file (<code>&gt;&gt;</code> means "append")</dd><dt>--progress=plain</dt><dd>print every log line of every step; the default display hides finished steps</dd><dt>-f Dockerfile.naive</dt><dd>use this file instead of the default <code>Dockerfile</code></dd></dl>
+    <p class="result"><b>You see</b> (measured, trimmed):</p>
+    <div class="code"><pre><code>#5 [internal] load build context
+#5 transferring context: 323B done
+#6 [2/4] WORKDIR /app
+#6 CACHED
+#7 [3/4] COPY . .
+#7 DONE 0.0s
+#8 [4/4] RUN pip install -r requirements.txt
+#8 DONE 9.2s</code></pre></div>
+  </div>
+  <p>The same edit with the multi-stage Python Dockerfile from chapter 9, which copies <code>requirements.txt</code> alone first:</p>
+  <div class="code"><pre><code>#8 [builder 2/6] RUN apt-get update  &amp;&amp; apt-get install -y --no-install-recommends build-essential libpq-dev …
+#8 CACHED
+#10 [builder 5/6] COPY requirements.txt .
+#10 CACHED
+#14 [builder 6/6] RUN pip install --no-cache-dir -r requirements.txt
+#14 CACHED
+#11 [runtime 3/5] COPY --from=builder /opt/venv /opt/venv
+#11 CACHED
+#16 [runtime 5/5] COPY --chown=app:app app/ ./app/
+#16 DONE 0.0s</code></pre></div>
+  <p>Nine seconds doesn't sound like much, but with real projects (hundreds of npm packages, a Java Maven download, compiling native libraries) the difference is often 3–10 minutes per build, on every commit, for every developer and every CI run.</p>
+  <p>Piyush's React Dockerfile in chapter 8 uses the same trick: it copies only <code>package*.json</code>, runs <code>npm install</code>, and only <i>then</i> copies the rest of the code. The wildcard <code>package*.json</code> matches "any file that starts with <code>package</code> and ends with <code>.json</code>", so it picks up both <code>package.json</code> and <code>package-lock.json</code>.</p>
+
+  <h3><span class="dot"></span>The right order, for any language</h3>
+  <ol class="steps">
+    <li><b>Base image</b> (<code>FROM</code>). Changes a few times a year.</li>
+    <li><b>System packages</b> (<code>RUN apt-get install …</code>). Changes rarely.</li>
+    <li><b>The dependency list only</b> (<code>COPY requirements.txt</code>, <code>COPY package*.json</code>, <code>COPY go.mod go.sum</code>, <code>COPY pom.xml</code>). Changes when you add a library.</li>
+    <li><b>Install dependencies</b> (<code>pip install</code>, <code>npm ci</code>, <code>go mod download</code>, <code>mvn dependency:go-offline</code>). Slow, so it must stay cached.</li>
+    <li><b>Your source code</b> (<code>COPY . .</code>). Changes on every commit.</li>
+    <li><b>Build step</b> (<code>npm run build</code>, <code>go build</code>). Must rerun when code changes anyway.</li>
+    <li><b>Settings</b> (<code>ENV</code>, <code>EXPOSE</code>, <code>USER</code>, <code>CMD</code>). Cheap; anywhere after the files they refer to.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Busting the cache on purpose</h3>
+  <div class="term">
+    <p class="does"><span class="tag">bash</span>Ignore the cache completely, or make sure the newest base image is used, or clear the cache to free disk space.</p>
+    <div class="code"><pre><code>docker build --no-cache -t myapp:1.0 .
+docker build --pull -t myapp:1.0 .
+docker builder prune --filter until=72h
+docker system df</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--no-cache</dt><dd>rebuild every step from scratch; use it when a cached <code>RUN apt-get update</code> or <code>RUN curl …</code> is giving you stale downloads</dd><dt>--pull</dt><dd>check the registry for a newer version of the <code>FROM</code> image before building (security fixes in the base); good default in CI</dd><dt>docker builder prune</dt><dd>delete build-cache entries; <code>--filter until=72h</code> keeps anything used in the last 3 days. Add <code>-a</code> to delete all of it</dd><dt>docker system df</dt><dd>show how much disk images, containers, volumes and build cache use, with shared layers counted once</dd></dl>
+    <p class="result"><b>You see:</b> for <code>docker system df</code>, a four-row table (<code>Images</code>, <code>Containers</code>, <code>Local Volumes</code>, <code>Build Cache</code>) with <code>TOTAL</code>, <code>ACTIVE</code>, <code>SIZE</code> and <code>RECLAIMABLE</code> columns.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>The cache does not know about the internet. <code>RUN git clone https://github.com/…</code> or <code>RUN curl -o tool.tgz https://…/latest</code> will happily reuse an old download forever. Pin versions in the command (<code>…/v1.4.2/tool.tgz</code>) so the text changes when the version changes, or use <code>ADD</code> with a URL and a <code>--checksum</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Rule one</div><h2>Make each layer smaller</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Choosing a base image: full, slim, alpine, distroless, scratch (with measured sizes)</li><li>Why deleting a file in a later step does not shrink the image (measured: 223 MB vs 13 MB)</li><li>Tidy <code>RUN</code> lines for apt, apk and pip</li><li>The catch with Alpine</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/1tHCVIO8Q04?t=243">Cloud With Raj · 4:03</a><a class="watch" href="https://youtu.be/ajetvJmBvFo?t=106">Piyush · 1:46</a></div>
+
+  <h3><span class="dot"></span>Start from a smaller base image</h3>
+  <p>Raj: "the base image that we are fetching is the Python 3.8 with a bunch of libraries installed that we don't need, so it is highly recommended to fetch a lightweight image." His example is Go: instead of building on top of a full <code>golang</code> image, use <code>alpine</code>, which "will have the bare minimum libraries installed that can run your Go code". The official images come in several <b>variants</b>, chosen by the tag:</p>
+  <div class="tbl"><table>
+    <tr><th>Variant (example tag)</th><th>What is inside</th><th>Measured size*</th><th>Use it for</th></tr>
+    <tr><td><b>full</b> (<code>python:3.13</code>)</td><td>Debian + compilers, headers, git, curl, many libraries</td><td>1.63 GB / 421 MB</td><td>build stages that compile things</td></tr>
+    <tr><td><b>slim</b> (<code>python:3.13-slim</code>)</td><td>minimal Debian + Python; no compilers</td><td>204 MB / 45.5 MB</td><td>most Python and Node runtime images</td></tr>
+    <tr><td><b>alpine</b> (<code>node:24-alpine</code>, <code>nginx:1.30-alpine</code>)</td><td>Alpine Linux (about 9 MB) using <code>musl</code> instead of <code>glibc</code>, with BusyBox tools</td><td>nginx: 9.3 MB base layer</td><td>static sites, Node, Go, small tools</td></tr>
+    <tr><td><b>distroless</b> (<code>gcr.io/distroless/static-debian13</code>)</td><td>only CA certificates, time zones, a <code>/etc/passwd</code>; no shell, no package manager</td><td>about 6 MB unpacked</td><td>compiled apps (Go, Rust), also Java/Python variants</td></tr>
+    <tr><td><b>scratch</b> (<code>FROM scratch</code>)</td><td>nothing at all, an empty filesystem</td><td>0 B</td><td>fully static binaries</td></tr>
+  </table></div>
+  <p>* disk usage / content size on arm64, from <code>docker images</code> and <code>docker history</code>, December 2026.</p>
+  <p>Piyush hit this in the previous lesson: his to-do app image "was over 200 MB even though we were using a lightweight Alpine image". A small base helps, but the app's own dependencies and build tools still pile up. That is what multi-stage builds fix.</p>
+
+  <h3><span class="dot"></span>Deleting later does not make it smaller</h3>
+  <p>Remember the transparent sheets: a later layer can hide a file, but the earlier layer still contains it and is still downloaded. This was measured with two tiny Dockerfiles that create and delete a 100 MB file:</p>
+  <div class="compare">
+    <div style="--hue:var(--c8)"><h4>Two RUN lines: 223 MB</h4><pre><code>FROM alpine:3.22
+RUN dd if=/dev/urandom of=/big.bin bs=1M count=100
+RUN rm /big.bin</code></pre><p>History: the <code>dd</code> layer adds 105 MB, the <code>rm</code> layer adds 4.1 kB (a "whiteout" marker). Content size 109 MB.</p></div>
+    <div style="--hue:var(--c6)"><h4>One RUN line: 13.3 MB</h4><pre><code>FROM alpine:3.22
+RUN dd if=/dev/urandom of=/big.bin bs=1M count=100 \
+ &amp;&amp; rm /big.bin</code></pre><p>The file is created and deleted inside the same step, so it never reaches a layer. Content size 4.13 MB, just Alpine.</p></div>
+  </div>
+  <p>A deleted file in a later layer is recorded as a <b>whiteout</b>: a tiny marker file that tells the union filesystem "pretend this path doesn't exist". The bytes are still in the earlier layer. The same trap catches secrets: if you <code>COPY id_rsa</code> in one step and <code>RUN rm id_rsa</code> in the next, anyone who pulls the image can extract the key from the earlier layer.</p>
+
+  <h3><span class="dot"></span>Tidy RUN lines</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Dockerfile</span>Install system packages on Debian/Ubuntu, Alpine, and Python packages, leaving no download caches behind in the layer.</p>
+    <div class="code"><pre><code><span class="c"># Debian / Ubuntu base (python:*-slim, node:*-slim …)</span>
+RUN apt-get update \
+ &amp;&amp; apt-get install -y --no-install-recommends libpq5 ca-certificates \
+ &amp;&amp; rm -rf /var/lib/apt/lists/*
+
+<span class="c"># Alpine base</span>
+RUN apk add --no-cache libpq
+
+<span class="c"># Python packages</span>
+RUN pip install --no-cache-dir -r requirements.txt
+
+<span class="c"># Node packages: exact versions from the lockfile, no dev tools</span>
+RUN npm ci --omit=dev &amp;&amp; npm cache clean --force</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apt-get update &amp;&amp; apt-get install</dt><dd>always in the same <code>RUN</code>: if <code>update</code> were its own cached step, a later <code>install</code> could use months-old package lists and fail</dd><dt>-y</dt><dd>answer "yes" automatically; there is nobody to type it during a build</dd><dt>--no-install-recommends</dt><dd>install only what the package truly needs, not the "recommended" extras (often halves the size)</dd><dt>rm -rf /var/lib/apt/lists/*</dt><dd>delete the downloaded package lists (about 20–40 MB) in the same step, so they never reach the layer</dd><dt>\</dt><dd>at the end of a line: "the command continues on the next line"; it keeps long commands readable</dd><dt>apk add --no-cache</dt><dd>Alpine's installer; <code>--no-cache</code> fetches the index, installs and keeps no cache, all in one go</dd><dt>pip install --no-cache-dir</dt><dd>don't keep pip's download cache (<code>~/.cache/pip</code>) inside the image</dd><dt>npm ci --omit=dev</dt><dd>install exactly what <code>package-lock.json</code> says, skipping <code>devDependencies</code> (test and build tools)</dd><dt>npm cache clean --force</dt><dd>empty npm's download cache in the same layer</dd></dl>
+    <p class="result"><b>You see:</b> the same packages installed, with a <code>RUN</code> layer in <code>docker history</code> that is tens of megabytes smaller than the untidy version.</p>
+  </div>
+
+  <div class="note careful"><span class="k">The catch with Alpine</span><p>Alpine uses the <b>musl</b> C library, while most Linux programs are built for <b>glibc</b>. Ready-made Python wheels for musl exist for popular packages, but when one is missing, <code>pip</code> compiles from source: slow, and you need compilers in the image. Some programs also behave differently with musl (DNS lookups, memory use). For Python, <code>-slim</code> (Debian) is usually the safer choice; Alpine shines for Go, static sites and nginx.</p></div>
+  <div class="note tip"><span class="k">Pin your base image</span><p><code>FROM python:3.13-slim</code> is good; <code>FROM python</code> (which means <code>:latest</code>) is not, because the image can jump to a new major version under you. In production many teams go further and pin the exact digest: <code>FROM python:3.13-slim@sha256:168d3a5d…</code>. Then the build is identical every time, and a bot such as Dependabot or Renovate opens a pull request when a new digest is published.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">The doorman</div><h2>.dockerignore: what never gets in</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What the build context is and how it is sent to the builder</li><li>A measured experiment: 125.86 MB of junk and a leaked password</li><li>A complete <code>.dockerignore</code> with every pattern explained</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://docs.docker.com/build/concepts/context/#dockerignore-files">Read · Docker docs · .dockerignore</a></div>
+
+  <p>The <code>.</code> at the end of <code>docker build -t name .</code> is the <b>build context</b>: the folder whose files the build may use. The Docker client sends that folder to the <b>builder</b> (BuildKit, the engine that actually runs the Dockerfile) before anything else happens. <code>COPY . .</code> then copies everything that was sent into the image. Your project folder usually holds things that should never be in an image: the <code>.git</code> history, a local virtual environment or <code>node_modules</code>, test data, and the <code>.env</code> file with your passwords.</p>
+  <p>A <b>.dockerignore</b> file in the root of the context lists paths to leave out. It works like <code>.gitignore</code>: excluded files are never sent to the builder, so no instruction can copy them.</p>
+
+  <div class="story"><p>A .dockerignore file is the list you give a removal company of things <i>not</i> to pack: "leave the rubbish bags, the old newspapers and the safe". Without it they pack the whole house, it takes longer, the van is heavier, and the safe ends up at the new address where anyone can open it.</p></div>
+
+  <h3><span class="dot"></span>The measured experiment</h3>
+  <p>A copy of the Python project was given an 80 MB <code>.venv/</code> folder, a 40 MB <code>.git/</code> folder and a <code>.env</code> file containing <code>SECRET=hunter2</code>, then built with the naive <code>COPY . .</code> Dockerfile, first without and then with a <code>.dockerignore</code>:</p>
+  <div class="tbl"><table>
+    <tr><th>Measured</th><th>No .dockerignore</th><th>With .dockerignore</th></tr>
+    <tr><td>Context sent to the builder</td><td>125.86 MB</td><td>91 B (only files that changed since the last build are re-sent)</td></tr>
+    <tr><td>Size of <code>/app</code> in the image</td><td>121 MB</td><td>16 KB</td></tr>
+    <tr><td>Image content size</td><td>462 MB</td><td>420 MB</td></tr>
+    <tr><td><code>cat /app/.env</code> in a container</td><td><code>SECRET=hunter2</code> (leaked)</td><td>No such file</td></tr>
+  </table></div>
+  <p>Worse than the size: anyone who can pull that first image can read the password. Images are often pushed to shared registries and kept for years.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">.dockerignore</span>A good starting <code>.dockerignore</code> for a Python or Node project. Put it next to the Dockerfile, in the root of the build context.</p>
+    <div class="code"><pre><code><span class="c"># version control</span>
+.git
+.gitignore
+<span class="c"># local environments and dependencies (rebuilt inside the image)</span>
+.venv
+venv/
+node_modules
+__pycache__/
+*.pyc
+<span class="c"># build output (rebuilt inside the image)</span>
+dist
+build
+<span class="c"># secrets: never in an image</span>
+.env
+.env.*
+*.pem
+<span class="c"># things the image doesn't need</span>
+Dockerfile*
+.dockerignore
+docker-compose*.yml
+tests/
+*.md
+.vscode
+.idea
+<span class="c"># ...but keep this one file</span>
+!README-runtime.md</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>.git</dt><dd>the full history of the repository; can be hundreds of MB and may contain old secrets</dd><dt>.venv, node_modules</dt><dd>dependencies installed on <i>your</i> laptop, for <i>your</i> operating system; the image installs its own. Copying a Mac <code>node_modules</code> into a Linux image breaks native modules</dd><dt>__pycache__/ *.pyc</dt><dd>Python's compiled-file caches</dd><dt>dist build</dt><dd>local build output; the image builds its own, so the local copy only causes confusion</dd><dt>.env .env.* *.pem</dt><dd>passwords, keys and certificates. Pass secrets at run time (chapter 12) instead</dd><dt>Dockerfile* .dockerignore</dt><dd>the build reads the Dockerfile separately, so leaving it out of the context is safe and keeps it out of <code>COPY . .</code></dd><dt>tests/ *.md .vscode .idea</dt><dd>tests, docs and editor settings: not needed to run the app</dd><dt># …</dt><dd>a comment line</dd><dt>!README-runtime.md</dt><dd>a line starting with <code>!</code> is an exception: include this file even though <code>*.md</code> excluded it. Later lines win over earlier ones</dd></dl>
+    <p class="result"><b>You see:</b> in <code>docker build --progress=plain</code> output, the line <code>transferring context:</code> drops to a few kilobytes, and <code>docker run --rm IMAGE ls -a /app</code> lists only your code.</p>
+  </div>
+  <div class="note tip"><span class="k">Tips</span><ul><li>Patterns are matched from the context root: <code>tests/</code> means the top-level <code>tests</code> folder. Use <code>**/tests</code> for "a <code>tests</code> folder at any depth".</li><li>If you use <code>-f other/Dockerfile</code>, Docker first looks for <code>other/Dockerfile.dockerignore</code>, then falls back to <code>.dockerignore</code> in the context root.</li><li>An "allow-list" style is safest for big repositories: start with <code>*</code> to exclude everything, then add <code>!app/</code>, <code>!requirements.txt</code> and so on.</li></ul></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Rule two</div><h2>Multi-stage builds, the idea</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Build time vs run time: what each needs</li><li>Stages, <code>FROM … AS name</code> and <code>COPY --from=name</code></li><li>Only the last stage becomes the image (unless you choose another with <code>--target</code>)</li><li>How BuildKit skips stages it doesn't need and runs others in parallel</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/1tHCVIO8Q04?t=296">Cloud With Raj · 4:56</a><a class="watch" href="https://youtu.be/1tHCVIO8Q04?t=374">Cloud With Raj · 6:14</a><a class="watch" href="https://youtu.be/ajetvJmBvFo?t=0">Piyush · 0:00</a></div>
+
+  <p>Raj puts it simply: "at the end of the day, all the Dockerfile is doing is taking your code, installing the dependencies, compiling it and then creating an executable." Once you have that finished product (an <code>.exe</code>, a <code>.jar</code>, a Go binary, a folder of HTML and JavaScript), "you do not need to have the code and dependencies anymore; that final artifact is able to run by itself." So the image you ship should contain only that <b>artifact</b> plus the smallest thing that can run it.</p>
+  <p>The tools needed to <i>build</i> (compilers, <code>npm</code> and its 300 packages, header files, test tools) are heavy. The things needed to <i>run</i> are often tiny. A <b>multi-stage build</b> puts both in one Dockerfile, as separate <b>stages</b>, and copies only the artifact from the build stage into a fresh, small final stage. Piyush adds that this is "one of the best practices": it improves size, speed and security, and "makes the build production ready".</p>
+
+  <div class="story"><p>A car factory needs giant presses, welding robots and paint booths. The car you drive home needs none of them. Nobody delivers a car with the factory attached. A multi-stage build is the factory (stage 1) and the delivery truck (stage 2): only the finished car goes on the truck.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 340" role="img" aria-label="Stage 1 named builder starts from a large base image with compilers, copies the source code, installs dependencies and builds an artifact. Stage 2 starts from a small base image and uses COPY --from=builder to take only the artifact. Only stage 2 becomes the final image; stage 1 is discarded.">
+      <defs><marker id="lm-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="20" width="300" height="250" rx="12" class="d-box d-dash"/>
+      <text x="36" y="46" class="d-th">STAGE 1 · FROM golang:1.27 AS builder</text>
+      <rect x="40" y="62" width="260" height="38" rx="8" class="d-box"/><text x="54" y="86" class="d-t">big base: Go toolchain, git, gcc</text>
+      <rect x="40" y="108" width="260" height="38" rx="8" class="d-box"/><text x="54" y="132" class="d-t">source code + dependencies</text>
+      <rect x="40" y="154" width="260" height="38" rx="8" class="d-box"/><text x="54" y="178" class="d-t">RUN go build</text>
+      <rect x="40" y="200" width="260" height="46" rx="8" class="d-soft"/><text x="54" y="222" class="d-tb">artifact: /out/hello</text><text x="54" y="239" class="d-tm">one 5.45 MB file</text>
+      <text x="36" y="292" class="d-ts">≈ 1.4 GB · thrown away after the build</text>
+      <rect x="400" y="20" width="280" height="250" rx="12" class="d-soft"/>
+      <text x="416" y="46" class="d-th">STAGE 2 · FROM scratch</text>
+      <rect x="420" y="62" width="240" height="38" rx="8" class="d-box"/><text x="434" y="86" class="d-t">empty (or a tiny base)</text>
+      <rect x="420" y="108" width="240" height="46" rx="8" class="d-box"/><text x="434" y="130" class="d-tb">COPY --from=builder</text><text x="434" y="147" class="d-tm">/out/hello → /hello</text>
+      <rect x="420" y="162" width="240" height="38" rx="8" class="d-box"/><text x="434" y="186" class="d-t">USER, ENTRYPOINT</text>
+      <text x="416" y="236" class="d-tb">= the final image</text>
+      <text x="416" y="256" class="d-tm">7.74 MB on disk</text>
+      <path d="M300,223 C350,223 360,131 418,131" class="d-hue" marker-end="url(#lm-ar4)"/>
+      <text x="326" y="200" class="d-th">only this</text>
+      <text x="20" y="324" class="d-tb">Every FROM starts a new stage. Only the last stage is tagged and shipped.</text>
+    </svg>
+    <figcaption>A two-stage build. The builder stage holds everything needed to compile; the final stage receives one file. Sizes are the measured Go example from chapter 10.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The three pieces of syntax</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Dockerfile</span>The skeleton of every multi-stage build: name a stage, then copy from it by name.</p>
+    <div class="code"><pre><code>FROM golang:1.27 AS builder        <span class="c"># stage 1, named "builder"</span>
+WORKDIR /src
+COPY . .
+RUN go build -o /out/app .
+
+FROM alpine:3.22                   <span class="c"># stage 2: a new, empty start</span>
+COPY --from=builder /out/app /app  <span class="c"># take one file from stage 1</span>
+ENTRYPOINT ["/app"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>FROM … AS builder</dt><dd>start a stage and give it a name. Raj: "this <code>as builder</code> is the name of the stage". Names are your choice (<code>builder</code>, <code>installer</code>, <code>deps</code>, <code>test</code>…), lowercase</dd><dt>a second FROM</dt><dd>"anytime there is a FROM statement in the Dockerfile, that means a new stage starts". Nothing from the previous stage is carried over unless you copy it</dd><dt>COPY --from=builder SRC DEST</dt><dd>copy files from another stage's filesystem instead of from the build context. Written with <code>=</code>; Piyush's first try with a hyphen failed (chapter 8)</dd><dt>--from=0</dt><dd>stages can also be referred to by number, counting from 0, but names survive reordering</dd><dt>--from=nginx:1.30-alpine</dt><dd>you can even copy straight out of any image, e.g. a config file</dd></dl>
+    <p class="result"><b>You see:</b> build output lines prefixed with the stage name, like <code>[builder 3/4] RUN go build …</code> and <code>[stage-1 2/2] COPY --from=builder …</code>, and one final image.</p>
+  </div>
+
+  <h3><span class="dot"></span>What happens to the other stages</h3>
+  <ul>
+    <li><b>Only the last stage</b> becomes the tagged image. Raj: "the Docker container image will only be built from the last stage". Earlier stages stay in the build cache (so the next build is fast) but are not part of the image and are never pushed.</li>
+    <li><b><code>--target NAME</code></b> builds and tags a different stage instead: <code>docker build --target builder -t app:build .</code> is handy for running tests in the build environment or debugging it.</li>
+    <li><b>BuildKit is smart about stages.</b> It works out which stages the target actually needs (by following <code>COPY --from</code> and <code>FROM stage</code>) and skips the rest; stages that don't depend on each other run in parallel.</li>
+  </ul>
+  <div class="note key"><span class="k">Remember this</span><p>Build stage = everything needed to make the artifact (big, temporary). Final stage = the artifact plus the smallest runtime (small, shipped). <code>AS</code> names a stage; <code>COPY --from=</code> moves files between stages; the last <code>FROM</code> wins.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Hands on · Node</div><h2>Example 1: a React app served by nginx</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Piyush's walkthrough, step by step: clone, create the Dockerfile, two stages</li><li>The two typos he made and the exact errors they print</li><li>A naive version for comparison, and measured sizes: 1.71 GB → 101 MB</li><li>Running the result</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/ajetvJmBvFo?t=133">Piyush · 2:13</a><a class="watch" href="https://youtu.be/ajetvJmBvFo?t=184">Piyush · 3:04</a><a class="watch" href="https://youtu.be/ajetvJmBvFo?t=347">Piyush · 5:47</a><a class="watch" href="https://youtu.be/ajetvJmBvFo?t=535">Piyush · 8:55</a></div>
+
+  <p>A React website is a good first example because its build and run needs are so different. To <b>build</b> it you need Node.js, <code>npm</code> and a few hundred packages that turn your source files into plain HTML, CSS and JavaScript. To <b>run</b> it you need only a web server that hands those files to the browser. <b>nginx</b> (say "engine-x"; the captions write "enginex") is a fast, small web server that does exactly that.</p>
+
+  <h3><span class="dot"></span>Step by step, as in the video</h3>
+  <ol class="steps">
+    <li><b>Clone the app.</b> Piyush runs <code>git clone</code> on a sample React app (the link is in his video description), then <code>ls</code> and <code>cd</code> into its folder. There is no Dockerfile yet, "but we know how the project was built": which Node version and which steps it needs.</li>
+    <li><b>Create an empty file.</b> <code>touch Dockerfile</code> creates a blank file ("if you do a <code>vi</code> on this, there won't be any content"). Then he opens it in the <code>vi</code> editor.</li>
+    <li><b>Stage 1, "installer".</b> <code>FROM node:18-alpine AS installer</code>: "installer is nothing but the name of the stage". Then <code>WORKDIR /app</code>, <code>COPY package*.json ./</code>, <code>RUN npm install</code>, <code>COPY . .</code> and <code>RUN npm run build</code>. He stresses that at this point "we are not copying it to the container itself, we are copying it to the layer".</li>
+    <li><b>Stage 2, "deployer".</b> <code>FROM nginx:latest AS deployer</code>, then <code>COPY --from=installer /app/build /usr/share/nginx/html</code>: "everything inside the build folder", into the folder nginx serves static pages from.</li>
+    <li><b>Save and quit</b> <code>vi</code> with <kbd>Esc</kbd> then <code>:wq</code>.</li>
+    <li><b>Build:</b> <code>docker build -t multistage .</code> (fixing two typos on the way, below), then <code>docker images</code>.</li>
+  </ol>
+  <p>He then re-reads the file from the top to explain it. Everything from the first <code>FROM</code> down to <code>npm run build</code> belongs to the installer stage. Before multi-stage, the old Dockerfile ended with <code>COPY . .</code> and shipped everything, "but we don't need everything else, we only need the build artifacts… we don't need <code>node_modules</code>". The final stage receives "only the build directory", so the image "would not have the node modules or any other irrelevant file". He lists the benefits: performance, security ("we are only copying the files that are needed"), a faster build and smaller image, some isolation, and a production-ready build.</p>
+
+  <h3><span class="dot"></span>The two Dockerfiles, measured</h3>
+  <p>The video's exact app isn't reproduced here, so this page uses a small React 19 to-do app built with <b>Vite</b> (the tool most React projects use today; the older Create React App used in the video writes its output to <code>build/</code>, Vite writes to <code>dist/</code>). Both Dockerfiles below were built and measured.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Dockerfile.naive</span>The "before" version: one stage that builds the site and then serves it with Node's preview server. Everything used to build it stays in the image.</p>
+    <div class="code"><pre><code>FROM node:24
+WORKDIR /app
+COPY . .
+RUN npm install
+RUN npm run build
+EXPOSE 4173
+CMD ["npx", "vite", "preview", "--host", "0.0.0.0"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>FROM node:24</dt><dd>full Debian-based Node 24 (the current long-term-support line) with compilers: about 1.6 GB on disk</dd><dt>COPY . . then RUN npm install</dt><dd>wrong order for the cache (chapter 4): any code change reinstalls every package</dd><dt>RUN npm run build</dt><dd>runs the <code>build</code> script from <code>package.json</code> (<code>vite build</code>), writing the finished site to <code>dist/</code></dd><dt>EXPOSE 4173</dt><dd>documents the port Vite's preview server listens on</dd><dt>CMD ["npx", "vite", "preview", …]</dt><dd>serves the built files with a development-grade Node server; works, but not what you want in production</dd></dl>
+    <p class="result"><b>Measured:</b> <code>layers-multistage-web:naive</code> = <b>1.71 GB</b> disk usage, <b>423 MB</b> content size. Build time 50 s.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Dockerfile</span>Piyush's two-stage pattern with current versions: build in Node, serve with nginx. This is the complete, working file.</p>
+    <div class="code"><pre><code><span class="c"># syntax=docker/dockerfile:1</span>
+<span class="c"># ---------- stage 1: installer / builder ----------</span>
+FROM node:24-alpine AS installer
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+
+<span class="c"># ---------- stage 2: deployer ----------</span>
+FROM nginx:1.30-alpine AS deployer
+COPY --from=installer /app/dist /usr/share/nginx/html
+EXPOSE 80</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt># syntax=docker/dockerfile:1</dt><dd>a special first-line comment: use the latest stable Dockerfile syntax (version 1.x) from Docker Hub, so new features work on any Docker version</dd><dt>FROM node:24-alpine AS installer</dt><dd>stage 1 on small Alpine Node; the video used <code>node:18-alpine</code> (Node 18 reached end of life in April 2025)</dd><dt>WORKDIR /app</dt><dd>work in <code>/app</code> inside this stage</dd><dt>COPY package*.json ./</dt><dd>copy only <code>package.json</code> and <code>package-lock.json</code> first, so the install below stays cached until a dependency changes</dd><dt>RUN npm ci</dt><dd>"clean install" exactly what the lockfile lists (more repeatable than <code>npm install</code>, which the video uses and which may update the lockfile)</dd><dt>COPY . .</dt><dd>now copy the source code (with a <code>.dockerignore</code> that excludes <code>node_modules</code> and <code>dist</code>)</dd><dt>RUN npm run build</dt><dd>produce the static site in <code>/app/dist</code>; this is the artifact</dd><dt>FROM nginx:1.30-alpine AS deployer</dt><dd>stage 2: a fresh start on nginx's Alpine image (the video used <code>nginx:latest</code>; pin a version instead)</dd><dt>COPY --from=installer /app/dist /usr/share/nginx/html</dt><dd>take only the built files from stage 1 and put them where nginx serves files from</dd><dt>EXPOSE 80</dt><dd>nginx listens on port 80. No <code>CMD</code> is needed: the nginx image already starts nginx</dd></dl>
+    <p class="result"><b>Measured:</b> <code>layers-multistage-web:multi</code> = <b>101 MB</b> disk usage, <b>28.8 MB</b> content size, 9 layers; the copied site itself is 254 kB. For comparison, the installer stage alone (built with <code>--target installer</code>) is 321 MB / 83.9 MB. Piyush's result on his machine: 195 MB, smaller than his previous single-stage image even though the app was bigger and now included nginx.</p>
+  </div>
+
+  <h3><span class="dot"></span>The two typos, and what they look like</h3>
+  <p>Piyush's first build failed twice, and the errors are worth knowing because everyone makes them. The messages below were reproduced with Docker 29.5.2 on the Dockerfile above (line numbers refer to it):</p>
+  <div class="tbl"><table>
+    <tr><th>Mistake</th><th>Error printed</th><th>Fix</th></tr>
+    <tr><td><code>WROKDIR /app</code> (misspelt instruction)</td><td><code>ERROR: failed to build: failed to solve: dockerfile parse error on line 4: unknown instruction: WROKDIR (did you mean WORKDIR?)</code></td><td>spell it <code>WORKDIR</code>; instructions are a fixed list</td></tr>
+    <tr><td><code>COPY --from-installer …</code> (hyphen instead of <code>=</code>)</td><td><code>ERROR: failed to build: failed to solve: dockerfile parse error on line 12: unknown flag: --from-installer</code></td><td><code>--from=installer</code>, with one equals sign</td></tr>
+  </table></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">bash</span>Build the image, list it, and run it with the site on your laptop's port 3000, as in the video.</p>
+    <div class="code"><pre><code>docker build -t multistage .
+docker images multistage
+docker run -d -p 3000:80 multistage
+docker ps
+curl -s http://localhost:3000 | head -5</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker build -t multistage .</dt><dd>build the multi-stage Dockerfile and name the image <code>multistage</code></dd><dt>docker images multistage</dt><dd>list only images with that name</dd><dt>docker run -d</dt><dd>start a container in the background (<b>detached</b>) and print its ID</dd><dt>-p 3000:80</dt><dd><b>publish</b> a port: traffic to port 3000 on your laptop goes to port 80 in the container, where nginx listens. Piyush says "we'll be exposing this app on port 3000"</dd><dt>docker ps</dt><dd>list running containers</dd><dt>curl -s … | head -5</dt><dd>fetch the page quietly and show its first 5 lines (or open http://localhost:3000 in a browser)</dd></dl>
+    <p class="result"><b>You see</b> (measured): <code>docker ps</code> shows the container <code>Up</code> with <code>0.0.0.0:3000-&gt;80/tcp</code>, and curl prints the start of the built <code>index.html</code>, with a script tag like <code>&lt;script type="module" crossorigin src="/assets/index-Luneobl5.js"&gt;</code>.</p>
+  </div>
+  <div class="note tip"><span class="k">Single-page apps and nginx</span><p>If your React app uses client-side routes (<code>/tasks/42</code>), nginx returns 404 when someone reloads that URL, because no such file exists. Add a small <code>default.conf</code> with <code>try_files $uri /index.html;</code> and <code>COPY</code> it to <code>/etc/nginx/conf.d/default.conf</code> in the final stage. For a non-root web server, the <code>nginxinc/nginx-unprivileged</code> image listens on port 8080 as user 101.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Hands on · Python</div><h2>Example 2: a Python API with compiled dependencies</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why interpreted languages benefit from multi-stage builds too</li><li>Three versions measured: full image 1.66 GB, slim single-stage 690 MB, multi-stage 249 MB</li><li>Copying a virtual environment between stages</li><li>Running as a non-root user</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/1tHCVIO8Q04?t=296">Cloud With Raj · 4:56</a><a class="watch" href="https://youtu.be/ajetvJmBvFo?t=1045">Piyush · 17:25</a></div>
+
+  <p>Raj notes that the "compile to an executable" story fits <b>compiled languages</b> (Go, Java, C#, Rust) best. Python and Node are <b>interpreted</b>: the source code itself is what runs. They still gain a lot, because many libraries contain C code that must be compiled during <code>pip install</code>. The database driver <code>psycopg2</code> is a classic: building it needs <code>gcc</code> and the PostgreSQL header files (<code>libpq-dev</code>), about 400 MB of tools, but running it needs only the small <code>libpq5</code> library.</p>
+  <p>The app is a small FastAPI service in the shape of the course's TaskBoard API: <code>app/main.py</code> with <code>GET /healthz</code> and <code>GET /tasks</code>, and this <code>requirements.txt</code>:</p>
+  <div class="code"><pre><code>fastapi==0.118.0
+uvicorn==0.37.0
+psycopg2==2.9.10</code></pre></div>
+
+  <div class="compare">
+    <div style="--hue:var(--c8)"><h4>A · naive: 1.66 GB</h4><pre><code>FROM python:3.13
+WORKDIR /app
+COPY . .
+RUN pip install -r requirements.txt
+CMD ["uvicorn", "app.main:app",
+     "--host", "0.0.0.0", "--port", "8000"]</code></pre><p>Full image has compilers, so <code>psycopg2</code> builds. Runs as root. Compilers and 680 MB of build libraries ship to production. Content 420 MB, 10 layers.</p></div>
+    <div style="--hue:var(--c3)"><h4>B · slim, single stage: 690 MB</h4><pre><code>FROM python:3.13-slim
+WORKDIR /app
+RUN apt-get update \
+ &amp;&amp; apt-get install -y --no-install-recommends \
+    build-essential libpq-dev \
+ &amp;&amp; rm -rf /var/lib/apt/lists/*
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY app/ ./app/
+CMD ["uvicorn", "app.main:app",
+     "--host", "0.0.0.0", "--port", "8000"]</code></pre><p>Smaller base, good cache order, but slim has no compiler, so we must install one, and it stays. Content 162 MB.</p></div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Dockerfile</span>C · multi-stage: compile in a builder stage, copy only the finished virtual environment into a clean slim stage, and run as an ordinary user.</p>
+    <div class="code"><pre><code><span class="c"># syntax=docker/dockerfile:1</span>
+<span class="c"># ---------- stage 1: builder (has compilers) ----------</span>
+FROM python:3.13-slim AS builder
+RUN apt-get update \
+ &amp;&amp; apt-get install -y --no-install-recommends build-essential libpq-dev \
+ &amp;&amp; rm -rf /var/lib/apt/lists/*
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+<span class="c"># ---------- stage 2: runtime (no compilers) ----------</span>
+FROM python:3.13-slim AS runtime
+RUN apt-get update \
+ &amp;&amp; apt-get install -y --no-install-recommends libpq5 \
+ &amp;&amp; rm -rf /var/lib/apt/lists/* \
+ &amp;&amp; useradd --create-home --uid 10001 app
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY --chown=app:app app/ ./app/
+USER app
+EXPOSE 8000
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>FROM python:3.13-slim AS builder</dt><dd>stage 1, named <code>builder</code>; same slim base as the final stage, so compiled files match the runtime exactly</dd><dt>build-essential libpq-dev</dt><dd><code>gcc</code>, <code>make</code> and the PostgreSQL headers, needed only to compile <code>psycopg2</code></dd><dt>RUN python -m venv /opt/venv</dt><dd>create a <b>virtual environment</b>: a self-contained folder that will hold every installed library, so one <code>COPY</code> can move them all</dd><dt>ENV PATH="/opt/venv/bin:$PATH"</dt><dd>put the venv's <code>bin</code> first on the search path, so <code>pip</code> and later <code>uvicorn</code> are the venv's own</dd><dt>COPY requirements.txt . / RUN pip install …</dt><dd>dependency list first, install second: cached until the list changes</dd><dt>FROM python:3.13-slim AS runtime</dt><dd>stage 2: a clean slim image; nothing from stage 1 comes along unless copied</dd><dt>libpq5</dt><dd>the PostgreSQL client <i>runtime</i> library (about 4 MB) that the compiled driver needs</dd><dt>useradd --create-home --uid 10001 app</dt><dd>create an ordinary user called <code>app</code> with a fixed numeric ID (useful for Kubernetes <code>runAsUser</code> rules)</dd><dt>COPY --from=builder /opt/venv /opt/venv</dt><dd>bring over only the finished libraries; the compilers stay behind</dd><dt>PYTHONDONTWRITEBYTECODE=1</dt><dd>don't write <code>.pyc</code> cache files at run time (the filesystem may be read-only)</dd><dt>PYTHONUNBUFFERED=1</dt><dd>print logs immediately, so <code>docker logs</code> shows them without delay</dd><dt>COPY --chown=app:app app/ ./app/</dt><dd>copy the code last (it changes most) and make <code>app</code> its owner</dd><dt>USER app</dt><dd>from here on, and when the container runs, use the <code>app</code> user, not <code>root</code> (the best practice Piyush mentions at the end of his video)</dd><dt>EXPOSE 8000 / CMD […]</dt><dd>document the port; start the web server on all interfaces, port 8000</dd></dl>
+    <p class="result"><b>Measured:</b> <code>layers-multistage-py:multi</code> = <b>249 MB</b> disk usage, <b>54.1 MB</b> content size, 8 layers. Of that, 204 MB / 45.5 MB is the slim base; our layers add 31.8 MB (the venv) + 4.27 MB (<code>libpq5</code>) + 16 kB (code). In a running container: <code>id</code> prints <code>uid=10001(app)</code>, <code>which gcc</code> finds nothing, and <code>import psycopg2</code> works. <code>curl localhost:8000/healthz</code> returns <code>{"status":"ok"}</code>.</p>
+  </div>
+
+  <div class="tbl"><table>
+    <tr><th>Python image</th><th>Disk usage</th><th>Content size (download)</th><th>Has gcc?</th><th>User</th></tr>
+    <tr><td>A · naive, <code>python:3.13</code></td><td>1.66 GB</td><td>420 MB</td><td>yes</td><td>root</td></tr>
+    <tr><td>B · slim single stage</td><td>690 MB</td><td>162 MB</td><td>yes</td><td>root</td></tr>
+    <tr><td>C · multi-stage</td><td><b>249 MB</b></td><td><b>54.1 MB</b> (−87%)</td><td>no</td><td>app (10001)</td></tr>
+  </table></div>
+  <div class="note tip"><span class="k">Going further</span><p>For pure-Python dependencies there's nothing to compile, and slim single-stage is already close to C. Faster installers such as <b>uv</b> work the same way: <code>COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /bin/uv</code> in the builder, then <code>uv pip install</code> into the venv. Distroless Python images (<code>gcr.io/distroless/python3-debian13</code>) cut further but have no shell and a fixed Python version, so check that it matches your builder.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Hands on · Go</div><h2>Example 3: a Go binary on distroless and scratch</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Raj's Go example, rebuilt with Go 1.27</li><li>Static binaries: <code>CGO_ENABLED=0</code> and why it matters for <code>scratch</code></li><li>Measured: 1.43 GB → 14.4 MB (distroless) → 7.74 MB (scratch)</li><li>All nine measured images side by side</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/1tHCVIO8Q04?t=269">Cloud With Raj · 4:29</a><a class="watch" href="https://youtu.be/1tHCVIO8Q04?t=401">Cloud With Raj · 6:41</a><a class="watch" href="https://youtu.be/1tHCVIO8Q04?t=428">Cloud With Raj · 7:08</a></div>
+
+  <p>Go is where multi-stage builds shine brightest. The Go compiler turns your whole program, including every library, into one file. With the right settings that file needs nothing else at all: not even a C library. Raj's slide uses <code>golang:1.7.3 AS builder</code> (a 2016 version) for stage 1, compiles the code on the stage's last line, then starts a lightweight stage and copies the compiled program with <code>--from=builder</code>. "If you created your Docker container from just stage 1 the size will be much larger, but on the second stage, since we are using the lightweight image and only copying the executable artifact, the size will be much less."</p>
+  <p>The program is a 20-line web server (<code>main.go</code>) that answers <code>/healthz</code> with <code>ok</code> and <code>/</code> with a greeting, on port 8080, plus a <code>go.mod</code> file that names the module and Go version.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Go</span>The program and its module file, complete.</p>
+    <div class="code"><pre><code><span class="c">// main.go</span>
+package main
+
+import (
+	"fmt"
+	"log"
+	"net/http"
+)
+
+func main() {
+	http.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, "ok")
+	})
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, "hello from a tiny Go image")
+	})
+	log.Println("listening on :8080")
+	log.Fatal(http.ListenAndServe(":8080", nil))
+}
+
+<span class="c">// go.mod</span>
+module example.com/hello
+
+go 1.27</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>package main / func main()</dt><dd>a Go program starts in <code>main</code> of package <code>main</code></dd><dt>http.HandleFunc(path, fn)</dt><dd>when a request for <code>path</code> arrives, call <code>fn</code></dd><dt>fmt.Fprintln(w, "ok")</dt><dd>write "ok" plus a newline as the response body</dd><dt>http.ListenAndServe(":8080", nil)</dt><dd>listen on port 8080 on all network interfaces; <code>log.Fatal</code> prints the error and exits if it can't</dd><dt>module example.com/hello</dt><dd>the module's name (any unique path)</dd><dt>go 1.27</dt><dd>the Go language version this code expects</dd></dl>
+    <p class="result"><b>You see:</b> with Go installed, <code>go run .</code> prints <code>listening on :8080</code>, and <code>curl localhost:8080/healthz</code> prints <code>ok</code>.</p>
+  </div>
+
+  <div class="compare">
+    <div style="--hue:var(--c8)"><h4>Naive: 1.43 GB</h4><pre><code>FROM golang:1.27
+WORKDIR /src
+COPY . .
+RUN go build -o /bin/hello .
+EXPOSE 8080
+CMD ["/bin/hello"]</code></pre><p>Ships the whole Go toolchain, git, gcc and Debian to run one 8 MB file. Content 335 MB.</p></div>
+    <div style="--hue:var(--c6)"><h4>scratch: 7.74 MB</h4><pre><code># syntax=docker/dockerfile:1
+FROM golang:1.27 AS builder
+WORKDIR /src
+COPY go.mod ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath \
+    -ldflags="-s -w" -o /out/hello .
+
+FROM scratch
+COPY --from=builder /out/hello /hello
+USER 65532:65532
+ENTRYPOINT ["/hello"]</code></pre><p>Nothing in the image except the 5.45 MB binary. Content 2.29 MB.</p></div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Dockerfile</span>The recommended version: same builder, but a <b>distroless</b> final stage that adds CA certificates, time-zone data and a ready-made non-root user, which real programs usually need.</p>
+    <div class="code"><pre><code><span class="c"># syntax=docker/dockerfile:1</span>
+<span class="c"># ---------- stage 1: build ----------</span>
+FROM golang:1.27 AS builder
+WORKDIR /src
+COPY go.mod ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/hello .
+
+<span class="c"># ---------- stage 2: run ----------</span>
+FROM gcr.io/distroless/static-debian13:nonroot
+COPY --from=builder /out/hello /hello
+EXPOSE 8080
+USER nonroot:nonroot
+ENTRYPOINT ["/hello"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>FROM golang:1.27 AS builder</dt><dd>the full Go toolchain, used only for compiling</dd><dt>COPY go.mod ./ (and go.sum)</dt><dd>dependency list first, for the cache; a project with libraries also has <code>go.sum</code>: <code>COPY go.mod go.sum ./</code></dd><dt>RUN go mod download</dt><dd>download the libraries into the module cache (here there are none, and Go says so)</dd><dt>CGO_ENABLED=0</dt><dd>don't link against the C library; the binary becomes fully <b>static</b> (self-contained). Without this, a binary from the Debian-based builder may need <code>glibc</code> and fail on <code>scratch</code> or Alpine with a confusing "no such file or directory"</dd><dt>GOOS=linux</dt><dd>build for Linux (already the default inside a Linux container; useful when building on a Mac without Docker)</dd><dt>-trimpath</dt><dd>remove your local folder paths from the binary (reproducible builds, no leaked paths)</dd><dt>-ldflags="-s -w"</dt><dd>strip the symbol table and debug info: a smaller binary, but no debugger symbols</dd><dt>-o /out/hello .</dt><dd>write the program to <code>/out/hello</code>, compiling the package in the current folder</dd><dt>gcr.io/distroless/static-debian13:nonroot</dt><dd>Google's distroless base for static binaries, Debian 13 based, with a user <code>nonroot</code> (UID 65532); no shell, no package manager</dd><dt>COPY --from=builder /out/hello /hello</dt><dd>the only thing taken from stage 1</dd><dt>USER nonroot:nonroot</dt><dd>run as the unprivileged user built into the image</dd><dt>ENTRYPOINT ["/hello"]</dt><dd>the program to run; with no shell in the image, always use this JSON ("exec") form</dd></dl>
+    <p class="result"><b>Measured:</b> <code>layers-multistage-go:distroless</code> = <b>14.4 MB</b> disk usage, <b>3.15 MB</b> content size; <code>curl localhost:8080/healthz</code> prints <code>ok</code>; <code>docker exec … sh</code> fails with <code>exec: "sh": executable file not found in $PATH</code>, because there is no shell to break into.</p>
+  </div>
+  <p>In the <code>scratch</code> version, <code>USER 65532:65532</code> uses a number because <code>scratch</code> has no <code>/etc/passwd</code> to look a name up in. If your Go program calls HTTPS services, <code>scratch</code> also lacks CA certificates; copy them from the builder (<code>COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/</code>) or just use distroless.</p>
+
+  <h3><span class="dot"></span>All the measured images</h3>
+  <figure class="figure">
+    <svg viewBox="0 0 700 400" role="img" aria-label="Horizontal bar chart of content size, the compressed download size, for nine measured images. Node naive 423 MB, Python naive 420 MB, Go naive 335 MB, Python slim single stage 162 MB, Node installer stage 83.9 MB, Python multi-stage 54.1 MB, Node multi-stage on nginx 28.8 MB, Go distroless 3.15 MB, Go scratch 2.29 MB.">
+      <text x="20" y="24" class="d-tb">Content size (compressed download), measured · bar length to scale</text>
+      <text x="20" y="62" class="d-t">Node · naive (node:24)</text><rect x="260" y="46" width="360" height="24" rx="4" class="d-soft"/><text x="628" y="63" class="d-th">423 MB</text>
+      <text x="20" y="98" class="d-t">Python · naive (python:3.13)</text><rect x="260" y="82" width="357" height="24" rx="4" class="d-soft"/><text x="625" y="99" class="d-th">420 MB</text>
+      <text x="20" y="134" class="d-t">Go · naive (golang:1.27)</text><rect x="260" y="118" width="285" height="24" rx="4" class="d-soft"/><text x="553" y="135" class="d-th">335 MB</text>
+      <text x="20" y="170" class="d-t">Python · slim, one stage</text><rect x="260" y="154" width="138" height="24" rx="4" class="d-soft"/><text x="406" y="171" class="d-th">162 MB</text>
+      <text x="20" y="206" class="d-t">Node · installer stage only</text><rect x="260" y="190" width="71" height="24" rx="4" class="d-soft"/><text x="339" y="207" class="d-th">83.9 MB</text>
+      <text x="20" y="242" class="d-t">Python · multi-stage</text><rect x="260" y="226" width="46" height="24" rx="4" class="d-fill"/><text x="314" y="243" class="d-th">54.1 MB</text>
+      <text x="20" y="278" class="d-t">Node · multi-stage → nginx</text><rect x="260" y="262" width="25" height="24" rx="4" class="d-fill"/><text x="293" y="279" class="d-th">28.8 MB</text>
+      <text x="20" y="314" class="d-t">Go · multi-stage → distroless</text><rect x="260" y="298" width="3" height="24" rx="1" class="d-fill"/><text x="272" y="315" class="d-th">3.15 MB</text>
+      <text x="20" y="350" class="d-t">Go · multi-stage → scratch</text><rect x="260" y="334" width="2" height="24" rx="1" class="d-fill"/><text x="272" y="351" class="d-th">2.29 MB</text>
+      <line x1="260" y1="40" x2="260" y2="364" class="d-line"/>
+      <text x="20" y="388" class="d-ts">Pale bars: single-stage or build-only images. Solid bars: multi-stage final images.</text>
+    </svg>
+    <figcaption>Nine images built for this page. Same apps, same features; the multi-stage versions download 8× to 146× less data.</figcaption>
+  </figure>
+  <div class="tbl"><table>
+    <tr><th>App</th><th>Naive single stage</th><th>Multi-stage</th><th>Saving (download)</th></tr>
+    <tr><td>React site</td><td>1.71 GB / 423 MB</td><td>101 MB / 28.8 MB (nginx:1.30-alpine)</td><td>93%</td></tr>
+    <tr><td>Python API</td><td>1.66 GB / 420 MB</td><td>249 MB / 54.1 MB (python:3.13-slim)</td><td>87%</td></tr>
+    <tr><td>Go server</td><td>1.43 GB / 335 MB</td><td>14.4 MB / 3.15 MB (distroless) · 7.74 MB / 2.29 MB (scratch)</td><td>99%</td></tr>
+  </table></div>
+  <p>Disk usage / content size, from <code>docker images</code>. The same pattern works for Java (build with <code>maven:3-eclipse-temurin-21</code>, run the <code>.jar</code> on <code>eclipse-temurin:21-jre</code>), .NET (<code>mcr.microsoft.com/dotnet/sdk</code> → <code>…/aspnet</code>) and Rust (<code>rust</code> → distroless <code>cc</code> or <code>static</code>).</p>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Debugging</div><h2>Look inside: clean up, logs, exec and inspect</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Cleaning up old images with <code>docker image rm</code></li><li>Reading a container's output with <code>docker logs</code></li><li>Opening a shell inside a container with <code>docker exec</code>, and what you find there</li><li>Reading a container's settings with <code>docker inspect</code></li><li>Debugging images that have no shell at all</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/ajetvJmBvFo?t=645">Piyush · 10:45</a><a class="watch" href="https://youtu.be/ajetvJmBvFo?t=754">Piyush · 12:34</a><a class="watch" href="https://youtu.be/ajetvJmBvFo?t=805">Piyush · 13:25</a><a class="watch" href="https://youtu.be/ajetvJmBvFo?t=966">Piyush · 16:06</a></div>
+
+  <p>The second half of Piyush's video is a debugging tour of the container he just built. These are the commands you will use every day.</p>
+
+  <h3><span class="dot"></span>Clean up old images</h3>
+  <div class="term">
+    <p class="does"><span class="tag">bash</span>Images pile up and "occupy a lot of space in our local repository". Remove ones you no longer need.</p>
+    <div class="code"><pre><code>docker images
+docker image rm day02-todo:latest
+docker image prune
+docker image prune -a --filter "until=168h"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker image rm NAME</dt><dd>remove an image by name or ID (short form: <code>docker rmi</code>). Piyush's first attempt failed because he typed <code>docker image</code> without <code>rm</code>; the second printed <code>Untagged: …</code> then <code>Deleted: sha256:…</code></dd><dt>Untagged / Deleted</dt><dd>"untagged" means the name was removed; "deleted" means no other name pointed at it, so the layers were freed</dd><dt>docker image prune</dt><dd>remove <b>dangling</b> images: old builds whose name moved to a newer build (shown as <code>&lt;none&gt;</code>)</dd><dt>-a --filter "until=168h"</dt><dd>remove every image not used by a container and older than 7 days</dd></dl>
+    <p class="result"><b>You see:</b> <code>Untagged: day02-todo:latest</code>, <code>Deleted: sha256:…</code>, and for prune a <code>Total reclaimed space: …</code> line. An image used by a container (even a stopped one) refuses to go: <code>conflict: unable to remove … image is being used by stopped container …</code>; remove the container first.</p>
+  </div>
+
+  <h3><span class="dot"></span>Run it and read the logs</h3>
+  <p>Piyush checks <code>docker ps</code> (no containers running), starts the multi-stage image with <code>docker run -d -p 3000:80 multistage</code>, and confirms it's up. "Now let's say it had some issues and we want to investigate it. The first step… you can run <code>docker logs</code> and then the name of the container, or even the container ID."</p>
+  <div class="term">
+    <p class="does"><span class="tag">bash</span>Show everything the container's main process printed to its standard output and standard error.</p>
+    <div class="code"><pre><code>docker ps
+docker logs 3f2a9c1b7d4e
+docker logs -f --tail 20 3f2a9c1b7d4e</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker ps</dt><dd>copy the container ID (or the random name) from the first column</dd><dt>docker logs ID</dt><dd>print the container's <b>stdout</b> and <b>stderr</b> so far; you only need enough of the ID to be unique (first 3–4 characters usually)</dd><dt>-f</dt><dd><b>follow</b>: keep printing new lines as they arrive; <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop</dd><dt>--tail 20</dt><dd>start with only the last 20 lines</dd></dl>
+    <p class="result"><b>You see</b> (measured, nginx container): start-up lines such as <code>[notice] 1#1: start worker process 34</code> and, after a request, an access-log line like <code>172.17.0.1 - - [05/Dec/2026:06:03:41 +0000] "GET / HTTP/1.1" 200 214 "-" "curl/8.7.1"</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step inside with exec</h3>
+  <div class="term">
+    <p class="does"><span class="tag">bash</span>Start a shell inside the running container, look around, then leave. The container keeps running.</p>
+    <div class="code"><pre><code>docker exec -it 3f2a9c1b7d4e sh
+pwd
+ls /var/log/nginx
+ls -l /var/log/nginx
+ls /usr/share/nginx/html
+ls /app
+exit</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker exec</dt><dd>run an extra command inside an already running container</dd><dt>-it</dt><dd><code>-i</code> keep input open, <code>-t</code> give it a terminal: together, an interactive shell</dd><dt>sh</dt><dd>the shell to run; Alpine images have <code>sh</code> (BusyBox), not <code>bash</code></dd><dt>pwd</dt><dd>print the current folder. Piyush asks: which folder will I land in? Answer: <code>/</code>. The <code>WORKDIR /app</code> belonged to the installer stage; the final stage never set one, so the default <code>/</code> applies</dd><dt>ls /var/log/nginx</dt><dd>nginx's log folder</dd><dt>ls /usr/share/nginx/html</dt><dd>the files nginx serves: <code>index.html</code>, an <code>assets</code> folder, <code>50x.html</code></dd><dt>ls /app</dt><dd>does not exist: none of the build stage reached this image</dd><dt>exit</dt><dd>leave the shell (or <kbd>Ctrl</kbd>+<kbd>D</kbd>)</dd></dl>
+    <p class="result"><b>You see</b> (measured):</p>
+    <div class="code"><pre><code>/
+access.log  error.log
+lrwxrwxrwx 1 root root 11 Nov 23 19:55 access.log -&gt; /dev/stdout
+lrwxrwxrwx 1 root root 11 Nov 23 19:55 error.log -&gt; /dev/stderr
+50x.html  assets  index.html
+ls: /app: No such file or directory</code></pre></div>
+  </div>
+  <p>In the video Piyush finds the nginx log files "empty" and guesses it's because the app hasn't been used yet. The real reason is in the <code>ls -l</code> line above: the official nginx image makes <code>access.log</code> and <code>error.log</code> <b>symbolic links</b> (shortcuts) to <code>/dev/stdout</code> and <code>/dev/stderr</code>. Every log line goes straight to the container's output, which is exactly what <code>docker logs</code> shows, and what Kubernetes and log collectors read. That's the container convention: <b>log to stdout, not to files</b>. He also finds that <code>less</code> and <code>vi</code> are missing in his image ("it's a really very lightweight operating system"); minimal images often leave out such tools, and <code>cat</code> is the fallback.</p>
+
+  <h3><span class="dot"></span>Read the settings with inspect</h3>
+  <div class="term">
+    <p class="does"><span class="tag">bash</span>Print every detail Docker knows about a container (or image, network, volume) as JSON, or pick out one field.</p>
+    <div class="code"><pre><code>docker inspect 3f2a9c1b7d4e
+docker inspect 3f2a9c1b7d4e --format '{{json .NetworkSettings.Ports}}'
+docker inspect 3f2a9c1b7d4e --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{$v.IPAddress}} {{$v.MacAddress}}{{end}}'
+docker inspect 3f2a9c1b7d4e --format '{{.State.Status}} {{.Path}} {{json .Args}}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker inspect ID</dt><dd>"any unique identifier" works: name or ID. Top-level keys include <code>State</code>, <code>Config</code>, <code>HostConfig</code>, <code>Mounts</code>, <code>NetworkSettings</code>, <code>LogPath</code></dd><dt>.NetworkSettings.Ports</dt><dd>which container port is published on which host IP and port</dd><dt>range … .Networks</dt><dd>loop over the networks the container joined, printing each one's IP and MAC address</dd><dt>.State.Status .Path .Args</dt><dd>is it running, and which program (with which arguments) is its main process</dd></dl>
+    <p class="result"><b>You see</b> (measured):</p>
+    <div class="code"><pre><code>{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"3000"},{"HostIp":"::","HostPort":"3000"}]}
+bridge 172.17.0.3 1a:ec:1d:76:93:4b
+running /docker-entrypoint.sh ["nginx","-g","daemon off;"]</code></pre></div>
+  </div>
+  <p>Piyush points out the same things in the full JSON: the MAC address, the IPv4 address on Docker's internal network, the sandbox key, and the host IP and port ("it is running on localhost 3000"), plus the nginx version from the environment. "Docker logs, docker inspect, docker exec: these are some really important commands" for troubleshooting.</p>
+
+  <h3><span class="dot"></span>Debugging an image with no shell</h3>
+  <p>Distroless and scratch images have no <code>sh</code>, so <code>docker exec -it … sh</code> fails. Options, best first:</p>
+  <ul>
+    <li><b>Logs and inspect still work.</b> Most problems show up there.</li>
+    <li><b><code>docker debug CONTAINER</code></b> (Docker Desktop) attaches a toolbox shell with common tools to any container, without changing the image.</li>
+    <li><b>A debug variant.</b> Distroless publishes <code>:debug</code> tags (for example <code>gcr.io/distroless/static-debian13:debug</code>) that include a BusyBox shell; switch temporarily, never in production.</li>
+    <li><b>Build the earlier stage.</b> <code>docker build --target builder -t app:debug .</code> and run that, which has every tool.</li>
+    <li><b>Copy files out.</b> <code>docker cp CONTAINER:/path ./local</code> works on any container.</li>
+    <li><b>In Kubernetes</b>, <code>kubectl debug -it POD --image=busybox:1.37 --target=CONTAINER</code> adds a temporary debug container next to the app (Topic 2).</li>
+  </ul>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Going pro</div><h2>Production habits, pitfalls and interview angles</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The checklist used for production images</li><li>BuildKit cache mounts and build secrets</li><li>Common pitfalls and how to spot them</li><li>Interview questions on layers and multi-stage builds</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/ajetvJmBvFo?t=1045">Piyush · 17:25</a><a class="watch" href="https://youtu.be/ajetvJmBvFo?t=1097">Piyush · 18:17</a></div>
+
+  <p>Piyush closes with homework: find out the other best practices, because "when we are working on something that we create for ourselves we don't really care about these things, but when we work on a project that is production grade… we do everything as part of the best practices". He names two: multi-stage builds and running as a non-root user. Here is the full list most teams follow.</p>
+
+  <div class="lstack">
+    <div class="layer" style="--hue:var(--c1)"><span class="ln">1</span><span class="lt"><b>Multi-stage, small final base</b><span>slim, alpine, distroless or scratch; no compilers or package managers in what you ship</span></span><em>ch 7–10</em></div>
+    <div class="layer" style="--hue:var(--c2)"><span class="ln">2</span><span class="lt"><b>Pinned versions</b><span>exact base tags (or digests) and a lockfile for dependencies; never <code>:latest</code></span></span><em>ch 5</em></div>
+    <div class="layer" style="--hue:var(--c3)"><span class="ln">3</span><span class="lt"><b>Cache-friendly order</b><span>dependency list, install, then code</span></span><em>ch 4</em></div>
+    <div class="layer" style="--hue:var(--c4)"><span class="ln">4</span><span class="lt"><b>A strict .dockerignore</b><span>no .git, no local dependencies, no .env</span></span><em>ch 6</em></div>
+    <div class="layer" style="--hue:var(--c5)"><span class="ln">5</span><span class="lt"><b>Non-root user</b><span><code>USER</code> with a fixed numeric UID; a break-in then can't act as root in the container</span></span><em>ch 9</em></div>
+    <div class="layer" style="--hue:var(--c6)"><span class="ln">6</span><span class="lt"><b>No secrets in layers</b><span>use build secrets for build time, environment variables or mounted files at run time</span></span><em>below</em></div>
+    <div class="layer" style="--hue:var(--c7)"><span class="ln">7</span><span class="lt"><b>Scan and rebuild regularly</b><span><code>docker scout cves</code> or Trivy in CI; rebuild with <code>--pull</code> to pick up base-image fixes</span></span><em>below</em></div>
+    <div class="layer" style="--hue:var(--c8)"><span class="ln">8</span><span class="lt"><b>One process, logs to stdout, exec-form CMD</b><span>JSON-array <code>CMD</code>/<code>ENTRYPOINT</code> so the app receives stop signals</span></span><em>ch 11</em></div>
+  </div>
+
+  <h3><span class="dot"></span>Faster builds: BuildKit cache mounts</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Dockerfile</span>Keep pip's (or npm's, Go's, apt's) download cache between builds without putting it in any layer. When <code>requirements.txt</code> changes, only new packages are downloaded.</p>
+    <div class="code"><pre><code><span class="c"># syntax=docker/dockerfile:1</span>
+FROM python:3.13-slim AS builder
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+COPY requirements.txt .
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install -r requirements.txt
+
+FROM golang:1.27 AS gobuilder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -o /out/app .</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>RUN --mount=type=cache,target=PATH</dt><dd>during this step only, mount a persistent cache folder at <code>PATH</code>. Its contents survive between builds on the same builder but are never saved into the image</dd><dt>/root/.cache/pip</dt><dd>where pip keeps downloaded wheels (so here we deliberately leave out <code>--no-cache-dir</code>)</dd><dt>/go/pkg/mod, /root/.cache/go-build</dt><dd>Go's module download cache and compiled-package cache: rebuilds after a one-line change take seconds</dd><dt>go.sum</dt><dd>a real Go project with libraries has this checksum file next to <code>go.mod</code></dd></dl>
+    <p class="result"><b>You see:</b> after changing one dependency, the install step still runs (its input changed) but finishes much faster, because unchanged packages come from the cache mount instead of the internet.</p>
+  </div>
+
+  <h3><span class="dot"></span>Secrets during the build</h3>
+  <div class="term">
+    <p class="does"><span class="tag">bash + Dockerfile</span>Use a private token while building (for example to download from a private package index) without it ever being written to a layer or the history.</p>
+    <div class="code"><pre><code><span class="c"># Dockerfile</span>
+RUN --mount=type=secret,id=pip_token,env=PIP_TOKEN \
+    pip install --index-url "https://__token__:${PIP_TOKEN}@pypi.example.com/simple" -r requirements.txt
+
+<span class="c"># build command: the value comes from your shell's environment</span>
+export PIP_TOKEN=abc123
+docker build --secret id=pip_token,env=PIP_TOKEN -t myapp:1.0 .</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--mount=type=secret,id=pip_token</dt><dd>make the secret named <code>pip_token</code> available during this <code>RUN</code> only</dd><dt>env=PIP_TOKEN</dt><dd>expose it as an environment variable for this command (the default is a file at <code>/run/secrets/pip_token</code>)</dd><dt>docker build --secret id=…,env=…</dt><dd>pass the secret from your shell's environment variable (or <code>src=path/to/file</code>)</dd></dl>
+    <p class="result"><b>You see:</b> the install works, and <code>docker history --no-trunc myapp:1.0</code> shows the <code>RUN</code> line but no token value. Never use <code>ARG</code> or <code>ENV</code> for secrets: both are visible in <code>docker history</code> or <code>docker inspect</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Pitfalls and how they show up</h3>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+    <tr><td>Every build reinstalls all dependencies</td><td><code>COPY . .</code> before the install step</td><td>copy the dependency list first (ch 4)</td></tr>
+    <tr><td>Image huge even though you <code>rm</code> things</td><td>files deleted in a later layer</td><td>delete in the same <code>RUN</code>, or use multi-stage (ch 5)</td></tr>
+    <tr><td><code>exec /hello: no such file or directory</code> on scratch/alpine, though the file exists</td><td>binary is dynamically linked against glibc</td><td><code>CGO_ENABLED=0</code>, or a glibc-based runtime (distroless <code>base</code>)</td></tr>
+    <tr><td><code>COPY failed: … not found</code> in the final stage</td><td>wrong path in <code>COPY --from</code> (e.g. <code>build</code> vs <code>dist</code>), or the file is in <code>.dockerignore</code></td><td>check with <code>docker build --target builder</code> and <code>ls</code></td></tr>
+    <tr><td>Python <code>ImportError: libpq.so.5</code> at start-up</td><td>runtime library missing in the final stage</td><td>install the runtime package (<code>libpq5</code>), not the <code>-dev</code> one</td></tr>
+    <tr><td>Container ignores <code>docker stop</code> for 10 s</td><td>shell-form <code>CMD python app.py</code> wraps the app in <code>/bin/sh</code>, which doesn't pass on the stop signal</td><td>exec form: <code>CMD ["python", "app.py"]</code></td></tr>
+    <tr><td>Stale packages despite a rebuild</td><td>cached <code>RUN apt-get update</code> / <code>curl</code></td><td><code>--pull --no-cache</code> in scheduled CI builds</td></tr>
+    <tr><td>Image built on a Mac crashes on the server with <code>exec format error</code></td><td>arm64 image on an amd64 server</td><td><code>docker buildx build --platform linux/amd64,linux/arm64 …</code></td></tr>
+  </table></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">bash</span>Check an image for known vulnerabilities and compare base-image options (Docker Scout ships with Docker Desktop).</p>
+    <div class="code"><pre><code>docker scout quickview layers-multistage-py:multi
+docker scout cves --only-severity critical,high layers-multistage-py:multi
+docker scout recommendations layers-multistage-py:multi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>quickview</dt><dd>a one-screen summary: counts of critical/high/medium/low vulnerabilities for the image and its base</dd><dt>cves --only-severity critical,high</dt><dd>list each known vulnerability (CVE) found in the image's packages, filtered to the serious ones</dd><dt>recommendations</dt><dd>suggest newer or smaller base-image tags and how many vulnerabilities each would remove</dd></dl>
+    <p class="result"><b>You see:</b> a table of vulnerability counts. Expect the naive <code>python:3.13</code> image to list far more than the multi-stage slim one, simply because it contains hundreds more packages. (Trivy, <code>trivy image NAME</code>, is a popular free alternative.)</p>
+  </div>
+
+  <div class="note interview"><span class="k">Interview angles</span><ul>
+    <li><b>"What is a Docker image layer?"</b> A read-only filesystem diff created by a file-changing instruction, identified by a content digest, stacked with others by a union filesystem; containers add a writable layer with copy-on-write.</li>
+    <li><b>"Why does my build reinstall dependencies on every change?"</b> Cache invalidation cascades; a changed <code>COPY</code> early in the file invalidates everything after it. Copy the manifest, install, then copy code.</li>
+    <li><b>"How do multi-stage builds reduce size, and what else do they improve?"</b> Only the last stage is shipped; build tools, sources and caches stay behind. Also: smaller attack surface, fewer CVEs, faster pulls, and one Dockerfile instead of separate build scripts.</li>
+    <li><b>"I deleted a file in my Dockerfile but the image didn't shrink. Why?"</b> Whiteouts: the bytes are still in the earlier layer.</li>
+    <li><b>"How do you keep secrets out of images?"</b> <code>.dockerignore</code>, BuildKit <code>--mount=type=secret</code>, never <code>ARG</code>/<code>ENV</code>; inject at run time.</li>
+    <li><b>"scratch vs distroless vs alpine?"</b> scratch is empty (static binaries only, no certificates or users); distroless adds certificates, time zones and a non-root user but no shell; alpine is a tiny full distribution with a shell and package manager, using musl.</li>
+    <li><b>"How would you debug a distroless container?"</b> logs, inspect, <code>docker debug</code>, a <code>:debug</code> tag, <code>--target builder</code>, or <code>kubectl debug</code> with an ephemeral container.</li>
+  </ul></div>
+  <div class="note key"><span class="k">Remember this</span><p>Layers explain everything: cache speed, image size and leaked secrets. Order for the cache, keep junk out with <code>.dockerignore</code>, clean up in the same step, and use multi-stage builds so production gets only the artifact, run by a non-root user.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Both videos were used in full. Each row links to the moment in the video and to the chapter of this page that covers it. Requests for likes and comments, and course plugs, are marked as skipped.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>2 videos · 27 minutes</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c8)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Day 3/40 - Multi Stage Docker Build - Docker Tutorial For Beginners - CKA Full Course 2024</b><small>Tech Tutorials with Piyush · 19:01 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>A hands-on video in English. Piyush recaps the first two lessons of his series, clones a sample React app, writes a two-stage Dockerfile in <code>vi</code> (a <code>node:18-alpine</code> "installer" stage that installs and builds, an <code>nginx:latest</code> "deployer" stage that receives only the <code>build</code> folder), fixes two typos, and gets a 195 MB image. He then tours debugging commands: <code>docker image rm</code>, <code>docker run -d -p 3000:80</code>, <code>docker logs</code>, <code>docker exec -it … sh</code> (landing in <code>/</code>, finding nginx logs and the static files, no <code>/app</code>) and <code>docker inspect</code>, and ends with best practices (non-root user) as homework.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Multi-stage builds reduce size and improve performance and security; they are a standard best practice.</li><li>Every <code>FROM … AS name</code> starts a named stage; only files copied with <code>COPY --from=name</code> reach the next stage.</li><li>The final image has only the static build output: no <code>node_modules</code>, no <code>/app</code>.</li><li>The default working directory of the final stage is <code>/</code> unless that stage sets <code>WORKDIR</code>.</li><li><code>docker logs</code>, <code>docker exec</code> and <code>docker inspect</code> are the core troubleshooting commands.</li><li>Run containers as a non-root user in production.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=0">0:00</a></td><td>Video 3 of the series; multi-stage builds reduce image size and improve performance; a best practice (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=26">0:26</a></td><td>Apology for a cold (personal aside)</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=53">0:53</a></td><td>GitHub repo for the series; recap of day 1 (containers vs VMs, Docker architecture)</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=80">1:20</a></td><td>Recap of day 2: Docker Desktop, cloned app, Dockerfile, build/tag/push/pull/run/exec</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=106">1:46</a></td><td>The problem: the previous image was over 200 MB despite an Alpine base (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=133">2:13</a></td><td>Comment and like targets (skipped); <code>git clone</code> the sample app (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=158">2:38</a></td><td><code>ls</code>, <code>cd</code> into the app; no Dockerfile yet, but the build steps and Node version are known</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=184">3:04</a></td><td><code>touch Dockerfile</code> creates an empty file; <code>FROM node:18-alpine</code></td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=214">3:34</a></td><td><code>AS installer</code>: the name of the stage</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=240">4:00</a></td><td><code>WORKDIR /app</code>; <code>COPY package*.json</code>, the wildcard explained (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=267">4:27</a></td><td><code>RUN npm install</code>, then copy the rest of the files</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=293">4:53</a></td><td>"We are copying it to the layer, not the container"; <code>RUN npm run build</code></td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=321">5:21</a></td><td>The build creates a folder of artifacts; the extra step multi-stage adds</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=347">5:47</a></td><td><code>FROM nginx:latest AS deployer</code>: a second stage</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=377">6:17</a></td><td><code>COPY --from=installer /app/build /usr/share/nginx/html</code>; nginx serves static pages from there</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=404">6:44</a></td><td>Re-reading the file: everything after the first <code>FROM</code> is the installer stage</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=430">7:10</a></td><td>Before: <code>COPY . .</code> shipped everything; we only need the build artifacts, not <code>node_modules</code></td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=456">7:36</a></td><td>Why nginx: it is what serves the web app; the deployer stage</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=483">8:03</a></td><td>The last line copies only the build directory; the container won't have <code>node_modules</code></td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=510">8:30</a></td><td>Definition of a multi-stage build; benefits: performance, security, size, isolation, production-ready (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=535">8:55</a></td><td>Save with <code>:wq</code>; <code>docker build -t multistage .</code></td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=560">9:20</a></td><td>Error 1: "unknown instruction", a misspelt <code>WORKDIR</code> (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=588">9:48</a></td><td>Error 2: "unknown flag", <code>--from-installer</code> must be <code>--from=installer</code>; the build runs</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=618">10:18</a></td><td><code>docker images</code>: the new image is 195 MB, smaller although the app is bigger and includes nginx</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=645">10:45</a></td><td>Clean-up: <code>docker image rm</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=673">11:13</a></td><td>Picks an old image; the first attempt fails because <code>rm</code> was left out</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=701">11:41</a></td><td>Untagged and removed; <code>docker ps</code> shows no running containers</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=726">12:06</a></td><td>Finds the image name; <code>docker run -d -p 3000:80 multistage</code></td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=754">12:34</a></td><td>Container up; to investigate an issue, start with <code>docker logs</code></td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=779">12:59</a></td><td><code>docker logs &lt;id&gt;</code> shows the container's stdout</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=805">13:25</a></td><td><code>docker exec -it &lt;id&gt; sh</code>; which folder do I land in? <code>/</code></td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=832">13:52</a></td><td>No <code>WORKDIR</code> in the second stage, so the default <code>/</code>; Alpine folders</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=857">14:17</a></td><td><code>cd /var/log</code>; <code>less</code> and <code>vi</code> missing in the light image; <code>cat</code></td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=885">14:45</a></td><td>nginx logs look empty (they point to stdout; <a href="#ch11">ch 11</a> explains)</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=914">15:14</a></td><td>Is there an <code>/app</code> folder? No</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=940">15:40</a></td><td><code>/usr/share/nginx/html</code> holds <code>index.html</code> and metadata files only</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=966">16:06</a></td><td>Exit; <code>docker inspect</code> with any unique identifier</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=991">16:31</a></td><td>In the JSON: MAC address, IPv4, sandbox key, host IP and port</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=1018">16:58</a></td><td>Localhost 3000, nginx version; logs, inspect and exec are key troubleshooting commands</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=1045">17:25</a></td><td>Other best practices, e.g. non-root user; research them (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=1070">17:50</a></td><td>Multi-stage and non-root as examples; read Docker's docs</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=1097">18:17</a></td><td>Production-grade work follows best practices</td></tr>
+        <tr><td><a href="https://youtu.be/ajetvJmBvFo?t=1123">18:43</a></td><td>Outro and like/comment targets (skipped)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c4)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Docker Layers and Multistage Builds | Docker Optimization | Reduce Layer Size</b><small>Cloud With Raj · 8:07 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>A short slide-and-terminal explainer. Raj defines a Dockerfile, shows that each instruction creates a layer and that a container adds a thin writable layer, builds a simple Python image (893 MB), and uses <code>docker history</code> to show the base image is almost all of it. He explains why size matters for scaling and replacement, gives two rules (smaller layers via lightweight bases, fewer layers via multi-stage builds) and walks through a Go multi-stage Dockerfile.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Each Dockerfile instruction adds a layer; the image is the collection of layers.</li><li>A running container gets a thin writable layer on top.</li><li><code>docker history IMAGE</code> shows each layer's size; usually the base image dominates.</li><li>Image size directly affects how fast an orchestrator can scale or replace containers.</li><li>Use a lightweight base (e.g. Alpine for Go).</li><li>Multi-stage: compile in a big stage, copy the artifact into a small one; only the last stage is the image.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=0">0:00</a></td><td>Intro; definition of a Dockerfile; a Python program plus requirements and its Dockerfile (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=26">0:26</a></td><td>Pointer to his separate dockerize-and-deploy video (skipped)</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=52">0:52</a></td><td>Each line is a command that creates a layer or "intermediate image"; <code>FROM python:3.8</code> is the first</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=80">1:20</a></td><td>The image is the collection of layers; a thin writable container layer on top; each layer adds size (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=108">1:48</a></td><td>Demo: no images; <code>docker build -t sample-python-image</code>; "exporting layers" (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=135">2:15</a></td><td><code>docker images</code>: 893 MB for a straightforward Dockerfile</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=162">2:42</a></td><td><code>docker history</code>: base image large, <code>WORKDIR</code> 0, <code>RUN</code> 9.74 MB, <code>CMD</code> 0</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=187">3:07</a></td><td>Most space is the base image; in production every layer has some size; optimising is critical (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=214">3:34</a></td><td>Scaling and replacing dead containers depend on image size</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=243">4:03</a></td><td>Two rules: reduce each layer's size, reduce the number of layers; use a lightweight base (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=269">4:29</a></td><td>Example: Alpine instead of a full <code>golang</code> image</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=296">4:56</a></td><td>Reducing layers: code → dependencies → compile → executable; fits compiled languages (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=322">5:22</a></td><td>An exe, jar or Go binary runs by itself; the final image needs only it</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=348">5:48</a></td><td>Multi-stage: stage 1 large base + compile; stage 2 small base + copy the executable</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=374">6:14</a></td><td>All in one Dockerfile; example: <code>golang:1.7.3 AS builder</code></td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=401">6:41</a></td><td>The stage's last line compiles; a new <code>FROM</code> starts a new stage (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=428">7:08</a></td><td><code>--from=builder</code>; only the last stage becomes the image; much smaller</td></tr>
+        <tr><td><a href="https://youtu.be/1tHCVIO8Q04?t=453">7:33</a></td><td>Summary; subscribe request and outro (skipped)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Artifact</dt><dd>The finished product of a build: a binary, a <code>.jar</code>, a folder of static files.</dd>
+    <dt>Attack surface</dt><dd>Everything in an image an attacker could use or that could have a vulnerability.</dd>
+    <dt>Base image</dt><dd>The image named in <code>FROM</code> that your layers are stacked on.</dd>
+    <dt>Build cache</dt><dd>Saved layers from earlier builds that Docker reuses when a step is unchanged.</dd>
+    <dt>Build context</dt><dd>The folder (usually <code>.</code>) sent to the builder; the only place <code>COPY</code> can read from.</dd>
+    <dt>BuildKit</dt><dd>Docker's build engine: parallel stages, cache mounts, secrets.</dd>
+    <dt>Cache mount</dt><dd><code>RUN --mount=type=cache</code>: a folder kept between builds but never stored in a layer.</dd>
+    <dt>CGO_ENABLED=0</dt><dd>Go setting that produces a static binary with no C-library dependency.</dd>
+    <dt>Content size</dt><dd>Compressed size of an image's layers: what a pull downloads.</dd>
+    <dt>Copy-on-write</dt><dd>A file from a lower layer is copied into the writable layer before it is changed.</dd>
+    <dt>Digest</dt><dd>A <code>sha256:…</code> fingerprint of content; identifies layers and images exactly.</dd>
+    <dt>Disk usage</dt><dd>All local disk an image uses: compressed blobs plus unpacked layers.</dd>
+    <dt>Distroless</dt><dd>Base images with only runtime essentials (certificates, time zones, users): no shell or package manager.</dd>
+    <dt>.dockerignore</dt><dd>File listing paths to leave out of the build context.</dd>
+    <dt>Exec form</dt><dd><code>CMD ["prog", "arg"]</code>: runs the program directly, so it receives stop signals.</dd>
+    <dt>Image config</dt><dd>The settings part of an image: command, user, environment, ports.</dd>
+    <dt>Layer</dt><dd>A read-only set of file changes produced by one Dockerfile instruction.</dd>
+    <dt>Multi-stage build</dt><dd>A Dockerfile with several <code>FROM</code> stages, where only the last is shipped.</dd>
+    <dt>musl / glibc</dt><dd>Two C libraries; Alpine uses musl, Debian and most distributions use glibc.</dd>
+    <dt>overlayfs</dt><dd>The Linux union filesystem Docker uses to stack layers.</dd>
+    <dt>scratch</dt><dd>The empty image: <code>FROM scratch</code> starts with no files.</dd>
+    <dt>Stage</dt><dd>A section of a Dockerfile starting at <code>FROM</code>; can be named with <code>AS</code>.</dd>
+    <dt>Static binary</dt><dd>A program file that contains everything it needs and links to no shared libraries.</dd>
+    <dt>Tag</dt><dd>A human name for an image version, e.g. <code>python:3.13-slim</code>.</dd>
+    <dt>Whiteout</dt><dd>A marker in a later layer that hides a file from an earlier one without removing its bytes.</dd>
+    <dt>Writable container layer</dt><dd>The thin top layer each container gets; deleted with the container.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Which Dockerfile instructions create layers with files in them, and which only change settings?</summary><div><p>File layers: <code>FROM</code>, <code>COPY</code>, <code>ADD</code>, <code>RUN</code> (and <code>WORKDIR</code> when it creates a folder). Settings only (0 B in <code>docker history</code>): <code>CMD</code>, <code>ENTRYPOINT</code>, <code>ENV</code>, <code>EXPOSE</code>, <code>USER</code>, <code>LABEL</code>, <code>ARG</code>.</p></div></details>
+  <details class="q"><summary>What command would you run to find out which step made an image so big?</summary><div><p><code>docker history IMAGE</code> (add <code>--no-trunc</code> to see full commands). The <code>SIZE</code> column shows what each layer added. <code>dive IMAGE</code> shows the files in each layer.</p></div></details>
+  <details class="q"><summary>You change one line of your Python code and the build reinstalls every library. What is wrong and how do you fix it?</summary><div><p>The Dockerfile copies the whole project (<code>COPY . .</code>) before <code>pip install</code>, so a code change invalidates the copy step and everything after it. Copy <code>requirements.txt</code> alone, run <code>pip install</code>, then copy the code.</p></div></details>
+  <details class="q"><summary>Why is <code>RUN apt-get update</code> on its own line a problem?</summary><div><p>It gets cached with old package lists; a later, changed <code>apt-get install</code> line then uses stale lists and can fail or install old versions. Always <code>apt-get update &amp;&amp; apt-get install … &amp;&amp; rm -rf /var/lib/apt/lists/*</code> in one <code>RUN</code>.</p></div></details>
+  <details class="q"><summary>A Dockerfile copies a 100 MB file in one step and deletes it in the next. How much bigger is the image?</summary><div><p>About 100 MB. The delete only adds a whiteout marker; the bytes stay in the earlier layer (measured: 223 MB vs 13.3 MB). Create and delete in the same <code>RUN</code>, or use a separate stage.</p></div></details>
+  <details class="q"><summary>What do <code>AS builder</code> and <code>COPY --from=builder</code> do?</summary><div><p><code>FROM image AS builder</code> starts a stage named <code>builder</code>. <code>COPY --from=builder /src/path /dest</code> copies files from that stage's filesystem into the current stage, instead of from the build context.</p></div></details>
+  <details class="q"><summary>Which stage of a multi-stage Dockerfile becomes the image, and how do you build a different one?</summary><div><p>The last stage. Use <code>docker build --target STAGE_NAME -t name .</code> to build and tag another stage, for example the builder for debugging or tests.</p></div></details>
+  <details class="q"><summary>You exec into the nginx container from Piyush's build and run <code>pwd</code>. What prints, and why?</summary><div><p><code>/</code>. <code>WORKDIR /app</code> was set in the installer stage only; the final stage never set a working directory, so the default <code>/</code> applies.</p></div></details>
+  <details class="q"><summary>Your Go binary runs in the builder but on <code>scratch</code> fails with "no such file or directory". Why?</summary><div><p>It was dynamically linked against glibc, which <code>scratch</code> doesn't have; the "missing file" is the dynamic loader. Build with <code>CGO_ENABLED=0</code>, or use a runtime image with glibc (distroless <code>base</code>).</p></div></details>
+  <details class="q"><summary>What would you put in .dockerignore for a Node project, and why does it matter for security?</summary><div><p><code>node_modules</code>, <code>dist</code>, <code>.git</code>, <code>.env*</code>, <code>*.pem</code>, <code>Dockerfile*</code>, tests, docs. Without it, <code>COPY . .</code> can put your <code>.env</code> passwords and git history into an image that others can pull and read.</p></div></details>
+  <details class="q"><summary>What three commands did Piyush use to investigate a running container, and what does each tell you?</summary><div><p><code>docker logs ID</code>: what the app printed. <code>docker exec -it ID sh</code>: a shell inside, to look at files and processes. <code>docker inspect ID</code>: its full configuration (ports, IP, MAC, mounts, command, state).</p></div></details>
+  <details class="q"><summary>How do you use a private token during a build without leaking it?</summary><div><p><code>RUN --mount=type=secret,id=tok …</code> in the Dockerfile and <code>docker build --secret id=tok,env=TOKEN</code>. Never <code>ARG</code>, <code>ENV</code> or <code>COPY</code> it, which all end up in the history or a layer.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/ajetvJmBvFo">Day 3/40 - Multi Stage Docker Build - Docker Tutorial For Beginners - CKA Full Course 2024</a><small>Tech Tutorials with Piyush · YouTube · 19:01 · source</small></li>
+    <li><a href="https://youtu.be/1tHCVIO8Q04">Docker Layers and Multistage Builds | Docker Optimization | Reduce Layer Size</a><small>Cloud With Raj · YouTube · 8:07 · source</small></li>
+    <li><a href="https://docs.docker.com/get-started/docker-concepts/building-images/understanding-image-layers/">Understanding the image layers</a><small>Docker Docs · concepts</small></li>
+    <li><a href="https://docs.docker.com/build/cache/">Docker build cache</a><small>Docker Docs · how invalidation works</small></li>
+    <li><a href="https://docs.docker.com/build/cache/optimize/">Optimize cache usage in builds</a><small>Docker Docs · ordering, cache mounts</small></li>
+    <li><a href="https://docs.docker.com/build/building/multi-stage/">Multi-stage builds</a><small>Docker Docs · AS, COPY --from, --target</small></li>
+    <li><a href="https://docs.docker.com/build/concepts/context/">Build context and .dockerignore</a><small>Docker Docs</small></li>
+    <li><a href="https://docs.docker.com/build/building/best-practices/">Building best practices</a><small>Docker Docs · base images, apt-get, USER, exec form</small></li>
+    <li><a href="https://docs.docker.com/reference/dockerfile/">Dockerfile reference</a><small>Docker Docs · every instruction, RUN --mount</small></li>
+    <li><a href="https://docs.docker.com/build/building/secrets/">Build secrets</a><small>Docker Docs · --secret and type=secret mounts</small></li>
+    <li><a href="https://docs.docker.com/reference/cli/docker/image/history/">docker image history</a><small>Docker CLI reference</small></li>
+    <li><a href="https://docs.docker.com/reference/cli/docker/inspect/">docker inspect</a><small>Docker CLI reference · --format templates</small></li>
+    <li><a href="https://docs.docker.com/engine/storage/drivers/">Storage drivers</a><small>Docker Docs · layers, copy-on-write, whiteouts</small></li>
+    <li><a href="https://docs.docker.com/desktop/features/containerd/">containerd image store</a><small>Docker Docs · why sizes show two columns</small></li>
+    <li><a href="https://docs.docker.com/scout/">Docker Scout</a><small>Docker Docs · vulnerability scanning</small></li>
+    <li><a href="https://github.com/GoogleContainerTools/distroless">Distroless container images</a><small>GoogleContainerTools · GitHub</small></li>
+    <li><a href="https://hub.docker.com/_/python">python official image</a><small>Docker Hub · full, slim, alpine variants</small></li>
+    <li><a href="https://hub.docker.com/_/nginx">nginx official image</a><small>Docker Hub · /usr/share/nginx/html, logs to stdout</small></li>
+    <li><a href="https://hub.docker.com/_/golang">golang official image</a><small>Docker Hub</small></li>
+    <li><a href="https://vite.dev/guide/build">Building for production</a><small>Vite docs · the dist/ folder</small></li>
+    <li><a href="https://docs.npmjs.com/cli/commands/npm-ci">npm ci</a><small>npm Docs</small></li>
+    <li><a href="https://github.com/wagoodman/dive">dive</a><small>a tool for exploring each layer of an image</small></li>
+    <li><a href="https://trivy.dev/">Trivy</a><small>Aqua Security · open-source scanner</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="dockerize-a-project.html"><small>← Previous</small><b>Dockerize a real project</b></a>
+  <a class="next" href="lab-docker.html"><small>Next →</small><b>Lab: containerize and ship an app</b></a>
+</nav>
+</main>
 </div>
+
+<footer>Notes written for complete beginners, built around videos by Tech Tutorials with Piyush and Cloud With Raj and the official Docker documentation listed under References. All image sizes were measured for this page. All credit for the original material goes to its creators. <a href="../index.html">Back to all topics</a>.</footer>
 <script src="../assets/site.js"></script>
 </body>
 </html>
