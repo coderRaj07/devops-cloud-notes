@@ -1,34 +1,1131 @@
 <!doctype html>
-<html lang="en" data-stub="1">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Certificate Manager (ACM) · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="AWS Certificate Manager for complete beginners: what TLS certificates are, requesting a free public certificate, DNS validation with CNAME records in Route 53 versus email validation, wildcard and multi-name (SAN) certificates, adding an HTTPS listener to an Application Load Balancer and redirecting HTTP to HTTPS, us-east-1 certificates for CloudFront, managed renewal, importing certificates, exportable public certificates and AWS Private CA, with every step also as AWS CLI and Terraform.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body style="--hue:var(--c10)">
+
 <div class="topbar">
   <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
   <div class="crumbs"><a href="index.html">Topic 9 · AWS Networking</a><span>/</span>Certificate Manager (ACM)</div>
   <button class="theme" type="button">☾ Dark</button>
 </div>
+
 <header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span><span style="background:var(--c10)"></span><span style="background:var(--c11)"></span></div>
   <div class="kicker">Topic 9 · Lesson 8</div>
-  <h1>Certificate Manager (ACM)</h1>
-  <p class="lede">Free TLS certificates, validation and attaching them to load balancers.</p>
-  <div class="meta"><span class="prio core">Core</span></div>
+  <h1>The padlock, for <em>free</em></h1>
+  <p class="lede">A site on plain HTTP shows "Not secure" and sends everything across the internet readable by anyone on the way. HTTPS fixes that, and it needs a certificate: a file that proves to browsers that the server really is your domain. AWS Certificate Manager gives you those certificates for free and renews them by itself. This lesson rebuilds the stack from the Route 53 lesson (VPC, EC2 web server, Application Load Balancer, a domain in Route 53), requests a certificate, proves you own the domain with a DNS record, adds an HTTPS listener to the load balancer, and redirects every HTTP request to HTTPS. Then it covers what the video leaves out: www and wildcard names, the us-east-1 rule for CloudFront, renewal, imported and exportable certificates, private certificates, and the AWS CLI and Terraform for all of it.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">11 chapters</span><span class="chip">~85 min read</span><span class="chip">no experience needed</span><span class="chip">5 diagrams</span><span class="chip">AWS CLI v2 · Terraform AWS provider 6.x</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/_bEPuvrjB5Y"><img src="https://i.ytimg.com/vi/_bEPuvrjB5Y/hqdefault.jpg" alt="" loading="lazy"><span><b>(ACM) AWS Certificate Manager Course | Route 53 | Load Balancer - Part 16</b><small>Rahul Wagh · 39:56 · this page uses the whole video (0:00 – 39:56)</small></span></a>
+  </div>
 </header>
-<div class="shelf">
-  <div class="note careful" style="max-width:760px"><span class="k">This lesson is being written</span><p>The full lesson (plain-words chapters, diagrams, runnable code, timestamp links, quiz) is on its way. Meanwhile, these are the sources it is built from.</p></div>
-  <ol class="refs" style="max-width:760px"><li><a href="https://www.youtube.com/watch?v=_bEPuvrjB5Y">(ACM) AWS Certificate Manager Course | Route 53 | Load Balancer - Part 16</a><small>Rahul Wagh · YouTube video</small></li></ol>
-  <nav class="pager" aria-label="More lessons">
-    <a class="prev" href="route53.html"><small>← Previous</small><b>Previous lesson</b></a>
-    <a class="next" href="waf.html"><small>Next →</small><b>Next lesson</b></a>
-  </nav>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>HTTPS, certificates and ACM</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>The starting stack: VPC, EC2, ALB</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>The domain in Route 53</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Request a public certificate</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>DNS validation vs email validation</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>An HTTPS listener on the ALB</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Redirect HTTP to HTTPS</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>www, wildcards and extra names</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Regions, CloudFront and other services</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Renewal, import, export, private CA</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Debugging, production rules, clean-up</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The idea</div><h2>HTTPS, certificates, and what ACM does for you</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>HTTP versus HTTPS, and what TLS protects</li><li>What a certificate is: a name, a public key and a signature from a trusted authority</li><li>Where the certificate lives in this lesson: on the load balancer ("TLS termination")</li><li>What ACM gives you: free public certificates, automatic renewal, private certificates</li><li>The video's plan, step by step</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=0">Rahul Wagh · 0:00 · the plan</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=51">Rahul Wagh · 0:51 · step by step</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=104">Rahul Wagh · 1:44 · HTTP, not HTTPS</a></div>
+
+  <p>When you open <code>http://example.com</code>, the request and the page travel as plain text. Anyone between you and the server (the café Wi-Fi, an internet provider, a compromised router) can read passwords and change the page. <b>HTTPS</b> is HTTP sent inside an encrypted tunnel called <b>TLS</b> (<b>Transport Layer Security</b>; its older name, still used everywhere, is <b>SSL</b>). TLS gives three things:</p>
+  <ul>
+    <li><b>Encryption</b>: nobody on the way can read the traffic.</li>
+    <li><b>Integrity</b>: nobody can change it without being noticed.</li>
+    <li><b>Authentication</b>: you are really talking to <code>example.com</code>, not an impostor. This is the part a <b>certificate</b> provides.</li>
+  </ul>
+  <p>A <b>TLS certificate</b> is a small file containing a domain name (or several), a <b>public key</b>, an expiry date, and a <b>signature</b> from a <b>certificate authority</b> (<b>CA</b>): a company that browsers and operating systems trust. The server keeps the matching <b>private key</b> secret. During the TLS <b>handshake</b> the server sends its certificate, proves it holds the private key, and the browser checks three things: the name matches the address bar, the date is valid, and the signature leads back to a CA it trusts. If any check fails, you get a full-page warning instead of the site.</p>
+
+  <div class="story"><p>A certificate is like a passport. Your name and photo (the domain and public key) are in it, and it is stamped by a government everyone recognises (the CA). Showing a passport is not enough: the border officer compares the photo with your face (the private key proves you are the holder). A home-made passport (a self-signed certificate) has the right name but nobody's stamp, so the officer refuses it. ACM is the passport office: it checks you are who you say you are (validation) and issues the passport, for free, and sends a new one before the old expires.</p></div>
+
+  <h3><span class="dot"></span>Where the certificate lives in this lesson</h3>
+  <p>In the video's design the user reaches Route 53, Route 53 sends them to the <b>Application Load Balancer</b>, and the ALB forwards to the EC2 instance. The certificate goes on the <b>load balancer</b>. The ALB decrypts HTTPS and talks to the instance over plain HTTP inside the VPC. This is called <b>TLS termination</b> at the load balancer, and it is why ACM is so convenient: you never put a key file on a server.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 320" role="img" aria-label="A browser asks Route 53 for example.com and gets the ALB's address. It opens a TLS connection to the ALB on port 443. The ALB presents the certificate issued by ACM for example.com; the browser checks the name, the date and the Amazon CA signature. The encrypted request is decrypted at the ALB, which forwards plain HTTP on port 80 to the EC2 instance inside the VPC. ACM keeps the private key and renews the certificate.">
+      <defs><marker id="acm-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="120" width="130" height="80" rx="10" class="d-soft"/>
+      <text x="75" y="150" text-anchor="middle" class="d-tb">Browser</text>
+      <text x="75" y="170" text-anchor="middle" class="d-ts">https://</text>
+      <text x="75" y="186" text-anchor="middle" class="d-ts">example.com</text>
+      <rect x="10" y="12" width="130" height="56" rx="10" class="d-box"/>
+      <text x="75" y="36" text-anchor="middle" class="d-tb">Route 53</text>
+      <text x="75" y="56" text-anchor="middle" class="d-ts">alias → ALB</text>
+      <line x1="60" y1="118" x2="60" y2="72" class="d-line" marker-end="url(#acm-ar1)"/>
+      <line x1="90" y1="72" x2="90" y2="118" class="d-hue" marker-end="url(#acm-ar1)"/>
+      <rect x="240" y="100" width="190" height="120" rx="12" class="d-soft"/>
+      <text x="335" y="126" text-anchor="middle" class="d-tb">ALB · listener :443</text>
+      <text x="335" y="148" text-anchor="middle" class="d-ts">presents certificate</text>
+      <text x="335" y="166" text-anchor="middle" class="d-tm">CN=example.com</text>
+      <text x="335" y="186" text-anchor="middle" class="d-ts">decrypts the request</text>
+      <text x="335" y="204" text-anchor="middle" class="d-ts">(TLS termination)</text>
+      <line x1="142" y1="150" x2="236" y2="150" class="d-hue" marker-end="url(#acm-ar1)"/>
+      <line x1="236" y1="174" x2="142" y2="174" class="d-hue" marker-end="url(#acm-ar1)"/>
+      <text x="189" y="142" text-anchor="middle" class="d-tm">TLS</text>
+      <text x="189" y="192" text-anchor="middle" class="d-ts">encrypted</text>
+      <rect x="500" y="100" width="180" height="120" rx="12" class="d-box"/>
+      <text x="516" y="122" class="d-th">VPC</text>
+      <rect x="520" y="134" width="140" height="64" rx="10" class="d-soft"/>
+      <text x="590" y="160" text-anchor="middle" class="d-tb">EC2 (Apache)</text>
+      <text x="590" y="180" text-anchor="middle" class="d-tm">:80 plain HTTP</text>
+      <line x1="432" y1="166" x2="516" y2="166" class="d-line" marker-end="url(#acm-ar1)"/>
+      <text x="474" y="158" text-anchor="middle" class="d-tm">HTTP</text>
+      <rect x="240" y="252" width="190" height="56" rx="10" class="d-box"/>
+      <text x="335" y="276" text-anchor="middle" class="d-tb">ACM</text>
+      <text x="335" y="296" text-anchor="middle" class="d-ts">holds key, renews cert</text>
+      <line x1="335" y1="250" x2="335" y2="224" class="d-hue d-dash" marker-end="url(#acm-ar1)"/>
+      <text x="460" y="262" class="d-ts">browser checks: name matches,</text>
+      <text x="460" y="280" class="d-ts">not expired, signed by a</text>
+      <text x="460" y="298" class="d-ts">trusted CA (Amazon RSA/ECDSA)</text>
+    </svg>
+    <figcaption>TLS ends at the load balancer. The certificate and its private key are deployed to the ALB by ACM; you never see or copy the key. Traffic inside the VPC is plain HTTP here (it can also be re-encrypted to HTTPS targets if your rules require encryption everywhere).</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>What ACM is</h3>
+  <div class="tbl"><table>
+    <tr><th>Feature</th><th>What it means</th></tr>
+    <tr><td><b>Public certificates, free</b></td><td>Signed by Amazon's CA (Amazon Trust Services), trusted by all browsers. No charge for certificates used with integrated services such as load balancers and CloudFront.</td></tr>
+    <tr><td><b>Validation</b></td><td>Before issuing, ACM checks you control the domain, by a DNS record or an email (<a href="#ch5">ch 5</a>).</td></tr>
+    <tr><td><b>Managed renewal</b></td><td>ACM renews and redeploys the certificate before it expires, without you doing anything, as long as validation still works (<a href="#ch10">ch 10</a>).</td></tr>
+    <tr><td><b>Integrated services</b></td><td>Elastic Load Balancing, CloudFront, API Gateway, App Runner, Amplify, Elastic Beanstalk and others pick the certificate from a dropdown. You can't download the private key of a normal ACM certificate.</td></tr>
+    <tr><td><b>Imported and exportable certificates</b></td><td>Bring a certificate from another CA, or (since 2025) request an exportable public certificate for servers outside the integrated services (<a href="#ch10">ch 10</a>).</td></tr>
+    <tr><td><b>Private certificates</b></td><td>With AWS Private CA, certificates for internal names that only your own machines trust (<a href="#ch10">ch 10</a>).</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>The video's plan</h3>
+  <p>The speaker breaks the work into steps: AWS account → VPC → subnet → internet gateway → route table → EC2 instance → Application Load Balancer (reachable by its DNS name) → Route 53 (reachable by the domain over <code>http://</code>) → ACM: "generate those certificates and use those certificate records to insert into our AWS Route 53", after which the same domain works over <code>https://</code>.</p>
+  <div class="lstack">
+    <a class="layer" href="#ch2" style="--hue:var(--c2)"><span class="ln">1</span><span class="lt"><b>VPC, subnets, gateway, route table, EC2, ALB</b><span>The stack from the Route 53 lesson, rebuilt</span></span><em>ch 2</em></a>
+    <a class="layer" href="#ch3" style="--hue:var(--c3)"><span class="ln">2</span><span class="lt"><b>Hosted zone and alias record</b><span>http://your-domain reaches the ALB</span></span><em>ch 3</em></a>
+    <a class="layer" href="#ch4" style="--hue:var(--c4)"><span class="ln">3</span><span class="lt"><b>Request a public certificate</b><span>Domain name, DNS validation, RSA 2048</span></span><em>ch 4</em></a>
+    <a class="layer" href="#ch5" style="--hue:var(--c5)"><span class="ln">4</span><span class="lt"><b>Validation CNAME in Route 53</b><span>One button; the status turns Issued</span></span><em>ch 5</em></a>
+    <a class="layer" href="#ch6" style="--hue:var(--c6)"><span class="ln">5</span><span class="lt"><b>HTTPS:443 listener + security group</b><span>https://your-domain shows the padlock</span></span><em>ch 6</em></a>
+    <a class="layer" href="#ch7" style="--hue:var(--c7)"><span class="ln">6</span><span class="lt"><b>HTTP → HTTPS redirect</b><span>301 on the port-80 listener</span></span><em>ch 7</em></a>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Demo, part 1</div><h2>The starting stack: VPC, web server and load balancer</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The network the video builds: one VPC, two public subnets, internet gateway, public route table</li><li>An Ubuntu web server with an Apache user-data script</li><li>Target group and ALB, with a security group planned for port 443</li><li>One CLI script for the whole stack (details in the Route 53 lesson)</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=137">Rahul Wagh · 2:17 · VPC</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=193">Rahul Wagh · 3:13 · subnets</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=302">Rahul Wagh · 5:02 · internet gateway</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=365">Rahul Wagh · 6:05 · route table</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=501">Rahul Wagh · 8:21 · EC2</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=705">Rahul Wagh · 11:45 · load balancer</a></div>
+
+  <p>The first 18 minutes rebuild what the <a href="route53.html">Route 53 lesson</a> built in its chapters 7 and 8, slightly smaller (no private subnet). If you still have that stack, skip to <a href="#ch3">chapter 3</a>. Otherwise, here is every value the video uses, with the same two corrections as before.</p>
+  <div class="tbl"><table>
+    <tr><th>Step</th><th>Video's values</th><th>Notes</th></tr>
+    <tr><td><b>VPC</b> (Create VPC → VPC only)</td><td><code>test-vpc</code>, <code>12.0.0.0/16</code>, default tenancy</td><td>Use <code>10.0.0.0/16</code>: 12.0.0.0/8 is real public address space</td></tr>
+    <tr><td><b>Subnets</b></td><td><code>test-public-subnet-1a</code> <code>12.0.1.0/24</code> eu-central-1a; <code>test-public-subnet-1b</code> <code>12.0.2.0/24</code> eu-central-1b</td><td>Two Availability Zones "for maximum availability"; an ALB needs at least two. 251 usable addresses each (AWS keeps 5)</td></tr>
+    <tr><td><b>Internet gateway</b></td><td><code>test-igw</code>, then <b>Attach to VPC</b> → <code>test-vpc</code></td><td>Created detached; attach from the green banner or Actions</td></tr>
+    <tr><td><b>Route table</b></td><td><code>test-rt-public</code> in <code>test-vpc</code>; associate both subnets; route <code>0.0.0.0/0</code> → <code>test-igw</code></td><td>That route is what makes the subnets public</td></tr>
+    <tr><td><b>EC2</b></td><td><code>test-ec2</code>, Ubuntu, t2.micro, existing key pair, VPC <code>test-vpc</code>, subnet 1a, auto-assign public IP on, SG: SSH + HTTP from anywhere, 8 GiB storage, Apache user data</td><td>Check <code>http://public-ip</code> shows the Apache page, then forget the IP: users will come through the ALB</td></tr>
+    <tr><td><b>Target group</b></td><td><code>test-tg</code>, instances, HTTP 80, IPv4, <code>test-vpc</code>, protocol version HTTP1, default health check, include <code>test-ec2</code></td><td>"One target group can contain multiple EC2 instances"</td></tr>
+    <tr><td><b>ALB</b></td><td><code>test-lb</code>, internet-facing, IPv4, <code>test-vpc</code>, subnets 1a + 1b, SG <code>test-sg-lb</code>, listener HTTP 80 → <code>test-tg</code></td><td>Copy the DNS name into a browser once it is Active</td></tr>
+    <tr><td><b>ALB security group</b></td><td><code>test-sg-lb</code>: HTTP 80 and SSH 22 from anywhere</td><td>The speaker says 443 will be needed later (<a href="#ch6">ch 6</a>). SSH is never used on an ALB; leave it out. Keep the default outbound rule, or the ALB can't reach its targets</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">user data (bash)</span>The Apache script for the instance: installs Apache and writes a page showing which server answered.</p>
+    <div class="code"><pre><code>#!/bin/bash
+apt-get update -y
+apt-get install -y apache2
+echo "&lt;h1&gt;Hello from $(hostname -f)&lt;/h1&gt;" &gt; /var/www/html/index.html
+systemctl restart apache2</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apt-get update / install -y apache2</dt><dd>refresh package lists and install Apache without prompts</dd><dt>echo "…$(hostname -f)…" &gt; index.html</dt><dd>replace the default page with one line that includes the host name (the private DNS name with the private IP in it)</dd><dt>systemctl restart apache2</dt><dd>serve the new page; all of this runs once at first boot</dd></dl>
+    <p class="result"><b>You'll see</b> at the instance's public IP and later at the ALB's DNS name: <b>Hello from ip-10-0-1-23.eu-central-1.compute.internal</b>.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>The same stack in one script (compressed; every command is explained in <a href="route53.html#ch7">Route 53 ch 7</a> and <a href="route53.html#ch8">ch 8</a>).</p>
+    <div class="code"><pre><code>export AWS_REGION=eu-central-1
+VPC=$(aws ec2 create-vpc --cidr-block 10.0.0.0/16 --query Vpc.VpcId --output text)
+SUB_A=$(aws ec2 create-subnet --vpc-id $VPC --cidr-block 10.0.1.0/24 --availability-zone eu-central-1a --query Subnet.SubnetId --output text)
+SUB_B=$(aws ec2 create-subnet --vpc-id $VPC --cidr-block 10.0.2.0/24 --availability-zone eu-central-1b --query Subnet.SubnetId --output text)
+IGW=$(aws ec2 create-internet-gateway --query InternetGateway.InternetGatewayId --output text)
+aws ec2 attach-internet-gateway --internet-gateway-id $IGW --vpc-id $VPC
+RT=$(aws ec2 create-route-table --vpc-id $VPC --query RouteTable.RouteTableId --output text)
+aws ec2 create-route --route-table-id $RT --destination-cidr-block 0.0.0.0/0 --gateway-id $IGW
+aws ec2 associate-route-table --route-table-id $RT --subnet-id $SUB_A
+aws ec2 associate-route-table --route-table-id $RT --subnet-id $SUB_B
+
+LB_SG=$(aws ec2 create-security-group --group-name test-sg-lb --description "ALB" --vpc-id $VPC --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id $LB_SG --protocol tcp --port 80 --cidr 0.0.0.0/0
+WEB_SG=$(aws ec2 create-security-group --group-name test-sg-web --description "web" --vpc-id $VPC --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id $WEB_SG --protocol tcp --port 80 --source-group $LB_SG
+
+WEB=$(aws ec2 run-instances --instance-type t3.micro --subnet-id $SUB_A --security-group-ids $WEB_SG \
+  --image-id resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
+  --associate-public-ip-address --user-data file://userdata.sh --query 'Instances[0].InstanceId' --output text)
+
+TG_ARN=$(aws elbv2 create-target-group --name test-tg --protocol HTTP --port 80 --vpc-id $VPC \
+  --query 'TargetGroups[0].TargetGroupArn' --output text)
+aws ec2 wait instance-running --instance-ids $WEB
+aws elbv2 register-targets --target-group-arn $TG_ARN --targets Id=$WEB
+LB_ARN=$(aws elbv2 create-load-balancer --name test-lb --subnets $SUB_A $SUB_B --security-groups $LB_SG \
+  --query 'LoadBalancers[0].LoadBalancerArn' --output text)
+aws elbv2 wait load-balancer-available --load-balancer-arns $LB_ARN
+HTTP_LISTENER=$(aws elbv2 create-listener --load-balancer-arn $LB_ARN --protocol HTTP --port 80 \
+  --default-actions Type=forward,TargetGroupArn=$TG_ARN --query 'Listeners[0].ListenerArn' --output text)
+aws elbv2 describe-load-balancers --load-balancer-arns $LB_ARN --query 'LoadBalancers[0].DNSName' --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-vpc … associate-route-table</dt><dd>VPC, two public subnets in two zones, internet gateway, public route table</dd><dt>test-sg-lb / test-sg-web</dt><dd>the ALB accepts HTTP from anywhere; the instance accepts HTTP only <b>from the ALB's security group</b> (<code>--source-group</code>), tighter than the video</dd><dt>run-instances</dt><dd>the web server with the user data above, no key pair needed for this demo</dd><dt>create-target-group … register-targets</dt><dd>the instance becomes the group's only target</dd><dt>create-load-balancer</dt><dd>an internet-facing application load balancer (the defaults)</dd><dt>HTTP_LISTENER=</dt><dd>keep the port-80 listener's ARN: chapter 7 changes it into a redirect</dd><dt>describe-load-balancers … DNSName</dt><dd>print the address to test</dd></dl>
+    <p class="result"><b>You'll see</b> a name like <code>test-<wbr>lb-<wbr>1234567890.<wbr>eu-<wbr>central-<wbr>1.<wbr>elb.<wbr>amazonaws.<wbr>com</code>; <code>curl</code> it to get the Hello page. Keep the variables (<code>$LB_ARN</code>, <code>$TG_ARN</code>, <code>$LB_SG</code>, <code>$HTTP_LISTENER</code>) for later chapters.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Demo, part 2</div><h2>Put the domain in front: Route 53</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Route 53 is global: no region, no VPC</li><li>A public hosted zone and its NS and SOA records</li><li>Delegating a domain bought elsewhere (recap)</li><li>An alias A record from the domain to the ALB</li><li>Why ACM needs this first: DNS validation writes into this zone</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1102">Rahul Wagh · 18:22 · Route 53</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1183">Rahul Wagh · 19:43 · hosted zone</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1314">Rahul Wagh · 21:54 · name servers</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1470">Rahul Wagh · 24:30 · A record</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1626">Rahul Wagh · 27:06 · http works</a></div>
+
+  <p>Users should not type the load balancer's long DNS name, so the next layer is Route 53. The speaker first points out that Route 53 "doesn't reside under the VPC; it is a global resource": a hosted zone belongs to no region and no VPC. The full story is the <a href="route53.html">Route 53 lesson</a>; here is the short version the video walks through.</p>
+  <ol class="steps">
+    <li>Console → <b>Route 53</b> → <b>Hosted zones</b> → <b>Create hosted zone</b>. Domain name: exactly the domain you bought (the video types <code>test.xyz</code> as an example). Description optional. Type <b>Public hosted zone</b>, so "anyone with that URL will be able to access the service". <b>Create hosted zone</b>.</li>
+    <li>The zone contains an <b>NS</b> record (four Route 53 name servers) and an <b>SOA</b> record. The speaker compares it with his real zone for jhooq.org: the same two records, so "there is no difference".</li>
+    <li>At the registrar (his was Google Domains; now Squarespace Domains, or GoDaddy, Namecheap…) open <b>DNS</b> → <b>custom name servers</b> and paste the four NS values. Then the domain "will be pointing to the name server records of AWS instead of Google". Explained in <a href="route53.html#ch3">Route 53 ch 3</a>.</li>
+    <li>In the zone: <b>Create record</b> → <b>Simple routing</b> → <b>Define simple record</b>. Name empty (the apex), type <b>A</b>, Route traffic to <b>Alias to Application and Classic Load Balancer</b> → <b>Europe (Frankfurt)</b> → <code>test-lb</code> → <b>Define simple record</b> → <b>Create records</b>.</li>
+    <li>Status <b>Pending</b>, then <b>INSYNC</b>. After a couple of minutes <code>http://your-domain</code> shows the Apache page. Still plain HTTP: the browser marks it "Not secure".</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Look up your zone's ID and create the alias record to the ALB.</p>
+    <div class="code"><pre><code>DOMAIN=example.com
+ZONE_ID=$(aws route53 list-hosted-zones-by-name --dns-name "$DOMAIN" \
+  --query 'HostedZones[0].Id' --output text | cut -d/ -f3)
+
+read LB_DNS LB_ZONE &lt;&lt;&lt; "$(aws elbv2 describe-load-balancers --load-balancer-arns "$LB_ARN" \
+  --query 'LoadBalancers[0].[DNSName,CanonicalHostedZoneId]' --output text)"
+
+aws route53 change-resource-record-sets --hosted-zone-id "$ZONE_ID" --change-batch "{
+  \"Changes\": [{ \"Action\": \"UPSERT\", \"ResourceRecordSet\": {
+    \"Name\": \"$DOMAIN\", \"Type\": \"A\",
+    \"AliasTarget\": { \"HostedZoneId\": \"$LB_ZONE\", \"DNSName\": \"dualstack.$LB_DNS\",
+                       \"EvaluateTargetHealth\": true } } }] }"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>list-hosted-zones-by-name</dt><dd>zones sorted by name starting at <code>$DOMAIN</code>; the first one is yours (check it if you have many)</dd><dt>cut -d/ -f3</dt><dd>turn <code>/hostedzone/Z0123…</code> into <code>Z0123…</code></dd><dt>CanonicalHostedZoneId</dt><dd>the ALB's own zone ID, required in an alias</dd><dt>UPSERT + AliasTarget</dt><dd>create or replace the apex A record as an alias to the ALB</dd></dl>
+    <p class="result"><b>You'll see</b> <code>"Status": "PENDING"</code>; a minute later <code>curl -I http://example.com</code> returns <code>HTTP/1.1 200 OK</code>, and <code>curl -I https://example.com</code> fails with "Connection refused" or a timeout because nothing listens on 443 yet.</p>
+  </div>
+  <div class="note key"><span class="k">Why Route 53 comes before ACM</span><p>ACM checks that you control the domain by asking you to create a DNS record in it. If the domain's DNS is hosted in Route 53 in the same account, the console can create that record with one click (<a href="#ch5">ch 5</a>). Your DNS can be anywhere else too; then you create the record there by hand.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Demo, part 3</div><h2>Request a public certificate</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Console: Certificate Manager → Request a certificate → public, field by field</li><li>Fully qualified domain name, and adding more names now rather than later</li><li>Key algorithm: RSA 2048 or ECDSA</li><li>Regions: request in the load balancer's region</li><li><code>aws acm request-certificate</code> and Terraform <code>aws_acm_certificate</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1674">Rahul Wagh · 27:54 · ACM</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1705">Rahul Wagh · 28:25 · request</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1730">Rahul Wagh · 28:50 · domain name</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1782">Rahul Wagh · 29:42 · RSA 2048</a></div>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>Check the region selector shows the <b>same region as the load balancer</b> (Europe (Frankfurt) here). ACM certificates are regional; a certificate in another region won't appear in the ALB's list.</li>
+    <li>Search <b>Certificate Manager</b> → open it → <b>Request a certificate</b>.</li>
+    <li>Certificate type: <b>Request a public certificate</b> ("our domain is in the public area, so anyone can access it") → <b>Next</b>.</li>
+    <li><b>Fully qualified domain name</b>: the exact name users type. The speaker copies it from the hosted zone: his apex domain. Click <b>Add another name to this certificate</b> to add <code>www.example.com</code> or <code>*.example.com</code> now (<a href="#ch8">ch 8</a>); the video adds none.</li>
+    <li><b>Allow export</b> (newer consoles): leave <b>Disable export</b>. Exportable certificates cost money and are only needed outside AWS services (<a href="#ch10">ch 10</a>).</li>
+    <li><b>Validation method</b>: <b>DNS validation – recommended</b>. The speaker picks it "because I have already copied my domain's name server records into my registrar from AWS". The alternative, email validation, is in <a href="#ch5">ch 5</a>.</li>
+    <li><b>Key algorithm</b>: <b>RSA 2048</b> (the default, kept in the video). <b>ECDSA P 256</b> and <b>ECDSA P 384</b> are the other choices.</li>
+    <li>Tags: none in the video (add <code>Name</code> and an owner in real life). Click <b>Request</b>.</li>
+    <li>"Successfully requested certificate with ID …". Refresh the list: status <b>Pending validation</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>RSA or ECDSA?</h3>
+  <div class="compare">
+    <div style="--hue:var(--c4)"><h4>RSA 2048</h4><p>Works with every client ever made, including very old devices and some IoT gear. Larger keys, a little more CPU per handshake. The safe default.</p></div>
+    <div style="--hue:var(--c7)"><h4>ECDSA P-256 / P-384</h4><p>Same security with much smaller keys and faster handshakes. Supported by all modern browsers. ALBs can hold an RSA and an ECDSA certificate for the same name and pick per client (SNI, <a href="#ch6">ch 6</a>).</p></div>
+  </div>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Request a DNS-validated public certificate for the apex and www, in the ALB's region, and look at it.</p>
+    <div class="code"><pre><code>CERT_ARN=$(aws acm request-certificate \
+  --region eu-central-1 \
+  --domain-name example.com \
+  --subject-alternative-names www.example.com \
+  --validation-method DNS \
+  --key-algorithm RSA_2048 \
+  --idempotency-token webcert1 \
+  --tags Key=Name,Value=example-com-web \
+  --query CertificateArn --output text)
+echo "$CERT_ARN"
+
+aws acm describe-certificate --region eu-central-1 --certificate-arn "$CERT_ARN" \
+  --query 'Certificate.{Status:Status,Names:SubjectAlternativeNames,Type:Type,Key:KeyAlgorithm}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>request-certificate</dt><dd>asks ACM for a new certificate</dd><dt>--region eu-central-1</dt><dd>the certificate exists only in this region; it must match the ALB (or be us-east-1 for CloudFront)</dd><dt>--domain-name</dt><dd>the main name (shown as the certificate's subject)</dd><dt>--subject-alternative-names</dt><dd>extra names on the same certificate; the main name is always included automatically</dd><dt>--validation-method DNS</dt><dd>or <code>EMAIL</code></dd><dt>--key-algorithm RSA_2048</dt><dd>or <code>EC_prime256v1</code> (P-256) or <code>EC_secp384r1</code> (P-384)</dd><dt>--idempotency-token</dt><dd>repeating the same request within an hour returns the same certificate instead of a new one</dd><dt>--query CertificateArn</dt><dd>keep only the ARN, e.g. <code>arn:aws:acm:eu-central-1:111122223333:<wbr>certificate/<wbr>8f3c…</code></dd></dl>
+    <div class="code"><pre><code>arn:aws:acm:eu-central-1:111122223333:certificate/8f3c2b1a-4d5e-4f60-9a7b-1c2d3e4f5a6b
+{
+    "Status": "PENDING_VALIDATION",
+    "Names": [ "example.com", "www.example.com" ],
+    "Type": "AMAZON_ISSUED",
+    "Key": "RSA-2048"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the certificate exists but can't be used until it is validated. It stays in <code>PENDING_VALIDATION</code> for up to <b>72 hours</b>; if not validated by then it becomes <code>VALIDATION_TIMED_OUT</code> and you request a new one.</p>
+  </div>
+
+  <h3><span class="dot"></span>The same with Terraform</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>The certificate resource. Validation records and the "wait until issued" step follow in chapter 5.</p>
+    <div class="code"><pre><code>resource "aws_acm_certificate" "web" {
+  domain_name               = "example.com"
+  subject_alternative_names = ["www.example.com"]
+  validation_method         = "DNS"
+  key_algorithm             = "RSA_2048"
+
+  tags = { Name = "example-com-web" }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_acm_certificate</dt><dd>requests the certificate in the provider's region</dd><dt>subject_alternative_names</dt><dd>extra names; changing this list forces a <b>new</b> certificate</dd><dt>validation_method = "DNS"</dt><dd>Terraform exposes the records to create as <code>domain_<wbr>validation_<wbr>options</code></dd><dt>create_before_destroy</dt><dd>when a change needs a new certificate, create and attach the new one before deleting the old, which the ALB is still using; without it the destroy fails with "ResourceInUseException"</dd></dl>
+    <p class="result"><b>You'll see</b> <code>aws_<wbr>acm_<wbr>certificate.<wbr>web: Creation complete after 5s [<wbr>id=<wbr>arn:<wbr>aws:<wbr>acm:<wbr>eu-<wbr>central-<wbr>1:<wbr>…]</code>. Creating the certificate is quick; being <i>issued</i> is the slow part.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Demo, part 4</div><h2>Proving you own the domain: DNS validation and email validation</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why a CA must check ownership before signing</li><li>How DNS validation works: one CNAME record per name</li><li>The "Create records in Route 53" button, and the record it creates</li><li>Email validation, and why DNS is better</li><li>CLI and Terraform: validation records plus <code>aws_<wbr>acm_<wbr>certificate_<wbr>validation</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1756">Rahul Wagh · 29:16 · DNS or email</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1807">Rahul Wagh · 30:07 · pending validation</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1833">Rahul Wagh · 30:33 · create records</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1885">Rahul Wagh · 31:25 · the CNAME</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1912">Rahul Wagh · 31:52 · Issued</a></div>
+
+  <p>If ACM signed a certificate for any name anyone asked for, an attacker could get one for your bank's domain. So a CA must first check that the requester <b>controls the domain</b>. ACM offers two ways.</p>
+  <div class="compare">
+    <div style="--hue:var(--c5)"><h4>DNS validation (recommended)</h4><p>ACM gives you a CNAME record with a random name and value. You create it in the domain's DNS. ACM looks it up; if it's there, you control the DNS, so you control the domain. Leave the record in place and ACM can <b>renew automatically forever</b>.</p></div>
+    <div style="--hue:var(--c9)"><h4>Email validation</h4><p>ACM emails <code>admin@</code>, <code>administrator@</code>, <code>hostmaster@</code>, <code>postmaster@</code> and <code>webmaster@</code> your domain. Someone clicks the approval link. The video: "it will send a validation email to your registered email ID". Each renewal needs another click, and those mailboxes often don't exist.</p></div>
+  </div>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>Certificate Manager → <b>List certificates</b> → click your certificate (status <b>Pending validation</b>).</li>
+    <li>Under <b>Domains</b> each name shows a <b>CNAME name</b> and <b>CNAME value</b>: the record "we need to push into Route 53".</li>
+    <li>Click <b>Create records in Route 53</b>. The next page lists the records and the matching hosted zone. Click <b>Create records</b>. "Successfully created DNS records."</li>
+    <li>In Route 53, refresh the hosted zone: a new <b>CNAME</b> record appears next to NS, SOA and the A record. The speaker copies its ID-like name and finds the same string in ACM to show they match.</li>
+    <li>Wait a few minutes and refresh the certificate: status <b>Issued</b>. "The certificates have been issued and those records have been updated properly in our hosted zone."</li>
+  </ol>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="ACM gives a validation CNAME: a random label under example.com pointing to a random label under acm-validations.aws. The record is created in the Route 53 hosted zone. ACM's validators query public DNS for the name, find the CNAME, and mark the certificate Issued. The same record is checked again before every renewal, so it must stay in the zone.">
+      <defs><marker id="acm-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="20" width="200" height="110" rx="12" class="d-soft"/>
+      <text x="120" y="46" text-anchor="middle" class="d-tb">ACM</text>
+      <text x="120" y="68" text-anchor="middle" class="d-ts">certificate example.com</text>
+      <text x="120" y="88" text-anchor="middle" class="d-tm">PENDING_VALIDATION</text>
+      <text x="120" y="112" text-anchor="middle" class="d-tm">→ ISSUED</text>
+      <rect x="290" y="20" width="390" height="110" rx="12" class="d-box"/>
+      <text x="306" y="44" class="d-th">ROUTE 53 · hosted zone example.com</text>
+      <text x="306" y="68" class="d-tm">NS, SOA, A (alias → ALB)</text>
+      <text x="306" y="92" class="d-tm">_3639ac51….example.com.  CNAME</text>
+      <text x="306" y="112" class="d-tm">  → _98d2c6b7….acm-validations.aws.</text>
+      <line x1="222" y1="60" x2="286" y2="80" class="d-hue" marker-end="url(#acm-ar2)"/>
+      <text x="226" y="52" class="d-tm">1</text>
+      <rect x="290" y="180" width="390" height="100" rx="12" class="d-box"/>
+      <text x="306" y="206" class="d-th">PUBLIC DNS</text>
+      <text x="306" y="230" class="d-t">the registrar delegates example.com</text>
+      <text x="306" y="250" class="d-t">to Route 53, so anyone can look up</text>
+      <text x="306" y="270" class="d-t">the validation name</text>
+      <line x1="485" y1="132" x2="485" y2="176" class="d-line" marker-end="url(#acm-ar2)"/>
+      <rect x="20" y="180" width="200" height="100" rx="12" class="d-soft"/>
+      <text x="120" y="208" text-anchor="middle" class="d-tb">ACM validators</text>
+      <text x="120" y="230" text-anchor="middle" class="d-ts">look up the CNAME</text>
+      <text x="120" y="250" text-anchor="middle" class="d-ts">found → issue now,</text>
+      <text x="120" y="268" text-anchor="middle" class="d-ts">and again at renewal</text>
+      <line x1="222" y1="230" x2="286" y2="230" class="d-line" marker-end="url(#acm-ar2)"/>
+      <text x="234" y="222" class="d-tm">2</text>
+      <line x1="120" y1="178" x2="120" y2="134" class="d-hue" marker-end="url(#acm-ar2)"/>
+      <text x="130" y="160" class="d-tm">3</text>
+    </svg>
+    <figcaption>DNS validation. (1) The CNAME is created in the domain's zone, by the button or by you. (2) ACM queries public DNS, so delegation must already work. (3) The certificate is issued. The record proves control on every renewal too, so never delete it while the certificate is in use.</figcaption>
+  </figure>
+  <p>Details worth knowing: the validation record is the same for a name and its wildcard (<code>example.com</code> and <code>*.example.com</code> share one CNAME), and the same record works for every certificate you ever request for that name in that account. So one record per name, created once.</p>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Read the validation records from ACM, create them in Route 53, and wait until the certificate is issued.</p>
+    <div class="code"><pre><code>aws acm describe-certificate --region eu-central-1 --certificate-arn "$CERT_ARN" \
+  --query 'Certificate.DomainValidationOptions[].ResourceRecord' &gt; vrecs.json
+cat vrecs.json
+
+jq '{Changes: [ unique_by(.Name)[] | {Action: "UPSERT", ResourceRecordSet:
+      {Name: .Name, Type: .Type, TTL: 300, ResourceRecords: [{Value: .Value}]}} ]}' \
+  vrecs.json &gt; vbatch.json
+aws route53 change-resource-record-sets --hosted-zone-id "$ZONE_ID" --change-batch file://vbatch.json
+
+aws acm wait certificate-validated --region eu-central-1 --certificate-arn "$CERT_ARN"
+aws acm describe-certificate --region eu-central-1 --certificate-arn "$CERT_ARN" \
+  --query 'Certificate.[Status,NotBefore,NotAfter,Issuer]' --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>DomainValidationOptions[].ResourceRecord</dt><dd>for each name on the certificate, the record to create: Name, Type (CNAME), Value. Wait a few seconds after requesting; it can be empty at first</dd><dt>jq … unique_by(.Name)</dt><dd>build a change batch; <code>unique_by</code> drops duplicates (a name and its wildcard share a record, and a batch can't contain the same record twice)</dd><dt>UPSERT, TTL 300</dt><dd>create or overwrite the CNAME</dd><dt>wait certificate-validated</dt><dd>polls every 60 s until the status is ISSUED (gives up after 40 tries)</dd><dt>NotBefore / NotAfter / Issuer</dt><dd>validity window and the issuing CA</dd></dl>
+    <div class="code"><pre><code>[
+    {
+        "Name": "_3639ac514e785e898d2646601fa951d5.example.com.",
+        "Type": "CNAME",
+        "Value": "_98d2c6b7a6a3b0f0e5c4d3e2f1a0b9c8.mhbtsbpdnt.acm-validations.aws."
+    },
+    {
+        "Name": "_c7e2a9d1f04b3c5e6a7b8c9d0e1f2a3b.www.example.com.",
+        "Type": "CNAME",
+        "Value": "_1f0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c.mhbtsbpdnt.acm-validations.aws."
+    }
+]
+ISSUED  2026-12-05T00:00:00+00:00  2027-06-21T23:59:59+00:00  Amazon</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> issued by Amazon, valid from today until the <code>NotAfter</code> date. Industry rules now cap public certificate lifetimes at about 200 days (falling further in coming years), so expect a date roughly six months out; ACM renews before then (<a href="#ch10">ch 10</a>).</p>
+  </div>
+
+  <h3><span class="dot"></span>The same with Terraform</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>One Route 53 record per validation option, then a resource that waits until ACM says the certificate is issued.</p>
+    <div class="code"><pre><code>data "aws_route53_zone" "main" {
+  name         = "example.com"
+  private_zone = false
+}
+
+resource "aws_route53_record" "cert_validation" {
+  for_each = {
+    for dvo in aws_acm_certificate.web.domain_validation_options : dvo.domain_name =&gt; {
+      name   = dvo.resource_record_name
+      type   = dvo.resource_record_type
+      record = dvo.resource_record_value
+    }
+  }
+
+  zone_id         = data.aws_route53_zone.main.zone_id
+  name            = each.value.name
+  type            = each.value.type
+  ttl             = 300
+  records         = [each.value.record]
+  allow_overwrite = true
+}
+
+resource "aws_acm_certificate_validation" "web" {
+  certificate_arn         = aws_acm_certificate.web.arn
+  validation_record_fqdns = [for r in aws_route53_record.cert_validation : r.fqdn]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>data "aws_route53_zone"</dt><dd>look up the existing public zone by name</dd><dt>for_each over domain_validation_options</dt><dd>one entry per name on the certificate, keyed by the domain name</dd><dt>resource_record_name / _type / _value</dt><dd>the CNAME ACM wants</dd><dt>allow_overwrite = true</dt><dd>adopt the record if it already exists (from an earlier certificate, or a wildcard sharing it)</dd><dt>aws_acm_certificate_validation</dt><dd>not a real AWS object: it makes Terraform <b>wait</b> until the certificate is ISSUED (default timeout 75 minutes)</dd><dt>validation_record_fqdns</dt><dd>ties the wait to the records, so they are created first</dd></dl>
+    <p class="result"><b>You'll see</b> <code>aws_<wbr>acm_<wbr>certificate_<wbr>validation.<wbr>web: Still creating... [1m0s elapsed]</code> then <code>Creation complete after 1m32s</code>. Use <code>aws_<wbr>acm_<wbr>certificate_<wbr>validation.<wbr>web.<wbr>certificate_<wbr>arn</code> (not <code>aws_<wbr>acm_<wbr>certificate.<wbr>web.<wbr>arn</code>) wherever the certificate is attached, so nothing tries to use it before it's issued.</p>
+  </div>
+  <div class="note careful"><span class="k">When validation never finishes</span><p>Status stuck at <b>Pending validation</b> almost always means ACM can't see the record publicly. Check: (1) delegation works (<code>dig NS example.com +short</code> shows <code>awsdns</code> servers), (2) the record is in the zone the world sees, not a private zone or an old copy of the zone, (3) you didn't paste the name twice (<code>_<wbr>abc.<wbr>example.<wbr>com.<wbr>example.<wbr>com</code>; some DNS providers append the domain automatically), (4) a <b>CAA</b> record, if you have one, allows <code>amazon.com</code> (or <code>amazontrust.com</code>, <code>awstrust.com</code>, <code>amazonaws.com</code>). Test with <code>dig _3639ac51….example.com CNAME +short</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Demo, part 5</div><h2>An HTTPS listener on the load balancer</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Add listener: HTTPS, port 443, forward to the target group, certificate from ACM</li><li>Security policy: which TLS versions and ciphers the ALB accepts</li><li>Open port 443 in the load balancer's security group (the step that's easy to forget)</li><li>Testing with a browser, <code>curl</code> and <code>openssl s_client</code></li><li>Several certificates on one listener (SNI); CLI and Terraform</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1939">Rahul Wagh · 32:19 · listeners</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1965">Rahul Wagh · 32:45 · add HTTPS</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=1991">Rahul Wagh · 33:11 · pick certificate</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=2017">Rahul Wagh · 33:37 · open port 443</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=2123">Rahul Wagh · 35:23 · test both</a></div>
+
+  <p>An issued certificate does nothing until something uses it. The load balancer so far has one <b>listener</b>, HTTP on port 80: "the listener rule is only for HTTP, it is not for HTTPS, so we need to add one more listener."</p>
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li><b>EC2</b> (load balancers live in the EC2 console) → <b>Load Balancers</b> → <code>test-lb</code> → tab <b>Listeners and rules</b> → <b>Add listener</b>.</li>
+    <li>Protocol <b>HTTPS</b>; the port changes to <b>443</b> by itself, "the default one for HTTPS".</li>
+    <li>Default action: <b>Forward to target groups</b> → <code>test-tg</code>, where the instance is.</li>
+    <li><b>Secure listener settings</b>: Security policy: keep the recommended default (<code>ELBSecurityPolicy-<wbr>TLS13-<wbr>1-<wbr>2-<wbr>2021-<wbr>06</code>: TLS 1.3 and 1.2 only). Default SSL/TLS certificate: <b>From ACM</b> → pick your domain's certificate.</li>
+    <li>Click <b>Add</b>. The list now shows two listeners: HTTP:80 and HTTPS:443.</li>
+    <li>Tab <b>Security</b> → open the security group (<code>test-sg-lb</code>) → <b>Edit inbound rules</b> → <b>Add rule</b> → type <b>HTTPS</b> (TCP 443), source <b>Anywhere-IPv4</b> → <b>Save rules</b>. "Otherwise your request will not go through." Inbound now allows HTTP, HTTPS (and SSH in the video).</li>
+    <li>Open <code>http://your-domain</code> in one tab: works, padlock missing, "Not secure". Open <code>https://your-domain</code> in another: works, "Connection is secure". Both work, which leads to <a href="#ch7">chapter 7</a>.</li>
+  </ol>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 290" role="img" aria-label="The ALB has two listeners. HTTP port 80: after chapter 7 its default action redirects with status 301 to HTTPS port 443. HTTPS port 443: holds the ACM certificate and a TLS security policy, and forwards to target group test-tg, which sends plain HTTP to the EC2 instance on port 80. The security group must allow inbound 80 and 443.">
+      <defs><marker id="acm-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="40" width="120" height="60" rx="10" class="d-soft"/>
+      <text x="70" y="66" text-anchor="middle" class="d-tb">http://</text>
+      <text x="70" y="86" text-anchor="middle" class="d-ts">port 80</text>
+      <rect x="10" y="170" width="120" height="60" rx="10" class="d-soft"/>
+      <text x="70" y="196" text-anchor="middle" class="d-tb">https://</text>
+      <text x="70" y="216" text-anchor="middle" class="d-ts">port 443</text>
+      <rect x="170" y="16" width="330" height="258" rx="14" class="d-box"/>
+      <text x="186" y="38" class="d-th">ALB test-lb · SG allows 80 + 443</text>
+      <rect x="186" y="50" width="298" height="70" rx="10" class="d-box"/>
+      <text x="200" y="74" class="d-tb">Listener HTTP:80</text>
+      <text x="200" y="96" class="d-tm">default: redirect 301</text>
+      <text x="200" y="112" class="d-tm">→ https://#{host}:443/#{path}</text>
+      <rect x="186" y="150" width="298" height="104" rx="10" class="d-soft"/>
+      <text x="200" y="174" class="d-tb">Listener HTTPS:443</text>
+      <text x="200" y="196" class="d-tm">certificate: ACM example.com</text>
+      <text x="200" y="216" class="d-tm">policy: TLS13-1-2-2021-06</text>
+      <text x="200" y="238" class="d-tm">default: forward → test-tg</text>
+      <line x1="132" y1="70" x2="182" y2="80" class="d-line" marker-end="url(#acm-ar3)"/>
+      <line x1="132" y1="200" x2="182" y2="200" class="d-line" marker-end="url(#acm-ar3)"/>
+      <path d="M340,122 L340,146" class="d-hue d-dash" marker-end="url(#acm-ar3)"/>
+      <text x="350" y="140" class="d-ts">browser follows</text>
+      <rect x="560" y="160" width="130" height="84" rx="10" class="d-soft"/>
+      <text x="625" y="186" text-anchor="middle" class="d-tb">test-tg</text>
+      <text x="625" y="206" text-anchor="middle" class="d-ts">EC2 :80</text>
+      <text x="625" y="226" text-anchor="middle" class="d-ts">plain HTTP</text>
+      <line x1="486" y1="202" x2="556" y2="202" class="d-line" marker-end="url(#acm-ar3)"/>
+    </svg>
+    <figcaption>Two listeners, one per port. HTTPS:443 holds the certificate and does the work; HTTP:80 only exists to send people to HTTPS (chapter 7). The security group is a separate gate: without an inbound 443 rule the browser times out even though the listener exists.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Open port 443, create the HTTPS listener with the certificate, and check the TLS handshake from your laptop.</p>
+    <div class="code"><pre><code>aws ec2 authorize-security-group-ingress --group-id "$LB_SG" \
+  --protocol tcp --port 443 --cidr 0.0.0.0/0
+
+HTTPS_LISTENER=$(aws elbv2 create-listener --load-balancer-arn "$LB_ARN" \
+  --protocol HTTPS --port 443 \
+  --certificates CertificateArn="$CERT_ARN" \
+  --ssl-policy ELBSecurityPolicy-TLS13-1-2-2021-06 \
+  --default-actions Type=forward,TargetGroupArn="$TG_ARN" \
+  --query 'Listeners[0].ListenerArn' --output text)
+
+curl -sI https://example.com | head -n 1
+openssl s_client -connect example.com:443 -servername example.com &lt;/dev/null 2&gt;/dev/null \
+  | openssl x509 -noout -subject -issuer -dates -ext subjectAltName</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>authorize-security-group-ingress … 443</dt><dd>the "add HTTPS inbound rule" step</dd><dt>--protocol HTTPS --port 443</dt><dd>a TLS listener</dd><dt>--certificates CertificateArn=</dt><dd>the default certificate; must be ISSUED and in the ALB's region</dd><dt>--ssl-policy</dt><dd>allowed TLS versions and ciphers; this one accepts TLS 1.2 and 1.3 only</dd><dt>--default-actions Type=forward</dt><dd>send decrypted requests to the target group over HTTP</dd><dt>curl -sI</dt><dd>fetch only the response headers, silently</dd><dt>openssl s_client -servername</dt><dd>do a TLS handshake like a browser, sending the name (SNI)</dd><dt>openssl x509 -noout -subject -issuer -dates -ext subjectAltName</dt><dd>print who the certificate is for, who signed it, its validity and its names</dd></dl>
+    <div class="code"><pre><code>HTTP/2 200
+subject=CN = example.com
+issuer=C = US, O = Amazon, CN = Amazon RSA 2048 M02
+notBefore=Dec  5 00:00:00 2026 GMT
+notAfter=Jun 21 23:59:59 2027 GMT
+X509v3 Subject Alternative Name:
+    DNS:example.com, DNS:www.example.com</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the ALB speaks HTTP/2 over TLS and presents the ACM certificate, signed by one of Amazon's intermediate CAs (the exact <code>M0x</code> name varies). If <code>curl</code> hangs, the security group lacks 443; if it says "SSL: no alternative certificate subject name matches", the name you used isn't on the certificate.</p>
+  </div>
+
+  <h3><span class="dot"></span>The same with Terraform</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>The 443 security group rule and the HTTPS listener, using the validated certificate.</p>
+    <div class="code"><pre><code>resource "aws_vpc_security_group_ingress_rule" "lb_https" {
+  security_group_id = aws_security_group.lb.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  description       = "HTTPS from anywhere"
+}
+
+resource "aws_lb_listener" "https" {
+  load_balancer_arn = aws_lb.web.arn
+  port              = 443
+  protocol          = "HTTPS"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  certificate_arn   = aws_acm_certificate_validation.web.certificate_arn
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.web.arn
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_vpc_security_group_ingress_rule</dt><dd>one inbound rule as its own resource (the current recommended style)</dd><dt>protocol = "HTTPS", port = 443</dt><dd>the TLS listener</dd><dt>ssl_policy</dt><dd>TLS 1.2 and 1.3</dd><dt>certificate_arn = …validation…</dt><dd>referencing the validation resource makes Terraform wait for ISSUED before creating the listener</dd><dt>default_action forward</dt><dd>same target group as before</dd></dl>
+    <p class="result"><b>You'll see</b> <code>aws_lb_listener.https: Creation complete after 1s</code>. The console's listener list shows <b>HTTPS:443</b> with the certificate and policy.</p>
+  </div>
+
+  <h3><span class="dot"></span>More than one certificate on one listener (SNI)</h3>
+  <p>One HTTPS listener can serve many domains. The browser sends the name it wants during the handshake (<b>Server Name Indication</b>, SNI), and the ALB picks the matching certificate. The listener's <b>default certificate</b> is used when nothing matches. Add more with <code>aws elbv2 add-<wbr>listener-<wbr>certificates --listener-arn "$HTTPS_LISTENER" --certificates CertificateArn=<wbr>arn:<wbr>…other-<wbr>cert</code> or the Terraform resource <code>aws_<wbr>lb_<wbr>listener_<wbr>certificate</code>. An ALB listener accepts up to 25 certificates besides the default (a raisable quota).</p>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Demo, part 6</div><h2>Redirect every HTTP request to HTTPS</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why leaving plain HTTP working is a problem</li><li>Console: edit the HTTP:80 default rule to "Redirect to URL", HTTPS 443, 301</li><li>301 versus 302, and what the <code>#{host}</code> placeholders mean</li><li>CLI <code>modify-listener</code> and the Terraform redirect action</li><li>HSTS: making browsers skip HTTP entirely</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=2149">Rahul Wagh · 35:49 · stop plain HTTP</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=2200">Rahul Wagh · 36:40 · edit the rule</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=2227">Rahul Wagh · 37:07 · redirect to URL</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=2254">Rahul Wagh · 37:34 · 301</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=2281">Rahul Wagh · 38:01 · test</a></div>
+
+  <p>Both URLs now work, and that is the problem: anyone who types the domain without <code>https://</code>, or follows an old link, still gets the unencrypted site. "We need to stop the HTTP request, or at least redirect it to HTTPS." The speaker corrects himself on the way: not block, but "let that request go and redirect it to HTTPS".</p>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>EC2 → <b>Load Balancers</b> → <code>test-lb</code> → <b>Listeners and rules</b> → click <b>HTTP:80</b>.</li>
+    <li>Select the <b>Default</b> rule → <b>Actions → Edit rule</b> (in some console versions: select the listener → <b>Manage listener → Edit listener</b>).</li>
+    <li>Change the routing action from <b>Forward to target groups</b> to <b>Redirect to URL</b>.</li>
+    <li>Choose <b>URI parts</b>: protocol <b>HTTPS</b>, port <b>443</b>. Leave host, path and query as they are (they keep the original values).</li>
+    <li>Status code: <b>301 – Permanently moved</b>: "any request landing on HTTP will be redirected to HTTPS, so it's only served from HTTPS."</li>
+    <li><b>Save changes</b> → "Successfully modified listener". Give it a minute.</li>
+    <li>In a new tab type <code>http://your-domain</code>: the address bar switches to <code>https://</code> and shows the padlock.</li>
+  </ol>
+  <div class="compare">
+    <div style="--hue:var(--c7)"><h4>301 Moved Permanently</h4><p>Browsers and search engines remember it and go straight to HTTPS next time. Use this for HTTP → HTTPS.</p></div>
+    <div style="--hue:var(--c9)"><h4>302 Found (temporary)</h4><p>Not remembered; every visit asks again. Use for temporary moves, maintenance pages, A/B experiments.</p></div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Turn the HTTP:80 listener into a permanent redirect to HTTPS, then check what a client sees.</p>
+    <div class="code"><pre><code>aws elbv2 modify-listener --listener-arn "$HTTP_LISTENER" \
+  --default-actions '[{
+    "Type": "redirect",
+    "RedirectConfig": {
+      "Protocol": "HTTPS",
+      "Port": "443",
+      "Host": "#{host}",
+      "Path": "/#{path}",
+      "Query": "#{query}",
+      "StatusCode": "HTTP_301"
+    }
+  }]'
+
+curl -sI http://example.com/hello?x=1 | grep -iE '^(HTTP|location)'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>modify-listener --default-actions</dt><dd>replace what the listener does when no other rule matches</dd><dt>"Type": "redirect"</dt><dd>the ALB answers itself, without touching the targets</dd><dt>"Protocol": "HTTPS", "Port": "443"</dt><dd>where to send the browser</dd><dt>#{host}, #{path}, #{query}</dt><dd>placeholders for the original request's host, path (without the leading slash, hence <code>/#{path}</code>) and query string; these are the defaults, written out for clarity</dd><dt>"StatusCode": "HTTP_301"</dt><dd>permanent; <code>HTTP_302</code> for temporary</dd><dt>curl -sI … | grep</dt><dd>show only the status line and the <code>Location</code> header</dd></dl>
+    <div class="code"><pre><code>HTTP/1.1 301 Moved Permanently
+Location: https://example.com:443/hello?x=1</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the path and query survive the redirect, so deep links keep working. <code>curl -L</code> would follow it and print the page.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>The HTTP:80 listener as a redirect (replace the forward action from the Route 53 lesson).</p>
+    <div class="code"><pre><code>resource "aws_lb_listener" "http" {
+  load_balancer_arn = aws_lb.web.arn
+  port              = 80
+  protocol          = "HTTP"
+
+  default_action {
+    type = "redirect"
+    redirect {
+      protocol    = "HTTPS"
+      port        = "443"
+      status_code = "HTTP_301"
+    }
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>type = "redirect"</dt><dd>no target group needed</dd><dt>redirect { … }</dt><dd>host, path and query default to the original values</dd><dt>port = "443"</dt><dd>a string in this block</dd></dl>
+    <p class="result"><b>You'll see</b> <code>~ type = "forward" -&gt; "redirect"</code> in the plan; the change is in place, no downtime.</p>
+  </div>
+  <div class="note tip"><span class="k">Going further: HSTS</span><p>The first visit to <code>http://</code> still crosses the network unencrypted before the redirect. The header <code>Strict-<wbr>Transport-<wbr>Security: max-age=31536000; includeSubDomains</code>, sent over HTTPS, tells browsers to use HTTPS for that domain for a year without asking. Send it from your application (or a CloudFront response headers policy). Only add it once every subdomain works over HTTPS.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Names</div><h2>www, wildcards, and several names on one certificate</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The video's closing point: www is a different name</li><li>Subject alternative names (SANs): one certificate, many names</li><li>Wildcards: what <code>*.example.com</code> covers and what it doesn't</li><li>Adding names to an existing setup without downtime</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=2307">Rahul Wagh · 38:27 · www is another name</a><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=2332">Rahul Wagh · 38:52 · new certificate</a></div>
+
+  <p>The video ends with a warning: if you also want <code>www.</code> in front of your domain, "there is again a different name, so you need to request a certificate for that particular domain name as well", push its validation record into Route 53, and then the www URL works too. The point is right: a certificate only covers the names written in it, and <code>www.example.com</code> is a different name from <code>example.com</code>. Browsers show <code>NET:<wbr>:<wbr>ERR_<wbr>CERT_<wbr>COMMON_<wbr>NAME_<wbr>INVALID</code> for a name that isn't listed.</p>
+  <p>You don't need a second certificate, though. One ACM certificate can carry several names, called <b>subject alternative names</b> (<b>SANs</b>): 10 names by default, up to 100 with a quota increase.</p>
+  <div class="tbl"><table>
+    <tr><th>Certificate names</th><th><code>example.com</code></th><th><code>www.example.com</code></th><th><code>api.example.com</code></th><th><code>a.b.example.com</code></th></tr>
+    <tr><td><code>example.com</code></td><td>yes</td><td>no</td><td>no</td><td>no</td></tr>
+    <tr><td><code>example.com</code> + <code>www.example.com</code></td><td>yes</td><td>yes</td><td>no</td><td>no</td></tr>
+    <tr><td><code>*.example.com</code></td><td><b>no</b></td><td>yes</td><td>yes</td><td><b>no</b></td></tr>
+    <tr><td><code>example.com</code> + <code>*.example.com</code></td><td>yes</td><td>yes</td><td>yes</td><td>no</td></tr>
+  </table></div>
+  <p>A <b>wildcard</b> (<code>*</code>) stands for exactly <b>one label</b>: it covers <code>www</code> and <code>api</code> but not the apex and not two levels down. The usual choice for a site is <code>example.com</code> plus <code>*.example.com</code>; both share one validation CNAME.</p>
+
+  <h3><span class="dot"></span>Adding www to a running site</h3>
+  <p>ACM can't add names to an issued certificate. You request a new one with all the names, validate it, swap it into the listener, then delete the old one. With the console: request the new certificate (Add another name: <code>www.example.com</code>), <b>Create records in Route 53</b>, wait for Issued, then the HTTPS listener → <b>Certificates</b> tab → <b>Change default</b>. Also create the DNS record for the new name:</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Point www at the same load balancer, then swap the listener's certificate for one that lists both names.</p>
+    <div class="code"><pre><code>aws route53 change-resource-record-sets --hosted-zone-id "$ZONE_ID" --change-batch "{
+  \"Changes\": [{ \"Action\": \"UPSERT\", \"ResourceRecordSet\": {
+    \"Name\": \"www.$DOMAIN\", \"Type\": \"A\",
+    \"AliasTarget\": { \"HostedZoneId\": \"$LB_ZONE\", \"DNSName\": \"dualstack.$LB_DNS\",
+                       \"EvaluateTargetHealth\": true } } }] }"
+
+aws elbv2 modify-listener --listener-arn "$HTTPS_LISTENER" \
+  --certificates CertificateArn="$NEW_CERT_ARN"
+
+aws acm describe-certificate --certificate-arn "$OLD_CERT_ARN" --query 'Certificate.InUseBy'
+aws acm delete-certificate --certificate-arn "$OLD_CERT_ARN"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>www alias</dt><dd>without a DNS record the name doesn't resolve, certificate or not</dd><dt>modify-listener --certificates</dt><dd>replaces the default certificate; existing connections are unaffected, new ones get the new certificate</dd><dt>InUseBy</dt><dd>lists the resources still using a certificate; must be empty before deleting</dd><dt>delete-certificate</dt><dd>fails with <code>ResourceInUseException</code> while anything uses it</dd></dl>
+    <p class="result"><b>You'll see</b> <code>[]</code> from <code>InUseBy</code> after the swap, and nothing from the delete. <code>curl -sI https:<wbr>/<wbr>/<wbr>www.<wbr>example.<wbr>com</code> now returns <code>200</code> instead of a certificate error.</p>
+  </div>
+  <div class="note tip"><span class="k">Redirect www to the apex (or the other way)</span><p>Pick one name as the real address. On the HTTPS listener add a rule: condition <b>Host header</b> = <code>www.example.com</code>, action <b>Redirect</b> to host <code>example.com</code>, 301. Search engines then see one site, not two.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Beyond the video</div><h2>Regions, CloudFront's us-east-1 rule, and other services</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Certificates are regional: request in the region of the resource</li><li>CloudFront (and edge-optimized API Gateway) need the certificate in <b>us-east-1</b></li><li>Two providers in Terraform for two regions</li><li>Which services take ACM certificates, and which don't</li></ul></div>
+
+  <p>The video works in one region, Frankfurt, where both the certificate and the ALB live. That is the general rule: <b>an ACM certificate can only be used in the region where it was requested</b>. A load balancer in eu-central-1 needs a certificate in eu-central-1; a second ALB in us-west-2 needs its own certificate there (the same DNS validation record works for both).</p>
+  <p>The exception is <b>CloudFront</b>. It is a global service, configured through us-east-1 (N. Virginia), and it only accepts certificates from <b>us-east-1</b>, wherever your origin is. The same applies to <b>edge-optimized</b> API Gateway custom domains; <b>regional</b> API Gateway domains use a certificate from their own region.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 290" role="img" aria-label="Two AWS regions. In eu-central-1 an ACM certificate is attached to the Application Load Balancer there. In us-east-1 a second ACM certificate for the same domain is attached to a CloudFront distribution, which is global and serves users at edge locations worldwide, fetching from the ALB origin. Both certificates are validated by the same CNAME record in Route 53, which is global.">
+      <defs><marker id="acm-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="20" width="320" height="170" rx="14" class="d-box"/>
+      <text x="26" y="44" class="d-th">REGION us-east-1 (N. Virginia)</text>
+      <rect x="30" y="60" width="130" height="60" rx="10" class="d-soft"/>
+      <text x="95" y="86" text-anchor="middle" class="d-tb">ACM cert</text>
+      <text x="95" y="106" text-anchor="middle" class="d-ts">example.com</text>
+      <rect x="190" y="60" width="124" height="60" rx="10" class="d-soft"/>
+      <text x="252" y="86" text-anchor="middle" class="d-tb">CloudFront</text>
+      <text x="252" y="106" text-anchor="middle" class="d-ts">global edges</text>
+      <line x1="162" y1="90" x2="186" y2="90" class="d-hue" marker-end="url(#acm-ar4)"/>
+      <text x="30" y="150" class="d-ts">also: edge-optimized API Gateway</text>
+      <text x="30" y="168" class="d-ts">custom domains</text>
+      <rect x="370" y="20" width="320" height="170" rx="14" class="d-box"/>
+      <text x="386" y="44" class="d-th">REGION eu-central-1 (Frankfurt)</text>
+      <rect x="390" y="60" width="130" height="60" rx="10" class="d-soft"/>
+      <text x="455" y="86" text-anchor="middle" class="d-tb">ACM cert</text>
+      <text x="455" y="106" text-anchor="middle" class="d-ts">example.com</text>
+      <rect x="550" y="60" width="124" height="60" rx="10" class="d-soft"/>
+      <text x="612" y="86" text-anchor="middle" class="d-tb">ALB test-lb</text>
+      <text x="612" y="106" text-anchor="middle" class="d-ts">HTTPS:443</text>
+      <line x1="522" y1="90" x2="546" y2="90" class="d-hue" marker-end="url(#acm-ar4)"/>
+      <text x="390" y="150" class="d-ts">also: regional API Gateway, App Runner,</text>
+      <text x="390" y="168" class="d-ts">Beanstalk in this region</text>
+      <rect x="200" y="222" width="300" height="56" rx="10" class="d-box"/>
+      <text x="350" y="246" text-anchor="middle" class="d-tb">Route 53 (global)</text>
+      <text x="350" y="266" text-anchor="middle" class="d-ts">one validation CNAME serves both certificates</text>
+      <line x1="230" y1="220" x2="110" y2="194" class="d-line d-dash" marker-end="url(#acm-ar4)"/>
+      <line x1="470" y1="220" x2="520" y2="194" class="d-line d-dash" marker-end="url(#acm-ar4)"/>
+    </svg>
+    <figcaption>A certificate is used in its own region only. For CloudFront in front of the Frankfurt ALB you need two certificates: one in us-east-1 for the distribution, one in eu-central-1 for the ALB (if CloudFront talks HTTPS to it). Both validate through the same Route 53 record. CloudFront fetches from the ALB as its origin.</figcaption>
+  </figure>
+  <p>In Terraform you express two regions with two provider blocks:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>A us-east-1 certificate for CloudFront next to resources in eu-central-1, validated with the same Route 53 records.</p>
+    <div class="code"><pre><code>provider "aws" {
+  region = "eu-central-1"
+}
+
+provider "aws" {
+  alias  = "use1"
+  region = "us-east-1"
+}
+
+resource "aws_acm_certificate" "cdn" {
+  provider                  = aws.use1
+  domain_name               = "example.com"
+  subject_alternative_names = ["*.example.com"]
+  validation_method         = "DNS"
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_acm_certificate_validation" "cdn" {
+  provider                = aws.use1
+  certificate_arn         = aws_acm_certificate.cdn.arn
+  validation_record_fqdns = [for r in aws_route53_record.cert_validation : r.fqdn]
+}
+
+# in aws_cloudfront_distribution:
+#   aliases = ["example.com", "www.example.com"]
+#   viewer_certificate {
+#     acm_certificate_arn      = aws_acm_certificate_validation.cdn.certificate_arn
+#     ssl_support_method       = "sni-only"
+#     minimum_protocol_version = "TLSv1.2_2021"
+#   }</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>provider "aws" alias = "use1"</dt><dd>a second, named provider for us-east-1</dd><dt>provider = aws.use1</dt><dd>create this certificate (and wait for it) in us-east-1</dd><dt>validation_record_fqdns</dt><dd>the records from chapter 5; ACM in every region accepts the same CNAME, as long as the names match. If this certificate has names the other doesn't, add its own record resources</dd><dt>aliases</dt><dd>CloudFront's "alternate domain names"; each must be covered by the certificate</dd><dt>ssl_support_method = "sni-only"</dt><dd>free; the old dedicated-IP option costs $600 a month</dd><dt>minimum_protocol_version</dt><dd>TLS 1.2 and newer for viewers</dd></dl>
+    <p class="result"><b>Result:</b> the distribution accepts <code>https://example.com</code>. Picking a certificate from another region fails with "The specified SSL certificate doesn't exist, isn't in us-east-1 region, isn't valid, or doesn't include a valid certificate chain".</p>
+  </div>
+
+  <h3><span class="dot"></span>Where ACM certificates can be used</h3>
+  <div class="tbl"><table>
+    <tr><th>Can use (integrated)</th><th>Cannot use directly</th></tr>
+    <tr><td>Application, Network and Classic Load Balancers · CloudFront · API Gateway custom domains · App Runner · Amplify Hosting · Elastic Beanstalk (through its load balancer) · AWS Nitro Enclaves (ACM for Nitro Enclaves) · CloudFormation and Terraform to wire them up</td><td>An EC2 instance running nginx or Apache directly · containers terminating TLS themselves · servers outside AWS. For these: an exportable public certificate, an imported certificate you manage, or Let's Encrypt on the server (<a href="#ch10">ch 10</a>)</td></tr>
+  </table></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"You created a certificate in eu-west-1 and it doesn't show up when you configure CloudFront. Why?" CloudFront only uses ACM certificates from us-east-1. Request (or import) the certificate in us-east-1; DNS validation can reuse the existing CNAME. The same certificate ARN can't move between regions.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Beyond the video</div><h2>Renewal, imported and exportable certificates, and private CA</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>How managed renewal works, and the two things that stop it</li><li>Watching expiry: EventBridge, the DaysToExpiry metric, Health events</li><li>Importing a certificate from another CA, and why you must renew it yourself</li><li>Exportable public certificates for servers ACM can't attach to</li><li>Private certificates with AWS Private CA, briefly</li></ul></div>
+
+  <h3><span class="dot"></span>Managed renewal</h3>
+  <p>Every certificate expires; that limits the damage if a private key leaks. For years public certificates lasted about 13 months. The browser makers and CAs (the <b>CA/Browser Forum</b>) agreed to shorten that in steps: about 200 days from March 2026, about 100 days from 2027, and 47 days by 2029. Renewing by hand on that schedule would be a full-time job; ACM does it for you.</p>
+  <ul>
+    <li>ACM starts renewing an Amazon-issued certificate <b>60 days before it expires</b> (proportionally earlier for shorter lifetimes). The new certificate keeps the <b>same ARN</b>, and ACM deploys it to the load balancer or distribution by itself. Nothing to change in Terraform.</li>
+    <li><b>DNS-validated</b>: renewal is fully automatic while the validation CNAME is still in DNS and the certificate is <b>in use</b> by an integrated service.</li>
+    <li><b>Email-validated</b>: someone must click the approval email again each time. Easy to miss; prefer DNS.</li>
+    <li>What breaks renewal: deleting the validation CNAME ("cleaning up DNS"), moving the domain's DNS to a provider without re-creating it, a CAA record that no longer allows Amazon, or the domain expiring at the registrar.</li>
+  </ul>
+  <figure class="figure">
+    <svg viewBox="0 0 700 220" role="img" aria-label="A certificate's life as a bar from issue to expiry, about 200 days. Sixty days before expiry ACM starts managed renewal: it checks the validation CNAME, issues a new certificate under the same ARN and deploys it to the load balancer. Expiry events begin 45 days before expiry only if the certificate has not been renewed. If the CNAME is missing, renewal stays pending and the certificate expires.">
+      <defs><marker id="acm-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="40" y="60" width="440" height="36" rx="8" class="d-soft"/>
+      <rect x="480" y="60" width="180" height="36" rx="8" class="d-box"/>
+      <text x="56" y="83" class="d-tb">certificate in use (same ARN)</text>
+      <text x="494" y="83" class="d-tb">renewal window</text>
+      <text x="40" y="44" class="d-tm">issued</text>
+      <text x="470" y="44" class="d-tm">−60 days</text>
+      <text x="610" y="44" class="d-tm">expiry</text>
+      <line x1="480" y1="50" x2="480" y2="106" class="d-hue"/>
+      <line x1="660" y1="50" x2="660" y2="106" class="d-line"/>
+      <line x1="530" y1="100" x2="530" y2="136" class="d-line" marker-end="url(#acm-ar5)"/>
+      <rect x="380" y="140" width="300" height="66" rx="10" class="d-box"/>
+      <text x="394" y="162" class="d-t">ACM checks the validation CNAME,</text>
+      <text x="394" y="180" class="d-t">issues a new cert, same ARN, and</text>
+      <text x="394" y="198" class="d-t">redeploys it to the ALB by itself</text>
+      <rect x="40" y="140" width="300" height="66" rx="10" class="d-box d-dash"/>
+      <text x="54" y="162" class="d-t">CNAME deleted or DNS moved?</text>
+      <text x="54" y="180" class="d-ts">renewal → PENDING_VALIDATION, expiry</text>
+      <text x="54" y="198" class="d-ts">events from −45 days, then it expires</text>
+    </svg>
+    <figcaption>Managed renewal for a DNS-validated certificate. You do nothing as long as the CNAME stays in DNS and the certificate stays attached to a service. The bar lengths assume the roughly 200-day lifetimes in force since 2026.</figcaption>
+  </figure>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>List certificates that are expiring, check one certificate's renewal status, and set when ACM starts sending expiry events.</p>
+    <div class="code"><pre><code>aws acm list-certificates --region eu-central-1 \
+  --query 'CertificateSummaryList[].[DomainName,Status,NotAfter,RenewalEligibility,InUse]' --output table
+
+aws acm describe-certificate --region eu-central-1 --certificate-arn "$CERT_ARN" \
+  --query 'Certificate.{Renewal:RenewalEligibility,Status:RenewalSummary.RenewalStatus,InUseBy:InUseBy}'
+
+aws acm put-account-configuration --region eu-central-1 \
+  --expiry-events DaysBeforeExpiry=30 --idempotency-token expirycfg1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>list-certificates --query …</dt><dd>one row per certificate: name, status, expiry date, whether ACM can renew it, whether it is attached</dd><dt>RenewalEligibility</dt><dd><code>ELIGIBLE</code> or <code>INELIGIBLE</code> (imported certificates, or unused ones)</dd><dt>RenewalSummary.RenewalStatus</dt><dd>appears once renewal has started: <code>PENDING_AUTO_RENEWAL</code>, <code>PENDING_VALIDATION</code>, <code>SUCCESS</code> or <code>FAILED</code></dd><dt>InUseBy</dt><dd>the ARNs of load balancers or distributions using it</dd><dt>put-account-configuration --expiry-events</dt><dd>start the daily "approaching expiration" events this many days before expiry (default 45)</dd></dl>
+    <p class="result"><b>You'll see</b> a table like <code>example.com | ISSUED | 2027-<wbr>06-<wbr>21T23:<wbr>59:<wbr>59+00:<wbr>00 | ELIGIBLE | True</code>. A <code>PENDING_VALIDATION</code> renewal status means ACM can't find the validation record any more: fix DNS before the date.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">EventBridge rule JSON</span>An event pattern that matches ACM's daily expiry warnings; send it to an SNS topic or a chat webhook.</p>
+    <div class="code"><pre><code>{
+  "source": ["aws.acm"],
+  "detail-type": ["ACM Certificate Approaching Expiration"]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>source aws.acm</dt><dd>events emitted by Certificate Manager in that region</dd><dt>detail-type</dt><dd>sent daily for each certificate within the configured window; <code>detail.DaysToExpiry</code> holds the count</dd></dl>
+    <p class="result"><b>Also:</b> the CloudWatch metric <code>AWS/<wbr>CertificateManager</code> <code>DaysToExpiry</code> (per certificate) can drive an alarm, and AWS Health sends notices for renewals that need action. For a healthy DNS-validated certificate you should never receive these; if you do, something is wrong with validation.</p>
+  </div>
+
+  <h3><span class="dot"></span>Importing a certificate</h3>
+  <p>Sometimes the certificate must come from a particular CA (an Extended Validation certificate, a customer contract, a company CA). You can <b>import</b> it into ACM and attach it to load balancers and CloudFront like any other. ACM does <b>not</b> renew imported certificates: you buy the renewal and re-import it under the same ARN before it expires.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Import a PEM certificate with its unencrypted private key and chain; later, re-import the renewed one into the same ARN.</p>
+    <div class="code"><pre><code>IMP_ARN=$(aws acm import-certificate --region eu-central-1 \
+  --certificate fileb://certificate.pem \
+  --private-key fileb://private-key.pem \
+  --certificate-chain fileb://chain.pem \
+  --tags Key=Name,Value=example-com-ev \
+  --query CertificateArn --output text)
+
+# a year later, same ARN, so listeners pick it up automatically
+aws acm import-certificate --region eu-central-1 --certificate-arn "$IMP_ARN" \
+  --certificate fileb://certificate-2027.pem --private-key fileb://private-key-2027.pem \
+  --certificate-chain fileb://chain.pem</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>fileb://</dt><dd>read the file as raw bytes (required for these PEM inputs in CLI v2)</dd><dt>--certificate</dt><dd>your server certificate only, PEM encoded</dd><dt>--private-key</dt><dd>must be unencrypted (no passphrase); RSA 2048+ or ECDSA P-256/P-384</dd><dt>--certificate-chain</dt><dd>the intermediate CA certificates, so browsers can build the path to a trusted root</dd><dt>--certificate-arn on re-import</dt><dd>replaces the certificate in place; everything using that ARN serves the new one</dd></dl>
+    <p class="result"><b>You'll see</b> the ARN, and in the console the type <b>Imported</b> with <b>Renewal eligibility: Ineligible</b>. Put the expiry date in a calendar and an alarm on <code>DaysToExpiry</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Exportable public certificates</h3>
+  <p>Since mid-2025, ACM can issue a public certificate whose private key you can <b>export</b>, for places ACM can't attach to: nginx on an EC2 instance, a container, a server on premises. You choose this when requesting (<b>Allow export: Enable export</b>). Unlike normal ACM certificates these are <b>charged per certificate</b> (see the ACM pricing page); ACM still renews them, but you must export and install each renewed copy yourself, typically from an automation triggered by an ACM renewal event.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Request an exportable certificate, then (once issued) export the certificate, chain and passphrase-protected key, and decrypt the key for nginx.</p>
+    <div class="code"><pre><code>EXP_ARN=$(aws acm request-certificate --region eu-central-1 \
+  --domain-name app.example.com --validation-method DNS \
+  --options Export=ENABLED --query CertificateArn --output text)
+
+# ... create the validation CNAME as in chapter 5, wait for ISSUED ...
+
+openssl rand -base64 24 &gt; passphrase.txt
+aws acm export-certificate --region eu-central-1 --certificate-arn "$EXP_ARN" \
+  --passphrase fileb://passphrase.txt &gt; export.json
+jq -r .Certificate export.json &gt; cert.pem
+jq -r .CertificateChain export.json &gt; chain.pem
+jq -r .PrivateKey export.json &gt; key.enc.pem
+openssl pkey -in key.enc.pem -passin file:passphrase.txt -out key.pem
+cat cert.pem chain.pem &gt; fullchain.pem</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--options Export=ENABLED</dt><dd>make the certificate exportable; this can't be changed afterwards</dd><dt>openssl rand -base64 24</dt><dd>a random passphrase to protect the key while it leaves ACM</dd><dt>export-certificate --passphrase</dt><dd>returns JSON with <code>Certificate</code>, <code>CertificateChain</code> and an encrypted <code>PrivateKey</code></dd><dt>jq -r</dt><dd>write each field to its own PEM file</dd><dt>openssl pkey -passin</dt><dd>decrypt the key with the passphrase into the plain form nginx needs</dd><dt>fullchain.pem</dt><dd>server certificate followed by the chain, what nginx's <code>ssl_certificate</code> expects; <code>ssl_certificate_key</code> points at <code>key.pem</code></dd></dl>
+    <p class="result"><b>Careful:</b> the decrypted key is now a secret on disk. Store it with <code>chmod 600</code>, ideally fetch it at boot from Secrets Manager rather than baking it into images, and delete the export files.</p>
+  </div>
+
+  <h3><span class="dot"></span>Private certificates: AWS Private CA</h3>
+  <p>Public CAs only sign names that exist in public DNS. For internal names (<code>api.corp.internal</code>), mutual TLS between services, or device certificates, you run your <b>own</b> CA with <b>AWS Private CA</b>. ACM can then issue private certificates from it (<code>aws acm request-certificate --domain-name api.corp.internal -<wbr>-<wbr>certificate-<wbr>authority-<wbr>arn arn:aws:acm-pca:…</code>), with no validation step and with managed renewal. Only machines that trust your CA's root accept them. A general-purpose private CA costs several hundred dollars a month (a cheaper short-lived-certificate mode exists), so it is a decision for an organisation, not a demo.</p>
+  <div class="tbl"><table>
+    <tr><th>Kind</th><th>Issued by</th><th>Trusted by</th><th>Renewal</th><th>Cost</th></tr>
+    <tr><td>ACM public</td><td>Amazon Trust Services</td><td>All browsers</td><td>Automatic (DNS-validated)</td><td>Free with integrated services</td></tr>
+    <tr><td>ACM public, exportable</td><td>Amazon Trust Services</td><td>All browsers</td><td>ACM renews; you redeploy</td><td>Per certificate</td></tr>
+    <tr><td>Imported</td><td>Any CA you choose</td><td>Depends on that CA</td><td>You re-import</td><td>Free in ACM; you pay the CA</td></tr>
+    <tr><td>ACM private</td><td>Your AWS Private CA</td><td>Only machines trusting your root</td><td>Automatic</td><td>Private CA monthly fee</td></tr>
+  </table></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Putting it together</div><h2>Debugging, production rules, and clean-up</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Symptom → cause → fix for the problems people actually hit</li><li>Production rules for certificates and HTTPS listeners</li><li>An IAM policy for the people who manage certificates</li><li>What this lesson costs, and how to delete it all</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_bEPuvrjB5Y?t=2307">Rahul Wagh · 38:27 · recap</a></div>
+
+  <p>The video closes with the full chain working: Route 53 → ALB with an HTTPS listener and an ACM certificate → EC2, with HTTP redirected to HTTPS. "This is how you set up your SSL and redirect your normal HTTP request to HTTPS." Here is what goes wrong when you do it for real.</p>
+
+  <h3><span class="dot"></span>Symptoms and fixes</h3>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr>
+    <tr><td>Certificate stuck at <b>Pending validation</b></td><td>Validation CNAME not visible publicly: delegation not done, wrong zone, name doubled, CAA blocks Amazon</td><td><code>dig _xxxx.example.com CNAME +short</code>; checklist in <a href="#ch5">ch 5</a></td></tr>
+    <tr><td><b>Validation timed out</b></td><td>Not validated within 72 hours</td><td>Delete it, request again, create the record first thing</td></tr>
+    <tr><td>Certificate missing from the listener's dropdown</td><td>Different region, or not yet Issued</td><td>Request in the ALB's region (us-east-1 for CloudFront)</td></tr>
+    <tr><td><code>https://</code> times out, <code>http://</code> works</td><td>Security group has no inbound 443, or no HTTPS listener</td><td>Add the rule and listener (<a href="#ch6">ch 6</a>)</td></tr>
+    <tr><td><code>NET:<wbr>:<wbr>ERR_<wbr>CERT_<wbr>COMMON_<wbr>NAME_<wbr>INVALID</code></td><td>The name in the address bar isn't on the certificate (www, a subdomain, or the raw ALB DNS name)</td><td>Add SANs or a wildcard (<a href="#ch8">ch 8</a>); always browse by your domain, never the <code>elb.amazonaws.com</code> name</td></tr>
+    <tr><td>Too many redirects</td><td>CloudFront talks HTTP to the ALB and the ALB redirects to HTTPS, forever</td><td>Origin protocol policy HTTPS only (with a certificate on the ALB), or match viewer</td></tr>
+    <tr><td>502 Bad Gateway after switching targets to HTTPS</td><td>Target group protocol HTTPS but the instance only speaks HTTP (or the reverse)</td><td>Match the target group protocol and port to what the app serves</td></tr>
+    <tr><td>Can't delete a certificate: <code>ResourceInUseException</code></td><td>Still attached to a listener or distribution</td><td><code>describe-certificate --query Certificate.InUseBy</code>, detach, then delete</td></tr>
+    <tr><td>Renewal status <code>PENDING_VALIDATION</code></td><td>Validation CNAME removed or DNS moved</td><td>Recreate the CNAME from the certificate's details page</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Production rules</h3>
+  <ul>
+    <li><b>DNS validation, always</b>, with the validation records managed in the same Terraform code as the certificate, so nobody "cleans them up".</li>
+    <li><b>Certificates in code</b> with <code>create_before_destroy</code>, and listeners referencing <code>aws_<wbr>acm_<wbr>certificate_<wbr>validation</code> (<a href="#ch5">ch 5</a>).</li>
+    <li><b>HTTPS everywhere</b>: 301 redirect on port 80, HSTS once all subdomains work, a modern security policy (TLS 1.2+). Revisit the policy yearly; AWS adds newer ones (including post-quantum key exchange options).</li>
+    <li><b>CAA record</b> allowing only <code>amazon.com</code> (and any other CA you really use) so no other CA can be tricked into issuing for your domain.</li>
+    <li><b>Monitor expiry anyway</b>: an EventBridge rule on "ACM Certificate Approaching Expiration" catches imported certificates and broken renewals.</li>
+    <li><b>Encryption to the targets</b> if compliance requires it: HTTPS target group with a certificate on the instances (self-signed is accepted by the ALB, which doesn't validate target certificates).</li>
+    <li><b>Least privilege</b>: few people need <code>acm:DeleteCertificate</code> or <code>acm:ExportCertificate</code>.</li>
+  </ul>
+  <div class="term">
+    <p class="does"><span class="tag">IAM policy JSON</span>Let a deployment role request, describe and tag certificates and attach them to listeners, but never delete or export them.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ManageCertificates",
+      "Effect": "Allow",
+      "Action": [
+        "acm:RequestCertificate",
+        "acm:DescribeCertificate",
+        "acm:ListCertificates",
+        "acm:ListTagsForCertificate",
+        "acm:AddTagsToCertificate",
+        "acm:GetCertificate"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AttachToListeners",
+      "Effect": "Allow",
+      "Action": [
+        "elasticloadbalancing:CreateListener",
+        "elasticloadbalancing:ModifyListener",
+        "elasticloadbalancing:AddListenerCertificates"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "NeverDeleteOrExport",
+      "Effect": "Deny",
+      "Action": ["acm:DeleteCertificate", "acm:ExportCertificate"],
+      "Resource": "*"
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>RequestCertificate … GetCertificate</dt><dd>what Terraform needs to create and read certificates (GetCertificate returns the public certificate body, not the key)</dd><dt>Resource "*"</dt><dd>RequestCertificate and ListCertificates can't be limited to an ARN; in a real policy, scope the others to <code>arn:aws:acm:eu-central-1:111122223333:<wbr>certificate/*</code></dd><dt>elasticloadbalancing:…</dt><dd>attach certificates to listeners (scope to your load balancers' ARNs)</dd><dt>Effect Deny</dt><dd>an explicit deny wins over any allow from another policy</dd></dl>
+    <p class="result"><b>Result:</b> <code>terraform apply</code> can create certificates and listeners; a <code>terraform destroy</code> of a certificate fails with <code>AccessDenied</code>, which forces a human with more rights to approve it. See <a href="../aws/iam.html">IAM</a>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Cost and clean-up</h3>
+  <div class="note careful"><span class="k">Cost warning</span><p>Public ACM certificates used with load balancers and CloudFront are free. The rest of this lesson is not: the ALB is billed every hour plus capacity units, each public IPv4 address (the ALB's and the instance's) costs $0.005 an hour, the instance is billed while running, and the hosted zone $0.50 a month. Delete it when you are done.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Remove everything this lesson created, in an order AWS accepts.</p>
+    <div class="code"><pre><code>aws elbv2 delete-load-balancer --load-balancer-arn "$LB_ARN"
+aws elbv2 wait load-balancers-deleted --load-balancer-arns "$LB_ARN"
+aws elbv2 delete-target-group --target-group-arn "$TG_ARN"
+aws acm delete-certificate --region eu-central-1 --certificate-arn "$CERT_ARN"
+
+aws ec2 terminate-instances --instance-ids "$WEB"
+aws ec2 wait instance-terminated --instance-ids "$WEB"
+aws ec2 delete-security-group --group-id "$WEB_SG"
+aws ec2 delete-security-group --group-id "$LB_SG"
+aws ec2 detach-internet-gateway --internet-gateway-id "$IGW" --vpc-id "$VPC"
+aws ec2 delete-internet-gateway --internet-gateway-id "$IGW"
+aws ec2 delete-subnet --subnet-id "$SUB_A"
+aws ec2 delete-subnet --subnet-id "$SUB_B"
+aws ec2 delete-route-table --route-table-id "$RT"
+aws ec2 delete-vpc --vpc-id "$VPC"
+
+# DNS: delete the alias A records and the validation CNAMEs (see Route 53 ch 12),
+# and the hosted zone only if you no longer use the domain.</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>load balancer first</dt><dd>deleting it removes its listeners and frees the certificate and target group</dd><dt>delete-certificate</dt><dd>works once nothing uses it; free certificates cost nothing to keep, but tidy accounts are easier to audit</dd><dt>instance before security groups</dt><dd>groups in use can't be deleted</dd><dt>gateway, subnets, route table, VPC</dt><dd>the VPC can only go when it's empty</dd><dt>DNS records</dt><dd>the list-and-delete script is in <a href="route53.html#ch12">Route 53 chapter 12</a></dd></dl>
+    <p class="result"><b>Check</b> with <code>aws acm list-certificates --region eu-central-1</code> and <code>aws elbv2 describe-<wbr>load-<wbr>balancers</code>; both should return empty lists. With Terraform, <code>terraform destroy</code>.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How do you give an AWS-hosted web app HTTPS, end to end?" Domain in Route 53 (or delegated to it) → ACM public certificate with the apex and a wildcard, DNS-validated through a CNAME managed in Terraform → HTTPS:443 listener on the ALB with a TLS 1.2+ policy and that certificate → port 80 redirects with 301 → alias A/AAAA records to the ALB → security group allows 443 → CloudFront in front needs a second certificate in us-east-1 → renewal is automatic as long as the CNAME stays; alert on expiry events for anything imported.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the video in order, and the chapter of this page that explains it. Tap a time to open the video there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>1 video · 0:00–39:56 (whole video)</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>(ACM) AWS Certificate Manager Course | Route 53 | Load Balancer - Part 16</b><small>Rahul Wagh · 39:56 · whole video · chapters: Introduction, VPC, Subnet, Internet gateway, Route table, EC2, Load balancer, Route 53, Certificate Manager</small></span></summary>
+    <div class="vbody">
+      <p>A console walk-through. After a diagram of the target design, it builds a VPC with two public subnets, an internet gateway and a public route table, an Ubuntu EC2 instance with an Apache user-data script, a target group and an internet-facing Application Load Balancer. It creates a Route 53 hosted zone, recaps delegating a domain bought at Google Domains, and points the domain at the ALB with an alias record. Then it requests a public ACM certificate with DNS validation and RSA 2048, pushes the validation CNAME into Route 53 with one button, waits for Issued, adds an HTTPS:443 listener with the certificate, opens port 443 in the load balancer's security group, and changes the HTTP:80 listener into a 301 redirect to HTTPS. It ends by noting that www needs its own certificate name.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Request the certificate in the load balancer's region; choose DNS validation.</li><li>"Create records in Route 53" writes the validation CNAME; status turns Issued within minutes.</li><li>The certificate goes on an HTTPS listener (port 443) on the ALB.</li><li>The security group must allow 443, or HTTPS times out.</li><li>Redirect HTTP:80 to HTTPS:443 with a 301.</li><li>Every name users type (www too) must be on a certificate.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=0">0:00</a></td><td>Plan: user → Route 53 → ALB → EC2; ACM issues the certificate (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=26">0:26</a></td><td>Certificate records go into Route 53, then the URL works over HTTPS (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=51">0:51</a></td><td>Steps: account, VPC, subnet, internet gateway, route table, EC2 (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=77">1:17</a></td><td>Then the ALB reachable by its DNS name, then Route 53 (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=104">1:44</a></td><td>The URL is still HTTP; ACM is needed for HTTPS (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=129">2:09</a></td><td>Demo starts in the AWS console (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=156">2:36</a></td><td>Create VPC "VPC only": test-vpc, 12.0.0.0/16 (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=182">3:02</a></td><td>VPC created; open Subnets (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=208">3:28</a></td><td>Create subnet in test-vpc: test-public-subnet-1a (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=235">3:55</a></td><td>Zone eu-central-1a, 12.0.1.0/24; a second subnet for availability (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=261">4:21</a></td><td>Subnet 1b in eu-central-1b, 12.0.2.0/24 (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=288">4:48</a></td><td>Subnets created; create internet gateway (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=313">5:13</a></td><td>Internet gateway test-igw (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=340">5:40</a></td><td>Attach the gateway to test-vpc (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=365">6:05</a></td><td>Create route table test-rt-public (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=418">6:58</a></td><td>Associate both subnets with the route table (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=444">7:24</a></td><td>Edit routes: 0.0.0.0/0 → test-igw (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=498">8:18</a></td><td>Launch EC2: test-ec2, Ubuntu, t2.micro, key pair (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=551">9:11</a></td><td>Network settings: test-vpc, subnet 1a, auto-assign public IP (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=603">10:03</a></td><td>Security group: SSH and HTTP from anywhere; 8 GiB storage (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=629">10:29</a></td><td>User data installs Apache and writes the host name (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=682">11:22</a></td><td>Instance running; Apache page on the public IP (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=708">11:48</a></td><td>Next: the application load balancer (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=733">12:13</a></td><td>First a target group: a logical group of instances (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=788">13:08</a></td><td>test-tg, HTTP, IPv4, test-vpc, HTTP1, default health check (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=843">14:03</a></td><td>Instance included; create the load balancer (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=869">14:29</a></td><td>test-lb, internet-facing, IPv4, test-vpc (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=922">15:22</a></td><td>Security group for 22 and 80; 443 to come later (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=975">16:15</a></td><td>test-sg-lb created and selected; listener on port 80 (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1027">17:07</a></td><td>Target group selected; create load balancer (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1052">17:32</a></td><td>Active; the ALB DNS name opens the page (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1105">18:25</a></td><td>Route 53 is global, not in a region or VPC (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1155">19:15</a></td><td>Create a hosted zone for test.xyz, public (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1236">20:36</a></td><td>The new zone's NS and SOA records (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1288">21:28</a></td><td>Compare with the real zone: same records (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1339">22:19</a></td><td>Name server concept: registrar versus AWS name servers (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1394">23:14</a></td><td>Copy AWS NS values into the registrar's DNS settings (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1445">24:05</a></td><td>Registrar shows the same ns-652.awsdns values (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1497">24:57</a></td><td>Create an A record: simple routing (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1549">25:49</a></td><td>Alias to Application Load Balancer, Europe (Frankfurt) (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1600">26:40</a></td><td>Record created; pending, then in sync (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1651">27:31</a></td><td>Domain works over HTTP; next HTTPS (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1705">28:25</a></td><td>Certificate Manager → Request a certificate → public (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1756">29:16</a></td><td>Fully qualified domain name copied from the hosted zone (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1782">29:42</a></td><td>DNS validation chosen; email validation explained; RSA 2048 (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1807">30:07</a></td><td>Request; status pending validation (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1833">30:33</a></td><td>Certificate details: the record to push into Route 53 (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1858">30:58</a></td><td>Create records in Route 53 → success (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1885">31:25</a></td><td>New CNAME in the hosted zone matches ACM (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1912">31:52</a></td><td>Status Issued (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1939">32:19</a></td><td>Load balancer listeners: only HTTP so far (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1965">32:45</a></td><td>Add listener HTTPS, port 443, forward to test-tg (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=1991">33:11</a></td><td>Secure listener settings: certificate from ACM (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=2017">33:37</a></td><td>Two listeners; security group needs HTTPS too (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=2070">34:30</a></td><td>Inbound rule HTTPS from anywhere; save (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=2097">34:57</a></td><td>Inbound allows HTTP, HTTPS and SSH (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=2123">35:23</a></td><td>HTTP tab: "not secure"; HTTPS tab: secure (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=2175">36:15</a></td><td>Next: redirect HTTP to HTTPS (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=2227">37:07</a></td><td>HTTP:80 default rule → edit → redirect to URL (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=2254">37:34</a></td><td>HTTPS, port 443, status 301 permanently moved (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=2281">38:01</a></td><td>Test: http:// redirects to https:// (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=2332">38:52</a></td><td>www needs its own certificate (or a SAN) (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_bEPuvrjB5Y?t=2357">39:17</a></td><td>Wrap-up; subscription and membership plugs (promotion, skipped) (<a href="#ch11">ch 11</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>ACM</dt><dd>AWS Certificate Manager: issues, stores, deploys and renews TLS certificates.</dd>
+    <dt>AWS Private CA</dt><dd>A certificate authority you own in AWS, for internal names that only your machines trust.</dd>
+    <dt>CA (certificate authority)</dt><dd>An organisation browsers trust to sign certificates; for ACM, Amazon Trust Services.</dd>
+    <dt>CA/Browser Forum</dt><dd>The body of CAs and browser makers that sets rules such as maximum certificate lifetime.</dd>
+    <dt>CAA record</dt><dd>DNS record listing which CAs may issue certificates for the domain.</dd>
+    <dt>Certificate chain</dt><dd>The intermediate CA certificates linking your certificate to a trusted root.</dd>
+    <dt>DNS validation</dt><dd>Proving domain control by creating a CNAME that ACM looks up; also used for every renewal.</dd>
+    <dt>ECDSA</dt><dd>Elliptic-curve key type (P-256, P-384): small keys, fast handshakes.</dd>
+    <dt>Email validation</dt><dd>Proving domain control by clicking a link sent to admin-type addresses of the domain.</dd>
+    <dt>Exportable certificate</dt><dd>An ACM public certificate (paid) whose private key you can export for your own servers.</dd>
+    <dt>HSTS</dt><dd>HTTP Strict Transport Security header: tells browsers to use only HTTPS for a domain.</dd>
+    <dt>HTTPS</dt><dd>HTTP inside a TLS connection, usually port 443.</dd>
+    <dt>Imported certificate</dt><dd>A certificate from another CA uploaded to ACM; you renew it yourself.</dd>
+    <dt>Listener</dt><dd>A port and protocol a load balancer accepts (HTTP:80, HTTPS:443), with rules for what to do.</dd>
+    <dt>Managed renewal</dt><dd>ACM renewing and redeploying a certificate before it expires, same ARN.</dd>
+    <dt>Private key</dt><dd>The secret half of the key pair; proves the server owns the certificate. ACM never shows it for normal certificates.</dd>
+    <dt>Public key</dt><dd>The half of the key pair inside the certificate, shared with everyone.</dd>
+    <dt>Redirect (301/302)</dt><dd>An answer telling the browser to go to another URL, permanently (301) or temporarily (302).</dd>
+    <dt>RSA</dt><dd>The classic key type; RSA 2048 is ACM's default and works with every client.</dd>
+    <dt>SAN (subject alternative name)</dt><dd>Each extra name a certificate covers; 10 per ACM certificate by default.</dd>
+    <dt>Security policy (ELB)</dt><dd>The set of TLS versions and ciphers an HTTPS listener accepts.</dd>
+    <dt>SNI</dt><dd>Server Name Indication: the client names the site during the handshake, so one listener can serve many certificates.</dd>
+    <dt>SSL</dt><dd>The old name of TLS, still used in menus and conversation.</dd>
+    <dt>TLS</dt><dd>Transport Layer Security: encryption, integrity and server authentication for network connections.</dd>
+    <dt>TLS handshake</dt><dd>The opening exchange where the server shows its certificate and both sides agree on keys.</dd>
+    <dt>TLS termination</dt><dd>Decrypting TLS at a load balancer or proxy, then forwarding to the backend.</dd>
+    <dt>Validation CNAME</dt><dd>The <code>_random.example.com → _<wbr>random.<wbr>acm-<wbr>validations.<wbr>aws</code> record that proves domain control.</dd>
+    <dt>Wildcard certificate</dt><dd>A certificate for <code>*.example.com</code>: any one label under the domain, not the apex.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Why does the video choose DNS validation over email validation, and what's the long-term benefit?</summary><div><p>The domain's DNS is already in Route 53, so one button creates the CNAME. As long as the CNAME stays, ACM renews the certificate automatically; email validation needs a person to click a link at every renewal.</p></div></details>
+  <details class="q"><summary>What command would you run to see which DNS record ACM wants for validation?</summary><div><p><code>aws acm describe-certificate --certificate-arn ARN --query 'Certificate.<wbr>DomainValidationOptions[].<wbr>ResourceRecord'</code>. It returns the CNAME name and value per domain name.</p></div></details>
+  <details class="q"><summary>The certificate is Issued and the HTTPS listener exists, but https:// times out while http:// works. What's missing?</summary><div><p>An inbound rule for TCP 443 in the load balancer's security group. A listener alone doesn't open the firewall.</p></div></details>
+  <details class="q"><summary>You requested a certificate in eu-west-1 for a CloudFront distribution and it isn't in the list. Why?</summary><div><p>CloudFront only uses ACM certificates from us-east-1. Request one there (the same validation CNAME works). For an ALB, the certificate must be in the ALB's own region.</p></div></details>
+  <details class="q"><summary>Does a certificate for *.example.com cover example.com? And shop.eu.example.com?</summary><div><p>No to both. A wildcard covers exactly one label under the domain. Put <code>example.com</code> and <code>*.example.com</code> on the same certificate as SANs.</p></div></details>
+  <details class="q"><summary>Which AWS CLI command turns the HTTP:80 listener into a permanent redirect to HTTPS?</summary><div><p><code>aws elbv2 modify-listener --listener-arn ARN --default-actions '[<wbr>{<wbr>"Type":<wbr>"redirect",<wbr>"RedirectConfig":<wbr>{<wbr>"Protocol":<wbr>"HTTPS",<wbr>"Port":<wbr>"443",<wbr>"StatusCode":<wbr>"HTTP_<wbr>301"}<wbr>}<wbr>]<wbr>'</code>.</p></div></details>
+  <details class="q"><summary>301 or 302 for HTTP → HTTPS, and why?</summary><div><p>301: it is permanent, so browsers and search engines remember it and go straight to HTTPS next time.</p></div></details>
+  <details class="q"><summary>Six months from now, what do you have to do to renew a DNS-validated ACM certificate on your ALB?</summary><div><p>Nothing, as long as the validation CNAME is still in DNS and the certificate is in use. ACM starts 60 days before expiry, keeps the same ARN and redeploys it.</p></div></details>
+  <details class="q"><summary>In Terraform, why reference <code>aws_acm_<wbr>certificate_<wbr>validation.<wbr>web.<wbr>certificate_arn</code> in the listener instead of <code>aws_acm_<wbr>certificate.<wbr>web.<wbr>arn</code>?</summary><div><p>The validation resource completes only when the certificate is ISSUED, so the listener isn't created with a certificate that can't be used yet. Add <code>create_before_destroy</code> on the certificate so replacements don't break the listener.</p></div></details>
+  <details class="q"><summary>You need the same public certificate on an nginx server running on EC2. What are your options?</summary><div><p>Normal ACM certificates can't be exported. Use an exportable ACM public certificate (paid; export with <code>aws acm export-certificate</code> and redeploy at each renewal), an imported or purchased certificate you manage, or Let's Encrypt on the server. Better still, put an ALB in front and terminate TLS there.</p></div></details>
+  <details class="q"><summary>Users report <code>NET::<wbr>ERR_CERT_<wbr>COMMON_NAME_<wbr>INVALID</code> on www.example.com only. Cause and fix?</summary><div><p>The certificate lists only <code>example.com</code>. Request a new certificate with <code>www.example.com</code> (or <code>*.example.com</code>) as a SAN, validate it, swap it into the listener, and make sure a www DNS record exists.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/_bEPuvrjB5Y">(ACM) AWS Certificate Manager Course | Route 53 | Load Balancer - Part 16</a><small>Rahul Wagh · YouTube · 39:56 · the source of this page</small></li>
+    <li><a href="https://docs.aws.amazon.com/acm/latest/userguide/acm-overview.html">What is AWS Certificate Manager?</a><small>AWS docs · ACM User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/acm/latest/userguide/gs-acm-request-public.html">Request a public certificate</a><small>AWS docs · console and CLI steps</small></li>
+    <li><a href="https://docs.aws.amazon.com/acm/latest/userguide/dns-validation.html">DNS validation</a><small>AWS docs · validation CNAMEs and Route 53</small></li>
+    <li><a href="https://docs.aws.amazon.com/acm/latest/userguide/email-validation.html">Email validation</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/acm/latest/userguide/managed-renewal.html">Managed certificate renewal</a><small>AWS docs · eligibility and statuses</small></li>
+    <li><a href="https://docs.aws.amazon.com/acm/latest/userguide/import-certificate.html">Import certificates into ACM</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/acm/latest/userguide/acm-services.html">Services integrated with ACM</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/acm/latest/userguide/troubleshooting.html">Troubleshoot ACM</a><small>AWS docs · validation and CAA problems</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/create-https-listener.html">Create an HTTPS listener for your Application Load Balancer</a><small>AWS docs · certificates, security policies, SNI</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/describe-ssl-policies.html">Security policies for your Application Load Balancer</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-listeners.html">Listeners for your Application Load Balancers</a><small>AWS docs · redirect actions and placeholders</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cnames-and-https-requirements.html">Requirements for using SSL/TLS certificates with CloudFront</a><small>AWS docs · the us-east-1 rule</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/acm/request-certificate.html">aws acm request-certificate</a><small>AWS CLI reference (describe-certificate, import-certificate, export-certificate on the same site)</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/acm_certificate_validation">aws_acm_certificate_validation</a><small>Terraform AWS provider docs (also acm_certificate, lb_listener)</small></li>
+    <li><a href="https://aws.amazon.com/certificate-manager/pricing/">AWS Certificate Manager pricing</a><small>AWS · free public certificates, exportable and private pricing</small></li>
+    <li><a href="https://docs.aws.amazon.com/privateca/latest/userguide/PcaWelcome.html">What is AWS Private CA?</a><small>AWS docs</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="route53.html"><small>← Previous</small><b>Route 53</b></a>
+  <a class="next" href="waf.html"><small>Next →</small><b>WAF &amp; Web ACLs</b></a>
+</nav>
+</main>
 </div>
+
+<footer>Notes made from the videos listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all tracks</a>.</footer>
 <script src="../assets/site.js"></script>
 </body>
 </html>
