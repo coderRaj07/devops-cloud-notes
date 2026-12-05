@@ -1,34 +1,1609 @@
 <!doctype html>
-<html lang="en" data-stub="1">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Security groups, NACLs &amp; VPC Flow Logs · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="AWS firewalls for complete beginners: security groups (stateful, allow-only, attached to network interfaces, rules that reference other groups) and network ACLs (stateless, subnet level, numbered allow and deny rules, ephemeral ports), one HTTPS request traced through all four checks in both directions, then VPC Flow Logs to CloudWatch Logs and S3 with the IAM role, the log record fields, custom formats, Logs Insights and Athena queries and ACCEPT/REJECT debugging, and finally who may change the network: IAM least privilege, CloudTrail and endpoint policies. Every step as console clicks, AWS CLI and Terraform.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body style="--hue:var(--c10)">
+
 <div class="topbar">
   <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
   <div class="crumbs"><a href="index.html">Topic 9 · AWS Networking</a><span>/</span>Security groups, NACLs &amp; VPC Flow Logs</div>
   <button class="theme" type="button">☾ Dark</button>
 </div>
+
 <header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span><span style="background:var(--c10)"></span><span style="background:var(--c11)"></span><span style="background:var(--c12)"></span></div>
   <div class="kicker">Topic 9 · Lesson 2</div>
-  <h1>Security groups, NACLs &amp; VPC Flow Logs</h1>
-  <p class="lede">Every control a packet passes, and how to see what was allowed or blocked.</p>
-  <div class="meta"><span class="prio core">Core</span></div>
+  <h1>Was the packet <em>allowed</em>?</h1>
+  <p class="lede">A packet can have a correct address and a working route and still never arrive, because something on the way said no. AWS gives every network two guards. A <b>security group</b> stands at the door of each server and remembers who it let in. A <b>network ACL</b> stands at the border of each subnet, remembers nothing, and checks a numbered list in both directions. This lesson explains both from zero, follows one HTTPS request through all four checks it must pass (there and back), and shows the single mistake behind most "it just hangs" problems. Then it turns on <b>VPC Flow Logs</b>, so AWS tells you which packets were accepted and which were rejected, sends them to CloudWatch Logs and S3, and queries them. It ends with the question nobody asks until it is too late: who is allowed to change these rules? Every step comes as console clicks, AWS CLI commands and Terraform.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">12 chapters</span><span class="chip">~105 min read</span><span class="chip">no experience needed</span><span class="chip">7 diagrams</span><span class="chip">AWS CLI v2 · Terraform 1.x · AWS provider 6.x</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/8-m7hqOqs9Y?t=2049"><img src="https://i.ytimg.com/vi/8-m7hqOqs9Y/hqdefault.jpg" alt="" loading="lazy"><span><b>AWS Networking Full Course in 2 Hours (FREE)</b><small>Cloud X Berry · 1:45:26 · this lesson uses 34:09 → 54:49 (Module 3: Firewalls &amp; Access)</small></span></a>
+    <a class="source" href="https://youtu.be/2PQIDssp9ts"><img src="https://i.ytimg.com/vi/2PQIDssp9ts/hqdefault.jpg" alt="" loading="lazy"><span><b>AWS VPC Flow Logs: A Step-by-Step Tutorial - Part 21</b><small>Rahul Wagh · 27:00 · whole video</small></span></a>
+  </div>
 </header>
-<div class="shelf">
-  <div class="note careful" style="max-width:760px"><span class="k">This lesson is being written</span><p>The full lesson (plain-words chapters, diagrams, runnable code, timestamp links, quiz) is on its way. Meanwhile, these are the sources it is built from.</p></div>
-  <ol class="refs" style="max-width:760px"><li><a href="https://www.youtube.com/watch?v=8-m7hqOqs9Y">AWS Networking Full Course in 2 Hours (FREE)</a><small>Cloud X Berry · YouTube video</small></li><li><a href="https://www.youtube.com/watch?v=2PQIDssp9ts">AWS VPC Flow Logs: A Step-by-Step Tutorial - Part 21</a><small>Rahul Wagh · YouTube video</small></li></ol>
-  <nav class="pager" aria-label="More lessons">
-    <a class="prev" href="networking-foundations.html"><small>← Previous</small><b>Previous lesson</b></a>
-    <a class="next" href="vpc-internet-nat.html"><small>Next →</small><b>Next lesson</b></a>
-  </nav>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>The third question: is it allowed?</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Security groups: a guard on every interface</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Stateful, group references, allow-only</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Network ACLs: the subnet's border check</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Rule numbers, deny rules and defaults</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>One HTTPS request, four checks</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>The reverse trip and the debugging habit</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>VPC Flow Logs: what they record</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Hands-on: flow logs to CloudWatch Logs</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Custom formats, S3, Logs Insights, Athena</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Who may change the network: IAM &amp; CloudTrail</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Recap and production checklist</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">Start here</div><h2>The third question: is the packet allowed?</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Where this lesson sits in the course: the three questions every packet asks</li><li>What a firewall is, in plain words</li><li>The two AWS firewalls in one picture: one at the server, one at the subnet</li><li>The five things this lesson teaches, in order</li><li>What you need to try the commands</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2049">Cloud X Berry · 34:09 Module 3</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2095">Cloud X Berry · 34:55 the plan</a></div>
+
+  <p>The previous lesson, <a href="networking-foundations.html">Networking foundations, addresses, routing &amp; DNS</a>, said that every packet in AWS has to answer three questions. <b>Where does the network live?</b> (the VPC, its subnets and their address ranges). <b>Where does the traffic go next?</b> (route tables). And the one this lesson is about: <b>is the traffic allowed to get there?</b> By now a packet has a source address, a destination address and a path. Routing alone does not let it in. When the packet reaches a server, something has to decide whether the server will accept it.</p>
+  <p>That "something" is a <b>firewall</b>: a set of rules that looks at each piece of traffic and says <i>allow</i> or <i>block</i>. The rules talk about a few simple facts that every packet carries on its outside, like the writing on an envelope:</p>
+  <ul>
+    <li>the <b>source IP address</b> (who sent it) and the <b>destination IP address</b> (who it is for),</li>
+    <li>the <b>protocol</b>: usually <b>TCP</b> (a reliable conversation, used by web, SSH and databases), <b>UDP</b> (quick one-off messages, used by DNS) or <b>ICMP</b> (network test messages, used by <code>ping</code>),</li>
+    <li>the <b>source port</b> and <b>destination port</b>: numbers that say which program on the computer the packet is for. HTTPS uses port <b>443</b>, plain HTTP <b>80</b>, SSH <b>22</b>, PostgreSQL <b>5432</b>, MySQL <b>3306</b>.</li>
+  </ul>
+  <p>A firewall never opens the envelope. It does not read the web page or the password inside. It only reads those outside facts and compares them with its rules.</p>
+
+  <div class="story"><p>Picture an office building on a business park. The business park has a <b>gate at its entrance</b> with a guard holding a printed, numbered list: "1. Delivery vans: let in. 2. Taxis from Smith Street: turn away. 3. Everyone else: turn away." The guard checks every vehicle going in <i>and</i> every vehicle going out, against the list, every time, and has no memory of who came in earlier. Then each office has a <b>receptionist</b> with a guest list of people allowed to visit. The receptionist only lets people in, never writes "ban" on the list, and remembers each visitor, so when the visitor leaves nobody checks them again. In AWS the gate guard is the <b>network ACL</b> on the subnet, and the receptionist is the <b>security group</b> on each server.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 340" role="img" aria-label="A packet from the internet enters a VPC through the internet gateway. At the border of the public subnet the network ACL checks it with numbered allow and deny rules, inbound and outbound separately. Inside the subnet, each EC2 instance's network interface has a security group with allow-only rules that remembers connections.">
+      <defs><marker id="ff-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="10" width="680" height="320" rx="14" class="d-box"/>
+      <text x="26" y="34" class="d-th">VPC 10.0.0.0/16</text>
+      <rect x="26" y="130" width="96" height="60" rx="10" class="d-soft"/>
+      <text x="74" y="156" text-anchor="middle" class="d-tb">Internet</text>
+      <text x="74" y="174" text-anchor="middle" class="d-ts">gateway</text>
+      <rect x="170" y="50" width="500" height="264" rx="12" class="d-box d-dash"/>
+      <text x="186" y="72" class="d-th">public subnet 10.0.1.0/24</text>
+      <rect x="160" y="100" width="20" height="150" rx="4" class="d-fill"/>
+      <text x="196" y="226" class="d-tb">Network ACL</text>
+      <text x="196" y="244" class="d-ts">at the subnet border</text>
+      <text x="196" y="262" class="d-ts">stateless · allow + deny</text>
+      <text x="196" y="280" class="d-ts">numbered rules, in and out</text>
+      <line x1="122" y1="160" x2="158" y2="160" class="d-line" marker-end="url(#ff-ar1)"/>
+      <rect x="400" y="96" width="250" height="88" rx="10" class="d-soft"/>
+      <rect x="388" y="104" width="14" height="72" rx="3" class="d-fill"/>
+      <text x="420" y="122" class="d-tb">EC2 web-1</text>
+      <text x="420" y="142" class="d-ts">security group on its interface</text>
+      <text x="420" y="160" class="d-ts">stateful · allow only</text>
+      <rect x="400" y="206" width="250" height="88" rx="10" class="d-soft"/>
+      <rect x="388" y="214" width="14" height="72" rx="3" class="d-fill"/>
+      <text x="420" y="232" class="d-tb">EC2 web-2</text>
+      <text x="420" y="252" class="d-ts">can have several groups;</text>
+      <text x="420" y="270" class="d-ts">allowed = union of their rules</text>
+      <line x1="182" y1="130" x2="384" y2="140" class="d-line" marker-end="url(#ff-ar1)"/>
+      <line x1="182" y1="150" x2="384" y2="240" class="d-line" marker-end="url(#ff-ar1)"/>
+      <text x="196" y="304" class="d-tm">check 1: NACL · check 2: security group</text>
+    </svg>
+    <figcaption>The two firewalls sit at different places on the same path. The network ACL (the thick bar) checks every packet crossing the subnet border. The security group (the coloured strip on each server) checks packets arriving at or leaving that one network interface.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>What this lesson covers</h3>
+  <p>The course opens Module 3 ("Firewalls &amp; Access") with a short plan. This page follows it and adds the hands-on Flow Logs video as chapters 9 and 10:</p>
+  <ol class="steps">
+    <li><b>Security groups</b>, the firewall attached directly to a resource's network interface. They are <b>stateful</b>: an allowed request automatically allows its reply. They only ever <b>allow</b>; they never deny (chapters 2–3).</li>
+    <li><b>Network ACLs</b>, the firewall at the subnet border. They work in a completely different way: <b>stateless</b>, so both directions need their own rules, checked in <b>numbered order</b>, and able to <b>deny</b> explicitly, which security groups can't (chapters 4–5).</li>
+    <li>Both together: one HTTPS request traced through both firewalls in both directions, including the <b>ephemeral port range</b> that "catches almost everyone the first time" (chapters 6–7).</li>
+    <li><b>VPC Flow Logs</b>, which record what actually happened to traffic, accepted or rejected, so instead of guessing which firewall blocked something you read the answer (chapters 8–10).</li>
+    <li><b>IAM</b>: every rule above can be changed by someone. Who may change the network is also access control, so the module ends with least privilege, <b>CloudTrail</b> and <b>endpoint policies</b> (chapter 11).</li>
+  </ol>
+  <p>The course promises a <b>repeatable method</b> at the end: a fixed order of checks that tells you whether something was allowed, instead of trial and error. Chapter 7 writes that method down, and chapter 8 adds the Flow Logs step to it.</p>
+
+  <h3><span class="dot"></span>To try the code</h3>
+  <p>You need an AWS account, the AWS CLI v2 configured with a profile (see <a href="../aws/aws-account-cli.html">Your AWS account: sign-up, MFA, access keys, CLI &amp; profiles</a>) and, for the Terraform cards, Terraform 1.x. Security groups and network ACLs are <b>free</b>. Flow Logs cost money for the logs they write (chapter 10 gives the prices), and the EC2 instances you test with cost money unless they are in the free tier. Commands use <code>us-east-1</code>; change it to your region. IDs such as <code>vpc-0abc…</code> are placeholders: replace them with your own (<code>aws ec2 describe-vpcs</code> lists yours).</p>
+  <div class="note key"><span class="k">Remember this</span><p>Routing decides <b>where</b> a packet can go. Firewalls decide <b>whether</b> it may. AWS has two: the <b>security group</b> (per network interface, stateful, allow-only) and the <b>network ACL</b> (per subnet, stateless, numbered allow and deny). A packet from outside the subnet must pass both.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Firewall one</div><h2>Security groups: a guard on every network interface</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a security group is and what it is attached to</li><li>The parts of a rule: protocol, port, source or destination</li><li>The course's example: opening HTTPS 443 for a public site vs an internal app</li><li>Inbound and outbound rules, and which group controls a call between two servers</li><li>Creating a group in the console, with the AWS CLI and with Terraform</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2139">Cloud X Berry · 35:39 Security groups</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2173">Cloud X Berry · 36:13 HTTPS example</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2199">Cloud X Berry · 36:39 inbound vs outbound</a></div>
+
+  <p>A <b>security group</b> (often shortened to <b>SG</b>) is a virtual firewall for your AWS resources. When you launch an EC2 instance you attach a security group to it, and the group decides two things: which traffic may come <b>in</b> to the instance, and which traffic may go <b>out</b> of it.</p>
+  <p>Strictly speaking the group is attached to the instance's <b>network interface</b>, its virtual network card (AWS calls it an <b>ENI</b>, Elastic Network Interface). That detail matters: security groups protect anything that has a network interface in your VPC, not only EC2. Load balancers, RDS databases, Lambda functions placed in a VPC, ECS tasks and VPC endpoints all have interfaces, and all use security groups.</p>
+
+  <h3><span class="dot"></span>The course's example: a web app on HTTPS</h3>
+  <p>An EC2 instance runs a web application. Users on the internet must reach it over <b>HTTPS</b>. Their traffic arrives from the internet, enters the VPC, and the route table carries it towards the instance (the previous lesson built that path). Before the application ever sees the request, the security group must allow it. So we create an <b>inbound rule</b> that allows HTTPS on <b>port 443</b>, and we say <b>who</b> may send it:</p>
+  <ul>
+    <li>For a <b>public website</b>: from anywhere, written <code>0.0.0.0/0</code> for IPv4 (and <code>::/0</code> for IPv6).</li>
+    <li>For an <b>internal application</b>: only from a specific network (for example your office range <code>198.51.100.0/24</code>), or only from another application inside the VPC.</li>
+  </ul>
+  <p>That is all a security group is: the place where you write <b>who can talk to this resource, over which protocol and which port</b>.</p>
+
+  <h3><span class="dot"></span>The parts of a rule</h3>
+  <div class="tbl"><table>
+    <tr><th>Field</th><th>Inbound rule means</th><th>Examples</th></tr>
+    <tr><td><b>Protocol</b></td><td>TCP, UDP, ICMP, or "All traffic" (protocol <code>-1</code>)</td><td>TCP</td></tr>
+    <tr><td><b>Port range</b></td><td>The destination port on <i>your</i> resource</td><td><code>443</code>, <code>22</code>, <code>8000-8100</code></td></tr>
+    <tr><td><b>Source</b> (inbound) / <b>Destination</b> (outbound)</td><td>Who may send (or receive). One of: an IPv4 CIDR, an IPv6 CIDR, a <b>prefix list</b> (a named, reusable list of CIDRs), or <b>another security group</b></td><td><code>0.0.0.0/0</code>, <code>10.0.0.0/16</code>, <code>pl-…</code>, <code>sg-0app…</code></td></tr>
+    <tr><td>Description</td><td>Free text; write why the rule exists</td><td>"HTTPS from the internet"</td></tr>
+  </table></div>
+  <p>Each rule gets its own ID starting with <code>sgr-</code>. There is no "action" field, because every rule is an allow (chapter 3). There is no rule order either: AWS looks at all the rules of all the groups on the interface, and if <b>any</b> rule allows the packet, it is allowed.</p>
+
+  <h3><span class="dot"></span>Inbound and outbound, and who controls a call between two servers</h3>
+  <p>Every group has two lists. <b>Inbound rules</b> control what may enter the resource. <b>Outbound rules</b> control what may leave it. The course's example: a web server receives a user's request and then calls an application server. Two different groups are involved in that one call:</p>
+  <ul>
+    <li>The <b>outbound</b> rules of the <b>web server's</b> group decide whether the call may leave the web server.</li>
+    <li>The <b>inbound</b> rules of the <b>application server's</b> group decide whether it may come in.</li>
+  </ul>
+  <p>Both must allow it. A common beginner mistake is to open the port on the wrong side, for example adding an inbound rule for port 8080 on the web server when the web server is the one <i>calling</i> port 8080.</p>
+
+  <h3><span class="dot"></span>Create one: console</h3>
+  <ol class="steps">
+    <li>Open the <b>EC2</b> console (or the <b>VPC</b> console; both show security groups). In the left menu choose <b>Network &amp; Security → Security Groups</b>, then <b>Create security group</b>.</li>
+    <li><b>Security group name</b>: <code>web-sg</code>. <b>Description</b>: <code>Web tier: HTTPS from the internet</code>. <b>VPC</b>: pick your VPC. (A group belongs to one VPC and can only be used there.)</li>
+    <li><b>Inbound rules → Add rule</b>: Type <b>HTTPS</b> (the console fills in TCP and 443), Source <b>Anywhere-IPv4</b> (<code>0.0.0.0/0</code>). Add a second rule with Source <b>Anywhere-IPv6</b> if your VPC uses IPv6.</li>
+    <li><b>Outbound rules</b>: leave the default <b>All traffic → 0.0.0.0/0</b> for now.</li>
+    <li>Click <b>Create security group</b>. To attach it to a running instance: <b>Instances</b> → select the instance → <b>Actions → Security → Change security groups</b>.</li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the web tier's group and allow HTTPS from anywhere, then list its rules.</p>
+    <div class="code"><pre><code>VPC_ID=vpc-0abc1234def567890
+
+WEB_SG=$(aws ec2 create-security-group \
+  --group-name web-sg \
+  --description "Web tier: HTTPS from the internet" \
+  --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=security-group,Tags=[{Key=Name,Value=web-sg}]' \
+  --query GroupId --output text)
+echo "$WEB_SG"
+
+aws ec2 authorize-security-group-ingress \
+  --group-id "$WEB_SG" \
+  --ip-permissions 'IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=0.0.0.0/0,Description="HTTPS from the internet"}]'
+
+aws ec2 describe-security-group-rules \
+  --filters Name=group-id,Values="$WEB_SG" \
+  --query 'SecurityGroupRules[].[SecurityGroupRuleId,IsEgress,IpProtocol,FromPort,ToPort,CidrIpv4]' \
+  --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>VPC_ID=…</dt><dd>a shell variable holding your VPC's ID, so you type it once</dd><dt>$( … )</dt><dd>run the command inside and keep its output; here the new group's ID goes into <code>WEB_SG</code></dd><dt>create-security-group</dt><dd>makes an empty group (no inbound rules, one outbound "all traffic" rule)</dd><dt>--group-name / --description</dt><dd>both required; the description cannot be changed later, so make it meaningful</dd><dt>--vpc-id</dt><dd>the VPC the group belongs to</dd><dt>--tag-specifications</dt><dd>adds a <code>Name</code> tag so the console shows a friendly name</dd><dt>--query GroupId --output text</dt><dd>print only the ID (<code>sg-…</code>) instead of the whole JSON</dd><dt>authorize-security-group-ingress</dt><dd>add inbound rule(s); the outbound twin is <code>authorize-<wbr>security-<wbr>group-<wbr>egress</code></dd><dt>IpProtocol=tcp,FromPort=443,ToPort=443</dt><dd>TCP, a range of one port. Use <code>IpProtocol=-1</code> for all protocols</dd><dt>IpRanges=[{CidrIp=…,Description=…}]</dt><dd>the source CIDR plus a note; IPv6 sources go in <code>Ipv6Ranges=<wbr>[<wbr>{<wbr>CidrIpv6=<wbr>:<wbr>:<wbr>/<wbr>0}<wbr>]</code></dd><dt>describe-security-group-rules</dt><dd>lists every rule with its <code>sgr-</code> ID; <code>IsEgress</code> is <code>True</code> for outbound rules</dd></dl>
+    <p class="result"><b>You'll see</b> the group ID, e.g. <code>sg-0a1b2c3d4e5f60718</code>, then <code>{"Return": true, "SecurityGroupRules": [<wbr>{<wbr>"SecurityGroupRuleId": "sgr-0…", "IpProtocol": "tcp", "FromPort": 443, …}]}</code>, then a table with two rows: the inbound 443 rule (<code>False</code>) and the default outbound rule (<code>True</code>, protocol <code>-1</code>, <code>0.0.0.0/0</code>).</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>The same group as code. With AWS provider 6.x, write each rule as its own resource (<code>aws_<wbr>vpc_<wbr>security_<wbr>group_<wbr>ingress_<wbr>rule</code> / <code>_egress_rule</code>) instead of inline blocks.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.5"
+  required_providers {
+    aws = { source = "hashicorp/aws", version = "~&gt; 6.0" }
+  }
+}
+
+provider "aws" {
+  region = "us-east-1"
+}
+
+variable "vpc_id" {
+  type = string
+}
+
+resource "aws_security_group" "web" {
+  name        = "web-sg"
+  description = "Web tier: HTTPS from the internet"
+  vpc_id      = var.vpc_id
+  tags        = { Name = "web-sg" }
+}
+
+resource "aws_vpc_security_group_ingress_rule" "web_https_v4" {
+  security_group_id = aws_security_group.web.id
+  description       = "HTTPS from the internet"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+resource "aws_vpc_security_group_egress_rule" "web_all_out" {
+  security_group_id = aws_security_group.web.id
+  description       = "Allow all outbound"
+  ip_protocol       = "-1"
+  cidr_ipv4         = "0.0.0.0/0"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>version = "~&gt; 6.0"</dt><dd>any AWS provider 6.x</dd><dt>variable "vpc_id"</dt><dd>pass your VPC with <code>terraform apply -var vpc_id=vpc-…</code></dd><dt>aws_security_group</dt><dd>the group itself: name, description, VPC. No rules inside it</dd><dt>aws_vpc_security_group_ingress_rule</dt><dd>one inbound rule = one resource with its own <code>sgr-</code> ID, so adding or removing a rule never rewrites the others</dd><dt>ip_protocol / from_port / to_port</dt><dd>TCP port 443 only</dd><dt>cidr_ipv4</dt><dd>the source; alternatives are <code>cidr_ipv6</code>, <code>prefix_list_id</code> or <code>referenced_<wbr>security_<wbr>group_<wbr>id</code> (exactly one per rule)</dd><dt>aws_vpc_security_group_egress_rule</dt><dd>the outbound rule, written explicitly. <b>Terraform deletes AWS's default allow-all egress rule</b> when it creates a group, so if you leave this out the instance can't reach anything outbound</dd><dt>ip_protocol = "-1"</dt><dd>all protocols, all ports (no <code>from_port</code>/<code>to_port</code> allowed)</dd></dl>
+    <p class="result"><b>Run</b> <code>terraform init</code>, then <code>terraform apply -var vpc_id=vpc-0abc…</code>. The plan says <code>Plan: 3 to add, 0 to change, 0 to destroy.</code></p>
+  </div>
+  <div class="note careful"><span class="k">Don't mix styles</span><p>Do not combine inline <code>ingress { }</code> / <code>egress { }</code> blocks in <code>aws_security_group</code> with separate rule resources for the same group. Terraform then fights itself: every <code>apply</code> removes the rules the other style added. Pick the separate-resource style for new code.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">How SGs behave</div><h2>Stateful, rules that point at other groups, and allow-only</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What "stateful" means, with the HTTPS reply as the example</li><li>The three-tier pattern: web, app and database groups that reference each other</li><li>Three more facts: attached to interfaces, several groups add up, allow-only</li><li>Defaults of a new group and of the VPC's default group</li><li>Quotas, connection tracking and production pitfalls</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2225">Cloud X Berry · 37:05 stateful</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2277">Cloud X Berry · 37:57 three tiers</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2303">Cloud X Berry · 38:23 three more facts</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2330">Cloud X Berry · 38:50 defaults</a></div>
+
+  <h3><span class="dot"></span>Stateful: the reply is let out automatically</h3>
+  <p>This is the property that makes security groups easy to work with. We allowed incoming HTTPS requests to our web server. When a user sends a request, the server has to send a <b>response</b> back. Because the security group is <b>stateful</b>, once the incoming request was allowed, the reply is allowed back out automatically. You do <b>not</b> write a separate outbound rule for the reply.</p>
+  <p>The same works the other way round. If the instance <b>starts</b> a connection outbound and an outbound rule allows it, the reply traffic coming back in is allowed, even though no inbound rule mentions it.</p>
+  <p>"Stateful" means the group keeps a small memory, a <b>connection tracking</b> table: "10.0.1.10 port 443 is talking to 203.0.113.5 port 51000, and that conversation was allowed." Packets that belong to a remembered conversation skip the rule check.</p>
+  <div class="story"><p>The receptionist signs a visitor in at the front desk. When the visitor walks out an hour later, the receptionist recognises them and waves them through. Nobody needs a second list saying "people who are allowed to leave".</p></div>
+
+  <h3><span class="dot"></span>Rules that point at other groups</h3>
+  <p>The second useful property: a rule's source can be <b>another security group</b> instead of an address. The course's example is a <b>three-tier application</b>: web servers, application servers and a database. Instead of saying "the application server accepts traffic from addresses 10.0.1.17 and 10.0.1.42", you create <b>three groups</b>, one per tier, and write rules in terms of groups:</p>
+  <ul>
+    <li><b>web-sg</b>: allow HTTPS 443 from <code>0.0.0.0/0</code>.</li>
+    <li><b>app-sg</b>: allow traffic from <b>web-sg</b> on the application port (say 8080).</li>
+    <li><b>db-sg</b>: allow traffic only from <b>app-sg</b> on the database port (5432 for PostgreSQL).</li>
+  </ul>
+  <p>"From web-sg" means "from any network interface that has web-sg attached". A new web server launched with web-sg is allowed <b>automatically</b>. Auto Scaling can add and remove servers all day and you never update a list of addresses.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Three tiers. Internet users reach web servers in web-sg on port 443 because web-sg allows 0.0.0.0/0. Web servers reach app servers on 8080 because app-sg allows source web-sg. App servers reach the database on 5432 because db-sg allows source app-sg. A direct attempt from a web server to the database is blocked because db-sg has no rule for web-sg.">
+      <defs><marker id="ff-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="14" y="96" width="100" height="56" rx="10" class="d-soft"/>
+      <text x="64" y="120" text-anchor="middle" class="d-tb">Users</text>
+      <text x="64" y="138" text-anchor="middle" class="d-ts">internet</text>
+      <rect x="160" y="60" width="150" height="128" rx="12" class="d-box"/>
+      <text x="235" y="84" text-anchor="middle" class="d-th">web-sg</text>
+      <text x="235" y="108" text-anchor="middle" class="d-t">web-1, web-2…</text>
+      <text x="235" y="134" text-anchor="middle" class="d-ts">in: 443 from</text>
+      <text x="235" y="152" text-anchor="middle" class="d-ts">0.0.0.0/0</text>
+      <rect x="356" y="60" width="150" height="128" rx="12" class="d-box"/>
+      <text x="431" y="84" text-anchor="middle" class="d-th">app-sg</text>
+      <text x="431" y="108" text-anchor="middle" class="d-t">app-1, app-2…</text>
+      <text x="431" y="134" text-anchor="middle" class="d-ts">in: 8080 from</text>
+      <text x="431" y="152" text-anchor="middle" class="d-ts">source web-sg</text>
+      <rect x="552" y="60" width="134" height="128" rx="12" class="d-box"/>
+      <text x="619" y="84" text-anchor="middle" class="d-th">db-sg</text>
+      <text x="619" y="108" text-anchor="middle" class="d-t">database</text>
+      <text x="619" y="134" text-anchor="middle" class="d-ts">in: 5432 from</text>
+      <text x="619" y="152" text-anchor="middle" class="d-ts">source app-sg</text>
+      <line x1="114" y1="124" x2="158" y2="124" class="d-good" marker-end="url(#ff-ar2)"/>
+      <line x1="310" y1="124" x2="354" y2="124" class="d-good" marker-end="url(#ff-ar2)"/>
+      <line x1="506" y1="124" x2="550" y2="124" class="d-good" marker-end="url(#ff-ar2)"/>
+      <path d="M235,190 C260,260 560,260 610,192" class="d-bad" fill="none" marker-end="url(#ff-ar2)"/>
+      <text x="420" y="270" text-anchor="middle" class="d-tm">web → database on 5432: no rule in db-sg names web-sg, so it is dropped</text>
+      <text x="350" y="36" text-anchor="middle" class="d-ts">each arrow is allowed by the inbound rule of the group it points to</text>
+    </svg>
+    <figcaption>Rules that reference groups follow the servers, not their addresses. The database only trusts the app tier, so even a compromised web server cannot reach it directly.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create app-sg and db-sg and chain them with group references.</p>
+    <div class="code"><pre><code>APP_SG=$(aws ec2 create-security-group --group-name app-sg \
+  --description "App tier: 8080 from web tier" --vpc-id "$VPC_ID" \
+  --query GroupId --output text)
+DB_SG=$(aws ec2 create-security-group --group-name db-sg \
+  --description "DB tier: 5432 from app tier" --vpc-id "$VPC_ID" \
+  --query GroupId --output text)
+
+<span class="c"># app-sg: allow 8080 from any interface that has web-sg</span>
+aws ec2 authorize-security-group-ingress --group-id "$APP_SG" \
+  --ip-permissions "IpProtocol=tcp,FromPort=8080,ToPort=8080,UserIdGroupPairs=[{GroupId=$WEB_SG,Description=from-web}]"
+
+<span class="c"># db-sg: allow 5432 only from app-sg</span>
+aws ec2 authorize-security-group-ingress --group-id "$DB_SG" \
+  --ip-permissions "IpProtocol=tcp,FromPort=5432,ToPort=5432,UserIdGroupPairs=[{GroupId=$APP_SG,Description=from-app}]"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>UserIdGroupPairs=[{GroupId=…}]</dt><dd>the source is a security group, not a CIDR. The name is historic: it can also name a group in another account (with <code>UserId</code>) or across a peering connection</dd><dt>Description=from-web</dt><dd>shown in the console next to the rule</dd><dt>double quotes "…"</dt><dd>needed here (not single quotes) so the shell replaces <code>$WEB_SG</code> with the real ID</dd></dl>
+    <p class="result"><b>You'll see</b> <code>"Return": true</code> and a rule whose <code>ReferencedGroupInfo</code> shows <code>{"GroupId": "sg-…web…"}</code> instead of a CIDR.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>The app and database tiers, referencing the web group from chapter 2.</p>
+    <div class="code"><pre><code>resource "aws_security_group" "app" {
+  name        = "app-sg"
+  description = "App tier: 8080 from web tier"
+  vpc_id      = var.vpc_id
+}
+
+resource "aws_security_group" "db" {
+  name        = "db-sg"
+  description = "DB tier: 5432 from app tier"
+  vpc_id      = var.vpc_id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "app_from_web" {
+  security_group_id            = aws_security_group.app.id
+  referenced_security_group_id = aws_security_group.web.id
+  ip_protocol                  = "tcp"
+  from_port                    = 8080
+  to_port                      = 8080
+}
+
+resource "aws_vpc_security_group_ingress_rule" "db_from_app" {
+  security_group_id            = aws_security_group.db.id
+  referenced_security_group_id = aws_security_group.app.id
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+}
+
+resource "aws_vpc_security_group_egress_rule" "app_all_out" {
+  security_group_id = aws_security_group.app.id
+  ip_protocol       = "-1"
+  cidr_ipv4         = "0.0.0.0/0"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>referenced_security_group_id</dt><dd>the source group; Terraform creates the referenced group first because of the reference</dd><dt>app_all_out</dt><dd>the app servers still need outbound access (to the database, to package mirrors); the database group gets no egress rule at all, because a database rarely starts connections and stateful replies don't need one</dd></dl>
+    <p class="result"><b>Plan</b>: <code>5 to add</code>. In the console, db-sg's inbound rule shows source <code>sg-… / app-sg</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Three more facts</h3>
+  <ol class="steps">
+    <li><b>A group is attached to a network interface</b>, so it protects that resource's own connection. An instance with two interfaces can have different groups on each.</li>
+    <li><b>One resource can have several groups</b> (up to 5 per interface by default, raisable to 16). The effective permission is the <b>union</b>: everything any of those groups allows. A common pattern is one group per job: <code>web-sg</code> plus <code>monitoring-sg</code> (lets Prometheus scrape port 9100) plus <code>admin-ssh-sg</code>.</li>
+    <li><b>Security groups are allow-only.</b> You write rules that allow traffic; there is no deny rule. So you <b>cannot</b> say "everyone except this address". If you need to block one bad address range while allowing the rest of the internet, that is a job for the network ACL (chapter 5) or AWS WAF (<a href="waf.html">WAF &amp; Web ACLs</a>).</li>
+  </ol>
+
+  <h3><span class="dot"></span>Defaults</h3>
+  <div class="tbl"><table>
+    <tr><th>Group</th><th>Inbound</th><th>Outbound</th></tr>
+    <tr><td>A <b>new group</b> you create</td><td>Nothing allowed</td><td>All traffic to <code>0.0.0.0/0</code> allowed (and <code>::/0</code> if the VPC has IPv6)</td></tr>
+    <tr><td>The VPC's <b>default group</b> (named <code>default</code>, created with the VPC)</td><td>All traffic from members of the same group</td><td>All traffic allowed</td></tr>
+  </table></div>
+  <p>The course calls the new-group default "a logical start": nothing gets in until you say so, and the server can still reach out (for updates, APIs). The default group cannot be deleted. Best practice is to remove all its rules and never use it, so nothing ends up in it by accident (AWS Security Hub has a control, EC2.2, that checks exactly this).</p>
+  <p>Back to the packet from the course. It starts at its source, a route table sends it to the destination subnet, and when it arrives at the resource the security group checks whether it is allowed. The route exists and the group allows it: the resource receives the traffic. Security groups protect <b>at the resource level</b>. For a layer around a <b>whole subnet</b>, there is the network ACL.</p>
+
+  <h3><span class="dot"></span>Production pitfalls</h3>
+  <ul>
+    <li><b>SSH or RDP open to the world.</b> <code>22</code> or <code>3389</code> from <code>0.0.0.0/0</code> is the most common and most harmful security-group mistake; bots scan for it within minutes. Use <b>EC2 Instance Connect Endpoint</b> or <b>Systems Manager Session Manager</b> (no inbound port at all), or a bastion host (<a href="bastion-full-vpc.html">Bastion hosts &amp; a full VPC build</a>).</li>
+    <li><b>Quotas.</b> 60 inbound and 60 outbound rules per group, 2,500 groups per region (both raisable). Rules × groups per interface is capped at 1,000. Prefix lists count as their maximum size.</li>
+    <li><b>Changes are immediate</b> and apply to every interface using the group. Removing a rule does not always cut an existing tracked connection at once; long-lived connections can continue until they go idle. To kill access now, also restart the service or use a NACL deny.</li>
+    <li><b>Idle timeouts.</b> Tracked TCP connections are forgotten after 5 days idle (configurable per interface, 60 s to 5 days). Something like a database connection pool that sits silent for days can then hang; TCP keepalives fix it.</li>
+    <li><b>Untracked flows.</b> If a rule allows all traffic from <code>0.0.0.0/0</code> in both directions, AWS may not track the flow at all, which is faster but means the stateful behaviour doesn't apply. You rarely notice, but it explains odd results with very open groups.</li>
+  </ul>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Why reference a security group instead of the app servers' CIDR?" Because membership follows the instance: Auto Scaling adds and removes instances with changing IPs, and a group reference allows exactly the members of that tier, nothing else in the subnet. It is also self-documenting: <i>db-sg allows app-sg on 5432</i> reads like the architecture diagram.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Firewall two</div><h2>Network ACLs: the subnet's border check</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a network ACL is and where it sits</li><li>The order a packet meets the two firewalls</li><li>Stateless: why the reply needs its own rule</li><li>Ephemeral ports: the high-numbered port the reply goes back to</li><li>What a NACL does not see</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2362">Cloud X Berry · 39:22 Network ACLs</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2407">Cloud X Berry · 40:07 order of checks</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2432">Cloud X Berry · 40:32 stateless</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2458">Cloud X Berry · 40:58 ephemeral ports</a></div>
+
+  <p>Security groups protect individual resources. AWS has a second layer of network security, the <b>network access control list</b>, almost always shortened to <b>network ACL</b> or <b>NACL</b> (say "nackle"). The main difference is <b>where</b> it works. A security group is attached to a resource, more precisely to its network interface. A network ACL works at the <b>subnet level</b>.</p>
+  <p>Take a subnet with many EC2 instances in it. Instead of a rule on each resource, the network ACL applies its rules at the subnet's boundary, to the whole subnet at once. Any traffic that <b>enters or leaves</b> the subnet passes through the network ACL.</p>
+
+  <h3><span class="dot"></span>The order a packet meets them</h3>
+  <p>A packet heading for an EC2 instance from outside the subnet first reaches the <b>subnet boundary</b>, where the network ACL evaluates it. If it is allowed, it continues to the resource, where the <b>security group</b> applies its own rules. The network ACL does not replace the security group. They work at different levels, and both sit on the traffic's path.</p>
+  <p>One consequence people forget: traffic between two instances <b>in the same subnet</b> never crosses the subnet border, so the network ACL does not see it at all. Only their security groups apply.</p>
+
+  <h3><span class="dot"></span>Stateless: both directions need a rule</h3>
+  <p>The second important difference. Security groups are <b>stateful</b>: an allowed request means its reply is allowed automatically. Network ACLs are <b>stateless</b>: they keep no memory of conversations. Every packet is judged on its own, against the inbound list when it comes in and against the outbound list when it goes out.</p>
+  <p>The course's example: you allow inbound traffic on port 443. The response must also <b>leave</b> the subnet. Because the NACL is stateless, the <b>outbound rules must allow that response explicitly</b>. And here is the catch: what port does the response go to?</p>
+
+  <h3><span class="dot"></span>Ephemeral ports</h3>
+  <p>When a client opens a connection to your server on port 443, it does not use port 443 on its own side. Its operating system picks a random, temporary, high-numbered <b>source port</b> for that one connection, for example 51000. This is called an <b>ephemeral port</b> ("ephemeral" means short-lived). The reply from your server goes back to <i>that</i> port. The course gives the usual range as <b>1024 to 65535</b>.</p>
+  <ul>
+    <li>Linux kernels typically choose from 32768–60999.</li>
+    <li>Windows (Server 2008 and later) uses 49152–65535.</li>
+    <li>AWS NAT gateways and Elastic Load Balancers use 1024–65535.</li>
+  </ul>
+  <p>So an outbound NACL rule that only allows port 443 will block <b>every</b> reply, because replies go to ports like 51000, not 443. That is why NACL outbound rules usually include the whole ephemeral range, <code>1024-65535</code>. Since you can't know which client operating system will connect, AWS's own guidance is to allow 1024–65535 and, if you must, put deny rules above it for specific ports you want closed.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 312" role="img" aria-label="Stateful versus stateless. Top: a security group records the allowed request from 203.0.113.5 port 51000 to port 443 in a connection table, so the reply from 443 back to 51000 passes without an outbound rule. Bottom: a network ACL has no table; the reply to port 51000 is checked against outbound rules, and a rule that only allows port 443 rejects it.">
+      <defs><marker id="ff-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="26" class="d-th">SECURITY GROUP · stateful</text>
+      <rect x="20" y="38" width="130" height="92" rx="10" class="d-soft"/>
+      <text x="85" y="66" text-anchor="middle" class="d-tb">Client</text>
+      <text x="85" y="86" text-anchor="middle" class="d-tm">203.0.113.5</text>
+      <text x="85" y="106" text-anchor="middle" class="d-tm">port 51000</text>
+      <rect x="550" y="38" width="130" height="92" rx="10" class="d-soft"/>
+      <text x="615" y="66" text-anchor="middle" class="d-tb">Server</text>
+      <text x="615" y="86" text-anchor="middle" class="d-tm">10.0.1.10</text>
+      <text x="615" y="106" text-anchor="middle" class="d-tm">port 443</text>
+      <rect x="250" y="50" width="200" height="68" rx="8" class="d-box"/>
+      <text x="350" y="72" text-anchor="middle" class="d-ts">connection table</text>
+      <text x="350" y="92" text-anchor="middle" class="d-tm">.5:51000 ↔ .10:443</text>
+      <text x="350" y="108" text-anchor="middle" class="d-ts">allowed, remembered</text>
+      <line x1="152" y1="44" x2="548" y2="44" class="d-line" marker-end="url(#ff-ar3)"/>
+      <line x1="548" y1="126" x2="152" y2="126" class="d-good" marker-end="url(#ff-ar3)"/>
+      <text x="240" y="146" class="d-ts">reply matches the table: no outbound rule needed</text>
+      <text x="20" y="182" class="d-th">NETWORK ACL · stateless</text>
+      <rect x="20" y="194" width="130" height="92" rx="10" class="d-soft"/>
+      <text x="85" y="222" text-anchor="middle" class="d-tb">Client</text>
+      <text x="85" y="242" text-anchor="middle" class="d-tm">port 51000</text>
+      <rect x="550" y="194" width="130" height="92" rx="10" class="d-soft"/>
+      <text x="615" y="222" text-anchor="middle" class="d-tb">Server</text>
+      <text x="615" y="242" text-anchor="middle" class="d-tm">port 443</text>
+      <rect x="250" y="206" width="200" height="68" rx="8" class="d-box"/>
+      <text x="350" y="228" text-anchor="middle" class="d-ts">outbound rules only:</text>
+      <text x="350" y="248" text-anchor="middle" class="d-tm">100 ALLOW tcp 443</text>
+      <text x="350" y="264" text-anchor="middle" class="d-tm">* DENY all</text>
+      <line x1="152" y1="210" x2="248" y2="210" class="d-line" marker-end="url(#ff-ar3)"/>
+      <line x1="452" y1="210" x2="548" y2="210" class="d-line" marker-end="url(#ff-ar3)"/>
+      <line x1="548" y1="270" x2="454" y2="270" class="d-bad" marker-end="url(#ff-ar3)"/>
+      <text x="500" y="296" text-anchor="middle" class="d-ts">reply to 51000: no match → *</text>
+    </svg>
+    <figcaption>Same request, same reply. The security group remembers the conversation and lets the reply out. The network ACL has no memory: the reply to port 51000 meets an outbound list that only allows 443 and falls through to the final deny.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>What a NACL never sees</h3>
+  <p>Some traffic is handled by AWS inside the host and never crosses a NACL: queries to the Amazon DNS server (the VPC's <code>.2</code> address, Route 53 Resolver), the instance metadata service at <code>169.254.169.254</code>, the Amazon Time Sync Service at <code>169.254.169.123</code>, DHCP, and Windows license activation for AWS Windows AMIs. You can't block these with a NACL, and (chapter 8) Flow Logs don't record them either.</p>
+  <div class="note key"><span class="k">Remember this</span><p>NACL = subnet border, stateless, checked separately <b>in</b> and <b>out</b>. Every inbound allow needs a matching outbound allow for the reply, and the reply goes to an <b>ephemeral port</b> (1024–65535), not to 443.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">NACLs in practice</div><h2>Rule numbers, deny rules and defaults</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Allow <i>and</i> deny: blocking one address range</li><li>How rule numbers are evaluated: lowest first, first match wins</li><li>The final <code>*</code> rule and the default NACL</li><li>Building a custom NACL in the console, CLI and Terraform</li><li>The course's summary: which firewall to use for what</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2483">Cloud X Berry · 41:23 allow and deny</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2509">Cloud X Berry · 41:49 implicit deny</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2535">Cloud X Berry · 42:15 summary</a></div>
+
+  <p>The last difference: security groups only contain allow rules, while network ACLs support both <b>ALLOW</b> and <b>DENY</b>. The course's example: you generally allow traffic to a subnet, but you want to block a specific address range at the subnet level, say a range that has been attacking you. A NACL can do that block. A security group can't.</p>
+
+  <h3><span class="dot"></span>Rule numbers: lowest first, first match wins</h3>
+  <p>Each NACL rule has a <b>rule number</b> from 1 to 32766. AWS evaluates the rules <b>in order, starting from the lowest number</b>. The <b>first rule that matches</b> decides whether the traffic is allowed or denied, and nothing after it is considered. Every NACL ends with an implicit rule numbered <code>*</code> that denies everything not matched above. You can see it in the console but can't edit or remove it.</p>
+  <p>So order matters. To block <code>198.51.100.0/24</code> but allow HTTPS from everyone else, the deny must have a <b>lower</b> number than the allow:</p>
+  <div class="tbl"><table>
+    <tr><th>Rule #</th><th>Type</th><th>Protocol</th><th>Port range</th><th>Source</th><th>Allow / Deny</th></tr>
+    <tr><td>90</td><td>All traffic</td><td>All</td><td>All</td><td>198.51.100.0/24</td><td><b>DENY</b></td></tr>
+    <tr><td>100</td><td>HTTPS</td><td>TCP</td><td>443</td><td>0.0.0.0/0</td><td>ALLOW</td></tr>
+    <tr><td>110</td><td>Custom TCP</td><td>TCP</td><td>1024-65535</td><td>0.0.0.0/0</td><td>ALLOW (replies to calls the servers made)</td></tr>
+    <tr><td>*</td><td>All traffic</td><td>All</td><td>All</td><td>0.0.0.0/0</td><td>DENY</td></tr>
+  </table></div>
+  <p>A packet from 198.51.100.7 to port 443 matches rule 90 first and is denied, even though rule 100 would allow it. If you had numbered the deny 120, rule 100 would match first and the attacker would get in. Number rules in steps of 10 or 100 so you can insert new ones in between later.</p>
+
+  <h3><span class="dot"></span>The default NACL and custom NACLs</h3>
+  <ul>
+    <li>Every VPC comes with a <b>default network ACL</b> that <b>allows all</b> inbound and outbound traffic (rule 100 allow all, plus <code>*</code> deny). Every subnet uses it unless you associate a custom one. That is why, so far, your security groups were the only thing that mattered.</li>
+    <li>You can create <b>custom NACLs</b> with your own inbound and outbound rules. A new custom NACL <b>denies everything</b> until you add rules: only the <code>*</code> rules exist.</li>
+    <li>Each subnet is associated with <b>exactly one</b> NACL at a time; one NACL can serve many subnets. Associating a new NACL to a subnet replaces the old one immediately.</li>
+    <li>Quotas: 20 rules per direction per NACL by default (raisable to 40), 200 NACLs per VPC. IPv6 rules are separate rules with their own numbers.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Build a custom NACL: console</h3>
+  <ol class="steps">
+    <li>Open the <b>VPC</b> console → <b>Security → Network ACLs</b> → <b>Create network ACL</b>. Name <code>public-nacl</code>, choose your VPC, <b>Create</b>.</li>
+    <li>Select it → <b>Inbound rules</b> tab → <b>Edit inbound rules</b> → <b>Add new rule</b> for each row of the table above (90 deny, 100 HTTPS allow, 110 ephemeral allow). <b>Save changes</b>.</li>
+    <li><b>Outbound rules</b> tab → <b>Edit outbound rules</b>: rule 100, Custom TCP, <code>1024-65535</code>, destination <code>0.0.0.0/0</code>, Allow (replies to clients); rule 110, HTTPS, 443, <code>0.0.0.0/0</code>, Allow (calls the servers make); rule 120, HTTP 80, Allow, if your servers download packages over HTTP. Save.</li>
+    <li><b>Subnet associations</b> tab → <b>Edit subnet associations</b> → tick the public subnet(s) → <b>Save changes</b>. From this moment the subnet uses these rules. Do this last, after all rules exist, or you cut traffic while editing.</li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the NACL, add inbound and outbound rules, then swap it onto a subnet.</p>
+    <div class="code"><pre><code>NACL_ID=$(aws ec2 create-network-acl --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=network-acl,Tags=[{Key=Name,Value=public-nacl}]' \
+  --query NetworkAcl.NetworkAclId --output text)
+
+<span class="c"># inbound</span>
+aws ec2 create-network-acl-entry --network-acl-id "$NACL_ID" --ingress \
+  --rule-number 90  --protocol -1 --cidr-block 198.51.100.0/24 --rule-action deny
+aws ec2 create-network-acl-entry --network-acl-id "$NACL_ID" --ingress \
+  --rule-number 100 --protocol tcp --port-range From=443,To=443 \
+  --cidr-block 0.0.0.0/0 --rule-action allow
+aws ec2 create-network-acl-entry --network-acl-id "$NACL_ID" --ingress \
+  --rule-number 110 --protocol tcp --port-range From=1024,To=65535 \
+  --cidr-block 0.0.0.0/0 --rule-action allow
+
+<span class="c"># outbound</span>
+aws ec2 create-network-acl-entry --network-acl-id "$NACL_ID" --egress \
+  --rule-number 100 --protocol tcp --port-range From=1024,To=65535 \
+  --cidr-block 0.0.0.0/0 --rule-action allow
+aws ec2 create-network-acl-entry --network-acl-id "$NACL_ID" --egress \
+  --rule-number 110 --protocol tcp --port-range From=443,To=443 \
+  --cidr-block 0.0.0.0/0 --rule-action allow
+
+<span class="c"># find the subnet's current association, then replace it</span>
+ASSOC_ID=$(aws ec2 describe-network-acls \
+  --filters Name=association.subnet-id,Values=subnet-0pub1111aaaa2222b \
+  --query 'NetworkAcls[0].Associations[?SubnetId==`subnet-0pub1111aaaa2222b`].NetworkAclAssociationId' \
+  --output text)
+aws ec2 replace-network-acl-association --association-id "$ASSOC_ID" --network-acl-id "$NACL_ID"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-network-acl</dt><dd>a new, empty NACL: only the two <code>*</code> deny rules</dd><dt>create-network-acl-entry</dt><dd>adds one rule; use <code>replace-<wbr>network-<wbr>acl-<wbr>entry</code> to change one and <code>delete-<wbr>network-<wbr>acl-<wbr>entry</code> to remove one</dd><dt>--ingress / --egress</dt><dd>which list the rule goes into</dd><dt>--rule-number</dt><dd>position in the list; lowest is checked first; must be unique within its direction</dd><dt>--protocol</dt><dd><code>tcp</code>, <code>udp</code>, <code>icmp</code>, a protocol number (6 = TCP, 17 = UDP) or <code>-1</code> for all</dd><dt>--port-range From=…,To=…</dt><dd>destination ports; required for TCP/UDP, not allowed with <code>-1</code></dd><dt>--cidr-block</dt><dd>source (inbound) or destination (outbound); IPv6 uses <code>--ipv6-cidr-block</code>. NACLs only take CIDRs, never security groups</dd><dt>--rule-action allow|deny</dt><dd>what to do on a match</dd><dt>describe-network-acls … association.subnet-id</dt><dd>finds the NACL currently on the subnet and the association ID that links them</dd><dt>replace-network-acl-association</dt><dd>points the subnet at the new NACL; there is no "disassociate", a subnet always has one</dd></dl>
+    <p class="result"><b>You'll see</b> no output for each entry (success is silent), then <code>{"NewAssociationId": "aclassoc-0…"}</code> for the swap.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>The same NACL as code, associated with the public subnets.</p>
+    <div class="code"><pre><code>variable "public_subnet_ids" {
+  type = list(string)
+}
+
+resource "aws_network_acl" "public" {
+  vpc_id     = var.vpc_id
+  subnet_ids = var.public_subnet_ids
+  tags       = { Name = "public-nacl" }
+}
+
+locals {
+  public_nacl_rules = {
+    in_deny_bad   = { n = 90,  egress = false, proto = "-1",  from = 0,    to = 0,     cidr = "198.51.100.0/24", action = "deny" }
+    in_https      = { n = 100, egress = false, proto = "tcp", from = 443,  to = 443,   cidr = "0.0.0.0/0",       action = "allow" }
+    in_ephemeral  = { n = 110, egress = false, proto = "tcp", from = 1024, to = 65535, cidr = "0.0.0.0/0",       action = "allow" }
+    out_ephemeral = { n = 100, egress = true,  proto = "tcp", from = 1024, to = 65535, cidr = "0.0.0.0/0",       action = "allow" }
+    out_https     = { n = 110, egress = true,  proto = "tcp", from = 443,  to = 443,   cidr = "0.0.0.0/0",       action = "allow" }
+  }
+}
+
+resource "aws_network_acl_rule" "public" {
+  for_each       = local.public_nacl_rules
+  network_acl_id = aws_network_acl.public.id
+  rule_number    = each.value.n
+  egress         = each.value.egress
+  protocol       = each.value.proto
+  from_port      = each.value.from
+  to_port        = each.value.to
+  cidr_block     = each.value.cidr
+  rule_action    = each.value.action
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_network_acl</dt><dd>the NACL; <code>subnet_ids</code> associates it with those subnets (Terraform moves them off whatever NACL they had)</dd><dt>locals { public_nacl_rules = { … } }</dt><dd>a map of rules, one line each, so the table is easy to read and review</dd><dt>for_each</dt><dd>creates one <code>aws_network_acl_rule</code> per map entry; the map key (e.g. <code>in_https</code>) becomes part of the resource address</dd><dt>egress = false / true</dt><dd>inbound or outbound list</dd><dt>protocol = "-1", from/to = 0</dt><dd>all traffic; ports are ignored for <code>-1</code> but the provider wants numbers</dd><dt>rule_action</dt><dd><code>allow</code> or <code>deny</code></dd></dl>
+    <p class="result"><b>Plan</b>: <code>6 to add</code> (1 NACL + 5 rules). Don't also put inline <code>ingress</code>/<code>egress</code> blocks in <code>aws_network_acl</code> when using rule resources; the same "two styles fight" problem as security groups.</p>
+  </div>
+
+  <h3><span class="dot"></span>Side by side</h3>
+  <div class="tbl"><table>
+    <tr><th></th><th>Security group</th><th>Network ACL</th></tr>
+    <tr><td>Attached to</td><td>A network interface (resource level)</td><td>A subnet (every interface in it)</td></tr>
+    <tr><td>Memory</td><td>Stateful: replies allowed automatically</td><td>Stateless: replies need their own rule</td></tr>
+    <tr><td>Rule types</td><td>Allow only</td><td>Allow and deny</td></tr>
+    <tr><td>Evaluation</td><td>All rules of all groups; any allow wins</td><td>By rule number, lowest first; first match wins</td></tr>
+    <tr><td>Source / destination</td><td>CIDR, prefix list or another security group</td><td>CIDR only</td></tr>
+    <tr><td>Default</td><td>New group: no inbound, all outbound</td><td>Default NACL: allow all both ways; custom NACL: deny all</td></tr>
+    <tr><td>Same-subnet traffic</td><td>Checked</td><td>Not checked (never crosses the border)</td></tr>
+  </table></div>
+  <p>The course's summary: <b>security groups</b> protect individual resources, are stateful and contain only allow rules. <b>Network ACLs</b> protect network traffic at the subnet boundary, are stateless and support allow and deny. For most application-level security you will spend much more time with security groups. NACLs are an extra layer for a whole subnet, and the right place for an explicit deny that a security group can't express.</p>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Your NACL has rule 100 ALLOW 0.0.0.0/0 port 443 and rule 200 DENY 203.0.113.0/24. Does 203.0.113.9 get in on 443?" Yes: rule 100 matches first and the evaluation stops. Deny rules must have lower numbers than the allows they carve exceptions from.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Putting them together</div><h2>One HTTPS request, four checks</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The course's worked example: a browser calling a web server in a public subnet</li><li>Check 1 (NACL in), check 2 (SG in), check 3 (SG out), check 4 (NACL out)</li><li>Why the fourth check is where the request dies, and what the user sees</li><li>The fix, as console rows, CLI and Terraform</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2566">Cloud X Berry · 42:46 tracing a request</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2612">Cloud X Berry · 43:32 checks 1–2</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2638">Cloud X Berry · 43:58 checks 3–4</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2664">Cloud X Berry · 44:24 timeout and fix</a></div>
+
+  <p>We now know how traffic moves (route tables, previous lesson) and how it is controlled (security groups and NACLs). The course puts it all together with one example: an <b>HTTPS request from a user on the internet to a web server in a public subnet</b>, followed in both directions through every control.</p>
+
+  <h3><span class="dot"></span>The request</h3>
+  <p>The user's browser opens a connection <b>from</b> its own public address, using an ephemeral source port, say <b>51000</b>, <b>to</b> your server's public address on destination port <b>443</b>. The packet enters the VPC through the <b>internet gateway</b> (which translates the public address to the server's private address, <code>10.0.1.10</code>) and reaches the border of the public subnet.</p>
+  <ol class="steps">
+    <li><b>Check 1: the NACL, inbound.</b> The subnet's NACL needs an inbound rule allowing TCP 443 from the source; for a public website, from anywhere. The rules are checked from the lowest number and the first match decides. Say rule 100 allows 443 from <code>0.0.0.0/0</code>. The packet continues.</li>
+    <li><b>Check 2: the security group, inbound.</b> The server's network interface has a security group. It needs a rule allowing port 443 from anywhere (or from wherever the users are). The rule exists, so the packet reaches the web server and the application answers.</li>
+  </ol>
+
+  <h3><span class="dot"></span>The reply</h3>
+  <p>Now the response. The server sends a packet <b>from</b> its port 443 <b>back to</b> the user's address on port <b>51000</b>.</p>
+  <ol class="steps">
+    <li value="3"><b>Check 3: the security group, outbound.</b> The group is stateful. It remembers that this connection was allowed and lets the reply out <b>without looking at any outbound rule</b>.</li>
+    <li value="4"><b>Check 4: the NACL, outbound.</b> The NACL is stateless and has no memory of the inbound packet. It sees a packet leaving the subnet for the user's address on port 51000 and checks its outbound rules from the lowest number. If the outbound rules only allow port 443, this packet is <b>denied by the final implicit rule</b>.</li>
+  </ol>
+  <p>What does the user see? Not an error page. Their browser waits, and waits, until it <b>times out</b>. The request arrived, the server answered, and the answer was thrown away at the subnet border. That is the mistake that "catches almost everyone the first time". The fix is an outbound NACL rule allowing the <b>ephemeral port range 1024–65535</b> to the destinations your users come from (for a public site, <code>0.0.0.0/0</code>).</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 720 360" role="img" aria-label="Sequence of four checks. The browser at 203.0.113.5 port 51000 sends to port 443. Check 1, NACL inbound rule 100 allows tcp 443: pass. Check 2, security group inbound allows 443: pass. The server replies from 443 to 51000. Check 3, security group outbound: allowed because the connection is tracked. Check 4, NACL outbound: if only 443 is allowed, the reply is denied by the star rule and the browser times out; with rule 100 allowing 1024-65535 it passes.">
+      <defs><marker id="ff-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="20" width="120" height="50" rx="10" class="d-soft"/>
+      <text x="70" y="42" text-anchor="middle" class="d-tb">Browser</text>
+      <text x="70" y="60" text-anchor="middle" class="d-tm">:51000</text>
+      <rect x="200" y="20" width="140" height="50" rx="10" class="d-box"/>
+      <text x="270" y="42" text-anchor="middle" class="d-tb">Network ACL</text>
+      <text x="270" y="60" text-anchor="middle" class="d-ts">subnet border</text>
+      <rect x="400" y="20" width="140" height="50" rx="10" class="d-box"/>
+      <text x="470" y="42" text-anchor="middle" class="d-tb">Security group</text>
+      <text x="470" y="60" text-anchor="middle" class="d-ts">server's ENI</text>
+      <rect x="590" y="20" width="120" height="50" rx="10" class="d-soft"/>
+      <text x="650" y="42" text-anchor="middle" class="d-tb">Web server</text>
+      <text x="650" y="60" text-anchor="middle" class="d-tm">10.0.1.10:443</text>
+      <line x1="70" y1="72" x2="70" y2="344" class="d-line d-dash"/>
+      <line x1="270" y1="72" x2="270" y2="340" class="d-line d-dash"/>
+      <line x1="470" y1="72" x2="470" y2="340" class="d-line d-dash"/>
+      <line x1="650" y1="72" x2="650" y2="340" class="d-line d-dash"/>
+      <line x1="72" y1="104" x2="266" y2="104" class="d-good" marker-end="url(#ff-ar4)"/>
+      <text x="80" y="96" class="d-ts">① NACL in: 443 ALLOW ✓</text>
+      <line x1="272" y1="128" x2="466" y2="128" class="d-good" marker-end="url(#ff-ar4)"/>
+      <text x="282" y="120" class="d-tm">→ 10.0.1.10:443</text>
+      <line x1="472" y1="152" x2="646" y2="152" class="d-good" marker-end="url(#ff-ar4)"/>
+      <text x="480" y="144" class="d-ts">② SG in: 443 ✓</text>
+      <line x1="648" y1="198" x2="474" y2="198" class="d-line" marker-end="url(#ff-ar4)"/>
+      <text x="490" y="190" class="d-tm">reply → :51000</text>
+      <text x="282" y="218" class="d-ts">③ SG out: tracked ✓</text>
+      <line x1="468" y1="226" x2="274" y2="226" class="d-good" marker-end="url(#ff-ar4)"/>
+      <line x1="268" y1="262" x2="160" y2="262" class="d-bad" marker-end="url(#ff-ar4)"/>
+      <text x="150" y="266" text-anchor="end" class="d-ts">dropped</text>
+      <text x="84" y="284" class="d-ts">④ NACL out: only 443 → DENY</text>
+      <text x="84" y="300" class="d-ts">browser times out ✗</text>
+      <text x="84" y="322" class="d-ts">④ with 1024-65535 ALLOW ✓</text>
+      <line x1="268" y1="332" x2="74" y2="332" class="d-good" marker-end="url(#ff-ar4)"/>
+      <text x="282" y="270" class="d-ts">without the ephemeral rule</text>
+      <text x="282" y="326" class="d-ts">after the fix</text>
+    </svg>
+    <figcaption>The four checks, in the order the packets meet them. Checks 1–3 pass easily. Check 4 is the stateless one, and an outbound list that only knows port 443 throws the reply away. Adding the ephemeral range fixes it (bottom arrow).</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The rules that make the round trip work</h3>
+  <div class="tbl"><table>
+    <tr><th>Check</th><th>Where</th><th>Rule needed</th></tr>
+    <tr><td>1</td><td>NACL inbound</td><td>100 ALLOW TCP 443 from 0.0.0.0/0</td></tr>
+    <tr><td>2</td><td>SG inbound</td><td>TCP 443 from 0.0.0.0/0</td></tr>
+    <tr><td>3</td><td>SG outbound</td><td>nothing (stateful)</td></tr>
+    <tr><td>4</td><td>NACL outbound</td><td>100 ALLOW TCP 1024-65535 to 0.0.0.0/0</td></tr>
+  </table></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Look at the NACL on a subnet and fix a missing outbound ephemeral rule.</p>
+    <div class="code"><pre><code><span class="c"># which NACL is on the server's subnet, and what are its outbound rules?</span>
+aws ec2 describe-network-acls \
+  --filters Name=association.subnet-id,Values=subnet-0pub1111aaaa2222b \
+  --query 'NetworkAcls[0].Entries[?Egress==`true`].[RuleNumber,Protocol,PortRange.From,PortRange.To,CidrBlock,RuleAction]' \
+  --output table
+
+<span class="c"># add (or overwrite) outbound rule 100 for replies to clients</span>
+aws ec2 replace-network-acl-entry --network-acl-id acl-0abc1234def567890 --egress \
+  --rule-number 100 --protocol tcp --port-range From=1024,To=65535 \
+  --cidr-block 0.0.0.0/0 --rule-action allow</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Entries[?Egress==`true`]</dt><dd>a JMESPath filter: keep only outbound entries</dd><dt>Protocol</dt><dd>shown as a number: <code>6</code> = TCP, <code>17</code> = UDP, <code>-1</code> = all</dd><dt>replace-network-acl-entry</dt><dd>overwrites the rule with that number; use <code>create-<wbr>network-<wbr>acl-<wbr>entry</code> if the number is free</dd></dl>
+    <p class="result"><b>Before the fix</b> the table shows something like <code>110 | 6 | 443 | 443 | 0.0.0.0/0 | allow</code> and <code>32767 | -1 | None | None | 0.0.0.0/0 | deny</code> (32767 is how the API shows the <code>*</code> rule). After it, rule 100 appears with ports 1024–65535.</p>
+  </div>
+  <div class="note tip"><span class="k">Test it from your laptop</span><p><code>curl -v --max-time 10 https://<wbr>YOUR-PUBLIC-IP/</code> prints <code>Connected to …</code> only if the TCP handshake works. A NACL that drops replies shows <code>Connection timed out</code>; a closed port with no listener shows <code>Connection refused</code> almost instantly. Those two error messages already tell you "firewall" versus "application".</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Method</div><h2>The reverse trip and the debugging habit</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The server starting a connection outbound: the same four checks in a different order</li><li>"Stateless means you write half of every conversation"</li><li>The two habits: suspect the stateless layer first; name the rule for each check</li><li>Why most teams leave the NACL open and work in security groups</li><li>Tools that do the checking for you: Reachability Analyzer</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2690">Cloud X Berry · 44:50 outbound case</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2716">Cloud X Berry · 45:16 half a conversation</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2741">Cloud X Berry · 45:41 two habits</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2767">Cloud X Berry · 46:07 typical setup</a></div>
+
+  <h3><span class="dot"></span>Turn it around: the server calls out</h3>
+  <p>Now the web server <b>starts</b> a connection, for example to download a package or call an API on port 443 somewhere on the internet.</p>
+  <ol class="steps">
+    <li><b>Security group, outbound.</b> The default allows all outbound traffic, so the request goes out.</li>
+    <li><b>NACL, outbound.</b> You need a rule allowing TCP 443 to the destination.</li>
+    <li><b>NACL, inbound.</b> The reply comes back to the server's <b>ephemeral port</b>, so you need an inbound rule allowing the ephemeral range from that destination.</li>
+    <li><b>Security group, inbound.</b> Stateful: the group remembers the outbound request and lets the reply in.</li>
+  </ol>
+  <p>Same lesson, opposite direction. The course sums it up: being stateless means <b>you write half of every conversation</b>, and you must write the other half yourself. That is why the custom NACL in chapter 5 had <i>both</i> an inbound 1024–65535 rule (replies to calls the servers make) and an outbound 1024–65535 rule (replies to clients).</p>
+
+  <h3><span class="dot"></span>Two habits</h3>
+  <div class="compare">
+    <div style="--hue:var(--c7)"><h4>Habit 1: suspect the stateless layer first</h4><p>When something works in <b>one direction but not the other</b>, or a connection <b>opens and then stalls</b>, look at the NACL and its ephemeral ports before anything else. Security groups rarely cause one-way failures, because they handle replies automatically.</p></div>
+    <div style="--hue:var(--c4)"><h4>Habit 2: name all four checks</h4><p>When troubleshooting, list the four checks in order: <b>NACL in, SG in, SG out, NACL out</b>. For each one, name the exact rule that allows the packet. If you can name all four, the traffic will work. If one has no answer, you have found the problem.</p></div>
+  </div>
+  <p>Remember that for traffic between two subnets in the same VPC there are <b>two NACLs</b> on the path (the source subnet's outbound and the destination subnet's inbound, and the reverse for the reply) and <b>two security groups</b> (the caller's outbound and the receiver's inbound). The habit stays the same; the list just gets longer.</p>
+
+  <h3><span class="dot"></span>The setup most teams choose</h3>
+  <p>Most teams leave the network ACL <b>allowing everything</b> (the default NACL) and do the real work in security groups, precisely because tracking down mistakes is easier there. The course calls this a reasonable default. The NACL stays available for the <b>explicit deny</b> that a security group can't do: blocking an abusive range, or a hard rule like "the database subnets may never talk to the internet, whatever the security groups say".</p>
+
+  <h3><span class="dot"></span>Let AWS check the path: Reachability Analyzer</h3>
+  <p>Naming the four rules by hand is the skill. AWS also has a tool that does it for you: <b>VPC Reachability Analyzer</b>. You give it a source and a destination (for example an internet gateway and an instance, or two instances) and a port. It reads your route tables, NACLs and security groups (it does not send any traffic) and says <b>reachable</b> or <b>not reachable</b>, naming the component that blocks the path.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Ask Reachability Analyzer whether the internet gateway can reach the web server on 443.</p>
+    <div class="code"><pre><code>PATH_ID=$(aws ec2 create-network-insights-path \
+  --source igw-0abc1234def567890 \
+  --destination i-0web1111aaaa2222b \
+  --protocol tcp --destination-port 443 \
+  --query NetworkInsightsPath.NetworkInsightsPathId --output text)
+
+ANALYSIS_ID=$(aws ec2 start-network-insights-analysis \
+  --network-insights-path-id "$PATH_ID" \
+  --query NetworkInsightsAnalysis.NetworkInsightsAnalysisId --output text)
+
+sleep 30
+aws ec2 describe-network-insights-analyses \
+  --network-insights-analysis-ids "$ANALYSIS_ID" \
+  --query 'NetworkInsightsAnalyses[0].[Status,NetworkPathFound,Explanations[0].ExplanationCode]'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-network-insights-path</dt><dd>saves a "from → to on port" question; source and destination can be instances, ENIs, internet gateways, VPC endpoints, transit gateways and more</dd><dt>--protocol / --destination-port</dt><dd>the traffic you want to test</dd><dt>start-network-insights-analysis</dt><dd>runs the analysis (a configuration check, no packets sent)</dd><dt>describe-network-insights-analyses</dt><dd>the result: <code>Status</code> (<code>running</code>/<code>succeeded</code>), <code>NetworkPathFound</code> (true/false) and, if false, explanations naming the blocking component</dd></dl>
+    <p class="result"><b>You'll see</b> <code>["succeeded", true, null]</code> when the path works, or <code>["succeeded", false, "ENI_<wbr>SG_<wbr>RULES_<wbr>MISMATCH"]</code> (security group) or <code>"SUBNET_<wbr>ACL_<wbr>RESTRICTION"</code> (NACL) when it doesn't. Each analysis costs a small fee (about $0.10).</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Users report the site hangs, but <code>curl localhost</code> on the server works and the security group allows 443. What do you check?" The NACL outbound rules on the server's subnet: a stateless list allowing only 443 drops every reply to the clients' ephemeral ports. Then the route back (does the subnet's route table send <code>0.0.0.0/0</code> to the internet gateway?). Flow Logs (next chapter) would show the reply as <code>REJECT</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Seeing real traffic</div><h2>VPC Flow Logs: what they record and how to read them</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a flow log is, and what it is not (not a packet capture)</li><li>Where you switch it on (VPC, subnet, interface) and where records go</li><li>Every field of the default record format</li><li>The course's three example records, read line by line</li><li>The fast diagnosis method: no record, REJECT, or ACCEPT</li><li>Limits, cost, and flow logs as a security log</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2787">Cloud X Berry · 46:27 VPC Flow Logs</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2818">Cloud X Berry · 46:58 not a packet capture</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2845">Cloud X Berry · 47:25 reading records</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2896">Cloud X Berry · 48:16 diagnosis method</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2948">Cloud X Berry · 49:08 limits</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2974">Cloud X Berry · 49:34 security log</a></div>
+
+  <p>Explanations of route tables and firewalls usually use an imaginary packet, as this page did so far. AWS can show you <b>real</b> ones. <b>VPC Flow Logs</b> record a summary of every connection attempt for a VPC, a subnet or a single network interface. Each record holds the source and destination addresses and ports, the protocol, how many packets and bytes passed, and whether the traffic was <b>ACCEPTED</b> or <b>REJECTED</b>. The course calls it the most useful tool there is for answering "was this packet allowed?".</p>
+
+  <h3><span class="dot"></span>Not a packet capture</h3>
+  <p>A flow log is <b>not</b> a recording of packets. It never contains the content of traffic: no web pages, no passwords, no SQL. It records <b>flows</b>: summaries of a conversation over a short time window (an <b>aggregation interval</b> of up to 10 minutes or 1 minute, your choice) instead of individual packets. One flow is identified by its <b>5-tuple</b>: source address, destination address, source port, destination port and protocol. If you ever need actual packet contents, that is a different feature, <b>VPC Traffic Mirroring</b>, which copies packets to an inspection appliance.</p>
+  <div class="story"><p>A flow log is the itemised phone bill, not a recording of the calls. It shows who called whom, when, for how long and whether the call connected. It never shows what was said. For debugging "why can't A reach B?", the bill is usually all you need.</p></div>
+
+  <h3><span class="dot"></span>Where you turn it on, where records go</h3>
+  <ul>
+    <li><b>Level</b>: a whole <b>VPC</b> (every interface in it), one <b>subnet</b>, or one <b>network interface</b>. (Transit gateways and their attachments can have flow logs too.) A VPC-level log is simplest; an interface-level log is cheapest when you are chasing one problem.</li>
+    <li><b>Destination</b>: <b>CloudWatch Logs</b> (search right away, alarms, Logs Insights queries; needs an IAM role), <b>Amazon S3</b> (cheap long-term storage, query with Athena; no role needed), or <b>Amazon Data Firehose</b> (stream on to a SIEM or other tool).</li>
+    <li><b>Filter</b>: record <b>accepted</b> traffic, <b>rejected</b> traffic, or <b>all</b>. For troubleshooting, the rejected part is usually the most important.</li>
+  </ul>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 320" role="img" aria-label="Flow log pipeline. Network interfaces in a VPC produce flow records every aggregation interval. A flow log defined at VPC, subnet or ENI level with a filter of ACCEPT, REJECT or ALL sends them either to CloudWatch Logs using an IAM role, where Logs Insights and metric filters query them, or to an S3 bucket using a bucket policy, where Athena queries them, or to Data Firehose.">
+      <defs><marker id="ff-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="20" width="200" height="280" rx="12" class="d-box"/>
+      <text x="26" y="44" class="d-th">VPC</text>
+      <rect x="30" y="60" width="160" height="46" rx="8" class="d-soft"/>
+      <text x="110" y="88" text-anchor="middle" class="d-t">ENI of EC2</text>
+      <rect x="30" y="118" width="160" height="46" rx="8" class="d-soft"/>
+      <text x="110" y="146" text-anchor="middle" class="d-t">ENI of load balancer</text>
+      <rect x="30" y="176" width="160" height="46" rx="8" class="d-soft"/>
+      <text x="110" y="204" text-anchor="middle" class="d-t">ENI of RDS / Lambda</text>
+      <text x="110" y="250" text-anchor="middle" class="d-ts">records per 5-tuple,</text>
+      <text x="110" y="268" text-anchor="middle" class="d-ts">every 1 or 10 minutes</text>
+      <rect x="250" y="110" width="150" height="100" rx="10" class="d-fill"/>
+      <text x="325" y="140" text-anchor="middle" class="d-tw">Flow log</text>
+      <text x="325" y="162" text-anchor="middle" class="d-tw">VPC/subnet/ENI</text>
+      <text x="325" y="184" text-anchor="middle" class="d-tw">ACCEPT·REJECT·ALL</text>
+      <line x1="212" y1="160" x2="248" y2="160" class="d-line" marker-end="url(#ff-ar5)"/>
+      <rect x="450" y="20" width="240" height="84" rx="10" class="d-soft"/>
+      <text x="570" y="44" text-anchor="middle" class="d-tb">CloudWatch Logs</text>
+      <text x="570" y="64" text-anchor="middle" class="d-ts">one log stream per ENI</text>
+      <text x="570" y="84" text-anchor="middle" class="d-ts">Logs Insights · alarms</text>
+      <rect x="450" y="124" width="240" height="72" rx="10" class="d-soft"/>
+      <text x="570" y="150" text-anchor="middle" class="d-tb">S3 bucket</text>
+      <text x="570" y="172" text-anchor="middle" class="d-ts">text or Parquet · query with Athena</text>
+      <rect x="450" y="216" width="240" height="60" rx="10" class="d-soft"/>
+      <text x="570" y="242" text-anchor="middle" class="d-tb">Data Firehose</text>
+      <text x="570" y="262" text-anchor="middle" class="d-ts">stream to SIEM / OpenSearch</text>
+      <line x1="402" y1="130" x2="448" y2="70" class="d-hue" marker-end="url(#ff-ar5)"/>
+      <line x1="402" y1="160" x2="448" y2="160" class="d-hue" marker-end="url(#ff-ar5)"/>
+      <line x1="402" y1="190" x2="448" y2="244" class="d-hue" marker-end="url(#ff-ar5)"/>
+      <text x="325" y="90" text-anchor="middle" class="d-tm">IAM role</text>
+      <text x="325" y="240" text-anchor="middle" class="d-tm">bucket policy</text>
+    </svg>
+    <figcaption>One flow log definition collects records from every interface in its scope and delivers them to one destination. CloudWatch Logs needs an IAM role that the flow-logs service assumes; S3 and Firehose use a resource policy instead.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The default record format, field by field</h3>
+  <p>With the default format (version 2) each record is one line of 14 fields separated by spaces:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Flow log record</span>A real-shaped default record: the internet reaching a web server on 443, accepted.</p>
+    <div class="code"><pre><code>2 123456789012 eni-0a1b2c3d4e5f60718 203.0.113.5 10.0.1.10 51000 443 6 12 4820 1764932100 1764932160 ACCEPT OK</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>2</dt><dd><code>version</code>: the record format version (2 = default fields)</dd><dt>123456789012</dt><dd><code>account-id</code>: the account that owns the interface</dd><dt>eni-0a1b…</dt><dd><code>interface-id</code>: which network interface saw the traffic</dd><dt>203.0.113.5</dt><dd><code>srcaddr</code>: source address (for incoming internet traffic, the user's public address)</dd><dt>10.0.1.10</dt><dd><code>dstaddr</code>: destination address, the instance's <b>private</b> address (the internet gateway has already translated the public one)</dd><dt>51000</dt><dd><code>srcport</code>: the client's ephemeral port</dd><dt>443</dt><dd><code>dstport</code>: HTTPS</dd><dt>6</dt><dd><code>protocol</code>: IANA protocol number. 6 = TCP, 17 = UDP, 1 = ICMP</dd><dt>12</dt><dd><code>packets</code> in this flow during the window</dd><dt>4820</dt><dd><code>bytes</code> in this flow during the window</dd><dt>1764932100 / 1764932160</dt><dd><code>start</code> / <code>end</code>: the window, in Unix seconds (seconds since 1 Jan 1970 UTC; <code>date -u -d @1764932100</code> converts it)</dd><dt>ACCEPT</dt><dd><code>action</code>: <code>ACCEPT</code> (allowed by security groups and NACLs) or <code>REJECT</code></dd><dt>OK</dt><dd><code>log-status</code>: <code>OK</code>; <code>NODATA</code> (no traffic in the window); <code>SKIPDATA</code> (some records were skipped, for example capacity limits)</dd></dl>
+    <p class="result"><b>Note</b> a reply flow is a separate record with source and destination swapped (<code>10.0.1.10 203.0.113.5 443 51000</code>). For a security-group drop you only see the inbound <code>REJECT</code>; for a NACL that drops the reply you see the inbound <code>ACCEPT</code> and the outbound reply <code>REJECT</code>, which is the fingerprint of the chapter 6 mistake.</p>
+  </div>
+
+  <h3><span class="dot"></span>The course's three example records</h3>
+  <p>Read one record and you see both firewalls at once:</p>
+  <div class="tbl"><table>
+    <tr><th>Source</th><th>Destination</th><th>Port</th><th>Action</th><th>What it tells you</th></tr>
+    <tr><td>203.0.113.5</td><td>10.0.1.10</td><td>443 / TCP</td><td>ACCEPT</td><td>The internet request to the web server was allowed. Both firewalls said yes.</td></tr>
+    <tr><td>203.0.113.5</td><td>10.0.1.10</td><td>22</td><td>REJECT</td><td>Someone tried to open a shell (SSH) on the server and a firewall refused. Usually the security group, and that is exactly what you want to see.</td></tr>
+    <tr><td>10.0.2.10</td><td>10.0.3.10</td><td>5432</td><td>REJECT</td><td>An application server tried to reach the database and was blocked. Either the database's security group does not allow the app group on the database port, or the NACL between the subnets is missing a rule.</td></tr>
+  </table></div>
+  <p>One line tells you which firewall you need to open. That is the diagnosis method, and it is fast.</p>
+
+  <h3><span class="dot"></span>The diagnosis method</h3>
+  <ol class="steps">
+    <li><b>Turn on</b> flow logs on the interface or subnet involved (if not already on).</li>
+    <li><b>Repeat</b> the connection that fails.</li>
+    <li><b>Filter</b> the log by destination address and port.</li>
+    <li><b>Read the result:</b>
+      <ul>
+        <li><b>No record at all</b>: the packet never arrived. The problem is <b>routing or addressing</b>. Go back and check the route table and whether the destination address is right.</li>
+        <li><b>REJECT</b>: the path exists and a firewall refused the connection. Check the <b>security group first</b>, because the mistake is usually there, then the network ACL. Keep in mind the order of evaluation is the reverse: the NACL at the subnet edge is evaluated first, then the security group at the resource. A rejected record doesn't say <i>which</i> one refused.</li>
+        <li><b>ACCEPT</b> but the application still fails: the problem is <b>not the network</b>. The service on the far side isn't listening on that port, or the application fails after the connection opens. Look at the application, its logs and <code>ss -tlnp</code> on the server.</li>
+      </ul>
+    </li>
+  </ol>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 270" role="img" aria-label="Decision tree. Repeat the failing connection and filter flow logs by destination address and port. No record means routing or addressing: check route tables and the destination IP. REJECT means a firewall: check the security group first, then the NACL, remembering the NACL is evaluated first. ACCEPT but still failing means the application: is the service listening, does it crash after connect.">
+      <defs><marker id="ff-ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="200" y="14" width="300" height="56" rx="10" class="d-fill"/>
+      <text x="350" y="38" text-anchor="middle" class="d-tw">Repeat the failing call,</text>
+      <text x="350" y="58" text-anchor="middle" class="d-tw">filter by dstaddr + dstport</text>
+      <line x1="270" y1="72" x2="120" y2="120" class="d-line" marker-end="url(#ff-ar6)"/>
+      <line x1="350" y1="72" x2="350" y2="120" class="d-line" marker-end="url(#ff-ar6)"/>
+      <line x1="430" y1="72" x2="580" y2="120" class="d-line" marker-end="url(#ff-ar6)"/>
+      <rect x="20" y="122" width="200" height="130" rx="10" class="d-soft"/>
+      <text x="120" y="146" text-anchor="middle" class="d-tb">No record</text>
+      <text x="120" y="172" text-anchor="middle" class="d-ts">packet never arrived</text>
+      <text x="120" y="192" text-anchor="middle" class="d-ts">→ routing / addressing</text>
+      <text x="120" y="212" text-anchor="middle" class="d-ts">check route tables</text>
+      <text x="120" y="232" text-anchor="middle" class="d-ts">and the destination IP</text>
+      <rect x="250" y="122" width="200" height="130" rx="10" class="d-soft"/>
+      <text x="350" y="146" text-anchor="middle" class="d-tb">REJECT</text>
+      <text x="350" y="172" text-anchor="middle" class="d-ts">a firewall said no</text>
+      <text x="350" y="192" text-anchor="middle" class="d-ts">→ security group first,</text>
+      <text x="350" y="212" text-anchor="middle" class="d-ts">then the NACL</text>
+      <text x="350" y="232" text-anchor="middle" class="d-ts">(NACL is evaluated first)</text>
+      <rect x="480" y="122" width="200" height="130" rx="10" class="d-soft"/>
+      <text x="580" y="146" text-anchor="middle" class="d-tb">ACCEPT, still fails</text>
+      <text x="580" y="172" text-anchor="middle" class="d-ts">network is fine</text>
+      <text x="580" y="192" text-anchor="middle" class="d-ts">→ application</text>
+      <text x="580" y="212" text-anchor="middle" class="d-ts">is it listening on the port?</text>
+      <text x="580" y="232" text-anchor="middle" class="d-ts">does it fail after connect?</text>
+    </svg>
+    <figcaption>The three answers a flow log can give, and where each one sends you next. This replaces guessing with one filtered search.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Limits</h3>
+  <ul>
+    <li>Flow logs don't record traffic to the <b>VPC DNS resolver</b> (the <code>.2</code> address), and some other internal AWS flows are excluded too: instance metadata (<code>169.254.169.254</code>), Time Sync (<code>169.254.169.123</code>), DHCP, Windows license activation, traffic to the reserved router address, and mirrored traffic.</li>
+    <li>Records arrive with a <b>delay of a few minutes</b> (the interval plus delivery time; AWS aims for about 5 minutes to CloudWatch Logs and 10 to S3). They are for diagnosis after the fact, not for blocking anything in real time.</li>
+    <li>At larger traffic volumes the <b>storage cost</b> is real money. For that reason many teams keep flow logs on <b>for rejected traffic only</b> all the time, and turn on accepted traffic during an investigation.</li>
+    <li>A flow log's settings (filter, format, destination, interval) <b>can't be edited</b> after creation; you delete it and create a new one.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Flow logs as a security log</h3>
+  <p>Beyond troubleshooting, flow logs are a <b>security record</b>. A sudden rise in rejected connections on port 22 from one address is someone <b>scanning</b> you. Accepted connections from a subnet that should never talk to the database are a <b>misconfiguration</b>, and now you can prove it. Feed the records into the monitoring tools your team already uses and turn on alerts for important patterns (chapter 10 builds one). <b>Amazon GuardDuty</b> also reads VPC flow logs (its own copy, you don't need to enable them for it) to detect things like port scans and traffic to known-bad addresses.</p>
+  <p>The course's closing thought for this part: firewall rules state the <b>policy</b> about what is allowed; the flow log shows <b>what actually happened</b>.</p>
+  <div class="note key"><span class="k">Remember this</span><p>No record → routing. REJECT → firewall (SG first, then NACL). ACCEPT but broken → application. A flow log is metadata about flows, not packet contents, and it arrives minutes late.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Hands-on</div><h2>Flow logs to CloudWatch Logs, step by step</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The demo network: VPC, public and private subnets, internet gateway, route tables, one EC2 instance</li><li>A CloudWatch log group to receive the records</li><li>The IAM role: trust policy for the flow-logs service plus a permissions policy</li><li>Creating the flow log (filter, 1-minute interval, destination, role, format)</li><li>Finding your instance's ENI stream, pinging out, and seeing ACCEPT records</li><li>All of it as AWS CLI and as Terraform</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/2PQIDssp9ts?t=0">Rahul Wagh · 0:00</a><a class="watch" href="https://youtu.be/2PQIDssp9ts?t=102">Rahul Wagh · 1:42 VPC</a><a class="watch" href="https://youtu.be/2PQIDssp9ts?t=731">Rahul Wagh · 12:11 log group</a><a class="watch" href="https://youtu.be/2PQIDssp9ts?t=837">Rahul Wagh · 13:57 IAM</a><a class="watch" href="https://youtu.be/2PQIDssp9ts?t=1236">Rahul Wagh · 20:36 create flow log</a><a class="watch" href="https://youtu.be/2PQIDssp9ts?t=1550">Rahul Wagh · 25:50 ping and filter</a></div>
+
+  <p>The second source video builds everything from scratch. Its picture: on the left a working VPC with a couple of subnets and an EC2 instance in one of them (the instance could just as well be Lambda, ECS or a Kubernetes cluster; it's only there to make traffic); on the right <b>CloudWatch</b> with a <b>log group</b>; and between them the flow log, carrying a record of all traffic coming into and going out of the VPC.</p>
+
+  <h3><span class="dot"></span>Step 1: the network</h3>
+  <ol class="steps">
+    <li><b>VPC</b>: VPC console → <b>Create VPC</b> → <b>VPC only</b>. Name <code>demo-vpc-flow-log</code>. The video types the range <code>12.0.0.0/16</code>; keep the other defaults and <b>Create VPC</b>.</li>
+    <li><b>Subnets</b>: <b>Subnets → Create subnet</b>, choose the VPC. First <code>demo-<wbr>vpc-<wbr>flow-<wbr>log-<wbr>public-<wbr>subnet</code> in AZ <b>…1a</b>, range <code>12.0.1.0/24</code> (256 addresses). Then <b>Add new subnet</b>: <code>demo-<wbr>vpc-<wbr>flow-<wbr>log-<wbr>private-<wbr>subnet</code> in <b>…1b</b>, <code>12.0.2.0/24</code>. <b>Create subnet</b>. The demo only uses the public one; the same steps apply to the private one.</li>
+    <li><b>Internet gateway</b>: <b>Internet gateways → Create internet gateway</b>, name <code>igw-vpc-flow-log</code>, create, then <b>Actions → Attach to VPC</b> and pick the demo VPC. (It is attached to the VPC, and the public route table points to it.)</li>
+    <li><b>Route tables</b>: create <code>demo-<wbr>vpc-<wbr>flow-<wbr>log-<wbr>public-<wbr>route-<wbr>table</code> and <code>…-private-route-table</code> in the VPC. On each, <b>Subnet associations → Edit subnet associations</b>: the public subnet to the public table, the private subnet to the private table.</li>
+    <li><b>Internet route</b>: public route table → <b>Routes → Edit routes → Add route</b>: destination <code>0.0.0.0/0</code>, target <b>Internet Gateway</b> → <code>igw-vpc-flow-log</code> → <b>Save changes</b>. The private table gets no such route, so its subnet stays isolated.</li>
+    <li><b>EC2</b>: <b>Launch instances</b>, name <code>vpc-flow-log-demo-ec2</code>, <b>Ubuntu</b>, <code>t2.micro</code> (use <code>t3.micro</code> in regions without t2). <b>Create new key pair</b> <code>vpc-flow-log-demo-key</code>: AWS keeps the public key and puts it on the instance; the private <code>.pem</code> downloads to your laptop. <b>Network settings → Edit</b>: the demo VPC, the public subnet, <b>Auto-assign public IP: Enable</b>. Security group: allow <b>SSH</b> (22), and add a rule <b>All ICMP – IPv4</b> from <b>Anywhere</b> so the instance answers <code>ping</code>. Launch.</li>
+  </ol>
+  <div class="note careful"><span class="k">Use a private range</span><p><code>12.0.0.0/16</code> works inside a VPC, but it is <b>public address space</b> that belongs to a real company on the internet. Your instances could never reach those real 12.x addresses, and flow logs mixing your 12.x with internet 12.x addresses are confusing. Use the private ranges <code>10.0.0.0/8</code>, <code>172.16.0.0/12</code> or <code>192.168.0.0/16</code> (see <a href="networking-foundations.html">Networking foundations</a>). The code below uses <code>10.20.0.0/16</code>.</p></div>
+  <p>The next lesson, <a href="vpc-internet-nat.html">Build a VPC: subnets, Internet &amp; NAT gateways</a>, explains this network in depth. Here it is just the test bench.</p>
+
+  <h3><span class="dot"></span>Step 2: a CloudWatch log group</h3>
+  <ol class="steps">
+    <li>Search <b>CloudWatch</b> → left menu <b>Logs → Log groups</b> → <b>Create log group</b>.</li>
+    <li><b>Log group name</b>: <code>dev-project-log-group</code>. <b>Retention setting</b>: the video keeps <b>Never expire</b>. <b>KMS key</b>: the video leaves it empty (logs are then encrypted with AWS-owned keys); a customer-managed KMS key gives you control over who can decrypt.</li>
+    <li><b>Create</b>. Nothing arrives yet: the VPC isn't sending anything.</li>
+  </ol>
+  <div class="note tip"><span class="k">Set a retention</span><p>"Never expire" means you pay to store every record forever. For flow logs pick 14, 30 or 90 days, and archive to S3 if you must keep longer: <code>aws logs put-retention-policy --log-group-name dev-project-log-group --retention-in-days 30</code>.</p></div>
+
+  <h3><span class="dot"></span>Step 3: the IAM role</h3>
+  <p>The flow log needs permission to write into the log group. The video makes a point here: it is not the VPC itself that writes; the flow-logs <b>service</b> collects the records from the network interfaces and writes them, and it needs an <b>IAM role</b> it can <b>assume</b> (borrow) for that. A role has two parts (<a href="../aws/iam-roles.html">IAM roles, assume-role, Access Analyzer &amp; cross-account</a> explains them):</p>
+  <ul>
+    <li>a <b>trust policy</b>: <i>who</i> may assume the role. Here, the service <code>vpc-<wbr>flow-<wbr>logs.<wbr>amazonaws.<wbr>com</code>.</li>
+    <li>a <b>permissions policy</b>: <i>what</i> the role may do. Here, five CloudWatch Logs actions: <code>CreateLogGroup</code>, <code>CreateLogStream</code>, <code>PutLogEvents</code>, <code>DescribeLogGroups</code>, <code>DescribeLogStreams</code>.</li>
+  </ul>
+  <div class="term">
+    <p class="does"><span class="tag">IAM JSON</span>The trust policy (<code>trust.json</code>): only the VPC Flow Logs service, and only on behalf of your account.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "Service": "vpc-flow-logs.amazonaws.com" },
+      "Action": "sts:AssumeRole",
+      "Condition": {
+        "StringEquals": { "aws:SourceAccount": "123456789012" },
+        "ArnLike": { "aws:SourceArn": "arn:aws:ec2:eu-central-1:123456789012:vpc-flow-log/*" }
+      }
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>"Version": "2012-10-17"</dt><dd>the policy language version; always this value</dd><dt>Principal.Service</dt><dd>the AWS service allowed to assume the role</dd><dt>"Action": "sts:AssumeRole"</dt><dd>the act of borrowing the role and getting temporary credentials</dd><dt>aws:SourceAccount / aws:SourceArn</dt><dd>optional but recommended: the service may only use this role for flow logs in <i>your</i> account. This prevents the "confused deputy" problem, where another account tricks the service into using your role</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">IAM JSON</span>The permissions policy (<code>policy.json</code>): write flow-log records into CloudWatch Logs.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents",
+        "logs:DescribeLogGroups",
+        "logs:DescribeLogStreams"
+      ],
+      "Resource": "*"
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>logs:CreateLogGroup</dt><dd>create the group if it doesn't exist yet</dd><dt>logs:CreateLogStream</dt><dd>create one stream per network interface</dd><dt>logs:PutLogEvents</dt><dd>write the records</dd><dt>logs:DescribeLogGroups / DescribeLogStreams</dt><dd>look up what exists</dd><dt>"Resource": "*"</dt><dd>the form in the AWS docs; to tighten it, use <code>arn:<wbr>aws:<wbr>logs:<wbr>eu-<wbr>central-<wbr>1:<wbr>123456789012:<wbr>log-<wbr>group:<wbr>dev-<wbr>project-<wbr>log-<wbr>group:<wbr>*</code> (keep <code>DescribeLogGroups</code> on <code>*</code>)</dd></dl>
+  </div>
+  <p>In the console the video does it like this:</p>
+  <ol class="steps">
+    <li><b>IAM → Roles → Create role → Custom trust policy</b>, paste the trust policy, <b>Next</b>.</li>
+    <li>On <b>Add permissions</b> he searches for a CloudWatch managed policy and tries <code>CloudWatchEventsFullAccess</code>, then sees it is the wrong one (it covers EventBridge events, schedules and pipes, not writing logs). So he attaches nothing yet, <b>Next</b>, names the role <code>vpc-flow-log-iam-role</code>, <b>Create role</b>, and notes the name.</li>
+    <li><b>Policies → Create policy → JSON</b>, paste the permissions policy. (His first paste had a copy mistake and the editor showed errors; re-copying fixed it. The JSON editor's red markers are worth reading.) <b>Next</b>, name <code>vpc-<wbr>flow-<wbr>log-<wbr>iam-<wbr>policy</code>, <b>Create policy</b>.</li>
+    <li>Back to <b>Roles → vpc-flow-log-iam-role</b>. The <b>Trust relationships</b> tab already shows the trust policy. <b>Permissions → Add permissions → Attach policies</b>, search <code>vpc-<wbr>flow-<wbr>log-<wbr>iam-<wbr>policy</code>, tick it, <b>Add permissions</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Step 4: create the flow log</h3>
+  <ol class="steps">
+    <li>VPC console → <b>Your VPCs</b> → click the demo VPC's ID → <b>Flow logs</b> tab → <b>Create flow log</b>. (You can do the same from a subnet's or a network interface's Flow logs tab.)</li>
+    <li><b>Name</b>: the video uses <code>flow-<wbr>log-<wbr>eu-<wbr>central-<wbr>1-<wbr>vpc</code>.</li>
+    <li><b>Filter</b>: <b>All</b> (accepted and rejected).</li>
+    <li><b>Maximum aggregation interval</b>: <b>1 minute</b>, so updates show up quickly (the default is 10 minutes).</li>
+    <li><b>Destination</b>: <b>Send to CloudWatch Logs</b>. <b>Destination log group</b>: <code>dev-project-log-group</code>. <b>IAM role</b>: <code>vpc-flow-log-iam-role</code>.</li>
+    <li><b>Log record format</b>: <b>AWS default format</b>. <b>Create flow log</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Step 5: see the records</h3>
+  <ol class="steps">
+    <li>CloudWatch → <b>Log groups → dev-project-log-group</b>. Under <b>Log streams</b> a stream appears named after an <b>ENI</b> (elastic network interface), e.g. <code>eni-<wbr>0a1b2c3d4e5f60718-<wbr>all</code>. Every interface in the VPC gets its own stream.</li>
+    <li>To prove which interface it is: EC2 → the instance → <b>Networking</b> tab → <b>Network interfaces</b>, copy the <b>Interface ID</b>, and find it (Ctrl+F) in the log streams. Same ID: the instance's traffic is in that stream.</li>
+    <li>Make some traffic. EC2 → the instance → <b>Connect → SSH client</b> and copy the example command. On your laptop: <code>chmod 400 vpc-<wbr>flow-<wbr>log-<wbr>demo-<wbr>key.<wbr>pem</code> (the key must be readable only by you, or <code>ssh</code> refuses it), then paste the command, answer <code>yes</code>.</li>
+    <li>On the instance run <code>ping google.com</code> and note the IP address it resolves to.</li>
+    <li>Back in the log stream, type that IP in the <b>Filter events</b> box and press Enter. After a couple of minutes (the delay from chapter 8) records with that address appear, ending in <b>ACCEPT</b>. The ping was allowed, and you can see it.</li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Steps 2–5 from a terminal: log group, role, flow log, then read the records.</p>
+    <div class="code"><pre><code>REGION=eu-central-1
+VPC_ID=vpc-0abc1234def567890
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+
+aws logs create-log-group --log-group-name dev-project-log-group --region $REGION
+aws logs put-retention-policy --log-group-name dev-project-log-group \
+  --retention-in-days 30 --region $REGION
+
+aws iam create-role --role-name vpc-flow-log-iam-role \
+  --assume-role-policy-document file://trust.json
+aws iam put-role-policy --role-name vpc-flow-log-iam-role \
+  --policy-name vpc-flow-log-iam-policy --policy-document file://policy.json
+
+aws ec2 create-flow-logs --region $REGION \
+  --resource-type VPC --resource-ids "$VPC_ID" \
+  --traffic-type ALL \
+  --max-aggregation-interval 60 \
+  --log-destination-type cloud-watch-logs \
+  --log-group-name dev-project-log-group \
+  --deliver-logs-permission-arn arn:aws:iam::$ACCOUNT:role/vpc-flow-log-iam-role \
+  --tag-specifications 'ResourceType=vpc-flow-log,Tags=[{Key=Name,Value=flow-log-eu-central-1-vpc}]'
+
+<span class="c"># a few minutes later: records mentioning one address</span>
+aws logs filter-log-events --region $REGION \
+  --log-group-name dev-project-log-group \
+  --filter-pattern '"142.250.185.78"' \
+  --query 'events[].message' --output text | head</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws sts get-caller-identity</dt><dd>prints who you are; we keep the account number for the role ARN</dd><dt>create-log-group / put-retention-policy</dt><dd>the log group, with a 30-day retention instead of forever</dd><dt>create-role … file://trust.json</dt><dd>the role with its trust policy (the file from above, in the current folder)</dd><dt>put-role-policy</dt><dd>attaches the permissions as an <b>inline</b> policy (lives inside the role). The video makes a separate managed policy and attaches it; both work</dd><dt>--resource-type VPC</dt><dd>or <code>Subnet</code> / <code>NetworkInterface</code>, with matching IDs</dd><dt>--traffic-type ALL</dt><dd><code>ACCEPT</code>, <code>REJECT</code> or <code>ALL</code></dd><dt>--max-aggregation-interval 60</dt><dd>seconds; <code>60</code> or <code>600</code> (default)</dd><dt>--log-destination-type cloud-watch-logs</dt><dd>the destination kind</dd><dt>--log-group-name</dt><dd>where to write (you can also pass <code>--log-destination</code> with the group's ARN)</dd><dt>--deliver-logs-permission-arn</dt><dd>the role the service assumes</dd><dt>filter-log-events --filter-pattern '"…"'</dt><dd>search every stream for that text; the double quotes inside single quotes make it an exact phrase</dd></dl>
+    <p class="result"><b>You'll see</b> <code>{"ClientToken": "…", "FlowLogIds": [<wbr>"fl-<wbr>0123456789abcdef0"]<wbr>, "Unsuccessful": []}</code>, then lines like <code>2 123456789012 eni-0a1b… 10.20.1.25 142.250.185.78 0 0 1 4 336 1764932100 1764932160 ACCEPT OK</code>. Protocol <code>1</code> is ICMP, which has no ports, so both port fields are <code>0</code>.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>Log group, role and VPC flow log as code (AWS provider 6.x). The video's author keeps an equivalent Terraform version for his channel members; this one is written from the AWS provider docs.</p>
+    <div class="code"><pre><code>data "aws_caller_identity" "me" {}
+data "aws_region" "current" {}
+
+resource "aws_cloudwatch_log_group" "flow" {
+  name              = "dev-project-log-group"
+  retention_in_days = 30
+}
+
+data "aws_iam_policy_document" "flow_trust" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["vpc-flow-logs.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.me.account_id]
+    }
+  }
+}
+
+resource "aws_iam_role" "flow" {
+  name               = "vpc-flow-log-iam-role"
+  assume_role_policy = data.aws_iam_policy_document.flow_trust.json
+}
+
+data "aws_iam_policy_document" "flow_write" {
+  statement {
+    actions = [
+      "logs:CreateLogGroup",
+      "logs:CreateLogStream",
+      "logs:PutLogEvents",
+      "logs:DescribeLogGroups",
+      "logs:DescribeLogStreams",
+    ]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "flow" {
+  name   = "vpc-flow-log-iam-policy"
+  role   = aws_iam_role.flow.id
+  policy = data.aws_iam_policy_document.flow_write.json
+}
+
+resource "aws_flow_log" "vpc" {
+  vpc_id                   = var.vpc_id
+  traffic_type             = "ALL"
+  max_aggregation_interval = 60
+  log_destination_type     = "cloud-watch-logs"
+  log_destination          = aws_cloudwatch_log_group.flow.arn
+  iam_role_arn             = aws_iam_role.flow.arn
+  tags                     = { Name = "flow-log-${data.aws_region.current.region}-vpc" }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>data "aws_caller_identity" / "aws_region"</dt><dd>read your account ID and current region (in provider 6.x the region attribute is <code>.region</code>)</dd><dt>aws_cloudwatch_log_group</dt><dd>the destination, with a retention</dd><dt>data "aws_iam_policy_document"</dt><dd>writes policy JSON for you from HCL blocks, so there are no quoting mistakes</dd><dt>aws_iam_role / assume_role_policy</dt><dd>the role and its trust policy</dd><dt>aws_iam_role_policy</dt><dd>the inline permissions policy</dd><dt>aws_flow_log</dt><dd>the flow log; use <code>subnet_id</code> or <code>eni_id</code> instead of <code>vpc_id</code> for the other levels</dd><dt>log_destination</dt><dd>the log group's ARN</dd><dt>iam_role_arn</dt><dd>required for CloudWatch Logs destinations, not for S3</dd></dl>
+    <p class="result"><b>Plan</b>: <code>4 to add</code>. After <code>apply</code> and a few minutes of traffic, log streams named <code>eni-…-all</code> appear in the group.</p>
+  </div>
+  <div class="note careful"><span class="k">If no records appear</span><p>Check the flow log's status: <code>aws ec2 describe-flow-logs --query 'FlowLogs[<wbr>]<wbr>.<wbr>[<wbr>FlowLogId,<wbr>FlowLogStatus,<wbr>DeliverLogsStatus,<wbr>DeliverLogsErrorMessage]<wbr>'</code>. <code>DeliverLogsStatus: FAILED</code> with "Access error" means the role's trust policy or permissions are wrong (the most common mistake: the trust principal typed as <code>vpc-<wbr>flow-<wbr>logs.<wbr>amazon.<wbr>com</code>). Also give it 10–15 minutes before worrying, and make sure there is traffic at all.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Going further</div><h2>Custom formats, S3, Logs Insights and Athena</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Custom record formats: the extra fields worth adding</li><li>Querying CloudWatch flow logs with Logs Insights (top rejects, scans, top talkers)</li><li>An alarm on rejected SSH attempts</li><li>Flow logs to S3: no role, bucket policy, folder layout, Parquet</li><li>Querying S3 flow logs with Athena</li><li>What flow logs cost, and how to keep the bill small</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/2PQIDssp9ts?t=1317">Rahul Wagh · 21:57 log format</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2818">Cloud X Berry · 46:58 CloudWatch or S3</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=2974">Cloud X Berry · 49:34 cost, reject-only</a></div>
+
+  <p>The video keeps the <b>AWS default format</b> and reads records by eye. That is fine for one instance. With real traffic you want more fields and a query language. This chapter goes past both videos, using the AWS documentation.</p>
+
+  <h3><span class="dot"></span>Custom formats</h3>
+  <p>When you create a flow log you can choose <b>Custom format</b> and pick fields in any order. The most useful extras:</p>
+  <div class="tbl"><table>
+    <tr><th>Field</th><th>What it adds</th></tr>
+    <tr><td><code>vpc-id</code>, <code>subnet-id</code>, <code>instance-id</code></td><td>Which VPC, subnet and instance the interface belongs to, so you don't have to look up ENI IDs</td></tr>
+    <tr><td><code>tcp-flags</code></td><td>TCP flags seen in the window, combined (bitwise OR): 2 = SYN, 18 = SYN-ACK, 1 = FIN, 4 = RST. Many SYNs with no SYN-ACK is a scan or a blocked connection</td></tr>
+    <tr><td><code>pkt-srcaddr</code>, <code>pkt-dstaddr</code></td><td>The original packet addresses. Behind a NAT gateway or load balancer, <code>srcaddr</code> is the middle box's interface; these show the real ends</td></tr>
+    <tr><td><code>flow-direction</code></td><td><code>ingress</code> or <code>egress</code> relative to the interface: no more guessing which way a record went</td></tr>
+    <tr><td><code>traffic-path</code></td><td>How egress traffic left: 1 = another resource in the same VPC, 2 = internet gateway or gateway endpoint, 3 = virtual private gateway, 4 / 5 = VPC peering (same / other region), 7 = gateway endpoint and 8 = internet gateway (these two on Nitro instances)</td></tr>
+    <tr><td><code>pkt-src-aws-service</code>, <code>pkt-dst-aws-service</code></td><td>Names like <code>S3</code> or <code>DYNAMODB</code> when the address belongs to an AWS service</td></tr>
+    <tr><td><code>az-id</code>, <code>region</code>, <code>type</code></td><td>Where the interface is; <code>IPv4</code>/<code>IPv6</code>/<code>EFA</code></td></tr>
+    <tr><td><code>reject-reason</code></td><td>Newer field: why traffic was rejected when the cause is a VPC feature such as Block Public Access (<code>BPA</code>); empty for ordinary SG/NACL rejects</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>A subnet flow log, rejected traffic only, with a custom format that keeps the default fields and adds the useful ones.</p>
+    <div class="code"><pre><code>aws ec2 create-flow-logs \
+  --resource-type Subnet --resource-ids subnet-0db1111aaaa2222bb \
+  --traffic-type REJECT \
+  --log-destination-type cloud-watch-logs \
+  --log-group-name /vpc/flow/db-subnet \
+  --deliver-logs-permission-arn arn:aws:iam::123456789012:role/vpc-flow-log-iam-role \
+  --log-format '${version} ${account-id} ${interface-id} ${srcaddr} ${dstaddr} ${srcport} ${dstport} ${protocol} ${packets} ${bytes} ${start} ${end} ${action} ${log-status} ${vpc-id} ${subnet-id} ${instance-id} ${tcp-flags} ${flow-direction} ${pkt-srcaddr} ${pkt-dstaddr}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--traffic-type REJECT</dt><dd>only refused flows: cheap enough to leave on permanently</dd><dt>--log-format '…'</dt><dd>fields as <code>${name}</code>, separated by single spaces; single quotes stop the shell from treating <code>${…}</code> as its own variables</dd><dt>first 14 fields</dt><dd>the default set, kept first so default-format tools still parse them</dd></dl>
+    <p class="result"><b>You'll see</b> a new <code>fl-…</code> ID. Records now end with e.g. <code>vpc-0abc… subnet-0db1… i-0app… 2 ingress 10.0.2.10 10.0.3.10</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Logs Insights: ask questions in a query language</h3>
+  <p><b>CloudWatch Logs Insights</b> is a search language over log groups (CloudWatch → <b>Logs → Logs Insights</b>, pick the log group, paste a query, <b>Run query</b>). For flow logs in the default format it discovers the fields automatically, with names like <code>srcAddr</code>, <code>dstAddr</code>, <code>srcPort</code>, <code>dstPort</code>, <code>protocol</code>, <code>action</code>, <code>bytes</code>, <code>interfaceId</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Logs Insights</span>Three queries every team uses: who is being rejected, who is scanning SSH, and who sends the most bytes.</p>
+    <div class="code"><pre><code><span class="c"># 1. Top rejected source/destination/port combinations</span>
+fields @timestamp, srcAddr, dstAddr, dstPort, protocol
+| filter action = "REJECT"
+| stats count(*) as rejects by srcAddr, dstAddr, dstPort
+| sort rejects desc
+| limit 20
+
+<span class="c"># 2. Who keeps knocking on SSH?</span>
+filter action = "REJECT" and dstPort = 22
+| stats count(*) as attempts by srcAddr
+| sort attempts desc
+| limit 10
+
+<span class="c"># 3. Top talkers by bytes, accepted traffic</span>
+filter action = "ACCEPT"
+| stats sum(bytes) as totalBytes by srcAddr, dstAddr
+| sort totalBytes desc
+| limit 10</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>fields</dt><dd>which fields to show in the result</dd><dt>filter</dt><dd>keep only matching records (<code>and</code>, <code>or</code>, <code>=</code>, <code>!=</code>, <code>like</code>)</dd><dt>stats count(*) … by …</dt><dd>group and count, like SQL <code>GROUP BY</code></dd><dt>sum(bytes)</dt><dd>add up a numeric field</dd><dt>sort … desc / limit</dt><dd>biggest first, top N rows</dd><dt>lines starting #</dt><dd>comments for this page; run one query at a time</dd></dl>
+    <p class="result"><b>You'll see</b> a table such as <code>198.51.100.23 | 10.0.1.10 | 22 | 1834</code>: one address tried SSH 1,834 times. For a custom format, first split the message with <code>parse @message "* * * * * * * * * * * * * * *" as version, account, eni, src, dst, sport, dport, proto, pkts, bytes, start, end, action, status, vpc</code> (one <code>*</code> per field).</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Turn rejected SSH attempts into a metric and an alarm (the "alert on important patterns" the course recommends).</p>
+    <div class="code"><pre><code>aws logs put-metric-filter \
+  --log-group-name dev-project-log-group \
+  --filter-name rejected-ssh \
+  --filter-pattern '[version, account, eni, src, dst, sport, dport=22, proto=6, packets, bytes, start, end, action=REJECT, status]' \
+  --metric-transformations metricName=RejectedSSH,metricNamespace=VPCFlowLogs,metricValue=1
+
+aws cloudwatch put-metric-alarm \
+  --alarm-name rejected-ssh-spike \
+  --namespace VPCFlowLogs --metric-name RejectedSSH \
+  --statistic Sum --period 300 --evaluation-periods 1 \
+  --threshold 100 --comparison-operator GreaterThanThreshold \
+  --alarm-actions arn:aws:sns:eu-central-1:123456789012:ops-alerts</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--filter-pattern '[a, b, …]'</dt><dd>a <b>space-delimited</b> pattern: names each field in order; <code>dport=22</code>, <code>proto=6</code>, <code>action=REJECT</code> are conditions</dd><dt>--metric-transformations</dt><dd>every matching record adds 1 to the metric <code>VPCFlowLogs/<wbr>RejectedSSH</code></dd><dt>put-metric-alarm</dt><dd>alarm when more than 100 records match in 5 minutes</dd><dt>--alarm-actions</dt><dd>an SNS topic that emails or pages the team (create it first)</dd></dl>
+    <p class="result"><b>You'll see</b> no output on success. The alarm appears in CloudWatch → Alarms in state <code>INSUFFICIENT_DATA</code>, then <code>OK</code> or <code>ALARM</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Flow logs to S3</h3>
+  <p>The course mentions the second destination: an <b>S3 bucket</b>. S3 storage is much cheaper than CloudWatch Logs for months of data. Differences from CloudWatch:</p>
+  <ul>
+    <li><b>No IAM role.</b> The log delivery service (<code>delivery.<wbr>logs.<wbr>amazonaws.<wbr>com</code>) writes to the bucket under a <b>bucket policy</b>. If you create the flow log as the bucket owner, AWS adds that policy for you.</li>
+    <li>Files land at <code>s3:<wbr>/<wbr>/<wbr>BUCKET/<wbr>PREFIX/<wbr>AWSLogs/<wbr>ACCOUNT/<wbr>vpcflowlogs/<wbr>REGION/<wbr>YYYY/<wbr>MM/<wbr>DD/</code>, as gzip-compressed text, or as <b>Apache Parquet</b> (columnar, much faster and cheaper to query). You can ask for <b>Hive-compatible</b> folder names (<code>year=2026/month=12/</code>) and <b>per-hour</b> partitions.</li>
+    <li>Delivery is in batches, roughly every 5–10 minutes.</li>
+  </ul>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Send a VPC's flow logs to S3 in Parquet with hourly, Hive-style partitions.</p>
+    <div class="code"><pre><code>aws s3api create-bucket --bucket my-flowlogs-123456789012 --region eu-central-1 \
+  --create-bucket-configuration LocationConstraint=eu-central-1
+
+aws ec2 create-flow-logs \
+  --resource-type VPC --resource-ids vpc-0abc1234def567890 \
+  --traffic-type ALL \
+  --log-destination-type s3 \
+  --log-destination arn:aws:s3:::my-flowlogs-123456789012/vpc-main/ \
+  --destination-options FileFormat=parquet,HiveCompatiblePartitions=true,PerHourPartition=true</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-bucket … LocationConstraint</dt><dd>bucket names are global; outside us-east-1 you must give the region</dd><dt>--log-destination-type s3</dt><dd>no <code>-<wbr>-<wbr>deliver-<wbr>logs-<wbr>permission-<wbr>arn</code> needed</dd><dt>--log-destination arn:aws:s3:::bucket/prefix/</dt><dd>bucket ARN plus an optional folder prefix</dd><dt>FileFormat=parquet</dt><dd><code>plain-text</code> (default) or <code>parquet</code></dd><dt>HiveCompatiblePartitions / PerHourPartition</dt><dd>folder naming that Athena understands, split by hour</dd></dl>
+    <p class="result"><b>You'll see</b> <code>"FlowLogIds": ["fl-…"]</code>. Ten minutes later: <code>aws s3 ls s3:<wbr>/<wbr>/<wbr>my-<wbr>flowlogs-<wbr>123456789012/<wbr>vpc-<wbr>main/ --recursive | head</code> lists <code>…/<wbr>aws-<wbr>account-<wbr>id=<wbr>123456789012/<wbr>aws-<wbr>service=<wbr>vpcflowlogs/<wbr>aws-<wbr>region=<wbr>eu-<wbr>central-<wbr>1/<wbr>year=<wbr>2026/<wbr>month=<wbr>12/<wbr>day=<wbr>05/<wbr>hour=<wbr>14/<wbr>…log.<wbr>parquet</code>.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>The same S3 flow log.</p>
+    <div class="code"><pre><code>resource "aws_s3_bucket" "flowlogs" {
+  bucket = "my-flowlogs-123456789012"
+}
+
+resource "aws_flow_log" "vpc_s3" {
+  vpc_id               = var.vpc_id
+  traffic_type         = "ALL"
+  log_destination_type = "s3"
+  log_destination      = "${aws_s3_bucket.flowlogs.arn}/vpc-main/"
+
+  destination_options {
+    file_format                = "parquet"
+    hive_compatible_partitions = true
+    per_hour_partition         = true
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>log_destination</dt><dd>bucket ARN plus prefix</dd><dt>destination_options</dt><dd>only valid for S3</dd></dl>
+    <p class="result"><b>Plan</b>: <code>2 to add</code>. Add an <code>aws_<wbr>s3_<wbr>bucket_<wbr>lifecycle_<wbr>configuration</code> to expire old logs (e.g. after 365 days).</p>
+  </div>
+
+  <h3><span class="dot"></span>Athena: SQL over the S3 files</h3>
+  <p><b>Amazon Athena</b> runs SQL directly on files in S3; you pay per amount of data scanned. The flow log console page has a <b>Generate Athena integration</b> action that builds everything with CloudFormation. By hand, one table definition is enough:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Athena SQL</span>A table over the Parquet flow logs with partition projection (no partition loading), then the top rejects of one day.</p>
+    <div class="code"><pre><code>CREATE EXTERNAL TABLE vpc_flow_logs (
+  version int, account_id string, interface_id string,
+  srcaddr string, dstaddr string, srcport int, dstport int,
+  protocol bigint, packets bigint, bytes bigint,
+  start bigint, `end` bigint, action string, log_status string
+)
+PARTITIONED BY (`aws-account-id` string, `aws-service` string, `aws-region` string,
+                `year` string, `month` string, `day` string, `hour` string)
+STORED AS PARQUET
+LOCATION 's3://my-flowlogs-123456789012/vpc-main/AWSLogs/'
+TBLPROPERTIES (
+  'projection.enabled' = 'true',
+  'projection.aws-account-id.type' = 'enum',
+  'projection.aws-account-id.values' = '123456789012',
+  'projection.aws-service.type' = 'enum',
+  'projection.aws-service.values' = 'vpcflowlogs',
+  'projection.aws-region.type' = 'enum',
+  'projection.aws-region.values' = 'eu-central-1',
+  'projection.year.type' = 'integer', 'projection.year.range' = '2025,2035',
+  'projection.month.type' = 'integer', 'projection.month.range' = '1,12', 'projection.month.digits' = '2',
+  'projection.day.type' = 'integer', 'projection.day.range' = '1,31', 'projection.day.digits' = '2',
+  'projection.hour.type' = 'integer', 'projection.hour.range' = '0,23', 'projection.hour.digits' = '2',
+  'storage.location.template' = 's3://my-flowlogs-123456789012/vpc-main/AWSLogs/aws-account-id=${aws-account-id}/aws-service=${aws-service}/aws-region=${aws-region}/year=${year}/month=${month}/day=${day}/hour=${hour}'
+);
+
+SELECT srcaddr, dstaddr, dstport, count(*) AS rejects
+FROM vpc_flow_logs
+WHERE action = 'REJECT' AND year = '2026' AND month = '12' AND day = '05'
+GROUP BY srcaddr, dstaddr, dstport
+ORDER BY rejects DESC
+LIMIT 20;</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>CREATE EXTERNAL TABLE</dt><dd>describes files that stay in S3; dropping the table never deletes logs</dd><dt>column list</dt><dd>the 14 default fields; <code>`end`</code> needs backticks because <code>end</code> is a reserved word</dd><dt>PARTITIONED BY</dt><dd>the Hive folder names become columns you can filter on</dd><dt>STORED AS PARQUET</dt><dd>matches <code>FileFormat=parquet</code></dd><dt>projection.*</dt><dd><b>partition projection</b>: Athena computes folder paths from these ranges instead of you running <code>MSCK REPAIR TABLE</code> every day</dd><dt>storage.location.template</dt><dd>how a partition's values map to its S3 folder</dd><dt>WHERE … year/month/day</dt><dd>always filter on partitions: Athena then reads only that day's files, which keeps the query fast and cheap</dd></dl>
+    <p class="result"><b>You'll see</b> rows like <code>198.51.100.23 | 10.0.1.10 | 22 | 1834</code>, with "Data scanned: 2.1 MB" under the result.</p>
+  </div>
+
+  <h3><span class="dot"></span>What it costs</h3>
+  <p>Flow logs are billed as <b>vended logs</b>: you pay per GB of log data delivered, at a lower rate than ordinary logs, plus the destination's storage. As a guide in us-east-1 at the end of 2026: about <b>$0.50 per GB</b> delivered to CloudWatch Logs (first 10 TB per month, cheaper above) plus CloudWatch storage, and about <b>$0.25 per GB</b> delivered to S3 (less again in Parquet's tiers) plus S3 storage. Athena charges about $5 per TB scanned. Check <a href="https://aws.amazon.com/cloudwatch/pricing/">CloudWatch pricing</a> (Logs tab, "Vended Logs") for your region.</p>
+  <ul>
+    <li>A busy VPC can produce hundreds of GB a month. Start with <b>REJECT only</b> at VPC level, add <b>ALL</b> on single subnets or interfaces while investigating, then delete those.</li>
+    <li>Long-term: S3 in Parquet with a lifecycle rule. Short-term search and alarms: CloudWatch with a 14–30 day retention.</li>
+    <li>Use the 10-minute interval unless you really need 1 minute; it produces fewer, bigger records.</li>
+  </ul>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">The other kind of permission</div><h2>Who may change the network: IAM, CloudTrail and endpoint policies</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why "who can change the firewall" is a security question too</li><li>Network objects as IAM resources with actions</li><li>Least privilege for developers vs the platform team, as policy JSON</li><li>Two habits: separate security-group changes, log every change with CloudTrail</li><li>Endpoint and resource policies: the four places that can say "no"</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3020">Cloud X Berry · 50:20 IAM for changes</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3052">Cloud X Berry · 50:52 resources, actions</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3079">Cloud X Berry · 51:19 least privilege</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3105">Cloud X Berry · 51:45 CloudTrail</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3157">Cloud X Berry · 52:37 endpoint policies</a></div>
+
+  <p>Security groups and network ACLs decide whether a packet may pass. A <b>second kind of permission</b> decides whether a person or a program may <b>change those rules</b> in the first place. Leave that unrestricted, and one account with too much power can undo every firewall you built. That permission lives in <b>IAM</b> (Identity and Access Management), the bridge between network security and account security. IAM answers: <b>who</b> may do <b>which action</b> on <b>which resource</b>. (The basics are in <a href="../aws/iam.html">IAM: users, groups &amp; policies</a>.)</p>
+  <div class="story"><p>The receptionist and the gate guard follow their lists perfectly. But who is allowed to rewrite the lists? If any visitor can walk into the security office and add their own name, the guards are decoration. IAM is the lock on the security office door, and CloudTrail is the camera filming everyone who goes in.</p></div>
+
+  <h3><span class="dot"></span>Network objects are resources with actions</h3>
+  <p>Every network object in AWS is a resource with actions that can be allowed or denied: the VPC, subnets, route tables, security groups, network ACLs, gateways and connections. The actions are create, describe, modify and delete. In IAM they look like <code>ec2:CreateVpc</code>, <code>ec2:DescribeSubnets</code>, <code>ec2:CreateRoute</code>, <code>ec2:<wbr>AuthorizeSecurityGroupIngress</code>, <code>ec2:<wbr>CreateNetworkAclEntry</code>, <code>ec2:<wbr>DeleteInternetGateway</code>. A policy attached to a user, group or role lists the allowed actions.</p>
+
+  <h3><span class="dot"></span>Least privilege, applied to the network</h3>
+  <p>The principle is <b>least privilege</b>: give only the actions a role really needs. The course applies it like this:</p>
+  <ul>
+    <li>A <b>developer</b> who deploys an application needs to <b>read</b> the network and <b>attach</b> existing security groups to their instances. They do not need to change route tables or delete the VPC.</li>
+    <li>The <b>platform team</b> that owns the network needs those powers. Nobody else does.</li>
+  </ul>
+  <p>Write policies this way and an application mistake can't take down VPC routing.</p>
+  <div class="term">
+    <p class="does"><span class="tag">IAM JSON</span>A developer policy: read everything in the network, attach existing groups to instances, and nothing that changes routing or rules.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadNetwork",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribeVpcs",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeRouteTables",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSecurityGroupRules",
+        "ec2:DescribeNetworkAcls",
+        "ec2:DescribeNetworkInterfaces",
+        "ec2:DescribeFlowLogs"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AttachGroupsToOwnInstances",
+      "Effect": "Allow",
+      "Action": "ec2:ModifyInstanceAttribute",
+      "Resource": "arn:aws:ec2:eu-central-1:123456789012:instance/*",
+      "Condition": { "StringEquals": { "aws:ResourceTag/team": "${aws:PrincipalTag/team}" } }
+    },
+    {
+      "Sid": "NeverTouchRoutingOrRules",
+      "Effect": "Deny",
+      "Action": [
+        "ec2:CreateRoute", "ec2:ReplaceRoute", "ec2:DeleteRoute",
+        "ec2:AssociateRouteTable", "ec2:DeleteVpc", "ec2:DetachInternetGateway",
+        "ec2:CreateNetworkAclEntry", "ec2:ReplaceNetworkAclEntry",
+        "ec2:AuthorizeSecurityGroupIngress", "ec2:RevokeSecurityGroupIngress"
+      ],
+      "Resource": "*"
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Sid</dt><dd>a label for each statement</dd><dt>Describe* actions</dt><dd>read-only; most EC2 describe actions don't support resource-level restrictions, so <code>Resource</code> must be <code>*</code></dd><dt>ec2:ModifyInstanceAttribute</dt><dd>the action behind "Change security groups" on an instance</dd><dt>aws:ResourceTag/team = ${aws:PrincipalTag/team}</dt><dd>only on instances tagged with the developer's own team (attribute-based access control)</dd><dt>"Effect": "Deny"</dt><dd>an explicit deny always beats any allow from another policy, so even a broad policy added later can't give these powers back</dd></dl>
+    <p class="result"><b>Test it</b> without risk: <code>aws iam simulate-<wbr>principal-<wbr>policy --policy-source-arn arn:<wbr>aws:<wbr>iam:<wbr>:<wbr>123456789012:<wbr>role/<wbr>developer --action-names ec2:CreateRoute ec2:DescribeVpcs</code> shows <code>explicitDeny</code> for the first and <code>allowed</code> for the second.</p>
+  </div>
+
+  <h3><span class="dot"></span>Two habits that protect your firewall rules</h3>
+  <ol class="steps">
+    <li><b>Separate who can change security groups from who can change anything else.</b> Opening a security group to the world is the most common and most harmful network change, and it deserves review. In practice: security-group changes go through Terraform pull requests, or are allowed only for specific groups. AWS supports a condition that limits rule changes to groups in one VPC:
+      <div class="code"><pre><code>{
+  "Effect": "Allow",
+  "Action": ["ec2:AuthorizeSecurityGroupIngress", "ec2:RevokeSecurityGroupIngress"],
+  "Resource": "arn:aws:ec2:eu-central-1:123456789012:security-group/*",
+  "Condition": { "ArnEquals": { "ec2:Vpc": "arn:aws:ec2:eu-central-1:123456789012:vpc/vpc-0abc1234def567890" } }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    </li>
+    <li><b>Record changes.</b> AWS keeps a log of every API call in the account, called <b>CloudTrail</b>. It shows every change to a security group, route table or gateway, with <b>who</b> made it and <b>when</b>. When traffic that worked yesterday fails today, the change log is where you find the answer, together with the flow log: one explains what the packet did, the other explains who changed the rule.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Who opened a security group in the last day? CloudTrail's event history keeps 90 days of management events for free.</p>
+    <div class="code"><pre><code>aws cloudtrail lookup-events \
+  --lookup-attributes AttributeKey=EventName,AttributeValue=AuthorizeSecurityGroupIngress \
+  --start-time "$(date -u -v-1d +%Y-%m-%dT%H:%M:%SZ 2&gt;/dev/null || date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)" \
+  --query 'Events[].[EventTime,Username,Resources[0].ResourceName]' \
+  --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>lookup-events</dt><dd>searches the last 90 days of management events in this region</dd><dt>--lookup-attributes</dt><dd>one filter: here the API call's name. Others: <code>Username</code>, <code>ResourceName</code> (e.g. an <code>sg-</code> ID)</dd><dt>--start-time "$(date …)"</dt><dd>24 hours ago; the first <code>date</code> form is macOS, the second Linux</dd><dt>--query</dt><dd>time, who, which group</dd></dl>
+    <p class="result"><b>You'll see</b> rows like <code>2026-<wbr>12-<wbr>05T09:<wbr>14:<wbr>02+00:<wbr>00 | alice | sg-0a1b2c3d4e5f60718</code>. The full event (<code>CloudTrailEvent</code> field) contains the exact rule added, the source IP and the user agent (console, CLI or Terraform). For longer history and alerts, create a <b>trail</b> that writes to S3 and an EventBridge rule on these event names.</p>
+  </div>
+  <div class="note tip"><span class="k">Catch bad rules automatically</span><p>AWS Config managed rules such as <code>restricted-ssh</code> (no 22 from 0.0.0.0/0) and <code>vpc-<wbr>sg-<wbr>open-<wbr>only-<wbr>to-<wbr>authorized-<wbr>ports</code>, and Security Hub controls, flag open groups within minutes. IAM Access Analyzer and the <b>Network Access Analyzer</b> can prove that, for example, no path exists from the internet to the database subnets.</p></div>
+
+  <h3><span class="dot"></span>Where IAM meets the network: endpoint and resource policies</h3>
+  <p>There is one last place where IAM and the network meet. Some connections between networks and services have <b>their own policy</b>. A <b>gateway endpoint for S3</b> (a private path from the VPC to S3, covered in <a href="endpoints-privatelink.html">VPC endpoints &amp; PrivateLink</a>) can have an <b>endpoint policy</b> that limits which buckets can be reached through it. And a service's <b>resource policy</b> (an S3 bucket policy, for example) can restrict which VPC endpoints may call it.</p>
+  <p>So the answer to "is this allowed?" can live in <b>four places</b> for a single packet: the <b>network ACL</b>, the <b>security group</b>, the <b>endpoint policy</b>, and the <b>service's own policy</b>. Most of the time the first two are the whole story. The last two are why an endpoint sometimes connects and still returns an "Access Denied" error: the network said yes, a policy said no.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 250" role="img" aria-label="Four places that can say no for one request from an EC2 instance to an S3 bucket through a gateway endpoint: the network ACL on the subnet, the security group on the instance, the endpoint policy on the gateway endpoint, and the bucket's resource policy. The first two are network firewalls; the last two are IAM-style policies and produce Access Denied rather than a timeout.">
+      <defs><marker id="ff-ar7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="60" width="110" height="64" rx="10" class="d-soft"/>
+      <text x="65" y="88" text-anchor="middle" class="d-tb">EC2 app</text>
+      <text x="65" y="108" text-anchor="middle" class="d-ts">aws s3 cp …</text>
+      <rect x="150" y="50" width="120" height="84" rx="10" class="d-box"/>
+      <text x="210" y="76" text-anchor="middle" class="d-th">1 · SG</text>
+      <text x="210" y="98" text-anchor="middle" class="d-ts">outbound 443</text>
+      <text x="210" y="116" text-anchor="middle" class="d-ts">to S3 prefix list</text>
+      <rect x="300" y="50" width="120" height="84" rx="10" class="d-box"/>
+      <text x="360" y="76" text-anchor="middle" class="d-th">2 · NACL</text>
+      <text x="360" y="98" text-anchor="middle" class="d-ts">out 443,</text>
+      <text x="360" y="116" text-anchor="middle" class="d-ts">in 1024-65535</text>
+      <rect x="450" y="50" width="110" height="84" rx="10" class="d-box"/>
+      <text x="505" y="76" text-anchor="middle" class="d-th">3 · endpoint</text>
+      <text x="505" y="98" text-anchor="middle" class="d-ts">policy: which</text>
+      <text x="505" y="116" text-anchor="middle" class="d-ts">buckets</text>
+      <rect x="590" y="50" width="100" height="84" rx="10" class="d-box"/>
+      <text x="640" y="76" text-anchor="middle" class="d-th">4 · bucket</text>
+      <text x="640" y="98" text-anchor="middle" class="d-ts">policy: which</text>
+      <text x="640" y="116" text-anchor="middle" class="d-ts">endpoints</text>
+      <line x1="120" y1="92" x2="148" y2="92" class="d-line" marker-end="url(#ff-ar7)"/>
+      <line x1="270" y1="92" x2="298" y2="92" class="d-line" marker-end="url(#ff-ar7)"/>
+      <line x1="420" y1="92" x2="448" y2="92" class="d-line" marker-end="url(#ff-ar7)"/>
+      <line x1="560" y1="92" x2="588" y2="92" class="d-line" marker-end="url(#ff-ar7)"/>
+      <line x1="150" y1="160" x2="420" y2="160" class="d-hue"/>
+      <text x="285" y="182" text-anchor="middle" class="d-ts">network firewalls</text>
+      <text x="285" y="200" text-anchor="middle" class="d-ts">a "no" looks like a timeout · REJECT in flow logs</text>
+      <line x1="450" y1="160" x2="690" y2="160" class="d-hue"/>
+      <text x="570" y="182" text-anchor="middle" class="d-ts">policies</text>
+      <text x="570" y="200" text-anchor="middle" class="d-ts">a "no" is HTTP 403</text>
+      <text x="570" y="218" text-anchor="middle" class="d-ts">Access Denied · ACCEPT in logs</text>
+    </svg>
+    <figcaption>One request to S3 through a gateway endpoint can be stopped in four places. The symptom tells you which half to look at: a timeout means a firewall; an "Access Denied" means a policy.</figcaption>
+  </figure>
+  <p>That completes the third question. You can now say <b>who</b> may change the network, <b>where</b> it lives, <b>where</b> traffic goes next and <b>whether</b> it is allowed, for any packet that stays inside the VPC.</p>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Traffic that worked yesterday is broken today. Where do you look?" CloudTrail for changes to security groups, NACLs and route tables in that window (<code>lookup-events</code> by resource ID), and flow logs for what the packets do now. Flow logs say <i>what</i>; CloudTrail says <i>who changed it and when</i>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Wrap-up</div><h2>Recap and a production checklist</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The module in five sentences</li><li>A checklist for firewalls and flow logs in a real account</li><li>Cleaning up what you created</li><li>What comes next: internet and NAT gateways</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3204">Cloud X Berry · 53:24 Module 3 recap</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3234">Cloud X Berry · 53:54 every piece in place</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3261">Cloud X Berry · 54:21 Module 4 preview</a></div>
+
+  <h3><span class="dot"></span>The module in five sentences</h3>
+  <div class="lstack">
+    <a class="layer" href="#ch2" style="--hue:var(--c2)"><span class="ln">1</span><span class="lt"><b>Security groups</b><span>Stateful, allow-only, at the resource (network interface) level; rules can reference other groups.</span></span><em>ch 2–3</em></a>
+    <a class="layer" href="#ch4" style="--hue:var(--c4)"><span class="ln">2</span><span class="lt"><b>Network ACLs</b><span>Stateless, subnet level, numbered rules (lowest first, first match wins), able to deny outright.</span></span><em>ch 4–5</em></a>
+    <a class="layer" href="#ch6" style="--hue:var(--c6)"><span class="ln">3</span><span class="lt"><b>Four checks, both directions</b><span>NACL in, SG in, SG out, NACL out; the ephemeral port range explains most connection problems people hit.</span></span><em>ch 6–7</em></a>
+    <a class="layer" href="#ch8" style="--hue:var(--c8)"><span class="ln">4</span><span class="lt"><b>Flow logs</b><span>Read ACCEPT or REJECT directly instead of guessing; no record means routing.</span></span><em>ch 8–10</em></a>
+    <a class="layer" href="#ch11" style="--hue:var(--c11)"><span class="ln">5</span><span class="lt"><b>IAM</b><span>Who may change the rules matters as much as the rules; CloudTrail records every change.</span></span><em>ch 11</em></a>
+  </div>
+
+  <h3><span class="dot"></span>Production checklist</h3>
+  <ul>
+    <li>One security group per tier or role; rules reference groups, not IPs. Every rule has a description.</li>
+    <li>No <code>0.0.0.0/0</code> on 22, 3389 or database ports. Use Session Manager or EC2 Instance Connect Endpoint for admin access.</li>
+    <li>The VPC's <code>default</code> security group has no rules and nothing attached.</li>
+    <li>NACLs: default allow-all unless you have a reason; custom NACLs always include the ephemeral range both ways; deny rules numbered below the allows.</li>
+    <li>Flow logs on every VPC, at least <code>REJECT</code>, to S3 (Parquet, lifecycle) or CloudWatch Logs with a retention. Alarms on rejected SSH/RDP spikes.</li>
+    <li>Network changes only through code review (Terraform), IAM denies for everyone else, CloudTrail trail to S3, Config rules for open groups.</li>
+    <li>When something breaks: name the four checks, read the flow log, check CloudTrail, or run Reachability Analyzer.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Clean up</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Delete what this lesson created (flow logs first, they keep writing and costing).</p>
+    <div class="code"><pre><code>aws ec2 describe-flow-logs --query 'FlowLogs[].FlowLogId' --output text
+aws ec2 delete-flow-logs --flow-log-ids fl-0123456789abcdef0
+aws logs delete-log-group --log-group-name dev-project-log-group
+aws iam delete-role-policy --role-name vpc-flow-log-iam-role --policy-name vpc-flow-log-iam-policy
+aws iam delete-role --role-name vpc-flow-log-iam-role
+aws ec2 terminate-instances --instance-ids i-0web1111aaaa2222b
+aws ec2 delete-security-group --group-id sg-0db…   <span class="c"># db, then app, then web</span>
+aws ec2 delete-network-acl --network-acl-id acl-0abc1234def567890</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete-flow-logs</dt><dd>stops new records; existing logs stay until you delete the group or bucket</dd><dt>delete-role-policy then delete-role</dt><dd>a role can't be deleted while it still has policies</dd><dt>security group order</dt><dd>a group referenced by another group's rule, or attached to an interface, can't be deleted; remove dependents first</dd><dt>delete-network-acl</dt><dd>only works once no subnet is associated with it (move subnets back to the default NACL first)</dd></dl>
+    <p class="result"><b>Terraform users</b>: <code>terraform destroy</code> does all of this in the right order.</p>
+  </div>
+
+  <h3><span class="dot"></span>What comes next</h3>
+  <p>The course says that at this point you have every single piece the path teaches: where the network lives, where the traffic goes next, and whether it is allowed. Module 4 stops looking at parts and starts looking at a <b>complete, real architecture</b>: the <b>internet gateway</b>, the <b>NAT gateway</b>, why subnets are split into public and private in the first place, and the load balancer that usually sits in front of it all. Then everything from the first three modules comes together in the three-tier VPC you will see behind most real AWS applications: six subnets, four route tables, three security groups, and what actually happens when an entire Availability Zone goes down. Continue with <a href="vpc-internet-nat.html">Build a VPC: subnets, Internet &amp; NAT gateways</a>.</p>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the two sources this page uses, in order, and where this page explains it. Tap a time to open the video there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>2 videos · 21 min range + 27 min</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>AWS Networking Full Course in 2 Hours (FREE)</b><small>Cloud X Berry · 1:45:26 · range used 34:09 → 54:49 · Module 3: Firewalls &amp; Access</small></span></summary>
+    <div class="vbody">
+      <p>A narrated, slide-based module with no console demo. It introduces security groups (stateful, allow-only, attached to interfaces, group references for three tiers) and network ACLs (stateless, subnet level, numbered allow/deny, ephemeral ports), traces one HTTPS request through all four checks in both directions, explains VPC Flow Logs with three example records and a three-way diagnosis method, and closes with IAM least privilege for network changes, CloudTrail and endpoint policies. Other parts of this video are covered in <a href="networking-foundations.html">lesson 9.1</a>, <a href="vpc-internet-nat.html">lesson 9.3</a> and <a href="connecting-vpcs.html">Connecting VPCs</a>.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Security groups: per interface, stateful, allow-only; reference groups instead of IPs.</li><li>NACLs: per subnet, stateless, lowest rule number first, first match wins, implicit deny.</li><li>Replies go to ephemeral ports 1024–65535; a NACL outbound list with only 443 makes browsers time out.</li><li>Debug by naming the rule for NACL in, SG in, SG out, NACL out.</li><li>Flow log: no record = routing, REJECT = firewall, ACCEPT but broken = application.</li><li>Restrict who can change network rules; CloudTrail records who did.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2049">34:09</a></td><td>Module 3 opens: the third question, is the traffic allowed? Security groups as a firewall on the interface, stateful, allow-only (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2070">34:30</a></td><td>Network ACLs at the subnet border: stateless, numbered rules, explicit deny (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2095">34:55</a></td><td>Plan: trace one HTTPS request incl. ephemeral ports; flow logs to read the answer instead of guessing (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2122">35:22</a></td><td>IAM, least privilege, CloudTrail, endpoint policies; a repeatable method instead of trial and error (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2147">35:47</a></td><td>Routing is not enough; security group = virtual firewall attached at launch, inbound and outbound (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2173">36:13</a></td><td>Example: EC2 web app, users on HTTPS; inbound rule TCP 443 and who may send it (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2199">36:39</a></td><td>Public site from anywhere, internal app from a network or another app; inbound vs outbound rules (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2225">37:05</a></td><td>Web server calling the app server: web group's outbound and app group's inbound; stateful (<a href="#ch2">ch 2</a>, <a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2251">37:31</a></td><td>Reply allowed automatically, no separate outbound rule; same for connections the instance starts (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2277">37:57</a></td><td>Three tiers with three groups; rules reference groups, new web servers allowed automatically (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2303">38:23</a></td><td>Three facts: attached to the interface; several groups add up; allow-only, no deny (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2330">38:50</a></td><td>Can't say 'everyone except this address'; new group defaults; packet reaches the resource (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2356">39:16</a></td><td>Network ACLs: another layer for a whole subnet; difference is where they work (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2381">39:41</a></td><td>NACL applies at the subnet border to everything entering or leaving (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2407">40:07</a></td><td>Order: NACL at the border first, then the security group; both on the path (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2432">40:32</a></td><td>Stateless: allowing 443 inbound needs an outbound rule for the response (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2458">40:58</a></td><td>Ephemeral ports 1024-65535; an outbound rule for 443 only blocks every reply (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2483">41:23</a></td><td>NACLs support allow and deny; block a range at subnet level; numbered evaluation (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2509">41:49</a></td><td>First match decides; implicit deny at the end; default NACL allows all; custom NACLs (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2535">42:15</a></td><td>Summary: SGs for resources (stateful, allow), NACLs for subnets (stateless, allow + deny) (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2566">42:46</a></td><td>Trace: browser from ephemeral port 51000 to the server's public address on 443 (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2586">43:06</a></td><td>Packet enters via the internet gateway; check 1, NACL inbound rule for 443 (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2612">43:32</a></td><td>Rule 100 allows 443; check 2, security group inbound; the application responds (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2638">43:58</a></td><td>Reply from 443 to 51000; check 3, SG outbound passes (tracked); check 4, NACL outbound (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2664">44:24</a></td><td>Outbound only allows 443 → final implicit deny, browser times out; fix: allow 1024-65535 (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2690">44:50</a></td><td>Reverse: server starts a call to an API on 443; SG outbound default allows it (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2716">45:16</a></td><td>NACL outbound 443, NACL inbound ephemeral range; you write half of every conversation (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2741">45:41</a></td><td>Habits: one-way failures → suspect the stateless layer; name the rule for all four checks (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2767">46:07</a></td><td>Most teams keep the NACL open and work in SGs; NACL stays for explicit deny (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2793">46:33</a></td><td>VPC Flow Logs: a summary of every connection attempt for VPC, subnet or interface (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2818">46:58</a></td><td>Not a packet capture: flows over a short window; CloudWatch Logs or S3; accepted, rejected or both (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2845">47:25</a></td><td>Reading records: 203.0.113.5 → 10.0.1.10:443 ACCEPT; same source to 22 REJECT (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2870">47:50</a></td><td>10.0.2.10 → 10.0.3.10:5432 REJECT: DB security group or NACL between subnets (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2896">48:16</a></td><td>Diagnosis: turn on, repeat, filter by address and port; no record = never arrived (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2922">48:42</a></td><td>No record → routing/addressing; REJECT → security group first, then NACL (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2948">49:08</a></td><td>NACL is evaluated first; ACCEPT but failing → not the network; limits: DNS resolver traffic not logged (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=2974">49:34</a></td><td>Delay of minutes; storage cost; reject-only by default; flow logs as a security record (<a href="#ch8">ch 8</a>, <a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3000">50:00</a></td><td>Scans on port 22, unexpected accepted flows; feed into monitoring, alerts; policy vs what happened (<a href="#ch8">ch 8</a>, <a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3026">50:26</a></td><td>Second kind of permission: who may change the rules; IAM as the bridge (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3052">50:52</a></td><td>Network objects as resources with create, describe, modify, delete actions (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3079">51:19</a></td><td>Least privilege: developers read and attach groups; platform team changes routing (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3105">51:45</a></td><td>Two habits: separate SG change rights; record changes with CloudTrail (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3131">52:11</a></td><td>CloudTrail shows who changed what and when, alongside flow logs (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3157">52:37</a></td><td>Endpoint and resource policies; four places that can say no for one packet (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3183">53:03</a></td><td>Endpoint connects but returns Access Denied; recap begins (<a href="#ch11">ch 11</a>, <a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3209">53:29</a></td><td>Recap: SGs, NACLs, the traced request, ephemeral ports, flow logs (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3234">53:54</a></td><td>IAM controls who changes the rules; every piece of the path is now in place (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3261">54:21</a></td><td>Module 4 preview: IGW, NAT gateway, public/private subnets, load balancer, three-tier VPC across AZs (<a href="vpc-internet-nat.html">next lesson</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>AWS VPC Flow Logs: A Step-by-Step Tutorial - Part 21</b><small>Rahul Wagh · 27:00 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>A console walkthrough in region eu-central-1. It builds a VPC (12.0.0.0/16) with a public and a private subnet, an internet gateway and two route tables, launches an Ubuntu instance that allows SSH and ICMP, creates a CloudWatch log group, an IAM role trusted by the VPC Flow Logs service with a custom CloudWatch Logs policy, then a VPC flow log (all traffic, 1-minute interval, default format), and finds the instance's ENI stream and ACCEPT records for a ping to Google.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>CloudWatch destinations need a log group and an IAM role: trust <code>vpc-<wbr>flow-<wbr>logs.<wbr>amazonaws.<wbr>com</code>, five <code>logs:</code> actions.</li><li>A generic managed policy such as CloudWatchEventsFullAccess is the wrong tool; write the small policy.</li><li>Each network interface gets its own log stream, named after its ENI ID.</li><li>Records arrive after a couple of minutes; filter the stream by IP.</li><li>Use a private range instead of 12.0.0.0/16 in your own builds (this page's note).</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=0">0:00</a></td><td>Intro: build a VPC, an EC2 instance, a CloudWatch log group and the IAM role for flow logs (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=25">0:25</a></td><td>What a VPC flow log captures: traffic in and out of the VPC, into a log group (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=50">0:50</a></td><td>Architecture diagram: VPC, subnets, EC2 (could be Lambda/ECS/Kubernetes), CloudWatch on the right (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=102">1:42</a></td><td>Create VPC: VPC only, name demo-vpc-flow-log, CIDR 12.0.0.0/16 (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=157">2:37</a></td><td>Public subnet (ends .1.0) and private subnet (ends .2.0) (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=183">3:03</a></td><td>Public subnet 12.0.1.0/24 in AZ 1a, 256 addresses (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=211">3:31</a></td><td>Private subnet 12.0.2.0/24 in AZ 1b; create (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=236">3:56</a></td><td>Internet gateway for the public subnet (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=262">4:22</a></td><td>Create igw-vpc-flow-log and attach it to the VPC (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=315">5:15</a></td><td>Two route tables: public and private (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=395">6:35</a></td><td>Associate each route table with its subnet (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=446">7:26</a></td><td>The internet gateway belongs in the public route table only; the private subnet stays isolated (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=471">7:51</a></td><td>Add route 0.0.0.0/0 → internet gateway; save (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=522">8:42</a></td><td>Next: an EC2 instance in the public subnet (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=573">9:33</a></td><td>Ubuntu, t2.micro, new key pair: public key on the instance, private key downloaded (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=625">10:25</a></td><td>Network settings: demo VPC, public subnet, public IP, SSH (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=653">10:53</a></td><td>Extra security group rule: ICMP from anywhere so ping works; launch (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=706">11:46</a></td><td>Diagram: CloudWatch log group on the left (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=731">12:11</a></td><td>CloudWatch → Log groups → Create; retention Never expire (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=758">12:38</a></td><td>Name dev-project-log-group; KMS key optional (encryption), skipped (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=810">13:30</a></td><td>IAM: the flow-logs service writes via the network interfaces and needs a role (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=837">13:57</a></td><td>Permissions: CreateLogGroup, CreateLogStream, PutLogEvents, DescribeLogGroups, DescribeLogStreams (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=864">14:24</a></td><td>Terraform version of the setup offered to channel members: promotion, skipped</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=915">15:15</a></td><td>Trust policy: the VPC Flow Logs service assumes the role (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=968">16:08</a></td><td>IAM → Roles → Create role → Custom trust policy, paste (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=995">16:35</a></td><td>Tries CloudWatchEventsFullAccess: not suitable; creates the role without permissions (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1049">17:29</a></td><td>Role name vpc-flow-log-iam-role; create (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1099">18:19</a></td><td>Policies → Create policy → JSON; paste the permissions (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1128">18:48</a></td><td>Copy-paste mistake fixed; name vpc-flow-log-iam-policy; create (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1182">19:42</a></td><td>Open the role: trust relationship in place; Add permissions → attach the policy (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1236">20:36</a></td><td>VPC → the demo VPC → Flow logs tab → Create flow log (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1264">21:04</a></td><td>Name flow-log-eu-central-1-vpc; filter All; aggregation 1 minute (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1291">21:31</a></td><td>Destination CloudWatch Logs; pick the log group and the IAM role (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1317">21:57</a></td><td>AWS default log format; create (<a href="#ch9">ch 9</a>, <a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1344">22:24</a></td><td>CloudWatch log group: the role is working (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1369">22:49</a></td><td>Log streams named after the ENI (elastic network interface) (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1396">23:16</a></td><td>Match the ENI ID from the instance's Networking tab (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1448">24:08</a></td><td>Plan: ping a website from the instance and look for the IPs (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1474">24:34</a></td><td>Connect → SSH client; the downloaded private key (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1499">24:59</a></td><td>chmod to make the key read-only (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1524">25:24</a></td><td>SSH in; ping google (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1550">25:50</a></td><td>Copy Google's IP, filter the ENI's log stream (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1576">26:16</a></td><td>After a couple of minutes: records with ACCEPT (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/2PQIDssp9ts?t=1602">26:42</a></td><td>Wrap-up: inspect traffic in and out of the VPC (<a href="#ch9">ch 9</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>5-tuple</dt><dd>Source IP, destination IP, source port, destination port, protocol: what identifies one flow.</dd>
+    <dt>ACCEPT / REJECT</dt><dd>The <code>action</code> field of a flow log record: allowed or refused by security groups and NACLs.</dd>
+    <dt>Aggregation interval</dt><dd>The time window a flow record summarises: 1 or 10 minutes.</dd>
+    <dt>Athena</dt><dd>AWS service that runs SQL over files in S3; used to query flow logs stored there.</dd>
+    <dt>CloudTrail</dt><dd>Log of every AWS API call in an account: who changed what, when.</dd>
+    <dt>CloudWatch Logs</dt><dd>AWS log storage with log groups and streams, Logs Insights queries, metric filters and alarms.</dd>
+    <dt>Connection tracking</dt><dd>The security group's memory of allowed conversations, which makes it stateful.</dd>
+    <dt>Default NACL</dt><dd>The NACL every VPC gets; allows all traffic in and out. Subnets use it unless changed.</dd>
+    <dt>Endpoint policy</dt><dd>A policy on a VPC endpoint limiting what can be reached through it.</dd>
+    <dt>ENI</dt><dd>Elastic Network Interface: a virtual network card. Security groups attach to it; flow logs record per ENI.</dd>
+    <dt>Ephemeral port</dt><dd>Temporary high-numbered port a client picks for one connection (range 1024–65535); replies go to it.</dd>
+    <dt>Flow log</dt><dd>Summary records of IP traffic for a VPC, subnet or interface. Not a packet capture.</dd>
+    <dt>Implicit deny (<code>*</code> rule)</dt><dd>The last NACL rule, which denies anything no earlier rule matched.</dd>
+    <dt>Least privilege</dt><dd>Granting only the permissions a role actually needs.</dd>
+    <dt>Logs Insights</dt><dd>CloudWatch's query language for log groups (<code>filter</code>, <code>stats</code>, <code>sort</code>).</dd>
+    <dt>Metric filter</dt><dd>Turns matching log lines into a CloudWatch metric you can alarm on.</dd>
+    <dt>Network ACL (NACL)</dt><dd>Stateless subnet-level firewall with numbered allow and deny rules.</dd>
+    <dt>Parquet</dt><dd>A compressed, columnar file format; makes Athena queries faster and cheaper.</dd>
+    <dt>Prefix list</dt><dd>A named, reusable set of CIDR blocks usable in security group rules and routes.</dd>
+    <dt>Reachability Analyzer</dt><dd>VPC tool that checks a path from configuration (routes, SGs, NACLs) without sending traffic.</dd>
+    <dt>Rule number</dt><dd>A NACL rule's position (1–32766); lowest is evaluated first.</dd>
+    <dt>Security group (SG)</dt><dd>Stateful, allow-only firewall attached to network interfaces.</dd>
+    <dt>Stateful / stateless</dt><dd>Remembers conversations and allows replies automatically / judges every packet on its own.</dd>
+    <dt>Trust policy</dt><dd>The part of an IAM role saying who may assume it (here, the flow-logs service).</dd>
+    <dt>Vended logs</dt><dd>Logs that AWS services publish for you (like flow logs), billed at their own per-GB rate.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Your security group allows inbound 443 and has no outbound rules at all. Does the HTTPS reply get out?</summary><div><p>Yes. Security groups are stateful: the reply to an allowed inbound connection is allowed automatically. Outbound rules only matter for connections the instance starts.</p></div></details>
+  <details class="q"><summary>A custom NACL allows inbound TCP 443 and outbound TCP 443. Users' browsers hang. Why, and what rule fixes it?</summary><div><p>The replies go to the clients' ephemeral ports, not 443, so the stateless NACL's outbound list drops them via the <code>*</code> deny. Add an outbound rule allowing TCP 1024–65535 to <code>0.0.0.0/0</code> with a number lower than any conflicting deny.</p></div></details>
+  <details class="q"><summary>You want to block 198.51.100.0/24 but allow HTTPS from everyone else. Can a security group do it? What do you configure?</summary><div><p>No, security groups are allow-only. In the subnet's NACL add an inbound DENY for 198.51.100.0/24 with a lower rule number (e.g. 90) than the ALLOW 443 from 0.0.0.0/0 (e.g. 100). AWS WAF is another option for HTTP traffic.</p></div></details>
+  <details class="q"><summary>What command adds an inbound rule letting app-sg reach db-sg on 5432?</summary><div><p><code>aws ec2 authorize-<wbr>security-<wbr>group-<wbr>ingress --group-id sg-DB --ip-permissions 'IpProtocol=<wbr>tcp,<wbr>FromPort=<wbr>5432,<wbr>ToPort=<wbr>5432,<wbr>UserIdGroupPairs=<wbr>[<wbr>{<wbr>GroupId=<wbr>sg-<wbr>APP}<wbr>]<wbr>'</code>. In Terraform: <code>aws_<wbr>vpc_<wbr>security_<wbr>group_<wbr>ingress_<wbr>rule</code> with <code>referenced_<wbr>security_<wbr>group_<wbr>id</code>.</p></div></details>
+  <details class="q"><summary>Name the four checks for a request from the internet to a web server, in order.</summary><div><p>NACL inbound, security group inbound, security group outbound (passes because tracked), NACL outbound (needs the ephemeral range).</p></div></details>
+  <details class="q"><summary>Two instances in the same subnet can't talk on port 8080. Could the NACL be the cause?</summary><div><p>No. Traffic inside one subnet never crosses the subnet border, so the NACL doesn't see it. Check the receiving instance's security group inbound rule (and the sender's outbound), and that the service listens.</p></div></details>
+  <details class="q"><summary>You filter the flow log for the database's address and port 5432 and find no records at all. What does that tell you?</summary><div><p>The packets never reached that interface: a routing or addressing problem (wrong IP or DNS name, missing route, wrong subnet). A firewall drop would show REJECT.</p></div></details>
+  <details class="q"><summary>The flow log shows ACCEPT for your connection, but the app returns errors. Where next?</summary><div><p>Not the network. Check the application: is it listening on that port (<code>ss -tlnp</code>), its logs, TLS settings, or it failing after the connection opens.</p></div></details>
+  <details class="q"><summary>What command creates a VPC flow log of all traffic to a CloudWatch log group, and what must exist first?</summary><div><p>A log group and an IAM role trusted by <code>vpc-<wbr>flow-<wbr>logs.<wbr>amazonaws.<wbr>com</code> with the <code>logs:</code> write actions. Then <code>aws ec2 create-flow-logs --resource-type VPC --resource-ids vpc-… --traffic-type ALL --log-destination-type cloud-watch-logs --log-group-name NAME -<wbr>-<wbr>deliver-<wbr>logs-<wbr>permission-<wbr>arn ROLE_ARN</code>.</p></div></details>
+  <details class="q"><summary>Write a Logs Insights query listing the source addresses with the most rejected SSH attempts.</summary><div><p><code>filter action = "REJECT" and dstPort = 22 | stats count(*) as attempts by srcAddr | sort attempts desc | limit 10</code></p></div></details>
+  <details class="q"><summary>Why might a team log only REJECT traffic permanently, and what changes for S3 vs CloudWatch destinations?</summary><div><p>Cost: flow logs are billed per GB and accepted traffic is most of the volume; rejects are what matter for troubleshooting and security. S3 needs no IAM role (a bucket policy instead), is cheaper to store and is queried with Athena; CloudWatch needs a role, is searchable at once and supports alarms.</p></div></details>
+  <details class="q"><summary>Someone opened port 22 to the world yesterday. What command finds who did it?</summary><div><p><code>aws cloudtrail lookup-events --lookup-attributes AttributeKey=<wbr>EventName,<wbr>AttributeValue=<wbr>AuthorizeSecurityGroupIngress --start-time …</code>, or filter by <code>ResourceName</code> = the group ID. The event shows the user, time, source IP and the exact rule.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/8-m7hqOqs9Y">AWS Networking Full Course in 2 Hours (FREE)</a><small>Cloud X Berry · YouTube · 34:09 → 54:49 · a source of this page</small></li>
+    <li><a href="https://youtu.be/2PQIDssp9ts">AWS VPC Flow Logs: A Step-by-Step Tutorial - Part 21</a><small>Rahul Wagh · YouTube · whole video · a source of this page</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html">Control traffic to your AWS resources using security groups</a><small>AWS docs · rules, defaults, referencing groups</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/security-group-connection-tracking.html">Amazon EC2 security group connection tracking</a><small>AWS docs · tracked and untracked flows, timeouts</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html">Control subnet traffic with network access control lists</a><small>AWS docs · rules, ephemeral ports, defaults</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/amazon-vpc-limits.html">Amazon VPC quotas</a><small>AWS docs · rules per group and NACL, groups per interface</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html">Logging IP traffic using VPC Flow Logs</a><small>AWS docs · overview, limitations</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html">Flow log records</a><small>AWS docs · default and custom fields</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-cwl.html">Publish flow logs to CloudWatch Logs</a><small>AWS docs · IAM role and trust policy</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-s3.html">Publish flow logs to Amazon S3</a><small>AWS docs · bucket policy, folder layout, Parquet</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-athena.html">Query flow logs using Amazon Athena</a><small>AWS docs · generated Athena integration</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AnalyzingLogData.html">Analyzing log data with CloudWatch Logs Insights</a><small>AWS docs · query syntax</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/FilterAndPatternSyntax.html">Filter pattern syntax</a><small>AWS docs · space-delimited patterns for metric filters</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/reachability/what-is-reachability-analyzer.html">What is Reachability Analyzer?</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-policy-examples.html">Identity-based policy examples for Amazon VPC</a><small>AWS docs · ec2:Vpc condition and network permissions</small></li>
+    <li><a href="https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events-cli.html">View CloudTrail events with the AWS CLI</a><small>AWS docs · lookup-events</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/ec2/create-flow-logs.html">aws ec2 create-flow-logs</a><small>AWS CLI reference</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/ec2/authorize-security-group-ingress.html">aws ec2 authorize-security-group-ingress</a><small>AWS CLI reference</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/ec2/create-network-acl-entry.html">aws ec2 create-network-acl-entry</a><small>AWS CLI reference</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/flow_log">aws_flow_log</a><small>Terraform AWS provider docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule">aws_vpc_security_group_ingress_rule</a><small>Terraform AWS provider docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/network_acl_rule">aws_network_acl_rule</a><small>Terraform AWS provider docs</small></li>
+    <li><a href="https://aws.amazon.com/cloudwatch/pricing/">Amazon CloudWatch pricing</a><small>AWS · vended logs prices</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="networking-foundations.html"><small>← Previous</small><b>Networking foundations, addresses, routing &amp; DNS</b></a>
+  <a class="next" href="vpc-internet-nat.html"><small>Next →</small><b>Build a VPC: subnets, Internet &amp; NAT gateways</b></a>
+</nav>
+</main>
 </div>
+
+<footer>Notes made from the videos listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all tracks</a>.</footer>
 <script src="../assets/site.js"></script>
 </body>
 </html>

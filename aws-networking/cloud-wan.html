@@ -1,34 +1,1586 @@
 <!doctype html>
-<html lang="en" data-stub="1">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>AWS Cloud WAN · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="AWS Cloud WAN for complete beginners: a global network, a core network with edges in Frankfurt, Stockholm and Mumbai, Dev, Prod and Shared segments, segment sharing, tag-based attachment policies, VPC attachments, core network routes and VPC route tables, tested with ping. The core network policy JSON explained line by line, every step as AWS CLI and Terraform (aws_networkmanager_*), the comparison with Transit Gateway, costs and clean-up.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body style="--hue:var(--c10)">
+
 <div class="topbar">
   <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
   <div class="crumbs"><a href="index.html">Topic 9 · AWS Networking</a><span>/</span>AWS Cloud WAN</div>
   <button class="theme" type="button">☾ Dark</button>
 </div>
+
 <header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span><span style="background:var(--c10)"></span><span style="background:var(--c11)"></span><span style="background:var(--c12)"></span></div>
   <div class="kicker">Topic 9 · Lesson 12</div>
-  <h1>AWS Cloud WAN</h1>
-  <p class="lede">Global networks, core networks, segments and policies.</p>
-  <div class="meta"><span class="prio opt">Optional</span><span class="skipnote">Skip unless you design multi-region company networks.</span></div>
+  <h1>One network for the whole <em>planet</em></h1>
+  <p class="lede">A company with offices and VPCs in Frankfurt, Stockholm and Mumbai wants one private network that joins them all, with a hard wall between development and production and a shared-services area that both may reach. AWS Cloud WAN builds exactly that from a single JSON document called the core network policy. This lesson builds it step by step, like the video: a global network, a core network with three edge locations, three segments (development, production, shared), segment sharing, attachment rules that sort VPCs into segments by their tags, VPC attachments, the routes, and a ping test that proves dev cannot reach prod. Every console step is also given as AWS CLI and Terraform, and the policy is explained line by line.</p>
+  <span class="skipnote">you won't design networks that span several AWS regions or offices. Transit Gateway (lesson 9.5) covers one or two regions well.</span>
+  <div class="meta"><span class="prio opt">Optional</span><span class="chip">12 chapters</span><span class="chip">~85 min read</span><span class="chip">no experience needed</span><span class="chip">6 diagrams</span><span class="chip">AWS CLI v2 · Terraform 1.x · AWS provider 6.x</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/fcHIRvZTods"><img src="https://i.ytimg.com/vi/fcHIRvZTods/hqdefault.jpg" alt="" loading="lazy"><span><b>AWS WAN Demo - Global Network, Core Network, Segments, Attachments, Core network policy - Part 25</b><small>Rahul Wagh · 40:42 · whole video</small></span></a>
+    <a class="source" href="https://youtu.be/Tv_bH_dfVFw"><img src="https://i.ytimg.com/vi/Tv_bH_dfVFw/hqdefault.jpg" alt="" loading="lazy"><span><b>Update on AWS Networking Course</b><small>Rahul Wagh · 1:58 · whole video (a channel update; only the learning-path advice is used)</small></span></a>
+  </div>
 </header>
-<div class="shelf">
-  <div class="note careful" style="max-width:760px"><span class="k">This lesson is being written</span><p>The full lesson (plain-words chapters, diagrams, runnable code, timestamp links, quiz) is on its way. Meanwhile, these are the sources it is built from.</p></div>
-  <ol class="refs" style="max-width:760px"><li><a href="https://www.youtube.com/watch?v=fcHIRvZTods">AWS WAN Demo - Global Network, Core Network, Segments, Attachments, Core network policy - Part 25</a><small>Rahul Wagh · YouTube video</small></li><li><a href="https://www.youtube.com/watch?v=Tv_bH_dfVFw">Update on AWS Networking Course</a><small>Rahul Wagh · YouTube video</small></li></ol>
-  <nav class="pager" aria-label="More lessons">
-    <a class="prev" href="global-accelerator.html"><small>← Previous</small><b>Previous lesson</b></a>
-    <a class="next" href="lab-aws-networking.html"><small>Next →</small><b>Next lesson</b></a>
-  </nav>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Why a global WAN, and the demo plan</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>The building blocks</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Starting point: three VPCs</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Create the global and core network</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>The core network policy</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Segments and segment filters</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Segment actions: sharing</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Attachment policies</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Attachments</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Routes: core network and VPC</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Test, troubleshoot, clean up</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Terraform, and running it for real</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The idea</div><h2>Why a global WAN, and the network we will build</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a "wide area network" is, in plain words</li><li>The demo: three regions, three VPCs, three segments</li><li>The two rules the demo must prove: dev and prod are isolated, shared reaches both</li><li>Why not just Transit Gateway, and what Cloud WAN costs before you start</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/fcHIRvZTods?t=0">Rahul Wagh · 0:00</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=26">Rahul Wagh · 0:26 · three regions</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=103">Rahul Wagh · 1:43 · dev, prod, shared</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=130">Rahul Wagh · 2:10 · core network</a></div>
+
+  <p>A <b>network</b> is a set of computers that can send each other data. Inside one building that is a <b>LAN</b> (local area network): a few switches and cables. When the computers sit in different cities or countries, the links between them form a <b>WAN</b>, a <b>wide area network</b>. Companies used to build WANs by renting private lines between offices from telecom companies, then running routers at each end and configuring them by hand.</p>
+  <p>On AWS, your "offices" are often <b>VPCs</b> (the private networks you built in <a href="vpc-internet-nat.html">Build a VPC</a>), and they live in different <b>regions</b>: Frankfurt, Stockholm, Mumbai. A VPC in Frankfurt cannot talk to a VPC in Mumbai by default. You need something that joins them. <b>AWS Cloud WAN</b> is a managed service that builds and runs a private WAN for you on the AWS global backbone (the private fibre that links AWS regions). You describe what you want in one document, the <b>core network policy</b>, and AWS creates the routers, links and routes.</p>
+  <p>The video calls it "AWS WAN"; the official name is <b>AWS Cloud WAN</b>. You manage it inside <b>AWS Network Manager</b>, the console that shows all your global networking in one place.</p>
+
+  <div class="story"><p>Think of a delivery company with depots in three cities. Each depot (a VPC) is busy inside its own walls. Cloud WAN is the company's own lorry network between depots: AWS builds a hub in each city (an <b>edge</b>), drives lorries between hubs on its private motorways (the <b>backbone</b>), and keeps a rulebook (the <b>policy</b>) that says which depots may send parcels to which. The rulebook has colour-coded zones (<b>segments</b>): parcels from the blue zone never go to the red zone, but the green zone delivers to both.</p></div>
+
+  <h3><span class="dot"></span>The demo network</h3>
+  <p>The video builds one design from start to finish. It assumes the company has offices in three places, and one VPC per place, each with its own <b>CIDR range</b> (block of private IP addresses, explained in <a href="networking-foundations.html">Networking foundations</a>):</p>
+  <div class="tbl"><table>
+    <tr><th>Location</th><th>AWS region</th><th>VPC role</th><th>CIDR</th><th>Segment</th></tr>
+    <tr><td>Frankfurt</td><td><code>eu-central-1</code></td><td>Development: developers build and deploy here</td><td><code>31.0.0.0/16</code></td><td>development</td></tr>
+    <tr><td>Stockholm</td><td><code>eu-north-1</code></td><td>Production: real clients use the application</td><td><code>41.0.0.0/16</code></td><td>production</td></tr>
+    <tr><td>Mumbai</td><td><code>ap-south-1</code></td><td>Shared services: common tools both sides use (logging, CI runners, directory, artifact store)</td><td><code>51.0.0.0/16</code></td><td>shared</td></tr>
+  </table></div>
+  <p>The two rules the finished network must obey:</p>
+  <ol class="steps">
+    <li><b>Development and production are isolated.</b> A server in dev cannot reach a server in prod, and the other way round. A mistake in dev must never touch real customers.</li>
+    <li><b>Shared reaches both.</b> Shared services can talk to dev and to prod, and both can talk to shared.</li>
+  </ol>
+  <p>Joining it all together is the <b>core network</b>, which the video calls "the backbone of our AWS WAN". Every VPC, VPN or other network from every location is attached to it. The demo uses three regions, but a core network can span many more.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 360" role="img" aria-label="Three VPCs in three regions attach to one core network. Frankfurt development VPC 31.0.0.0/16, Stockholm production VPC 41.0.0.0/16 and Mumbai shared VPC 51.0.0.0/16 each connect to an edge of the core network. Green links show shared to development and shared to production allowed. A red crossed link shows development to production blocked.">
+      <defs><marker id="cw-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="180" y="120" width="340" height="120" rx="60" class="d-soft"/>
+      <text x="350" y="160" text-anchor="middle" class="d-tb">Core network (Cloud WAN)</text>
+      <text x="350" y="180" text-anchor="middle" class="d-ts">runs on the AWS global backbone</text>
+      <text x="350" y="200" text-anchor="middle" class="d-tm">segments: development · production · shared</text>
+      <rect x="20" y="20" width="200" height="80" rx="12" class="d-box"/>
+      <text x="36" y="44" class="d-th">FRANKFURT eu-central-1</text>
+      <text x="36" y="66" class="d-tb">Dev VPC</text>
+      <text x="36" y="86" class="d-tm">31.0.0.0/16</text>
+      <rect x="480" y="20" width="200" height="80" rx="12" class="d-box"/>
+      <text x="496" y="44" class="d-th">STOCKHOLM eu-north-1</text>
+      <text x="496" y="66" class="d-tb">Prod VPC</text>
+      <text x="496" y="86" class="d-tm">41.0.0.0/16</text>
+      <rect x="250" y="270" width="200" height="80" rx="12" class="d-box"/>
+      <text x="266" y="294" class="d-th">MUMBAI ap-south-1</text>
+      <text x="266" y="316" class="d-tb">Shared VPC</text>
+      <text x="266" y="336" class="d-tm">51.0.0.0/16</text>
+      <line x1="150" y1="100" x2="230" y2="140" class="d-line" marker-end="url(#cw-ar1)"/>
+      <line x1="550" y1="100" x2="470" y2="140" class="d-line" marker-end="url(#cw-ar1)"/>
+      <line x1="350" y1="268" x2="350" y2="242" class="d-line" marker-end="url(#cw-ar1)"/>
+      <path d="M240 60 L460 60" class="d-bad d-dash"/>
+      <text x="350" y="52" text-anchor="middle" class="d-ts">dev ↔ prod: blocked</text>
+      <line x1="340" y1="56" x2="360" y2="66" class="d-bad"/>
+      <line x1="360" y1="56" x2="340" y2="66" class="d-bad"/>
+      <path d="M248 300 C120 290 80 200 100 104" class="d-good"/>
+      <path d="M452 300 C580 290 620 200 600 104" class="d-good"/>
+      <text x="20" y="334" class="d-ts">shared ↔ dev: allowed</text>
+      <text x="680" y="334" text-anchor="end" class="d-ts">shared ↔ prod: allowed</text>
+    </svg>
+    <figcaption>The target design. Each VPC is attached to the core network in its own region. Routing inside the core network, decided by segments, lets shared talk to dev and prod while dev and prod cannot see each other.</figcaption>
+  </figure>
+
+  <div class="note careful"><span class="k">About those IP ranges</span><p>The video uses <code>31.0.0.0/16</code>, <code>41.0.0.0/16</code> and <code>51.0.0.0/16</code>. These are <b>public</b> internet addresses owned by real organisations, not private ranges. Inside these VPCs, any traffic to a real website in <code>31.x</code> would be sent into your own network instead. This lesson keeps the video's numbers so every command and ping output matches, but for anything real use private ranges from RFC 1918, for example <code>10.31.0.0/16</code>, <code>10.41.0.0/16</code> and <code>10.51.0.0/16</code>.</p></div>
+
+  <h3><span class="dot"></span>Why not just Transit Gateway?</h3>
+  <p>The lesson <a href="connecting-vpcs.html">Connecting VPCs</a> taught <b>Transit Gateway</b> (TGW): a hub router you create in <i>one</i> region. To join three regions with TGW you create three TGWs, peer them with each other, and keep static routes and route tables in sync by hand in every region. That works, and for one or two regions it is simpler and cheaper. Cloud WAN exists for the case where that hand-work grows out of control.</p>
+  <div class="compare">
+    <div style="--hue:var(--c5)"><h4>Transit Gateway</h4><ul><li>Regional: one per region</li><li>Cross-region: TGW peering, static routes you maintain</li><li>Isolation: you design route tables, associations and propagations per TGW</li><li>Configured resource by resource</li><li>Cost: attachment-hours + data processed</li></ul></div>
+    <div style="--hue:var(--c10)"><h4>Cloud WAN</h4><ul><li>Global: one core network, edges in many regions</li><li>Cross-region: automatic, dynamic routing between edges</li><li>Isolation: <b>segments</b>, global by design</li><li>Configured by one versioned JSON policy</li><li>Cost: edge-hours + attachment-hours + data processed</li></ul></div>
+  </div>
+  <p>Chapter 12 returns to this choice with a fuller table. The short rule: one or two regions and a few VPCs, use Transit Gateway; many regions, offices joined by VPN or SD-WAN, and a need for consistent global segmentation, use Cloud WAN.</p>
+
+  <div class="note careful"><span class="k">Cost before you click</span><p>Cloud WAN is not in the free tier. Each <b>core network edge</b> (one per region in your policy) is billed per hour; at the time of writing that is about <b>$0.50 per edge-hour</b> in most regions, so three edges cost roughly <b>$36 a day</b> (about $1,100 a month) before any attachments. Each attachment (VPC, VPN, Connect…) adds about <b>$0.05 an hour</b>, and data through the network about <b>$0.02 per GB</b>. Do the demo in one sitting and run the clean-up in chapter 11 the same day. Check the <a href="https://aws.amazon.com/cloud-wan/pricing/">Cloud WAN pricing page</a> for current numbers.</p></div>
+  <div class="note key"><span class="k">Remember this</span><p>Cloud WAN = one global <b>core network</b> with an <b>edge</b> in each region you choose. VPCs and other networks are <b>attachments</b>; <b>segments</b> are global isolated routing zones; one versioned JSON <b>policy</b> says who goes into which segment and which segments may talk.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Vocabulary</div><h2>The building blocks: global network, core network, edges, segments, attachments</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The seven words you need, each in plain language</li><li>How they nest inside each other</li><li>What "network segmentation" means and why companies want it</li><li>Where the Network Manager API lives (us-west-2)</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/fcHIRvZTods?t=130">Rahul Wagh · 2:10</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=155">Rahul Wagh · 2:35 · segmentation overview</a></div>
+
+  <p><b>Network segmentation</b> means cutting one big network into zones that cannot see each other unless you allow it. If an attacker breaks into a dev server, segmentation stops them from reaching production. If a developer runs a bad script, it cannot delete production data over the network. Segmentation also helps compliance: auditors want to see that payment systems sit in a zone of their own.</p>
+  <p>Cloud WAN builds segmentation from a handful of objects. Learn these and the console makes sense:</p>
+  <div class="lstack">
+    <div class="layer" style="--hue:var(--c1)"><span class="ln">1</span><span class="lt"><b>Global network</b><span>The top container in Network Manager. Holds your core network, and can also hold Transit Gateways you register and on-premises sites and devices. One per company is typical.</span></span><em>global-network-…</em></div>
+    <div class="layer" style="--hue:var(--c2)"><span class="ln">2</span><span class="lt"><b>Core network</b><span>The part of the global network that AWS manages for you: the actual WAN. It has one live policy and many attachments.</span></span><em>core-network-…</em></div>
+    <div class="layer" style="--hue:var(--c3)"><span class="ln">3</span><span class="lt"><b>Edge location and core network edge (CNE)</b><span>An AWS region you list in the policy. In each one AWS runs a managed regional router (the CNE), similar to a Transit Gateway, with its own BGP ASN. Edges connect to each other over the backbone automatically.</span></span><em>eu-central-1 …</em></div>
+    <div class="layer" style="--hue:var(--c4)"><span class="ln">4</span><span class="lt"><b>Segment</b><span>A global, isolated routing domain, like a VRF on a company router. Attachments in the same segment can reach each other in any region; different segments cannot, unless the policy shares them.</span></span><em>development</em></div>
+    <div class="layer" style="--hue:var(--c5)"><span class="ln">5</span><span class="lt"><b>Attachment</b><span>A network plugged into one edge: a VPC, a Site-to-Site VPN, a Connect attachment (SD-WAN over GRE or tunnel-less), a Transit Gateway route table, or a Direct Connect gateway. Every attachment ends up in exactly one segment.</span></span><em>attachment-…</em></div>
+    <div class="layer" style="--hue:var(--c6)"><span class="ln">6</span><span class="lt"><b>Attachment policy</b><span>Numbered rules in the policy that decide which segment a new attachment joins, usually by reading its tags (environment=development → segment development).</span></span><em>rule-number</em></div>
+    <div class="layer" style="--hue:var(--c7)"><span class="ln">7</span><span class="lt"><b>Core network policy</b><span>The JSON document that describes all of the above. Every edit creates a new numbered version; you review its change set and execute it to make it live.</span></span><em>version 1, 2, 3…</em></div>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Nesting of Cloud WAN objects. A global network contains a core network. The core network has a policy and three edges, eu-central-1, eu-north-1 and ap-south-1. Three segments, development, production and shared, run across all edges as horizontal bands. A VPC attachment sits at each edge inside one segment band.">
+      <rect x="10" y="10" width="680" height="310" rx="14" class="d-box"/>
+      <text x="26" y="34" class="d-th">GLOBAL NETWORK demo-aws-wan</text>
+      <rect x="26" y="46" width="648" height="262" rx="12" class="d-box"/>
+      <text x="42" y="68" class="d-th">CORE NETWORK  (policy version 3 = LIVE)</text>
+      <rect x="170" y="80" width="150" height="40" rx="8" class="d-soft"/>
+      <text x="245" y="105" text-anchor="middle" class="d-tb">edge eu-central-1</text>
+      <rect x="350" y="80" width="150" height="40" rx="8" class="d-soft"/>
+      <text x="425" y="105" text-anchor="middle" class="d-tb">edge eu-north-1</text>
+      <rect x="530" y="80" width="130" height="40" rx="8" class="d-soft"/>
+      <text x="595" y="105" text-anchor="middle" class="d-tb">edge ap-south-1</text>
+      <rect x="42" y="136" width="618" height="44" rx="8" class="d-box"/>
+      <text x="56" y="163" class="d-tb">development</text>
+      <rect x="182" y="144" width="126" height="28" rx="6" class="d-soft"/>
+      <text x="245" y="163" text-anchor="middle" class="d-t">Dev VPC att.</text>
+      <rect x="42" y="190" width="618" height="44" rx="8" class="d-box"/>
+      <text x="56" y="217" class="d-tb">production</text>
+      <rect x="362" y="198" width="126" height="28" rx="6" class="d-soft"/>
+      <text x="425" y="217" text-anchor="middle" class="d-t">Prod VPC att.</text>
+      <rect x="42" y="244" width="618" height="44" rx="8" class="d-box"/>
+      <text x="56" y="271" class="d-tb">shared</text>
+      <rect x="538" y="252" width="114" height="28" rx="6" class="d-soft"/>
+      <text x="595" y="271" text-anchor="middle" class="d-t">Shared att.</text>
+      <text x="56" y="108" class="d-ts">edges →</text>
+      <text x="56" y="130" class="d-ts">segments ↓ span every edge</text>
+    </svg>
+    <figcaption>Edges are columns (one per region), segments are rows that run through every edge. Each attachment lives at one edge and in one segment. Two attachments in the same row can talk, wherever they are; different rows only if the policy shares them.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Where the service "lives"</h3>
+  <p>Network Manager is a global service, but its API endpoint is in <b>US West (Oregon), <code>us-west-2</code></b>. The console opens from any region (the video types "network manager" while in any region). With the CLI you add <code>--region us-west-2</code> to every <code>aws networkmanager</code> command, even when the VPCs are in Frankfurt or Mumbai. The VPC route tables are still changed with <code>aws ec2 … --region eu-central-1</code> and so on, because they belong to the VPC's own region.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Check that your CLI can reach Network Manager and list any global networks the account already has.</p>
+    <div class="code"><pre><code>aws networkmanager describe-global-networks --region us-west-2</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws networkmanager</dt><dd>the CLI command group for Network Manager and Cloud WAN</dd><dt>describe-global-networks</dt><dd>list global networks (optionally <code>--global-network-ids</code> to pick some)</dd><dt>--region us-west-2</dt><dd>the home region of the Network Manager API; other regions return an endpoint error</dd></dl>
+    <div class="code"><pre><code>{
+    "GlobalNetworks": []
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> an empty list on a fresh account. <code>AccessDeniedException</code> means your IAM identity needs <code>networkmanager:*</code> permissions (for example the AWS managed policy <code>AWSNetworkManagerFullAccess</code>, see <a href="../aws/iam.html">IAM</a>).</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"What is a Cloud WAN segment?" A global routing domain, like a VRF. Attachments in one segment share a route table in every edge; segments are isolated by default and only exchange routes through explicit segment actions (share) in the policy. It replaces hand-built per-region TGW route tables.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Demo, step 1</div><h2>Starting point: three ordinary VPCs in three regions</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What each VPC already contains before Cloud WAN arrives</li><li>Checking them in the console, region by region</li><li>Building one with the AWS CLI (repeat for the other two)</li><li>Why Cloud WAN does not touch your subnets, route tables or internet gateway</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/fcHIRvZTods?t=156">Rahul Wagh · 2:36 · three VPCs</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=233">Rahul Wagh · 3:53 · Frankfurt VPC</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=283">Rahul Wagh · 4:43 · Mumbai</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=336">Rahul Wagh · 5:36 · Stockholm</a></div>
+
+  <p>Cloud WAN connects networks that already exist. So the demo starts with three VPCs, built in advance, one per region. They are plain VPCs, the same shape you built in <a href="vpc-internet-nat.html">Build a VPC</a>; the video points beginners to its VPC basics video for the same reason. Each one has:</p>
+  <ul>
+    <li>a <b>VPC</b> with a /16 CIDR: <code>31.0.0.0/16</code> (Frankfurt, dev), <code>41.0.0.0/16</code> (Stockholm, prod), <code>51.0.0.0/16</code> (Mumbai, shared);</li>
+    <li><b>three public and three private subnets</b>, one of each per Availability Zone;</li>
+    <li><b>two route tables</b>: a public one, "only responsible for public routes through the internet gateway", and a private one for the private subnets;</li>
+    <li>an <b>internet gateway</b>, "the only way through which you can access the internet", with a route <code>0.0.0.0/0 → igw-…</code> in the public route table.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Console click-path: look at what exists</h3>
+  <ol class="steps">
+    <li>Region selector (top right) → <b>Europe (Frankfurt) eu-central-1</b>. Search box → <b>VPC</b>.</li>
+    <li>Left menu <b>Your VPCs</b>. In the video the filter at the top ("Filter by VPC") is set to the development VPC so every page shows only its resources. Click the VPC: CIDR <code>31.0.0.0/16</code>.</li>
+    <li><b>Subnets</b>: three public, three private. <b>Route tables</b>: one public, one private. <b>Internet gateways</b>: one, attached.</li>
+    <li>Open the public route table → <b>Routes</b> tab: <code>31.0.0.0/16 → local</code> and <code>0.0.0.0/0 → igw-…</code>.</li>
+    <li>Switch region to <b>Asia Pacific (Mumbai) ap-south-1</b>: the shared-services VPC, same layout. Then <b>Europe (Stockholm) eu-north-1</b>: the production VPC and its internet gateway.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Build one VPC with the AWS CLI</h3>
+  <p>If you are following along, here is the Frankfurt VPC as a script. Run it again with the other region and CIDR for Stockholm and Mumbai. It creates one public and one private subnet in each of three zones, the two route tables and the internet gateway. NAT gateways are left out on purpose: the demo does not need them and they cost money.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the development VPC in Frankfurt with 3 public + 3 private subnets, an internet gateway and two route tables.</p>
+    <div class="code"><pre><code>#!/usr/bin/env bash
+set -euo pipefail
+export AWS_REGION=eu-central-1     # eu-north-1 for prod, ap-south-1 for shared
+NAME=dev                           # prod / shared
+CIDR_PREFIX=31                     # 41 / 51  (use 10.31 etc. for real work)
+
+VPC_ID=$(aws ec2 create-vpc --cidr-block "${CIDR_PREFIX}.0.0.0/16" \
+  --tag-specifications "ResourceType=vpc,Tags=[{Key=Name,Value=${NAME}-vpc}]" \
+  --query Vpc.VpcId --output text)
+aws ec2 modify-vpc-attribute --vpc-id "$VPC_ID" --enable-dns-hostnames
+
+IGW_ID=$(aws ec2 create-internet-gateway \
+  --tag-specifications "ResourceType=internet-gateway,Tags=[{Key=Name,Value=${NAME}-igw}]" \
+  --query InternetGateway.InternetGatewayId --output text)
+aws ec2 attach-internet-gateway --internet-gateway-id "$IGW_ID" --vpc-id "$VPC_ID"
+
+PUB_RT=$(aws ec2 create-route-table --vpc-id "$VPC_ID" \
+  --tag-specifications "ResourceType=route-table,Tags=[{Key=Name,Value=${NAME}-public-rt}]" \
+  --query RouteTable.RouteTableId --output text)
+PRIV_RT=$(aws ec2 create-route-table --vpc-id "$VPC_ID" \
+  --tag-specifications "ResourceType=route-table,Tags=[{Key=Name,Value=${NAME}-private-rt}]" \
+  --query RouteTable.RouteTableId --output text)
+aws ec2 create-route --route-table-id "$PUB_RT" \
+  --destination-cidr-block 0.0.0.0/0 --gateway-id "$IGW_ID"
+
+i=0
+for AZ in $(aws ec2 describe-availability-zones --query 'AvailabilityZones[0:3].ZoneName' --output text); do
+  PUB=$(aws ec2 create-subnet --vpc-id "$VPC_ID" --availability-zone "$AZ" \
+    --cidr-block "${CIDR_PREFIX}.0.$((i*16)).0/20" \
+    --tag-specifications "ResourceType=subnet,Tags=[{Key=Name,Value=${NAME}-public-${AZ}}]" \
+    --query Subnet.SubnetId --output text)
+  PRIV=$(aws ec2 create-subnet --vpc-id "$VPC_ID" --availability-zone "$AZ" \
+    --cidr-block "${CIDR_PREFIX}.0.$((128+i*16)).0/20" \
+    --tag-specifications "ResourceType=subnet,Tags=[{Key=Name,Value=${NAME}-private-${AZ}}]" \
+    --query Subnet.SubnetId --output text)
+  aws ec2 modify-subnet-attribute --subnet-id "$PUB" --map-public-ip-on-launch
+  aws ec2 associate-route-table --route-table-id "$PUB_RT"  --subnet-id "$PUB"  &gt;/dev/null
+  aws ec2 associate-route-table --route-table-id "$PRIV_RT" --subnet-id "$PRIV" &gt;/dev/null
+  i=$((i+1))
+done
+echo "VPC=$VPC_ID PUBLIC_RT=$PUB_RT PRIVATE_RT=$PRIV_RT"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>set -euo pipefail</dt><dd>stop the script at the first failing command, and treat unset variables as errors</dd>
+      <dt>export AWS_REGION</dt><dd>every <code>aws ec2</code> command below runs in this region</dd>
+      <dt>create-vpc --cidr-block</dt><dd>the VPC and its address range; <code>--query Vpc.VpcId --output text</code> keeps only the <code>vpc-</code> ID</dd>
+      <dt>modify-vpc-attribute --enable-dns-hostnames</dt><dd>give instances DNS names (useful later, harmless now)</dd>
+      <dt>create-internet-gateway / attach-internet-gateway</dt><dd>the VPC's door to the internet</dd>
+      <dt>create-route-table ×2</dt><dd>one public, one private; each starts with only the <code>local</code> route</dd>
+      <dt>create-route 0.0.0.0/0 --gateway-id</dt><dd>the public route table sends internet-bound traffic to the internet gateway</dd>
+      <dt>describe-availability-zones … [0:3]</dt><dd>the first three zones of the region, e.g. <code>eu-central-1a b c</code></dd>
+      <dt>create-subnet --cidr-block X.0.0.0/20 …</dt><dd>public subnets get <code>.0</code>, <code>.16</code>, <code>.32</code>; private subnets <code>.128</code>, <code>.144</code>, <code>.160</code>; each /20 holds 4,096 addresses</dd>
+      <dt>modify-subnet-attribute --map-public-ip-on-launch</dt><dd>instances launched in public subnets get a public IP so you can SSH in for the ping test</dd>
+      <dt>associate-route-table</dt><dd>tie each subnet to its route table</dd>
+    </dl>
+    <p class="result"><b>You'll see</b> one line, e.g. <code>VPC=<wbr>vpc-<wbr>0a1b2c3d4e5f60718 PUBLIC_RT=rtb-0aa11… PRIVATE_RT=rtb-0bb22…</code>. Write the IDs down: chapter 9 attaches the VPC and chapter 10 adds routes to both route tables.</p>
+  </div>
+  <div class="note tip"><span class="k">Nothing changes inside the VPC</span><p>Cloud WAN never edits your subnets, security groups or route tables for you. It only adds an attachment (a set of network interfaces in the subnets you pick). You must add routes towards the core network yourself (chapter 10). That is why the video's VPCs look completely normal at this point.</p></div>
+  <div class="note careful"><span class="k">CIDRs must not overlap</span><p>Every network you join must have its own address range. If dev and prod both used <code>10.0.0.0/16</code>, the core network could not tell which one a packet is for. Plan the address space for all regions before you build anything: for example <code>10.&lt;region-number&gt;.0.0/16</code> per VPC, with a larger summary block per region.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Demo, step 2</div><h2>Create the global network and the core network</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Network Manager → Global networks → Create, field by field</li><li>ASN ranges and edge locations, explained</li><li>Why the first segment is called "shared"</li><li>The same with <code>create-global-network</code> and <code>create-core-network</code></li><li>Reading the overview, edges and topology tabs</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/fcHIRvZTods?t=353">Rahul Wagh · 5:53 · global network</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=413">Rahul Wagh · 6:53 · ASN range</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=439">Rahul Wagh · 7:19 · edge locations</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=465">Rahul Wagh · 7:45 · segment "shared"</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=518">Rahul Wagh · 8:38 · core network ready</a></div>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>In the console search box (any region) type <b>Network Manager</b> and open it. The dashboard opens.</li>
+    <li>Left menu <b>Global networks</b> → <b>Create global network</b>.</li>
+    <li><b>Name</b>: <code>demo-aws-wan</code> (the video's "demo AWS WAN"). Description is optional. Click <b>Next</b>.</li>
+    <li><b>Core network</b>: this part of the wizard is optional; you could create an empty global network and add the core network later. The video fills it in now, which saves a step.</li>
+    <li><b>ASN range</b>: keep the default the console suggests, <code>64512-65534</code>. "It doesn't matter whether I am using this value or you are using this value, but the ASN range should be there."</li>
+    <li><b>Edge locations</b>: tick <b>Asia Pacific (Mumbai)</b>, <b>Europe (Frankfurt)</b> and <b>Europe (Stockholm)</b>.</li>
+    <li><b>Segment name</b>: <code>shared</code>. The wizard asks for one segment to start with; the others come in chapter 6.</li>
+    <li>Click <b>Next</b>, review, then <b>Create global network</b>.</li>
+    <li>The global network page shows a <b>core network ID</b> too. The core network takes a few minutes ("be a little bit patient"). Wait until both show <b>Available</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>What the fields mean</h3>
+  <p><b>ASN</b> stands for <b>autonomous system number</b>. Routers on the internet, and inside AWS, swap routes with a protocol called <b>BGP</b> (Border Gateway Protocol), and every BGP router group needs a number to say "these routes come from me". Numbers <code>64512</code> to <code>65534</code> are reserved for private use, like private IP ranges. Cloud WAN picks one ASN per edge from the range you give, so the range must have at least as many numbers as you will have edges. If you connect your own routers with VPN or SD-WAN, their ASNs must not fall inside this range.</p>
+  <p>An <b>edge location</b> is an AWS region where the core network will have a <b>core network edge</b>. You can only attach networks that are in (or reachable from) a region listed here. You can add regions later by editing the policy; each one adds an edge-hour charge.</p>
+  <p>Why call the first segment <code>shared</code>? Because, in the video's words, it "will be common" to the others: dev and prod both need it. It also makes a good catch-all: chapter 8 sends any attachment without a matching tag there.</p>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <p>Through the API, a core network is created <i>with</i> its first policy document. Save this as <code>policy-v1.json</code>; it is exactly what the wizard produced (chapter 5 explains each line):</p>
+  <div class="term">
+    <p class="does"><span class="tag">JSON</span>Policy version 1: an ASN range, three edge locations and one segment called shared.</p>
+    <div class="code"><pre><code>{
+  "version": "2021.12",
+  "core-network-configuration": {
+    "vpn-ecmp-support": true,
+    "asn-ranges": ["64512-65534"],
+    "edge-locations": [
+      { "location": "ap-south-1" },
+      { "location": "eu-central-1" },
+      { "location": "eu-north-1" }
+    ]
+  },
+  "segments": [
+    { "name": "shared", "require-attachment-acceptance": false }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>version</dt><dd>the policy language version; <code>2021.12</code> is the only one</dd><dt>core-network-configuration</dt><dd>network-wide settings: ASNs and edges</dd><dt>segments</dt><dd>the list of segments; just one for now</dd></dl>
+    <p class="result"><b>So:</b> a small file that describes the whole WAN as it stands after the wizard.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the global network, then the core network inside it with policy version 1, and wait until both are ready.</p>
+    <div class="code"><pre><code>export AWS_REGION=us-west-2          # Network Manager's home region
+
+GN_ID=$(aws networkmanager create-global-network \
+  --description "demo-aws-wan" \
+  --tags Key=Name,Value=demo-aws-wan \
+  --query GlobalNetwork.GlobalNetworkId --output text)
+echo "$GN_ID"
+
+CN_ID=$(aws networkmanager create-core-network \
+  --global-network-id "$GN_ID" \
+  --description "demo core network" \
+  --policy-document file://policy-v1.json \
+  --tags Key=Name,Value=demo-core \
+  --query CoreNetwork.CoreNetworkId --output text)
+echo "$CN_ID"
+
+# poll until the core network is AVAILABLE (there is no "wait" command for it)
+until [ "$(aws networkmanager get-core-network --core-network-id "$CN_ID" \
+          --query CoreNetwork.State --output text)" = "AVAILABLE" ]; do
+  echo "still creating..."; sleep 30
+done
+aws networkmanager get-core-network --core-network-id "$CN_ID" \
+  --query 'CoreNetwork.{State:State,Edges:Edges[].{Region:EdgeLocation,Asn:Asn},Segments:Segments[].Name}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>create-global-network</dt><dd>makes the top-level container; it has no name field, so the name goes in the description and a <code>Name</code> tag (the console shows the tag)</dd>
+      <dt>--query GlobalNetwork.GlobalNetworkId</dt><dd>keep only the ID, e.g. <code>global-<wbr>network-<wbr>0d47f6t230mz46dy4</code></dd>
+      <dt>create-core-network --global-network-id</dt><dd>the core network always belongs to one global network</dd>
+      <dt>--policy-document file://policy-v1.json</dt><dd>the first policy; it becomes version 1 and is executed automatically</dd>
+      <dt>--tags</dt><dd>tags on the core network itself (not used for routing)</dd>
+      <dt>until … get-core-network … State</dt><dd>poll every 30 s; the state goes <code>CREATING</code> → <code>AVAILABLE</code> (several minutes, edges are being built in three regions)</dd>
+      <dt>--query 'CoreNetwork.{…}'</dt><dd>print only the state, each edge's region and ASN, and the segment names</dd>
+    </dl>
+    <div class="code"><pre><code>{
+    "State": "AVAILABLE",
+    "Edges": [
+        { "Region": "ap-south-1",   "Asn": 64512 },
+        { "Region": "eu-central-1", "Asn": 64513 },
+        { "Region": "eu-north-1",   "Asn": 64514 }
+    ],
+    "Segments": [ "shared" ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> three edges, each with its own ASN from your range, and one segment. The core network ARN, which chapter 10 needs for VPC routes, looks like <code>arn:aws:networkmanager::111122223333:<wbr>core-network/<wbr>core-network-0fab62fe438d94db6</code> (no region in it, because it is global).</p>
+  </div>
+
+  <h3><span class="dot"></span>Look around the new network</h3>
+  <ol class="steps">
+    <li><b>Global networks</b> → click <code>demo-aws-wan</code>. The <b>Overview</b> tab shows a world map with three edge locations: <code>ap-south-1</code> (Mumbai), <code>eu-north-1</code> (Stockholm), <code>eu-central-1</code> (Frankfurt).</li>
+    <li>Left menu <b>Core network</b>. Tabs: <b>Details</b> (ID, ARN, state, ASNs), <b>Sharing</b> (share the core network with other accounts through AWS Resource Access Manager, see <a href="../aws/multi-account.html">Organizations, Control Tower &amp; RAM</a>), and <b>Topology</b> views. The video calls these an overview: look at them as deeply as you like, but the part that matters for the build is the policy.</li>
+    <li>Left menu <b>Policy versions</b>: version 1 already exists and is marked <b>LIVE</b>. Chapter 5 opens it.</li>
+  </ol>
+  <div class="note interview"><span class="k">Interview angle</span><p>"What happens when you add a region to a Cloud WAN policy?" A new core network edge is built there, gets an ASN from the range, and peers automatically over the backbone with every other edge. Nothing else to configure, but a new hourly charge starts.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">The heart of it</div><h2>The core network policy: versions, change sets, and the JSON line by line</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why the whole WAN is one document</li><li>Policy versions, LIVE and LATEST, and the change-set workflow</li><li>The finished policy of the demo, every field explained</li><li>Reading and downloading the live policy with the CLI</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/fcHIRvZTods?t=620">Rahul Wagh · 10:20 · core network &amp; policy</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=652">Rahul Wagh · 10:52 · policy versions</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=677">Rahul Wagh · 11:17 · version 1</a></div>
+
+  <p>Everything about a core network, its edges, segments, which segments may talk, and how attachments are sorted, is written in one JSON document: the <b>core network policy</b>. The console's segment and attachment screens are just forms that edit this document for you. You never change a "live" setting directly. You always make a <b>new version</b> of the policy and then switch the network to it.</p>
+  <div class="story"><p>It is like a building plan held by a construction company. You never shout instructions at the builders. You hand in a revised plan (a new version). The company compares it with the current building and lists every change it would make (the change set). You read the list, sign it (execute), and the builders do the work. The old plans stay in the archive, so you can always go back to version 2.</p></div>
+
+  <h3><span class="dot"></span>Versions and the change-set workflow</h3>
+  <p>In the console, <b>Core network → Policy versions</b> lists every version. Version 1 was created by the wizard in chapter 4 ("the first global network creation will create your first core network, and there will be a first policy version"). Each time you click <b>Edit policy</b> and then <b>Create policy</b>, a new version appears. It is not active yet. It goes through these states:</p>
+  <figure class="figure">
+    <svg viewBox="0 0 700 290" role="img" aria-label="Policy version lifecycle. Edit policy creates a new version in Pending generation. It becomes Ready to execute, or Failed generation if the JSON is invalid. View and apply change set moves it to Executing, then Execution succeeded, and the version becomes LIVE. The previous version is kept for rollback.">
+      <defs><marker id="cw-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="30" width="130" height="60" rx="10" class="d-box"/>
+      <text x="75" y="56" text-anchor="middle" class="d-tb">Edit policy</text>
+      <text x="75" y="76" text-anchor="middle" class="d-ts">then Create policy</text>
+      <rect x="180" y="30" width="150" height="60" rx="10" class="d-soft"/>
+      <text x="255" y="56" text-anchor="middle" class="d-tb">Pending</text>
+      <text x="255" y="76" text-anchor="middle" class="d-tm">PENDING_GENERATION</text>
+      <rect x="370" y="30" width="150" height="60" rx="10" class="d-soft"/>
+      <text x="445" y="56" text-anchor="middle" class="d-tb">Ready to execute</text>
+      <text x="445" y="76" text-anchor="middle" class="d-tm">READY_TO_EXECUTE</text>
+      <rect x="560" y="30" width="130" height="60" rx="10" class="d-box"/>
+      <text x="625" y="56" text-anchor="middle" class="d-tb">Review</text>
+      <text x="625" y="76" text-anchor="middle" class="d-ts">change set</text>
+      <rect x="560" y="150" width="130" height="60" rx="10" class="d-soft"/>
+      <text x="625" y="176" text-anchor="middle" class="d-tb">Executing</text>
+      <text x="625" y="196" text-anchor="middle" class="d-tm">EXECUTING</text>
+      <rect x="330" y="150" width="190" height="60" rx="10" class="d-soft"/>
+      <text x="425" y="176" text-anchor="middle" class="d-tb">Execution succeeded</text>
+      <text x="425" y="196" text-anchor="middle" class="d-ts">this version is now LIVE</text>
+      <rect x="10" y="150" width="170" height="60" rx="10" class="d-box"/>
+      <text x="95" y="176" text-anchor="middle" class="d-tb">Failed generation</text>
+      <text x="95" y="196" text-anchor="middle" class="d-ts">fix JSON, new version</text>
+      <rect x="140" y="226" width="250" height="54" rx="10" class="d-box"/>
+      <text x="265" y="250" text-anchor="middle" class="d-tb">Older versions kept</text>
+      <text x="265" y="268" text-anchor="middle" class="d-ts">restore one to roll back</text>
+      <line x1="140" y1="60" x2="178" y2="60" class="d-line" marker-end="url(#cw-ar2)"/>
+      <line x1="330" y1="60" x2="368" y2="60" class="d-line" marker-end="url(#cw-ar2)"/>
+      <line x1="520" y1="60" x2="558" y2="60" class="d-line" marker-end="url(#cw-ar2)"/>
+      <line x1="625" y1="90" x2="625" y2="148" class="d-hue" marker-end="url(#cw-ar2)"/>
+      <text x="634" y="124" class="d-ts">apply</text>
+      <line x1="560" y1="180" x2="522" y2="180" class="d-hue" marker-end="url(#cw-ar2)"/>
+      <line x1="400" y1="210" x2="360" y2="224" class="d-line d-dash" marker-end="url(#cw-ar2)"/>
+      <text x="410" y="232" class="d-ts">previous LIVE version</text>
+      <line x1="210" y1="90" x2="140" y2="148" class="d-bad" marker-end="url(#cw-ar2)"/>
+      <text x="186" y="130" class="d-ts">invalid</text>
+    </svg>
+    <figcaption>Every edit becomes a new version. AWS validates it and computes a change set; nothing changes in the network until you apply (execute) it. The video waits a minute or two for "ready to execute" and three to five minutes for "execution succeeded".</figcaption>
+  </figure>
+  <p>Two labels help you find versions: <b>LIVE</b> is the version the network runs now; <b>LATEST</b> is the newest version, which may not be executed yet. Only one change set can execute at a time, and if a newer version is created first, an older unexecuted one becomes <code>OUT_OF_DATE</code>.</p>
+
+  <h3><span class="dot"></span>The finished policy, line by line</h3>
+  <p>By the end of chapter 8 the demo has made versions 2 and 3 through the console. This is the full JSON of version 3, reconstructed from every choice the video makes. You can paste it into <b>Edit policy → JSON</b> view, or use it with the CLI in later chapters:</p>
+  <div class="term">
+    <p class="does"><span class="tag">JSON</span>The demo's final core network policy (<code>policy-v3.json</code>): three edges, three segments, shared ↔ dev and shared ↔ prod, and tag-based attachment rules.</p>
+    <div class="code"><pre><code>{
+  "version": "2021.12",
+  "core-network-configuration": {
+    "vpn-ecmp-support": true,
+    "asn-ranges": ["64512-65534"],
+    "edge-locations": [
+      { "location": "ap-south-1" },
+      { "location": "eu-central-1" },
+      { "location": "eu-north-1" }
+    ]
+  },
+  "segments": [
+    {
+      "name": "shared",
+      "require-attachment-acceptance": false,
+      "allow-filter": ["development", "production"]
+    },
+    {
+      "name": "development",
+      "require-attachment-acceptance": false,
+      "allow-filter": ["shared"]
+    },
+    {
+      "name": "production",
+      "require-attachment-acceptance": false,
+      "allow-filter": ["shared"]
+    }
+  ],
+  "segment-actions": [
+    {
+      "action": "share",
+      "mode": "attachment-route",
+      "segment": "shared",
+      "share-with": ["development", "production"]
+    }
+  ],
+  "attachment-policies": [
+    {
+      "rule-number": 1,
+      "condition-logic": "and",
+      "conditions": [
+        { "type": "tag-value", "operator": "equals",
+          "key": "environment", "value": "development" }
+      ],
+      "action": { "association-method": "constant", "segment": "development" }
+    },
+    {
+      "rule-number": 2,
+      "condition-logic": "and",
+      "conditions": [
+        { "type": "tag-value", "operator": "equals",
+          "key": "environment", "value": "production" }
+      ],
+      "action": { "association-method": "constant", "segment": "production" }
+    },
+    {
+      "rule-number": 100,
+      "condition-logic": "and",
+      "conditions": [ { "type": "any" } ],
+      "action": { "association-method": "constant", "segment": "shared" }
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>"version": "2021.12"</dt><dd>the policy schema version. Not your version number; AWS numbers your versions 1, 2, 3 separately.</dd>
+      <dt>core-network-configuration</dt><dd>settings for the whole network.</dd>
+      <dt>"vpn-ecmp-support": true</dt><dd>when several VPN tunnels advertise the same route, spread traffic across them (equal-cost multi-path). Default <code>true</code>. Only matters with VPN attachments.</dd>
+      <dt>"asn-ranges"</dt><dd>private BGP ASNs AWS may give to the edges (one each). Can also be a list of single ASNs per edge with <code>"asn"</code> inside an edge location.</dd>
+      <dt>"edge-locations"</dt><dd>one object per region with a core network edge. Each may also carry <code>"asn"</code> (pin a number) and <code>"inside-cidr-blocks"</code> (addresses for Connect/GRE tunnels).</dd>
+      <dt>"segments"</dt><dd>the list of routing domains.</dd>
+      <dt>"name"</dt><dd>letters and numbers only, must start with a letter; used everywhere else in the policy.</dd>
+      <dt>"require-attachment-acceptance": false</dt><dd>new attachments join this segment without an admin clicking <b>Accept</b>. If <code>true</code> (the schema default) they wait in <i>Pending attachment acceptance</i>. The demo's attachments became available on their own, so this is <code>false</code>.</dd>
+      <dt>"allow-filter"</dt><dd>the console's <b>Segment filters → Allow selected</b> (chapter 6): this segment accepts shared routes only from the listed segments. Its opposite is <code>"deny-filter"</code>.</dd>
+      <dt>(not set) "isolate-attachments"</dt><dd>default <code>false</code>: attachments inside one segment can reach each other. Set <code>true</code> to stop that, then use static routes or sharing to allow specific paths.</dd>
+      <dt>(not set) "edge-locations" on a segment</dt><dd>default: the segment exists in every edge. A list here limits it to some regions (useful for data-residency rules).</dd>
+      <dt>"segment-actions"</dt><dd>what happens <i>between</i> segments (chapter 7).</dd>
+      <dt>"action": "share"</dt><dd>exchange routes between segments. Sharing works both ways.</dd>
+      <dt>"mode": "attachment-route"</dt><dd>share the routes of the attachments (the VPC CIDRs) and any static routes; the only mode.</dd>
+      <dt>"segment" + "share-with"</dt><dd>shared exchanges routes with development and with production. Dev and prod are never listed together, so they never learn each other's routes. <code>"share-with": "*"</code> would mean every segment.</dd>
+      <dt>"attachment-policies"</dt><dd>numbered rules that put each new attachment into a segment (chapter 8).</dd>
+      <dt>"rule-number"</dt><dd>1 to 65535; checked from lowest to highest, and the first match wins. Gaps (1, 2, 100) leave room for new rules.</dd>
+      <dt>"condition-logic": "and"</dt><dd>how to combine several conditions (<code>"and"</code> or <code>"or"</code>); with one condition either works.</dd>
+      <dt>"type": "tag-value"</dt><dd>look at the attachment's tags. Other types: <code>tag-exists</code>, <code>account-id</code>, <code>region</code>, <code>resource-id</code>, <code>attachment-type</code>, <code>any</code>.</dd>
+      <dt>"operator": "equals"</dt><dd>also <code>not-equals</code>, <code>contains</code>, <code>begins-with</code>.</dd>
+      <dt>"key" / "value"</dt><dd>tag key <code>environment</code>, value <code>development</code> (case-sensitive).</dd>
+      <dt>"association-method": "constant"</dt><dd>always put matches into the named <code>"segment"</code>. The other method, <code>"tag"</code> with <code>"tag-value-of-key": "segment"</code>, uses the attachment's tag value as the segment name.</dd>
+      <dt>"type": "any"</dt><dd>matches every attachment. With rule number 100 it is the default rule: anything not matched by 1 or 2 lands in shared.</dd>
+    </dl>
+    <p class="result"><b>So:</b> about 60 lines describe a three-region WAN with isolation. Version 1 had only the first two blocks; version 2 added the dev and prod segments and the filters; version 3 added the sharing and the attachment rules.</p>
+  </div>
+
+  <h3><span class="dot"></span>Read the policy back with the CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>List every policy version, then download the live policy as pretty JSON.</p>
+    <div class="code"><pre><code>export AWS_REGION=us-west-2
+aws networkmanager list-core-network-policy-versions --core-network-id "$CN_ID" \
+  --query 'CoreNetworkPolicyVersions[].{V:PolicyVersionId,Alias:Alias,State:ChangeSetState,Desc:Description}' \
+  --output table
+
+aws networkmanager get-core-network-policy --core-network-id "$CN_ID" --alias LIVE \
+  --query CoreNetworkPolicy.PolicyDocument --output text | python3 -m json.tool &gt; live-policy.json</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>list-core-network-policy-versions</dt><dd>every version with its number, alias and change-set state</dd><dt>--output table</dt><dd>an easy-to-read grid instead of JSON</dd><dt>get-core-network-policy --alias LIVE</dt><dd>fetch the running version; <code>--alias LATEST</code> or <code>--policy-version-id 2</code> fetch others</dd><dt>--query CoreNetworkPolicy.PolicyDocument --output text</dt><dd>the document comes back as a JSON string; print it raw</dd><dt>python3 -m json.tool</dt><dd>re-indent it so it is readable, saved to <code>live-policy.json</code></dd></dl>
+    <div class="code"><pre><code>------------------------------------------------------------------
+|                ListCoreNetworkPolicyVersions                   |
++--------+--------------------------+-----------------------+----+
+| Alias  | Desc                     | State                 | V  |
++--------+--------------------------+-----------------------+----+
+| LIVE   | attachment rules         | EXECUTION_SUCCEEDED   | 3  |
+| None   | dev and prod segments    | EXECUTION_SUCCEEDED   | 2  |
+| None   | None                     | EXECUTION_SUCCEEDED   | 1  |
++--------+--------------------------+-----------------------+----+</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> keep <code>live-policy.json</code> in Git. Treating the policy as code (reviewed in pull requests, applied by a pipeline) is how teams run Cloud WAN in production; chapter 12 does it with Terraform.</p>
+  </div>
+  <div class="note tip"><span class="k">Roll back</span><p>To undo a bad change, open an older version and choose <b>Restore</b> (CLI: <code>aws networkmanager restore-<wbr>core-<wbr>network-<wbr>policy-<wbr>version --core-network-id … --policy-version-id 2</code>). That copies it as a new LATEST version, which you then execute like any other.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Demo, step 3</div><h2>Segments: add development and production, then set the filters</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Edit policy → Segments → Create, for development and production</li><li>Creating version 2 and applying its change set</li><li>Segment filters: "allow selected", the cross-matching the video does</li><li>The same with <code>put-<wbr>core-<wbr>network-<wbr>policy</code> and <code>execute-<wbr>core-<wbr>network-<wbr>change-<wbr>set</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/fcHIRvZTods?t=695">Rahul Wagh · 11:35 · segments</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=781">Rahul Wagh · 13:01 · create policy v2</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=807">Rahul Wagh · 13:27 · apply change set</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=861">Rahul Wagh · 14:21 · segment filters</a></div>
+
+  <p>Version 1 has the three edge locations and one segment, shared. The design needs two more: <b>development</b> and <b>production</b>. Adding them means editing the policy, which creates version 2.</p>
+
+  <h3><span class="dot"></span>Console click-path: add the segments</h3>
+  <ol class="steps">
+    <li><b>Core network → Policy versions</b> → click <b>version 1</b>. You see the edge locations (three) and the segment (shared).</li>
+    <li>Click <b>Edit policy</b> at the top. Editing creates a draft of a new version.</li>
+    <li>Open the <b>Segments</b> tab. The shared segment is already there. Click <b>Create</b>.</li>
+    <li><b>Segment name</b>: <code>development</code>. Description optional. Click <b>Create segment</b>.</li>
+    <li><b>Create</b> again: <code>production</code> → <b>Create segment</b>.</li>
+    <li>Click <b>Create policy</b> (button at the top and bottom of the page). Version 2 appears with change-set state <b>Pending generation</b>, then after a minute or two <b>Ready to execute</b>.</li>
+    <li>Select version 2 → <b>View and apply change set</b>. The page lists what will change (two new segments in three edges). Click <b>Apply change set</b>.</li>
+    <li>State <b>Executing</b>, then after about a minute <b>Execution succeeded</b>. Version 2 is now LIVE: "the latest version of the policy which is running on your core network".</li>
+  </ol>
+
+  <h3><span class="dot"></span>Segment filters: who may share with whom</h3>
+  <p>Next the video edits version 2 again to set the ground rules: "development will be accessible from shared, production will also be accessible from shared, and shared should be able to access development and production." It does a "cross-matching" on each segment's <b>filter</b>:</p>
+  <ol class="steps">
+    <li><b>Policy versions</b> → version 2 → <b>Edit</b> → <b>Segments</b> tab.</li>
+    <li>Select <b>development</b> → <b>Edit</b> → <b>Segment filters</b>: choose <b>Allow selected</b> → pick <code>shared</code> → <b>Edit segment</b>.</li>
+    <li>Select <b>production</b> → <b>Edit</b> → <b>Allow selected</b> → <code>shared</code> → <b>Edit segment</b>.</li>
+    <li>Select <b>shared</b> → <b>Edit</b> → <b>Allow selected</b> → <code>development</code> and <code>production</code> → <b>Edit segment</b>.</li>
+  </ol>
+  <p>A filter is a safety net, not a connection. It says which segments are <i>permitted</i> to share routes into this one. On its own it moves no traffic; the <b>sharing</b> action in chapter 7 does that. With these filters, even if someone later adds a careless <code>"share-with": "*"</code> to development, production could never be shared into it, because development only allows shared.</p>
+  <div class="compare">
+    <div style="--hue:var(--c2)"><h4>Allow all</h4><p>Default. Any segment action may share routes into this segment.</p></div>
+    <div style="--hue:var(--c6)"><h4>Allow selected</h4><p><code>"allow-filter": [...]</code>. Only the listed segments may share into it. The demo uses this.</p></div>
+    <div style="--hue:var(--c4)"><h4>Deny selected</h4><p><code>"deny-filter": [...]</code>. Every segment except the listed ones.</p></div>
+  </div>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <p>With the CLI you edit the JSON file and upload it. Make <code>policy-v2.json</code> from the finished policy in chapter 5, keeping only <code>version</code>, <code>core-<wbr>network-<wbr>configuration</code> and <code>segments</code> (with their <code>allow-filter</code> lines).</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Upload a new policy version, wait for it to be ready, show its change set, then execute it.</p>
+    <div class="code"><pre><code>export AWS_REGION=us-west-2
+V=$(aws networkmanager put-core-network-policy \
+  --core-network-id "$CN_ID" \
+  --policy-document file://policy-v2.json \
+  --description "dev and prod segments" \
+  --query CoreNetworkPolicy.PolicyVersionId --output text)
+echo "new version: $V"
+
+until [ "$(aws networkmanager get-core-network-policy --core-network-id "$CN_ID" \
+          --policy-version-id "$V" --query CoreNetworkPolicy.ChangeSetState --output text)" \
+        = "READY_TO_EXECUTE" ]; do sleep 15; done
+
+aws networkmanager get-core-network-change-set --core-network-id "$CN_ID" \
+  --policy-version-id "$V" \
+  --query 'CoreNetworkChanges[].{Type:Type,Action:Action,Id:Identifier}' --output table
+
+aws networkmanager execute-core-network-change-set \
+  --core-network-id "$CN_ID" --policy-version-id "$V"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>put-core-network-policy</dt><dd>uploads a document as a new version (the console's <b>Create policy</b>); it does not apply it</dd>
+      <dt>--description</dt><dd>a note shown in the version list; write what changed</dd>
+      <dt>--query …PolicyVersionId</dt><dd>keep the new version number</dd>
+      <dt>until … ChangeSetState = READY_TO_EXECUTE</dt><dd>wait for validation; if it shows <code>FAILED_GENERATION</code>, read <code>PolicyErrors</code> in the output and fix the JSON (the loop would never end, so press Ctrl+C)</dd>
+      <dt>get-core-network-change-set</dt><dd>the console's "View change set": each change's type, ADD/MODIFY/REMOVE, and what it affects</dd>
+      <dt>execute-core-network-change-set</dt><dd>the console's <b>Apply change set</b>; returns nothing on success</dd>
+    </dl>
+    <div class="code"><pre><code>new version: 2
+--------------------------------------------------------------------
+|                     GetCoreNetworkChangeSet                      |
++--------+-----------------------------+---------------------------+
+| Action | Id                          | Type                      |
++--------+-----------------------------+---------------------------+
+| MODIFY | segments                    | SEGMENTS_CONFIGURATION    |
+| ADD    | development                 | CORE_NETWORK_SEGMENT      |
+| ADD    | production                  | CORE_NETWORK_SEGMENT      |
+| ...    | (one row per segment, edge) |                           |
++--------+-----------------------------+---------------------------+</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> read the change set like a Terraform plan. A <code>REMOVE</code> you didn't expect (a segment or a route) is your warning to stop. Check progress with the <code>until</code> loop again, waiting for <code>EXECUTION_SUCCEEDED</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Removing or renaming a segment that still has attachments fails or disconnects them. Change segment names only before attachments exist; a rename is really a delete plus a create.</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Demo, step 4</div><h2>Segment actions: sharing routes between segments</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Sharings → Create: shared with development and production</li><li>What "sharing" does to each segment's route table, edge by edge</li><li>The other segment actions: static routes, and sending traffic through an inspection firewall</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/fcHIRvZTods?t=975">Rahul Wagh · 16:15 · segment actions</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=991">Rahul Wagh · 16:31 · create sharing</a></div>
+
+  <p>A segment is a separate route table in every edge. By default each segment only knows the networks attached to <i>itself</i>. A <b>segment action</b> changes that. The one the demo needs is <b>share</b>: take the routes of one segment and copy them into others, in both directions.</p>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>Still in the edit of the policy (the video continues in the same draft) → <b>Segment actions</b> tab → <b>Sharing</b> section → <b>Create</b>.</li>
+    <li><b>Segment</b>: <code>shared</code>.</li>
+    <li><b>Share with</b>: <b>Allow selected</b> → <code>development</code> and <code>production</code>.</li>
+    <li>Click <b>Create sharing</b>. The video then moves straight on to attachment policies before creating the version (chapter 8).</li>
+  </ol>
+  <p>In JSON this is the <code>segment-actions</code> block you saw in chapter 5:</p>
+  <div class="term">
+    <p class="does"><span class="tag">JSON</span>The sharing action: shared exchanges routes with development and with production.</p>
+    <div class="code"><pre><code>"segment-actions": [
+  {
+    "action": "share",
+    "mode": "attachment-route",
+    "segment": "shared",
+    "share-with": ["development", "production"]
+  }
+]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>"action": "share"</dt><dd>exchange routes between segments</dd><dt>"mode": "attachment-route"</dt><dd>share the attachments' routes (and static routes)</dd><dt>"segment": "shared"</dt><dd>the segment doing the sharing</dd><dt>"share-with"</dt><dd>the segments it shares with; also <code>"*"</code> for all, or <code>{"except": [...]}</code> for all but some</dd></dl>
+    <p class="result"><b>So:</b> after it is executed (with at least one attachment in each segment), the shared route table holds <code>31.0.0.0/16</code> and <code>41.0.0.0/16</code>, and both dev and prod tables hold <code>51.0.0.0/16</code>. Neither dev nor prod holds the other's CIDR.</p>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 320" role="img" aria-label="Three segment route tables. Development table has 31.0.0.0/16 local to the segment and 51.0.0.0/16 shared in. Production table has 41.0.0.0/16 and 51.0.0.0/16 shared in. Shared table has 51.0.0.0/16 plus 31.0.0.0/16 and 41.0.0.0/16 shared in. Arrows show sharing between shared and each of the other two. Development and production have no arrow between them.">
+      <defs><marker id="cw-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="20" width="200" height="130" rx="12" class="d-box"/>
+      <text x="36" y="44" class="d-th">SEGMENT development</text>
+      <text x="36" y="72" class="d-tm">31.0.0.0/16  dev VPC</text>
+      <text x="36" y="96" class="d-tm">51.0.0.0/16  shared ←</text>
+      <text x="36" y="132" class="d-ts">no route to 41.0.0.0/16</text>
+      <rect x="480" y="20" width="200" height="130" rx="12" class="d-box"/>
+      <text x="496" y="44" class="d-th">SEGMENT production</text>
+      <text x="496" y="72" class="d-tm">41.0.0.0/16  prod VPC</text>
+      <text x="496" y="96" class="d-tm">51.0.0.0/16  shared ←</text>
+      <text x="496" y="132" class="d-ts">no route to 31.0.0.0/16</text>
+      <rect x="250" y="180" width="200" height="130" rx="12" class="d-soft"/>
+      <text x="266" y="204" class="d-th">SEGMENT shared</text>
+      <text x="266" y="232" class="d-tm">51.0.0.0/16  shared VPC</text>
+      <text x="266" y="256" class="d-tm">31.0.0.0/16  dev ←</text>
+      <text x="266" y="280" class="d-tm">41.0.0.0/16  prod ←</text>
+      <line x1="248" y1="210" x2="160" y2="152" class="d-good" marker-start="url(#cw-ar3)" marker-end="url(#cw-ar3)"/>
+      <line x1="452" y1="210" x2="540" y2="152" class="d-good" marker-start="url(#cw-ar3)" marker-end="url(#cw-ar3)"/>
+      <text x="90" y="200" class="d-ts">share (both ways)</text>
+      <text x="500" y="200" class="d-ts">share (both ways)</text>
+      <line x1="226" y1="85" x2="474" y2="85" class="d-bad d-dash"/>
+      <text x="350" y="78" text-anchor="middle" class="d-ts">no sharing, no routes</text>
+    </svg>
+    <figcaption>Each segment is its own route table in every edge. Sharing copies routes between shared and each other segment. Development and production never share, so a packet from dev to <code>41.0.0.0/16</code> finds no route in the development table and is dropped. That is the isolation.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Other segment actions you will meet</h3>
+  <div class="tbl"><table>
+    <tr><th>Action</th><th>What it does</th><th>Typical use</th></tr>
+    <tr><td><code>share</code></td><td>Exchange routes between segments (the demo).</td><td>Shared services reachable by many segments.</td></tr>
+    <tr><td><code>create-route</code></td><td>Add a <b>static route</b> in a segment: a CIDR pointing at specific attachment IDs.</td><td>Send <code>0.0.0.0/0</code> in every segment to a central egress VPC with NAT gateways.</td></tr>
+    <tr><td><code>send-via</code> / <code>send-to</code></td><td><b>Service insertion</b> (added 2024): force traffic between segments, or out to the internet, through a <b>network function group</b> such as an AWS Network Firewall inspection VPC.</td><td>"All dev ↔ shared traffic must be inspected."</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">JSON</span>Example only (not part of the demo): a static default route in development that sends internet-bound traffic to one egress VPC attachment.</p>
+    <div class="code"><pre><code>{
+  "action": "create-route",
+  "segment": "development",
+  "destination-cidr-blocks": ["0.0.0.0/0"],
+  "destinations": ["attachment-0aa1bb2cc3dd4ee5f"]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>"action": "create-route"</dt><dd>a static route</dd><dt>"segment"</dt><dd>which segment's route table gets it</dd><dt>"destination-cidr-blocks"</dt><dd>the addresses the route covers</dd><dt>"destinations"</dt><dd>one or more attachment IDs (an existing attachment, so this is added after the attachment exists), or <code>"blackhole"</code> to drop the traffic</dd></dl>
+    <p class="result"><b>So:</b> static routes reference attachment IDs, which only exist after attachments are created. That ordering matters in Terraform (chapter 12).</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How is isolation enforced between dev and prod in Cloud WAN?" They are different segments, each a separate route table in every edge, and no segment action shares them. Even if a dev VPC route table pointed <code>41.0.0.0/16</code> at the core network, the packet would arrive in the development segment, find no route, and be dropped.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Demo, step 5</div><h2>Attachment policies: sorting networks into segments by tag</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why segments are chosen by rules instead of by hand</li><li>Rules 1, 2 and 100: tag environment=development, =production, and a default</li><li>How rules are evaluated, step by step</li><li>Creating and executing version 3</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1007">Rahul Wagh · 16:47 · attachment policies</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1045">Rahul Wagh · 17:25 · conditional logic</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1147">Rahul Wagh · 19:07 · default rule 100</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1199">Rahul Wagh · 19:59 · version 3</a></div>
+
+  <p>When a VPC is attached, Cloud WAN must decide which segment it joins. You do not pick the segment on the attachment. Instead the policy contains <b>attachment policies</b>: numbered rules that look at the new attachment (usually its <b>tags</b>, the key/value labels every AWS resource can carry) and choose the segment. The video: "if a certain value is present on that attachment, then it is going to attach to that particular segment. It is very easy, to be honest."</p>
+  <div class="story"><p>A school sorts new pupils into houses with a rulebook. Rule 1: if your form says "house: blue", you join Blue. Rule 2: "house: red" joins Red. Rule 100: everybody else joins Green. The teacher reads the rules from the top and stops at the first one that fits. Pupils never walk into a house on their own; the form decides.</p></div>
+  <p>This is powerful in big companies. The network team writes the rules once. An application team creating a VPC in any account only sets a tag, and the VPC lands in the right segment automatically, with no ticket and no chance to pick the wrong one.</p>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>Same policy draft → <b>Attachment policies</b> tab → <b>Create</b>.</li>
+    <li><b>Rule number</b>: <code>1</code>. <b>Segment</b>: <code>development</code>.</li>
+    <li><b>Conditional logic</b>: <b>And</b> → <b>Add</b> a condition: <b>Type</b> <code>Tag value</code>, <b>Operator</b> <code>Equals</code>, <b>Key</b> <code>environment</code>, <b>Value</b> <code>development</code>. Check the spelling: "let's verify the spelling so that we don't do a typo". → <b>Create attachment policy</b>.</li>
+    <li><b>Create</b> again: rule <code>2</code>, segment <code>production</code>, tag value equals <code>environment</code> = <code>production</code> → <b>Create attachment policy</b>.</li>
+    <li><b>Create</b> again: rule <code>100</code>, segment <code>shared</code>, condition type <code>Any</code> → <b>Create attachment policy</b>. The video raises the number to 100 on purpose: "if nothing matches, this rule will be executed."</li>
+    <li>Check the list: development (1), production (2), shared (100). Click <b>Create policy</b>: version 3, <b>Pending generation</b> → <b>Ready to execute</b>.</li>
+    <li>Select version 3 → <b>View and apply change set</b> → <b>Apply change set</b>. Wait three to five minutes for <b>Execution succeeded</b>.</li>
+  </ol>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Attachment policy evaluation. A new attachment with its tags enters rule 1: tag environment equals development? Yes goes to segment development. No goes to rule 2: environment equals production? Yes goes to production. No goes to rule 100: any. Yes goes to shared.">
+      <defs><marker id="cw-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="20" width="200" height="56" rx="10" class="d-box"/>
+      <text x="120" y="44" text-anchor="middle" class="d-tb">New attachment</text>
+      <text x="120" y="64" text-anchor="middle" class="d-tm">tags: environment=?</text>
+      <rect x="20" y="104" width="300" height="50" rx="10" class="d-soft"/>
+      <text x="36" y="126" class="d-tb">Rule 1</text>
+      <text x="36" y="144" class="d-tm">environment == development ?</text>
+      <rect x="20" y="182" width="300" height="50" rx="10" class="d-soft"/>
+      <text x="36" y="204" class="d-tb">Rule 2</text>
+      <text x="36" y="222" class="d-tm">environment == production ?</text>
+      <rect x="20" y="260" width="300" height="50" rx="10" class="d-soft"/>
+      <text x="36" y="282" class="d-tb">Rule 100</text>
+      <text x="36" y="300" class="d-tm">any (always true)</text>
+      <rect x="470" y="104" width="210" height="50" rx="10" class="d-box"/>
+      <text x="575" y="134" text-anchor="middle" class="d-tb">segment development</text>
+      <rect x="470" y="182" width="210" height="50" rx="10" class="d-box"/>
+      <text x="575" y="212" text-anchor="middle" class="d-tb">segment production</text>
+      <rect x="470" y="260" width="210" height="50" rx="10" class="d-box"/>
+      <text x="575" y="290" text-anchor="middle" class="d-tb">segment shared</text>
+      <line x1="120" y1="76" x2="120" y2="102" class="d-line" marker-end="url(#cw-ar4)"/>
+      <line x1="120" y1="154" x2="120" y2="180" class="d-line" marker-end="url(#cw-ar4)"/>
+      <line x1="120" y1="232" x2="120" y2="258" class="d-line" marker-end="url(#cw-ar4)"/>
+      <text x="130" y="172" class="d-ts">no</text>
+      <text x="130" y="250" class="d-ts">no</text>
+      <line x1="320" y1="129" x2="468" y2="129" class="d-good" marker-end="url(#cw-ar4)"/>
+      <line x1="320" y1="207" x2="468" y2="207" class="d-good" marker-end="url(#cw-ar4)"/>
+      <line x1="320" y1="285" x2="468" y2="285" class="d-good" marker-end="url(#cw-ar4)"/>
+      <text x="394" y="122" text-anchor="middle" class="d-ts">yes, stop</text>
+      <text x="394" y="200" text-anchor="middle" class="d-ts">yes, stop</text>
+      <text x="394" y="278" text-anchor="middle" class="d-ts">yes, stop</text>
+    </svg>
+    <figcaption>Rules run from the lowest number up and the first match wins. Rule 100 matches anything, so every attachment ends up somewhere: an untagged VPC lands in shared.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <p>Version 3 is the full policy from chapter 5 (<code>policy-v3.json</code>). Upload and execute it with the same three commands as chapter 6:</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Upload version 3 (sharing + attachment rules), wait, and execute it.</p>
+    <div class="code"><pre><code>export AWS_REGION=us-west-2
+V=$(aws networkmanager put-core-network-policy --core-network-id "$CN_ID" \
+  --policy-document file://policy-v3.json --description "attachment rules" \
+  --query CoreNetworkPolicy.PolicyVersionId --output text)
+until [ "$(aws networkmanager get-core-network-policy --core-network-id "$CN_ID" \
+  --policy-version-id "$V" --query CoreNetworkPolicy.ChangeSetState --output text)" = "READY_TO_EXECUTE" ]; do sleep 15; done
+aws networkmanager execute-core-network-change-set --core-network-id "$CN_ID" --policy-version-id "$V"
+until [ "$(aws networkmanager get-core-network-policy --core-network-id "$CN_ID" \
+  --policy-version-id "$V" --query CoreNetworkPolicy.ChangeSetState --output text)" = "EXECUTION_SUCCEEDED" ]; do sleep 30; done
+echo "version $V is LIVE"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>put-core-network-policy</dt><dd>new version from the file</dd><dt>first until</dt><dd>wait for validation</dd><dt>execute-core-network-change-set</dt><dd>apply</dd><dt>second until</dt><dd>wait for the network to finish changing (minutes)</dd></dl>
+    <p class="result"><b>You'll see</b> <code>version 3 is LIVE</code> after a few minutes.</p>
+  </div>
+
+  <h3><span class="dot"></span>Writing good attachment rules</h3>
+  <ul>
+    <li><b>Leave gaps</b> in rule numbers (10, 20, 30… or 1, 2, 100 like the video) so you can insert a rule later without renumbering.</li>
+    <li><b>Decide what the default does.</b> The video's default is "untagged goes to shared". Safer in production: send untagged attachments to a quarantine segment with no sharing, or set <code>"require-acceptance": true</code> in the rule's action so a human must approve.</li>
+    <li><b>Protect the tag.</b> Whoever can tag an attachment can choose its segment. Use IAM conditions (for example on <code>aws:<wbr>RequestTag/<wbr>environment</code>) or require acceptance for the production segment so a developer cannot tag their VPC <code>production</code>.</li>
+    <li><b>Combine conditions</b> for stronger rules: <code>"condition-logic": "and"</code> with <code>tag-value environment=production</code> and <code>account-id</code> equal to the production account.</li>
+  </ul>
+  <div class="note careful"><span class="k">Careful: tag the attachment</span><p>The rules read the tags of the <b>attachment</b>, not the VPC. Tagging the VPC <code>environment=<wbr>development</code> does nothing here. Chapter 9 puts the tag on the attachment when it is created. Tags are case-sensitive: <code>Development</code> does not match <code>development</code>, and the attachment silently falls to rule 100.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Demo, step 6</div><h2>Attachments: plugging the three VPCs into the core network</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The five attachment types and when each is used</li><li>Creating the development, production and shared VPC attachments</li><li>Which subnets to pick, and what the attachment puts there</li><li>Checking the rule number each attachment matched, and the topology graph</li><li><code>create-vpc-attachment</code>, <code>list-attachments</code>, <code>accept-attachment</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1260">Rahul Wagh · 21:00 · attachments</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1305">Rahul Wagh · 21:45 · dev attachment</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1385">Rahul Wagh · 23:05 · production</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1440">Rahul Wagh · 24:00 · shared, no tag</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1544">Rahul Wagh · 25:44 · rules 1, 2, 100</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1595">Rahul Wagh · 26:35 · topology</a></div>
+
+  <p>The policy is live, but nothing is connected yet. An <b>attachment</b> plugs one network into one edge of the core network. Once it is available, the attachment policy has put it in a segment, and its routes appear in that segment.</p>
+  <div class="tbl"><table>
+    <tr><th>Attachment type</th><th>What it connects</th><th>Notes</th></tr>
+    <tr><td><b>VPC</b></td><td>A VPC in the same region as the edge</td><td>The demo. Uses one subnet per Availability Zone.</td></tr>
+    <tr><td><b>Site-to-Site VPN</b></td><td>An office router over IPsec tunnels across the internet</td><td>Create the VPN connection without a gateway, then attach it. See <a href="site-to-site-vpn.html">Site-to-Site VPN</a>.</td></tr>
+    <tr><td><b>Connect</b></td><td>SD-WAN appliances (for example in a VPC) over GRE tunnels or tunnel-less, with BGP</td><td>Built on top of a VPC (or Direct Connect) "transport" attachment.</td></tr>
+    <tr><td><b>Transit Gateway route table</b></td><td>An existing Transit Gateway, through a TGW peering</td><td>The migration path from TGW to Cloud WAN: both run side by side.</td></tr>
+    <tr><td><b>Direct Connect gateway</b></td><td>Your data centre over a private Direct Connect line</td><td>Added in late 2023; before that you went through a Transit Gateway.</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Console click-path: the development attachment</h3>
+  <ol class="steps">
+    <li><b>Core network</b> → left menu <b>Attachments</b> → <b>Create attachment</b>.</li>
+    <li><b>Name</b>: <code>development</code>. <b>Attachment type</b>: <b>VPC</b>. <b>Edge location</b>: <b>eu-central-1</b> (Frankfurt), "because Frankfurt is our development environment".</li>
+    <li><b>VPC ID</b>: from the dropdown, the development VPC.</li>
+    <li><b>Subnet IDs</b>: the console lists the VPC's subnets by Availability Zone. The video picks the three public subnets ("you can select the private subnets as well, there is no restriction"). You choose <b>one subnet per zone</b>.</li>
+    <li><b>Tags</b>: this is the important part. Key <code>environment</code>, value <code>development</code>, copied exactly from rule 1 to avoid typos.</li>
+    <li><b>Create attachment</b>. The list shows the attachment ID, name <code>development</code>, edge <code>eu-central-1</code>, state <b>Creating</b>.</li>
+  </ol>
+  <h3><span class="dot"></span>Production and shared</h3>
+  <ol class="steps">
+    <li><b>Create attachment</b>: name <code>production</code>, type <b>VPC</b>, edge <b>eu-north-1</b> (Stockholm), the production VPC, its three public subnets, tag <code>environment</code> = <code>production</code> → <b>Create attachment</b>.</li>
+    <li><b>Create attachment</b>: name <code>shared</code>, type <b>VPC</b>, edge <b>ap-south-1</b> (Mumbai), the shared VPC, its public subnets, and <b>no tag</b> at all. Rule 100 (type any) catches it. → <b>Create attachment</b>.</li>
+    <li>Back to <b>Core network → Attachments</b>: three attachments. Open each: development shows <b>attachment policy rule number 1</b>, production <b>2</b>; shared shows <b>100</b> once ready.</li>
+    <li>Wait until all three are <b>Available</b>; the video waits "around four to five minutes".</li>
+  </ol>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <p>Attachment calls also go to <code>us-west-2</code>. The VPC and subnets are given as full <b>ARNs</b> (Amazon Resource Names), which include their real region and your account ID.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Attach the development VPC (Frankfurt) to the core network with the tag that sends it to the development segment.</p>
+    <div class="code"><pre><code>ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+DEV_VPC=vpc-0a1b2c3d4e5f60718
+# one subnet per AZ (the three public subnets from chapter 3)
+DEV_SUBNETS=$(aws ec2 describe-subnets --region eu-central-1 \
+  --filters Name=vpc-id,Values=$DEV_VPC "Name=tag:Name,Values=dev-public-*" \
+  --query 'Subnets[].SubnetArn' --output text)
+
+aws networkmanager create-vpc-attachment --region us-west-2 \
+  --core-network-id "$CN_ID" \
+  --vpc-arn "arn:aws:ec2:eu-central-1:${ACCOUNT}:vpc/${DEV_VPC}" \
+  --subnet-arns $DEV_SUBNETS \
+  --tags Key=Name,Value=development Key=environment,Value=development \
+  --query 'VpcAttachment.Attachment.{Id:AttachmentId,State:State,Edge:EdgeLocation}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>sts get-caller-identity</dt><dd>your 12-digit account ID, needed to build the ARNs</dd>
+      <dt>describe-subnets --filters</dt><dd>find the VPC's subnets whose Name starts with <code>dev-public-</code>; <code>--query Subnets[].SubnetArn</code> prints their ARNs</dd>
+      <dt>create-vpc-attachment</dt><dd>creates the attachment; the edge is chosen from the VPC's region automatically</dd>
+      <dt>--vpc-arn</dt><dd><code>arn:<wbr>aws:<wbr>ec2:<wbr>REGION:<wbr>ACCOUNT:<wbr>vpc/<wbr>VPC-<wbr>ID</code></dd>
+      <dt>--subnet-arns</dt><dd>space-separated subnet ARNs, at most one per AZ</dd>
+      <dt>--tags … environment=development</dt><dd>the tag rule 1 looks for; <code>Name</code> is what the console shows</dd>
+      <dt>(optional) --options</dt><dd><code>ApplianceModeSupport=<wbr>true</code> for inspection VPCs (keeps both directions of a flow on one AZ), <code>Ipv6Support=true</code> for IPv6</dd>
+    </dl>
+    <div class="code"><pre><code>{
+    "Id": "attachment-0c1d2e3f4a5b6c7d8",
+    "State": "CREATING",
+    "Edge": "eu-central-1"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> repeat with <code>eu-north-1</code>, the prod VPC and <code>Key=<wbr>environment,<wbr>Value=<wbr>production</code>; and with <code>ap-south-1</code>, the shared VPC and only the <code>Name</code> tag.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>List all attachments with the segment and rule each one got.</p>
+    <div class="code"><pre><code>aws networkmanager list-attachments --region us-west-2 --core-network-id "$CN_ID" \
+  --query 'Attachments[].{Name:Tags[?Key==`Name`]|[0].Value,Edge:EdgeLocation,Segment:SegmentName,Rule:AttachmentPolicyRuleNumber,State:State}' \
+  --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>list-attachments</dt><dd>every attachment of the core network (filters: <code>--attachment-type</code>, <code>--edge-location</code>, <code>--state</code>)</dd><dt>Tags[?Key==`Name`]|[0].Value</dt><dd>a JMESPath filter that pulls the Name tag's value</dd><dt>SegmentName / AttachmentPolicyRuleNumber</dt><dd>where the attachment landed and which rule put it there</dd></dl>
+    <div class="code"><pre><code>-------------------------------------------------------------------
+|                         ListAttachments                         |
++---------------+--------------+------+--------------+------------+
+|     Edge      |    Name      | Rule |   Segment    |   State    |
++---------------+--------------+------+--------------+------------+
+|  eu-central-1 |  development |  1   |  development |  AVAILABLE |
+|  eu-north-1   |  production  |  2   |  production  |  AVAILABLE |
+|  ap-south-1   |  shared      |  100 |  shared      |  AVAILABLE |
++---------------+--------------+------+--------------+------------+</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> exactly the video's result. A state of <code>PENDING_<wbr>ATTACHMENT_<wbr>ACCEPTANCE</code> means the segment requires acceptance: run <code>aws networkmanager accept-attachment --region us-west-2 --attachment-id attachment-…</code>. <code>PENDING_TAG_ACCEPTANCE</code> means a tag change moved it to a segment that requires acceptance.</p>
+  </div>
+
+  <h3><span class="dot"></span>What an attachment puts in your subnets</h3>
+  <p>For each subnet you pick, Cloud WAN places an <b>elastic network interface</b> (ENI) in it, owned by AWS. Traffic from the VPC to the core network enters through the ENI in the same zone. If a zone has no attachment subnet, instances in that zone can still reach the core network through another zone's ENI, but with cross-zone traffic; pick a subnet in every zone you use.</p>
+  <div class="note tip"><span class="k">Best practice</span><p>Create small dedicated <b>attachment subnets</b> (a /28 per zone, with their own route table) instead of using your public or app subnets like the demo. It keeps the attachment ENIs separate, lets you apply a different network ACL to them, and you never run out of addresses in an app subnet because of them.</p></div>
+
+  <h3><span class="dot"></span>The topology views</h3>
+  <p>In <b>Core network</b> the video shows the dashboard's three edge locations, then the <b>Topology graph</b>: a diagram of the edges (<code>eu-north-1</code>, <code>eu-central-1</code>, <code>ap-south-1</code>), the segments, and the VPCs attached to each. With Direct Connect or VPN attachments, those appear here too, "which will give you a really nice look at how this whole network is working". The <b>Topology tree</b> shows the same as a tree from global network down to attachments.</p>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Demo, step 7</div><h2>Routes: what the core network knows, and what each VPC must be told</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The core network <b>Routes</b> tab, the best troubleshooting screen</li><li>Why VPC route tables still need routes to the core network</li><li>The routes added in Stockholm, Mumbai and Frankfurt, table by table</li><li><code>get-network-routes</code> and <code>aws ec2 create-route --core-network-arn</code></li><li>The full path of one packet, and where dev → prod is dropped</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1648">Rahul Wagh · 27:28 · core network routes</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1727">Rahul Wagh · 28:47 · VPC route tables</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1833">Rahul Wagh · 30:33 · Stockholm</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1941">Rahul Wagh · 32:21 · Mumbai</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=2076">Rahul Wagh · 34:36 · Frankfurt</a></div>
+
+  <h3><span class="dot"></span>The Routes tab</h3>
+  <p>"Next, the routes, which is the most important thing here. It will help you troubleshoot quite a lot of issues." In <b>Core network → Routes</b> you choose a <b>segment</b> and an <b>edge location</b> and click <b>Search routes</b>. You see that segment's route table as that edge sees it.</p>
+  <ol class="steps">
+    <li><b>Core network → Routes</b>. <b>Segment</b>: <code>shared</code>. <b>Edge location</b>: <code>ap-south-1</code>.</li>
+    <li><b>Search routes</b>. The result lists <code>31.0.0.0/16</code> via an attachment in <code>eu-central-1</code> (development) and <code>41.0.0.0/16</code> via <code>eu-north-1</code> (production), plus shared's own <code>51.0.0.0/16</code>.</li>
+    <li>Try segment <code>development</code>: only <code>31.0.0.0/16</code> and <code>51.0.0.0/16</code>. No 41. The isolation is visible before you send a single packet.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Show the routes of the shared segment at the Mumbai edge.</p>
+    <div class="code"><pre><code>aws networkmanager get-network-routes --region us-west-2 \
+  --global-network-id "$GN_ID" \
+  --route-table-identifier "CoreNetworkSegmentEdge={CoreNetworkId=$CN_ID,SegmentName=shared,EdgeLocation=ap-south-1}" \
+  --query 'NetworkRoutes[].{Cidr:DestinationCidrBlock,Type:Type,State:State,Via:Destinations[0].EdgeLocation,Att:Destinations[0].CoreNetworkAttachmentId}' \
+  --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get-network-routes</dt><dd>read a route table known to Network Manager</dd><dt>--global-network-id</dt><dd>the global network that owns the core network</dd><dt>--route-table-identifier CoreNetworkSegmentEdge={…}</dt><dd>which table: core network, segment and edge</dd><dt>Type</dt><dd><code>PROPAGATED</code> (learned from an attachment or sharing) or <code>STATIC</code> (a <code>create-route</code> action)</dd><dt>State</dt><dd><code>ACTIVE</code> or <code>BLACKHOLE</code></dd></dl>
+    <div class="code"><pre><code>----------------------------------------------------------------------------------------
+|                                   GetNetworkRoutes                                   |
++--------------------------------+--------------+--------+-------------+---------------+
+| Att                            | Cidr         | State  | Type        | Via           |
++--------------------------------+--------------+--------+-------------+---------------+
+| attachment-0c1d2e3f4a5b6c7d8   | 31.0.0.0/16  | ACTIVE | PROPAGATED  | eu-central-1  |
+| attachment-0d2e3f4a5b6c7d8e9   | 41.0.0.0/16  | ACTIVE | PROPAGATED  | eu-north-1    |
+| attachment-0e3f4a5b6c7d8e9f0   | 51.0.0.0/16  | ACTIVE | PROPAGATED  | ap-south-1    |
++--------------------------------+--------------+--------+-------------+---------------+</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the core network can reach all three VPCs from the shared segment. Run it again with <code>SegmentName=<wbr>development</code>: the 41 row is missing.</p>
+  </div>
+
+  <h3><span class="dot"></span>Why the VPCs need routes too</h3>
+  <p>The core network now knows where every VPC is. But the VPCs don't know about the core network. A server in Stockholm that sends a packet to <code>51.0.21.10</code> looks in its subnet's route table, finds only <code>41.0.0.0/16 → local</code> and <code>0.0.0.0/0 → igw</code>, and sends the packet to the internet gateway, where it dies. Each VPC route table needs a route: "this range → the core network". The video: "we are going to tell the route table, hey, this is the core network, please forward your traffic to it."</p>
+  <p>In the console's <b>Edit routes</b>, the target type is <b>Core network</b> and the target is the core network's ARN.</p>
+
+  <h3><span class="dot"></span>Console click-path: the routes the video adds</h3>
+  <ol class="steps">
+    <li><b>Stockholm (prod)</b>: region <b>eu-north-1</b> → VPC → <b>Route tables</b> → public route table → <b>Edit routes</b> → <b>Add route</b>: destination <code>51.0.0.0/16</code>, target <b>Core network</b> → the core network ARN → <b>Save changes</b>. Repeat in the <b>private</b> route table.</li>
+    <li><b>Mumbai (shared)</b>: region <b>ap-south-1</b> → shared VPC → public route table → <b>Edit routes</b>: add <code>31.0.0.0/16</code> and <code>41.0.0.0/16</code>, both → core network → <b>Save changes</b>. Repeat in the private route table. The shared VPC needs both, because it talks to dev and prod.</li>
+    <li><b>Frankfurt (dev)</b>: region <b>eu-central-1</b> → dev VPC → public route table ("no, there are no routes", as expected) → add <code>51.0.0.0/16</code> → core network → <b>Save</b>. Repeat in the private route table.</li>
+  </ol>
+  <p>In the video the speaker also starts adding a row for each VPC's <i>own</i> range ("the self route"). That row is not needed: the <code>local</code> route already covers the VPC's own CIDR, and AWS will not let you point the VPC's exact CIDR anywhere else. Only the <i>other</i> VPCs' ranges go to the core network.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Add the core network routes to both route tables of all three VPCs.</p>
+    <div class="code"><pre><code>CN_ARN=$(aws networkmanager get-core-network --region us-west-2 \
+  --core-network-id "$CN_ID" --query CoreNetwork.CoreNetworkArn --output text)
+
+add_routes () {   # region  "route table IDs"  "destination CIDRs"
+  for RT in $2; do for DST in $3; do
+    aws ec2 create-route --region "$1" --route-table-id "$RT" \
+      --destination-cidr-block "$DST" --core-network-arn "$CN_ARN" --output text
+  done; done
+}
+add_routes eu-north-1   "rtb-0prodpub0000000 rtb-0prodpriv000000"   "51.0.0.0/16"
+add_routes ap-south-1   "rtb-0sharedpub00000 rtb-0sharedpriv0000"   "31.0.0.0/16 41.0.0.0/16"
+add_routes eu-central-1 "rtb-0devpub00000000 rtb-0devpriv0000000"   "51.0.0.0/16"
+
+aws ec2 describe-route-tables --region eu-north-1 --route-table-ids rtb-0prodpub0000000 \
+  --query 'RouteTables[0].Routes[].[DestinationCidrBlock,GatewayId||CoreNetworkArn,State]' --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>get-core-network … CoreNetworkArn</dt><dd>the ARN used as the route target</dd>
+      <dt>add_routes ()</dt><dd>a small shell function: for every route table and every CIDR given, create one route</dd>
+      <dt>aws ec2 create-route --region</dt><dd>route tables belong to the VPC's region, so this is <code>ec2</code> in eu-north-1 etc., not <code>us-west-2</code></dd>
+      <dt>--destination-cidr-block</dt><dd>the other VPC's range</dd>
+      <dt>--core-network-arn</dt><dd>the target type "Core network"</dd>
+      <dt>rtb-0prodpub… etc.</dt><dd>placeholders: use the IDs printed in chapter 3</dd>
+      <dt>describe-route-tables --query</dt><dd>show destination, target and state of each route</dd>
+    </dl>
+    <div class="code"><pre><code>True
+True
+...
+41.0.0.0/16   local                                                                         active
+0.0.0.0/0     igw-0f9e8d7c6b5a43210                                                         active
+51.0.0.0/16   arn:aws:networkmanager::111122223333:core-network/core-network-0fab62fe438d94db6   active</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> each <code>create-route</code> prints <code>True</code>. The prod public route table now sends <code>51.0.0.0/16</code> to the core network. <code>InvalidCoreNetworkArn.<wbr>NotFound</code> or a <code>blackhole</code> state means the VPC has no available attachment in that region yet.</p>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 340" role="img" aria-label="Packet path. A dev instance at 31.0.21.210 sends to 51.0.21.10. The dev subnet route table sends 51.0.0.0/16 to the core network. The packet enters the dev attachment at the Frankfurt edge, is looked up in the development segment table, crosses the backbone to the Mumbai edge and leaves through the shared attachment to the shared instance. A second packet from dev to 41.0.23.229 is dropped at the Frankfurt edge because the development segment has no route to 41.0.0.0/16.">
+      <defs><marker id="cw-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="20" width="200" height="300" rx="12" class="d-box"/>
+      <text x="24" y="42" class="d-th">DEV VPC eu-central-1</text>
+      <rect x="24" y="56" width="172" height="48" rx="8" class="d-soft"/>
+      <text x="110" y="78" text-anchor="middle" class="d-tb">EC2 31.0.21.210</text>
+      <text x="110" y="96" text-anchor="middle" class="d-ts">ping 51.0.21.10</text>
+      <rect x="24" y="124" width="172" height="84" rx="8" class="d-box"/>
+      <text x="34" y="144" class="d-ts">subnet route table</text>
+      <text x="34" y="164" class="d-tm">31.0.0.0/16 local</text>
+      <text x="34" y="182" class="d-tm">51.0.0.0/16 core-net</text>
+      <text x="34" y="200" class="d-tm">0.0.0.0/0  igw</text>
+      <rect x="24" y="228" width="172" height="40" rx="8" class="d-soft"/>
+      <text x="110" y="253" text-anchor="middle" class="d-t">attachment ENI</text>
+      <rect x="250" y="200" width="200" height="120" rx="12" class="d-soft"/>
+      <text x="264" y="222" class="d-th">EDGE eu-central-1</text>
+      <text x="264" y="246" class="d-ts">development segment table</text>
+      <text x="264" y="266" class="d-tm">31.0.0.0/16 dev att.</text>
+      <text x="264" y="284" class="d-tm">51.0.0.0/16 → Mumbai</text>
+      <text x="264" y="304" class="d-ts">no 41.0.0.0/16: drop</text>
+      <rect x="490" y="200" width="200" height="120" rx="12" class="d-soft"/>
+      <text x="504" y="222" class="d-th">EDGE ap-south-1</text>
+      <text x="504" y="246" class="d-ts">shared segment table</text>
+      <text x="504" y="266" class="d-tm">51.0.0.0/16 shared att.</text>
+      <rect x="490" y="20" width="200" height="120" rx="12" class="d-box"/>
+      <text x="504" y="42" class="d-th">SHARED VPC ap-south-1</text>
+      <rect x="504" y="60" width="172" height="48" rx="8" class="d-soft"/>
+      <text x="590" y="82" text-anchor="middle" class="d-tb">EC2 51.0.21.10</text>
+      <text x="590" y="100" text-anchor="middle" class="d-ts">replies the same way</text>
+      <line x1="110" y1="104" x2="110" y2="122" class="d-hue" marker-end="url(#cw-ar5)"/>
+      <line x1="110" y1="208" x2="110" y2="226" class="d-hue" marker-end="url(#cw-ar5)"/>
+      <line x1="196" y1="248" x2="248" y2="248" class="d-hue" marker-end="url(#cw-ar5)"/>
+      <line x1="450" y1="280" x2="488" y2="280" class="d-hue" marker-end="url(#cw-ar5)"/>
+      <text x="469" y="335" text-anchor="middle" class="d-ts">backbone</text>
+      <line x1="590" y1="198" x2="590" y2="110" class="d-hue" marker-end="url(#cw-ar5)"/>
+      <text x="582" y="160" text-anchor="end" class="d-ts">shared attachment</text>
+      <rect x="250" y="40" width="200" height="90" rx="12" class="d-box"/>
+      <text x="350" y="64" text-anchor="middle" class="d-tb">ping 41.0.23.229</text>
+      <text x="350" y="84" text-anchor="middle" class="d-ts">even with a VPC route,</text>
+      <text x="350" y="102" text-anchor="middle" class="d-ts">the development segment</text>
+      <text x="350" y="120" text-anchor="middle" class="d-ts">has no route: dropped</text>
+      <line x1="350" y1="196" x2="350" y2="134" class="d-bad d-dash" marker-end="url(#cw-ar5)"/>
+    </svg>
+    <figcaption>Two route lookups decide every packet: the VPC route table sends it to the core network, then the segment table at the edge decides where it may go. The second lookup enforces isolation, whatever the VPC route tables say.</figcaption>
+  </figure>
+  <div class="note tip"><span class="k">Simpler VPC routes</span><p>Because isolation lives in the segments, many teams put one broad route in every VPC, for example <code>10.0.0.0/8 → core network</code>, instead of one route per remote VPC. New VPCs then need no route-table edits anywhere. (That needs a private address plan, not the demo's 31/41/51.) For thousands of route tables, a <b>customer-managed prefix list</b> as the route destination keeps it tidy: update the list once and every route that uses it follows.</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Demo, step 8</div><h2>Test with ping, troubleshoot, and clean up</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>One test instance per VPC, and the security group rule people forget</li><li>The six pings and their expected results</li><li>A troubleshooting table for "it doesn't ping"</li><li>Deleting everything in the right order, so the bill stops</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/fcHIRvZTods?t=1701">Rahul Wagh · 28:21 · test plan</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=2182">Rahul Wagh · 36:22 · test instances</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=2259">Rahul Wagh · 37:39 · ping from shared</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=2336">Rahul Wagh · 38:56 · dev cannot reach prod</a><a class="watch" href="https://youtu.be/fcHIRvZTods?t=2361">Rahul Wagh · 39:21 · prod cannot reach dev</a></div>
+
+  <p>The plan: "create some EC2 instances, and ping those instances from each other using their IPs." <b>Ping</b> sends small ICMP "echo request" packets and waits for "echo replies": the simplest proof that a path exists. The video launches one instance in each region (how to launch one is in <a href="../aws/ec2-launch.html">Launching EC2</a>), logs in to all three, and notes their private IPs: <code>51.0.21.10</code> (Mumbai, shared), <code>31.0.21.210</code> (Frankfurt, dev), <code>41.0.23.229</code> (Stockholm, prod).</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Launch a small Amazon Linux 2023 test instance in the dev VPC with a security group that allows ping from the other two VPCs. Repeat in each region with its own subnet and VPC.</p>
+    <div class="code"><pre><code>export AWS_REGION=eu-central-1
+VPC_ID=vpc-0a1b2c3d4e5f60718
+SUBNET_ID=subnet-0devpublica000000      # a public subnet of the dev VPC
+
+SG=$(aws ec2 create-security-group --group-name cwan-test --vpc-id "$VPC_ID" \
+  --description "Cloud WAN ping test" --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$SG" --ip-permissions \
+  'IpProtocol=icmp,FromPort=-1,ToPort=-1,IpRanges=[{CidrIp=31.0.0.0/16},{CidrIp=41.0.0.0/16},{CidrIp=51.0.0.0/16}]'
+
+aws ec2 run-instances \
+  --image-id resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
+  --instance-type t3.micro --subnet-id "$SUBNET_ID" --security-group-ids "$SG" \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=cwan-test-dev}]' \
+  --query 'Instances[0].[InstanceId,PrivateIpAddress]' --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>create-security-group</dt><dd>a firewall for the test instance (see <a href="firewalls-flowlogs.html">Security groups, NACLs &amp; Flow Logs</a>)</dd>
+      <dt>IpProtocol=icmp,FromPort=-1,ToPort=-1</dt><dd>all ICMP types, which includes echo request and reply</dd>
+      <dt>IpRanges=[…]</dt><dd>allowed from all three VPC ranges. Security groups are not segment-aware: allowing 41/16 here does not open a path that the segments block</dd>
+      <dt>resolve:ssm:…al2023…</dt><dd>the latest Amazon Linux 2023 image for this region</dd>
+      <dt>--query … PrivateIpAddress</dt><dd>print the ID and private IP, the address you will ping</dd>
+    </dl>
+    <p class="result"><b>You'll see</b> e.g. <code>i-0a9b8c7d6e5f40312   31.0.21.210</code>. To log in without opening SSH, use <b>EC2 → Connect → EC2 Instance Connect</b> on the public IP, or Session Manager.</p>
+  </div>
+
+  <h3><span class="dot"></span>The six pings</h3>
+  <div class="tbl"><table>
+    <tr><th>From</th><th>To</th><th>Command</th><th>Expected</th><th>Why</th></tr>
+    <tr><td>shared (51)</td><td>prod</td><td><code>ping 41.0.23.229</code></td><td>replies</td><td>shared ↔ production shared</td></tr>
+    <tr><td>shared (51)</td><td>dev</td><td><code>ping 31.0.21.210</code></td><td>replies</td><td>shared ↔ development shared</td></tr>
+    <tr><td>dev (31)</td><td>shared</td><td><code>ping 51.0.21.10</code></td><td>replies</td><td>sharing works both ways</td></tr>
+    <tr><td>dev (31)</td><td>prod</td><td><code>ping 41.0.23.229</code></td><td><b>no reply</b></td><td>no route in development segment</td></tr>
+    <tr><td>prod (41)</td><td>shared</td><td><code>ping 51.0.21.10</code></td><td>replies</td><td>sharing</td></tr>
+    <tr><td>prod (41)</td><td>dev</td><td><code>ping 31.0.21.210</code></td><td><b>no reply</b></td><td>no route in production segment</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>On the dev instance: ping shared (works), then prod (blocked). <code>-c 4</code> stops after four packets.</p>
+    <div class="code"><pre><code>ping -c 4 51.0.21.10
+ping -c 4 41.0.23.229</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ping</dt><dd>send ICMP echo requests</dd><dt>-c 4</dt><dd>count: send four, then print a summary (without it, press Ctrl+C to stop)</dd></dl>
+    <div class="code"><pre><code>PING 51.0.21.10 (51.0.21.10) 56(84) bytes of data.
+64 bytes from 51.0.21.10: icmp_seq=1 ttl=125 time=118 ms
+64 bytes from 51.0.21.10: icmp_seq=2 ttl=125 time=117 ms
+...
+4 packets transmitted, 4 received, 0% packet loss, time 3004ms
+
+PING 41.0.23.229 (41.0.23.229) 56(84) bytes of data.
+
+--- 41.0.23.229 ping statistics ---
+4 packets transmitted, 0 received, 100% packet loss, time 3070ms</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> Frankfurt to Mumbai answers in roughly 110–130 ms (it is a long way, and it crosses the AWS backbone, not the internet). Dev to prod: 100% loss. The video's conclusion: "that verifies our connectivity and network isolation".</p>
+  </div>
+
+  <h3><span class="dot"></span>When it doesn't ping</h3>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Likely cause</th><th>Check / fix</th></tr>
+    <tr><td>No ping anywhere</td><td>VPC route tables have no route to the core network</td><td><code>describe-route-tables</code>: the remote CIDR must point at the core network ARN, in the table of the <i>instance's</i> subnet</td></tr>
+    <tr><td>Route state <code>blackhole</code></td><td>Attachment not available in that region</td><td><code>list-attachments</code>; wait for <code>AVAILABLE</code> or accept it</td></tr>
+    <tr><td>Works one way only</td><td>The other side's VPC route table is missing the return route</td><td>Both VPCs need routes; ping needs a reply path</td></tr>
+    <tr><td>Attachment stuck in <code>PENDING_<wbr>ATTACHMENT_<wbr>ACCEPTANCE</code></td><td>Segment requires acceptance</td><td><code>accept-attachment</code>, or set <code>require-<wbr>attachment-<wbr>acceptance</code> to false</td></tr>
+    <tr><td>VPC landed in the wrong segment</td><td>Tag typo or tag on the VPC instead of the attachment</td><td>Look at the rule number on the attachment; fix the attachment's tag (it moves segments)</td></tr>
+    <tr><td>Route missing in Routes tab</td><td>Sharing not in the live version, or filters block it</td><td>Compare <code>get-<wbr>core-<wbr>network-<wbr>policy --alias LIVE</code> with what you meant; check <code>allow-filter</code> on both sides</td></tr>
+    <tr><td>Routes fine, still no reply</td><td>Security group or network ACL blocks ICMP</td><td>Allow ICMP from the remote CIDR; VPC Flow Logs show <code>REJECT</code> records</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Clean up (do this the same day)</h3>
+  <p>The order matters: a core network can't be deleted while attachments exist, and a global network can't be deleted while it holds a core network.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Remove test instances and routes, then attachments, core network and global network.</p>
+    <div class="code"><pre><code># 1. test instances (repeat per region), then the routes to the core network
+aws ec2 terminate-instances --region eu-central-1 --instance-ids i-0a9b8c7d6e5f40312
+aws ec2 delete-route --region eu-central-1 --route-table-id rtb-0devpub00000000 \
+  --destination-cidr-block 51.0.0.0/16          # repeat for every route you added
+
+# 2. attachments
+export AWS_REGION=us-west-2
+for A in $(aws networkmanager list-attachments --core-network-id "$CN_ID" \
+            --query 'Attachments[].AttachmentId' --output text); do
+  aws networkmanager delete-attachment --attachment-id "$A" &gt;/dev/null
+done
+while [ -n "$(aws networkmanager list-attachments --core-network-id "$CN_ID" \
+              --query 'Attachments[].AttachmentId' --output text)" ]; do sleep 30; done
+
+# 3. core network (stops the edge-hour charges), then the global network
+aws networkmanager delete-core-network --core-network-id "$CN_ID"
+while aws networkmanager get-core-network --core-network-id "$CN_ID" &gt;/dev/null 2&gt;&amp;1; do sleep 30; done
+aws networkmanager delete-global-network --global-network-id "$GN_ID"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>terminate-instances / delete-route</dt><dd>remove the test servers and the core network routes in each VPC</dd>
+      <dt>list-attachments … delete-attachment</dt><dd>delete every attachment of the core network</dd>
+      <dt>while … list-attachments</dt><dd>wait until none are left (deletion takes minutes)</dd>
+      <dt>delete-core-network</dt><dd>removes edges and policy versions; billing for edges stops</dd>
+      <dt>while get-core-network</dt><dd>loop until the call fails with "not found"</dd>
+      <dt>delete-global-network</dt><dd>removes the empty container</dd>
+    </dl>
+    <p class="result"><b>So:</b> finally delete the three VPCs (console <b>VPC → Your VPCs → Actions → Delete VPC</b> removes subnets, route tables and the internet gateway with it) or keep them for other lessons; plain VPCs cost nothing.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">As code, and in production</div><h2>The whole build in Terraform, Cloud WAN vs Transit Gateway, and production rules</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>One Terraform configuration for the global network, core network, policy, attachments and VPC routes</li><li>The <code>aws_<wbr>networkmanager_<wbr>core_<wbr>network_<wbr>policy_<wbr>document</code> data source</li><li>Ordering problems and how to avoid them</li><li>Choosing between Cloud WAN and Transit Gateway</li><li>Production checklist, and where this lesson sits in your learning path</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/Tv_bH_dfVFw?t=26">Rahul Wagh · 0:26 · course levels</a><a class="watch" href="https://youtu.be/Tv_bH_dfVFw?t=53">Rahul Wagh · 0:53 · Terraform at expert</a></div>
+
+  <p>The video builds everything by clicking. In a real company the policy lives in Git and a pipeline applies it, so every change is reviewed. Terraform (lessons <a href="../terraform/what-is-terraform.html">What is Terraform</a> and <a href="../terraform/terraform-on-aws.html">Terraform on AWS</a>) has resources for all of it, named <code>aws_networkmanager_*</code>. The configuration below rebuilds the demo on top of the three existing VPCs from chapter 3.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span><code>main.tf</code>: global network, core network, the policy as HCL, three VPC attachments with tags, and routes in every VPC route table.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.6"
+  required_providers {
+    aws = { source = "hashicorp/aws", version = "~&gt; 6.0" }
+  }
+}
+
+# Network Manager lives in us-west-2; regional resources set "region" themselves (provider 6.x)
+provider "aws" {
+  region = "us-west-2"
+}
+
+data "aws_caller_identity" "me" {}
+
+locals {
+  vpcs = {
+    development = { region = "eu-central-1", vpc_id = "vpc-0a1b2c3d4e5f60718", env = "development", peers = ["51.0.0.0/16"] }
+    production  = { region = "eu-north-1",   vpc_id = "vpc-0b2c3d4e5f6071829", env = "production",  peers = ["51.0.0.0/16"] }
+    shared      = { region = "ap-south-1",   vpc_id = "vpc-0c3d4e5f607182930", env = null,          peers = ["31.0.0.0/16", "41.0.0.0/16"] }
+  }
+}
+
+# ---------- the policy, written in HCL and rendered to JSON ----------
+data "aws_networkmanager_core_network_policy_document" "this" {
+  core_network_configuration {
+    vpn_ecmp_support = true
+    asn_ranges       = ["64512-65534"]
+    edge_locations { location = "ap-south-1" }
+    edge_locations { location = "eu-central-1" }
+    edge_locations { location = "eu-north-1" }
+  }
+
+  segments {
+    name                          = "shared"
+    require_attachment_acceptance = false
+    allow_filter                  = ["development", "production"]
+  }
+  segments {
+    name                          = "development"
+    require_attachment_acceptance = false
+    allow_filter                  = ["shared"]
+  }
+  segments {
+    name                          = "production"
+    require_attachment_acceptance = false
+    allow_filter                  = ["shared"]
+  }
+
+  segment_actions {
+    action     = "share"
+    mode       = "attachment-route"
+    segment    = "shared"
+    share_with = ["development", "production"]
+  }
+
+  attachment_policies {
+    rule_number     = 1
+    condition_logic = "and"
+    conditions {
+      type     = "tag-value"
+      operator = "equals"
+      key      = "environment"
+      value    = "development"
+    }
+    action {
+      association_method = "constant"
+      segment            = "development"
+    }
+  }
+  attachment_policies {
+    rule_number     = 2
+    condition_logic = "and"
+    conditions {
+      type     = "tag-value"
+      operator = "equals"
+      key      = "environment"
+      value    = "production"
+    }
+    action {
+      association_method = "constant"
+      segment            = "production"
+    }
+  }
+  attachment_policies {
+    rule_number     = 100
+    condition_logic = "and"
+    conditions {
+      type = "any"
+    }
+    action {
+      association_method = "constant"
+      segment            = "shared"
+    }
+  }
+}
+
+# ---------- global network, core network, live policy ----------
+resource "aws_networkmanager_global_network" "this" {
+  description = "demo-aws-wan"
+  tags        = { Name = "demo-aws-wan" }
+}
+
+resource "aws_networkmanager_core_network" "this" {
+  global_network_id = aws_networkmanager_global_network.this.id
+  description       = "demo core network"
+  tags              = { Name = "demo-core" }
+}
+
+resource "aws_networkmanager_core_network_policy_attachment" "this" {
+  core_network_id = aws_networkmanager_core_network.this.id
+  policy_document = data.aws_networkmanager_core_network_policy_document.this.json
+}
+
+# ---------- the existing VPCs and their subnets ----------
+data "aws_vpc" "this" {
+  for_each = local.vpcs
+  region   = each.value.region
+  id       = each.value.vpc_id
+}
+
+data "aws_subnets" "public" {
+  for_each = local.vpcs
+  region   = each.value.region
+  filter {
+    name   = "vpc-id"
+    values = [each.value.vpc_id]
+  }
+  filter {
+    name   = "tag:Name"
+    values = ["*-public-*"]          # one public subnet per AZ, as in chapter 3
+  }
+}
+
+# ---------- attachments: the tag picks the segment ----------
+resource "aws_networkmanager_vpc_attachment" "this" {
+  for_each        = local.vpcs
+  core_network_id = aws_networkmanager_core_network_policy_attachment.this.core_network_id
+  vpc_arn         = data.aws_vpc.this[each.key].arn
+  subnet_arns = [
+    for id in data.aws_subnets.public[each.key].ids :
+    "arn:aws:ec2:${each.value.region}:${data.aws_caller_identity.me.account_id}:subnet/${id}"
+  ]
+  tags = merge(
+    { Name = each.key },
+    each.value.env == null ? {} : { environment = each.value.env }
+  )
+}
+
+# ---------- VPC routes towards the core network ----------
+data "aws_route_tables" "this" {
+  for_each = local.vpcs
+  region   = each.value.region
+  vpc_id   = each.value.vpc_id
+  filter {
+    name   = "association.main"
+    values = ["false"]               # the public and private tables, not the main one
+  }
+}
+
+locals {
+  routes = merge([
+    for k, v in local.vpcs : {
+      for pair in setproduct(data.aws_route_tables.this[k].ids, v.peers) :
+      "${k}|${pair[0]}|${pair[1]}" =&gt; { region = v.region, rt = pair[0], cidr = pair[1] }
+    }
+  ]...)
+}
+
+resource "aws_route" "to_core" {
+  for_each               = local.routes
+  region                 = each.value.region
+  route_table_id         = each.value.rt
+  destination_cidr_block = each.value.cidr
+  core_network_arn       = aws_networkmanager_core_network.this.arn
+  depends_on             = [aws_networkmanager_vpc_attachment.this]
+}
+
+output "core_network_id"  { value = aws_networkmanager_core_network.this.id }
+output "core_network_arn" { value = aws_networkmanager_core_network.this.arn }
+output "attachments"      { value = { for k, a in aws_networkmanager_vpc_attachment.this : k =&gt; a.id } }</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>required_providers … "~&gt; 6.0"</dt><dd>AWS provider 6.x, which added a <code>region</code> argument to most regional resources and data sources, so one provider block covers four regions</dd>
+      <dt>provider region us-west-2</dt><dd>where the Network Manager API is; <code>aws_networkmanager_*</code> resources are global and take no <code>region</code></dd>
+      <dt>locals.vpcs</dt><dd>one entry per VPC: its region, ID, the tag value (null for shared, like the video's untagged attachment) and the remote CIDRs it must route to</dd>
+      <dt>data "aws_networkmanager_core_network_policy_document"</dt><dd>writes the policy in HCL and renders the exact JSON of chapter 5 (<code>.json</code>); Terraform validates field names for you</dd>
+      <dt>core_network_configuration / edge_locations</dt><dd>ASN range and the three edges</dd>
+      <dt>segments { … allow_filter }</dt><dd>the three segments and their filters</dd>
+      <dt>segment_actions { action = "share" }</dt><dd>shared ↔ development and production</dd>
+      <dt>attachment_policies</dt><dd>rules 1, 2, 100 with their conditions and actions</dd>
+      <dt>aws_networkmanager_global_network</dt><dd>the container (description + Name tag, no name field)</dd>
+      <dt>aws_networkmanager_core_network</dt><dd>the core network; created empty here</dd>
+      <dt>aws_networkmanager_core_network_policy_attachment</dt><dd>uploads the policy as a new version <i>and executes it</i>, waiting until it is live</dd>
+      <dt>data "aws_vpc" / "aws_subnets" with region</dt><dd>look up the existing VPCs and their public subnets in each region</dd>
+      <dt>core_network_id = …policy_attachment…core_network_id</dt><dd>taking the ID from the policy attachment makes every VPC attachment wait until the policy (with its edges and rules) is live</dd>
+      <dt>subnet_arns = [for …]</dt><dd>build subnet ARNs from IDs, region and account</dd>
+      <dt>tags = merge(…)</dt><dd><code>environment</code> only for dev and prod; shared gets none and falls to rule 100</dd>
+      <dt>data "aws_route_tables" … association.main=false</dt><dd>the route tables that have subnet associations (the public and private ones)</dd>
+      <dt>local.routes with setproduct</dt><dd>every route table × every remote CIDR, as a map so <code>for_each</code> has stable keys</dd>
+      <dt>aws_route … core_network_arn</dt><dd>the route target "Core network"; <code>region</code> puts it in the VPC's region</dd>
+      <dt>depends_on attachments</dt><dd>routes before the attachment exists would be blackholes</dd>
+      <dt>outputs</dt><dd>IDs to use with the CLI checks from chapters 9 and 10</dd>
+    </dl>
+    <div class="code"><pre><code>terraform init
+terraform plan -out=cwan.tfplan
+terraform apply cwan.tfplan</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>You'll see</b> <code>Plan: 14 to add, 0 to change, 0 to destroy.</code> (global network, core network, policy attachment, 3 attachments, 8 routes), then about 15–25 minutes of <code>Still creating...</code> while edges are built, ending in <code>Apply complete! Resources: 14 added</code> and the outputs. <code>terraform destroy</code> removes it all in the right order.</p>
+  </div>
+  <div class="note careful"><span class="k">The ordering trap</span><p>A policy with <code>create-route</code> actions names attachment IDs, but attachments can only be created once the core network has a policy with edges. To break that loop, create the core network with a <b>base policy</b> (<code>create_base_policy = true</code> with <code>base_policy_regions</code>, or <code>base_policy_document</code>, on <code>aws_<wbr>networkmanager_<wbr>core_<wbr>network</code>), create the attachments, then apply the full policy with <code>aws_<wbr>networkmanager_<wbr>core_<wbr>network_<wbr>policy_<wbr>attachment</code>. The demo's tag-based policy has no attachment IDs, so it doesn't need this.</p></div>
+
+  <h3><span class="dot"></span>Cloud WAN or Transit Gateway?</h3>
+  <div class="tbl"><table>
+    <tr><th></th><th>Transit Gateway</th><th>Cloud WAN</th></tr>
+    <tr><td>Scope</td><td>One region per TGW</td><td>Global: one core network, many edges</td></tr>
+    <tr><td>Multi-region</td><td>TGW peering per pair of regions, static routes</td><td>Automatic: edges exchange routes over BGP on the backbone</td></tr>
+    <tr><td>Segmentation</td><td>TGW route tables, associations and propagations, per region</td><td>Segments, defined once, consistent in every region</td></tr>
+    <tr><td>Configuration</td><td>Many separate resources and API calls</td><td>One versioned policy with change sets and rollback</td></tr>
+    <tr><td>Onboarding</td><td>Associate each attachment to a route table</td><td>Tag-based attachment policies</td></tr>
+    <tr><td>Hourly cost</td><td>Per attachment</td><td>Per edge (about $0.50/h each) + per attachment</td></tr>
+    <tr><td>Best for</td><td>One or two regions, tens of VPCs</td><td>Many regions, offices via VPN/SD-WAN, strict global segmentation</td></tr>
+  </table></div>
+  <p>The two also work together. A Transit Gateway can be peered with a Cloud WAN edge, and its route tables attached to segments (the <b>Transit Gateway route table attachment</b>). Companies use that to migrate region by region instead of in one big cut-over. See <a href="connecting-vpcs.html">Connecting VPCs: peering &amp; Transit Gateway</a> for the TGW side.</p>
+
+  <h3><span class="dot"></span>Production checklist</h3>
+  <ul>
+    <li><b>Address plan first</b>: non-overlapping private ranges, one summarisable block per region.</li>
+    <li><b>Policy as code</b>: the policy in Git, changes through pull requests, and the change set reviewed before execution (Terraform plan shows the JSON diff).</li>
+    <li><b>Separate network account</b>: own the core network in a central networking account and share it with workload accounts through <b>AWS RAM</b>; attachments created in other accounts then follow your tag rules (<a href="../aws/multi-account.html">Organizations, Control Tower &amp; RAM</a>).</li>
+    <li><b>Guard the production segment</b>: require acceptance or add an <code>account-id</code> condition, so only production accounts can join it.</li>
+    <li><b>Inspection</b>: for traffic that must be filtered, add a network function group with AWS Network Firewall and <code>send-via</code> segment actions.</li>
+    <li><b>Egress</b>: a central egress VPC with NAT gateways and a static <code>0.0.0.0/0</code> route per segment avoids NAT in every VPC.</li>
+    <li><b>Observe</b>: Network Manager's monitoring pages and CloudWatch metrics per edge and attachment; topology and routing change events go to <b>EventBridge</b> in <code>us-west-2</code>; VPC Flow Logs for packet-level detail.</li>
+    <li><b>Budget</b>: every edge costs money all month. Don't add a region "just in case"; set an AWS Budgets alert before you build.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Where this fits in your learning path</h3>
+  <p>The second source is a short channel update. Most of it is promotion for a paid course (skipped here). The useful part is the advice on order: learn networking with no assumptions, starting from the first chapter, in three levels: <b>basic</b> (make the foundation solid), <b>intermediate</b>, then <b>expert</b>, where <b>Terraform</b> is introduced, ending with a large project that ties Terraform, AWS, Jenkins, a web application and a database together. This site follows the same idea. Cloud WAN is expert-level: it only makes sense after <a href="networking-foundations.html">foundations</a>, <a href="vpc-internet-nat.html">VPCs</a>, <a href="firewalls-flowlogs.html">firewalls</a> and <a href="connecting-vpcs.html">Transit Gateway</a>. The next page, the <a href="lab-aws-networking.html">AWS networking lab</a>, puts the core pieces together hands-on.</p>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Your company runs TGWs in five regions with peering and hundreds of static routes. What would you propose?" Cloud WAN: one policy with segments per environment, tag-based attachment rules, and automatic routing between edges. Migrate by peering each TGW to the core network and attaching its route tables to segments, then move VPC attachments over region by region. Mention the cost trade-off (edge-hours) and running it from a central network account shared with RAM.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of both videos, in order, and where this page explains it. Tap a time to open the video there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>2 videos · 42 min</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>AWS WAN Demo - Global Network, Core Network, Segments, Attachments, Core network policy - Part 25</b><small>Rahul Wagh · 40:42 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>A console demo. It explains the target design (Frankfurt dev 31/16, Stockholm prod 41/16, Mumbai shared 51/16, dev and prod isolated, shared reaching both), shows the three prepared VPCs, creates a global network with a core network (ASN range, three edges, segment shared), adds the development and production segments in policy version 2, sets segment filters, a sharing action and three tag-based attachment rules in version 3, attaches the VPCs, reads the core network routes, adds routes to every VPC route table, and proves connectivity and isolation with ping.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Cloud WAN is managed in Network Manager; the core network is the backbone and has an edge per region.</li><li>Every change is a new policy version that must be generated, reviewed and executed.</li><li>Segments isolate; sharing joins segments; filters limit what may be shared.</li><li>Attachment policies use tags on the attachment to choose the segment; rule 100 with "any" is a default.</li><li>The Routes tab is the main troubleshooting tool.</li><li>VPC route tables still need routes to the core network.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=0">0:00</a></td><td>What AWS WAN (wide area network) is, and why it matters (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=26">0:26</a></td><td>Multi-region design: Frankfurt, Stockholm, Mumbai, one VPC each (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=52">0:52</a></td><td>CIDRs 31, 41, 51; segments dev, prod, shared (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=78">1:18</a></td><td>Offices in the three locations, one segment each (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=103">1:43</a></td><td>What dev, prod and shared services mean (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=130">2:10</a></td><td>Core network = the backbone; more than three regions possible (<a href="#ch1">ch 1</a>, <a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=156">2:36</a></td><td>Step 1: the three VPCs already created (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=181">3:01</a></td><td>Their ranges; pointer to the VPC basics video (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=233">3:53</a></td><td>Frankfurt dev VPC 31.0.0.0/16 in the console (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=258">4:18</a></td><td>3 public + 3 private subnets, two route tables, internet gateway (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=283">4:43</a></td><td>Public route to the IGW; Mumbai has the same layout (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=310">5:10</a></td><td>Mumbai shared VPC subnets and route tables (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=336">5:36</a></td><td>Stockholm prod VPC; open Network Manager (<a href="#ch3">ch 3</a>, <a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=361">6:01</a></td><td>Global networks → Create global network (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=387">6:27</a></td><td>Name demo-aws-wan; core network settings (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=413">6:53</a></td><td>Default ASN range (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=439">7:19</a></td><td>Edge locations Mumbai, Frankfurt, Stockholm; segment name shared (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=465">7:45</a></td><td>Why "shared" is the common segment (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=491">8:11</a></td><td>Create global network: success (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=518">8:38</a></td><td>Core network ID; wait for Available (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=545">9:05</a></td><td>Progress on the diagram: global, core and shared segment done (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=572">9:32</a></td><td>Next: dev and prod segments; overview tab (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=598">9:58</a></td><td>Three edges on the map; Core network menu (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=626">10:26</a></td><td>Details, sharing and topology tabs (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=652">10:52</a></td><td>Policy versions; version 1 created with the network (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=677">11:17</a></td><td>Open version 1: edges and the shared segment (<a href="#ch5">ch 5</a>, <a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=704">11:44</a></td><td>Edit policy creates a new version (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=729">12:09</a></td><td>Segments tab → create development (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=755">12:35</a></td><td>Create production (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=781">13:01</a></td><td>Create policy → version 2, pending generation (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=807">13:27</a></td><td>Ready to execute → view and apply change set (<a href="#ch5">ch 5</a>, <a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=833">13:53</a></td><td>Executing → execution succeeded; version 2 is live (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=861">14:21</a></td><td>Edit version 2: the ground rules for sharing (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=887">14:47</a></td><td>development → Allow selected → shared (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=913">15:13</a></td><td>production → Allow selected → shared (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=938">15:38</a></td><td>shared → development and production; "cross-matching" (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=965">16:05</a></td><td>Segment actions: sharing (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=991">16:31</a></td><td>Share shared with dev and prod; next: attachment policies (<a href="#ch7">ch 7</a>, <a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1019">16:59</a></td><td>Rule 1 → development segment (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1045">17:25</a></td><td>Conditional logic: tag value equals (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1071">17:51</a></td><td>Key environment, value development; check spelling (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1096">18:16</a></td><td>Rule 1 created; rule 2 for production (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1147">19:07</a></td><td>Default rule 100 for shared (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1173">19:33</a></td><td>Condition "any"; attachment policies done (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1199">19:59</a></td><td>Create policy → version 3 (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1225">20:25</a></td><td>Apply change set; 3–5 minutes (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1252">20:52</a></td><td>Version 3 live; Attachments menu (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1277">21:17</a></td><td>Create attachment "development", type VPC (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1305">21:45</a></td><td>Edge Frankfurt, dev VPC, subnets (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1331">22:11</a></td><td>Public subnets; rules 1, 2, 100 matter now (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1357">22:37</a></td><td>Tag environment=development → create (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1385">23:05</a></td><td>State creating; "production" attachment in Stockholm (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1412">23:32</a></td><td>Tag environment=production → create (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1440">24:00</a></td><td>"shared" attachment in Mumbai (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1466">24:26</a></td><td>No tag: rule 100 will catch it (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1519">25:19</a></td><td>Core network → Attachments: three listed (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1544">25:44</a></td><td>Rule numbers 1 and 2 applied; 4–5 min to Available (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1570">26:10</a></td><td>Shared got rule 100 (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1595">26:35</a></td><td>Edge locations and topology graph (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1621">27:01</a></td><td>VPN and Direct Connect would show too (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1648">27:28</a></td><td>Routes tab: shared segment at ap-south-1 (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1675">27:55</a></td><td>Routes for troubleshooting (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1701">28:21</a></td><td>Test plan: EC2 + ping; route tables first (<a href="#ch10">ch 10</a>, <a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1727">28:47</a></td><td>Each VPC route table needs core network routes (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1780">29:40</a></td><td>Stockholm = prod must reach shared 51/16 (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1833">30:33</a></td><td>Prod public route table: add routes to the core network (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1885">31:25</a></td><td>Save; prod private route table (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1941">32:21</a></td><td>Mumbai shared VPC route tables (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=1992">33:12</a></td><td>Routes to 31/16 and 41/16 (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=2047">34:07</a></td><td>Shared private route table done (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=2076">34:36</a></td><td>Frankfurt dev public route table: no routes yet (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=2126">35:26</a></td><td>Route to 51/16; private table (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=2182">36:22</a></td><td>Spin up test instances in each VPC (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=2234">37:14</a></td><td>Three instances and their private IPs (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=2285">38:05</a></td><td>Shared pings prod 41.0.23.229: works (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=2310">38:30</a></td><td>Shared pings dev: works; dev pings shared (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=2336">38:56</a></td><td>Dev pings prod: no reply (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=2361">39:21</a></td><td>Prod pings shared: works; prod pings dev: no reply (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/fcHIRvZTods?t=2391">39:51</a></td><td>Setup verified; channel membership promotion, skipped</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Update on AWS Networking Course</b><small>Rahul Wagh · 1:58 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>A short channel update announcing a paid networking course. Only the advice on learning order is relevant to this page; the rest is promotion.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Start from zero and build a solid foundation first.</li><li>Learn in levels: basic, intermediate, expert; Terraform belongs at the expert level.</li><li>Finish with a project that combines everything.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/Tv_bH_dfVFw?t=0">0:00</a></td><td>Course launch, chapter count, link and discount: promotion, skipped</td></tr>
+        <tr><td><a href="https://youtu.be/Tv_bH_dfVFw?t=26">0:26</a></td><td>No prior knowledge assumed; basic, intermediate, expert levels (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/Tv_bH_dfVFw?t=53">0:53</a></td><td>Terraform introduced at expert level; final project with Terraform, AWS, Jenkins, web app, database (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/Tv_bH_dfVFw?t=78">1:18</a></td><td>Earlier parts combined into one course, regular updates: promotion, skipped</td></tr>
+        <tr><td><a href="https://youtu.be/Tv_bH_dfVFw?t=106">1:46</a></td><td>Request for feedback: promotion, skipped</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>allow-filter / deny-filter</dt><dd>Segment setting listing which segments may (or may not) share routes into it.</dd>
+    <dt>ASN</dt><dd>Autonomous system number: the number a BGP router group uses to identify its routes; 64512–65534 is private.</dd>
+    <dt>Attachment</dt><dd>A network plugged into one core network edge: VPC, Site-to-Site VPN, Connect, Transit Gateway route table or Direct Connect gateway.</dd>
+    <dt>Attachment policy</dt><dd>A numbered rule in the policy that puts new attachments into a segment, usually by tag.</dd>
+    <dt>BGP</dt><dd>Border Gateway Protocol: how routers swap routes; edges use it with each other and with VPN/SD-WAN routers.</dd>
+    <dt>Change set</dt><dd>The list of changes a new policy version would make; you review and execute it.</dd>
+    <dt>CIDR</dt><dd>A block of IP addresses written as address/prefix, e.g. <code>31.0.0.0/16</code>.</dd>
+    <dt>Connect attachment</dt><dd>An attachment for SD-WAN appliances using GRE tunnels or tunnel-less connections with BGP.</dd>
+    <dt>Core network</dt><dd>The AWS-managed WAN inside a global network: edges, segments, attachments, one live policy.</dd>
+    <dt>Core network edge (CNE)</dt><dd>The managed regional router Cloud WAN runs in each edge location.</dd>
+    <dt>Core network policy</dt><dd>The versioned JSON document that defines the whole core network.</dd>
+    <dt>Edge location</dt><dd>An AWS region listed in the policy, where a core network edge is built.</dd>
+    <dt>Global network</dt><dd>The top-level Network Manager container holding a core network, Transit Gateways and sites.</dd>
+    <dt>LIVE / LATEST</dt><dd>Aliases for the running policy version and the newest policy version.</dd>
+    <dt>Network function group</dt><dd>A set of attachments (e.g. firewall VPCs) used by <code>send-via</code> / <code>send-to</code> to insert inspection.</dd>
+    <dt>Network Manager</dt><dd>The AWS console and API (home region us-west-2) for Cloud WAN and global networks.</dd>
+    <dt>Network segmentation</dt><dd>Splitting a network into isolated zones that only talk where allowed.</dd>
+    <dt>Segment</dt><dd>A global isolated routing domain in Cloud WAN, like a VRF; a separate route table in every edge.</dd>
+    <dt>Segment action</dt><dd>A policy entry acting between segments: <code>share</code>, <code>create-route</code>, <code>send-via</code>, <code>send-to</code>.</dd>
+    <dt>Sharing</dt><dd>The <code>share</code> segment action: exchange routes between segments, both ways.</dd>
+    <dt>Transit Gateway</dt><dd>A regional hub router for VPCs and VPNs; the predecessor and partner of Cloud WAN.</dd>
+    <dt>WAN</dt><dd>Wide area network: a network that joins sites in different cities or countries.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>What is the difference between a global network and a core network?</summary><div><p>The global network is the Network Manager container. The core network lives inside it and is the actual AWS-managed WAN with edges, segments, attachments and a policy.</p></div></details>
+  <details class="q"><summary>You edited the policy in the console and clicked Create policy, but nothing changed in the network. Why?</summary><div><p>Creating a policy only makes a new version. It must reach "Ready to execute" and then you must <b>View and apply change set</b> (execute it). Only then does it become LIVE.</p></div></details>
+  <details class="q"><summary>Dev and prod are both shared with "shared". Why can't dev reach prod?</summary><div><p>Sharing is between the two named segments only, not transitive. Development learns shared's routes, production learns shared's routes, but development and production never share with each other, so neither segment's route table has the other's CIDR.</p></div></details>
+  <details class="q"><summary>A VPC attachment tagged <code>Environment=<wbr>Development</code> landed in the shared segment. Why?</summary><div><p>Tags are case-sensitive. Rule 1 wants key <code>environment</code>, value <code>development</code>. No rule matched until rule 100 (any), which sends it to shared. Fix the attachment's tag; it moves segments.</p></div></details>
+  <details class="q"><summary>What command would you run to see which segment and rule each attachment got?</summary><div><p><code>aws networkmanager list-attachments --region us-west-2 --core-network-id core-network-… --query 'Attachments[<wbr>]<wbr>.<wbr>[<wbr>AttachmentId,<wbr>SegmentName,<wbr>AttachmentPolicyRuleNumber,<wbr>State]<wbr>' --output table</code></p></div></details>
+  <details class="q"><summary>What command would you run to see the routes of the development segment at the Frankfurt edge?</summary><div><p><code>aws networkmanager get-network-routes --region us-west-2 --global-network-id global-network-… -<wbr>-<wbr>route-<wbr>table-<wbr>identifier "CoreNetworkSegmentEdge=<wbr>{<wbr>CoreNetworkId=<wbr>core-<wbr>network-<wbr>…,<wbr>SegmentName=<wbr>development,<wbr>EdgeLocation=<wbr>eu-<wbr>central-<wbr>1}<wbr>"</code></p></div></details>
+  <details class="q"><summary>The attachments are available and the Routes tab looks right, but nothing pings. What is the most likely missing piece?</summary><div><p>Routes in the VPC route tables: each subnet's table needs the remote CIDRs pointing at the core network (<code>aws ec2 create-route … --core-network-arn …</code>). Then check security groups allow ICMP.</p></div></details>
+  <details class="q"><summary>Why did the video give the default rule the number 100 instead of 3?</summary><div><p>Rules run from lowest to highest and the first match wins. A catch-all must come last; a high number also leaves room to add more specific rules (3, 4, …) before it.</p></div></details>
+  <details class="q"><summary>Which region do you pass to <code>aws networkmanager</code> commands, and which to <code>aws ec2 create-route</code>?</summary><div><p><code>us-west-2</code> for all Network Manager calls (its home region). The VPC's own region for <code>create-route</code>, because route tables are regional.</p></div></details>
+  <details class="q"><summary>When would you choose Transit Gateway over Cloud WAN?</summary><div><p>One or two regions and a modest number of VPCs: TGW is simpler and cheaper (no per-edge hourly charge). Cloud WAN pays off with many regions, offices over VPN/SD-WAN, and a need for consistent global segmentation and policy-as-code.</p></div></details>
+  <details class="q"><summary>In what order must you delete a Cloud WAN setup, and why?</summary><div><p>Routes and test instances, then attachments, then the core network, then the global network. A core network can't be deleted while it has attachments, and a global network can't be deleted while it contains a core network. Deleting the core network is what stops edge charges.</p></div></details>
+  <details class="q"><summary>What does <code>"require-<wbr>attachment-<wbr>acceptance": true</code> do, and why might you want it on production?</summary><div><p>New attachments into that segment wait in "Pending attachment acceptance" until someone accepts them. It stops anyone who can create and tag an attachment from joining production unreviewed.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/fcHIRvZTods">AWS WAN Demo - Global Network, Core Network, Segments, Attachments, Core network policy - Part 25</a><small>Rahul Wagh · YouTube · whole video · a source of this page</small></li>
+    <li><a href="https://youtu.be/Tv_bH_dfVFw">Update on AWS Networking Course</a><small>Rahul Wagh · YouTube · whole video · a source of this page</small></li>
+    <li><a href="https://docs.aws.amazon.com/network-manager/latest/cloudwan/what-is-cloudwan.html">What is AWS Cloud WAN?</a><small>AWS docs · concepts and components</small></li>
+    <li><a href="https://docs.aws.amazon.com/network-manager/latest/cloudwan/cloudwan-policy-change-sets.html">Core network policy versions and change sets</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/network-manager/latest/cloudwan/cloudwan-policies-json.html">Core network policy parameters</a><small>AWS docs · every JSON field</small></li>
+    <li><a href="https://docs.aws.amazon.com/network-manager/latest/cloudwan/cloudwan-attachments.html">Cloud WAN attachments</a><small>AWS docs · VPC, VPN, Connect, TGW route table, Direct Connect gateway</small></li>
+    <li><a href="https://aws.amazon.com/cloud-wan/pricing/">AWS Cloud WAN pricing</a><small>AWS · edge, attachment and data processing prices</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/networkmanager/index.html">aws networkmanager</a><small>AWS CLI reference · create-core-network, put-core-network-policy, create-vpc-attachment, get-network-routes</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/ec2/create-route.html">aws ec2 create-route</a><small>AWS CLI reference · --core-network-arn</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/networkmanager_core_network_policy_document">aws_networkmanager_core_network_policy_document</a><small>Terraform AWS provider docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/networkmanager_core_network">aws_networkmanager_core_network</a><small>Terraform AWS provider docs · base policy options</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/networkmanager_vpc_attachment">aws_networkmanager_vpc_attachment</a><small>Terraform AWS provider docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/tgw/what-is-transit-gateway.html">What is a transit gateway?</a><small>AWS docs · for the comparison</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="global-accelerator.html"><small>← Previous</small><b>Global Accelerator</b></a>
+  <a class="next" href="lab-aws-networking.html"><small>Next →</small><b>Lab: a two-tier VPC with a bastion and private API</b></a>
+</nav>
+</main>
 </div>
+
+<footer>Notes made from the videos listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all tracks</a>.</footer>
 <script src="../assets/site.js"></script>
 </body>
 </html>

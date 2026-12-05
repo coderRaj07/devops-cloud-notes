@@ -1,34 +1,1738 @@
 <!doctype html>
-<html lang="en" data-stub="1">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Bastion hosts &amp; a full VPC build · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Build a complete AWS VPC from nothing and reach private servers safely: CIDR sizing, a VPC with public and private subnets, an internet gateway, route tables and associations, a NAT gateway with an Elastic IP, public and private EC2 instances, connectivity tests, then the bastion host pattern with SSH agent forwarding and ProxyJump (ssh -J), locking the bastion security group to your IP, and the modern alternatives SSM Session Manager and EC2 Instance Connect Endpoint. Console click-paths, AWS CLI v2 and Terraform for every step.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body style="--hue:var(--c10)">
+
 <div class="topbar">
   <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
   <div class="crumbs"><a href="index.html">Topic 9 · AWS Networking</a><span>/</span>Bastion hosts &amp; a full VPC build</div>
   <button class="theme" type="button">☾ Dark</button>
 </div>
+
 <header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span><span style="background:var(--c10)"></span><span style="background:var(--c11)"></span><span style="background:var(--c12)"></span></div>
   <div class="kicker">Topic 9 · Lesson 4</div>
-  <h1>Bastion hosts &amp; a full VPC build</h1>
-  <p class="lede">Reach private servers safely; the complete EC2-in-VPC build.</p>
-  <div class="meta"><span class="prio core">Core</span></div>
+  <h1>One guarded door into a <em>private</em> network</h1>
+  <p class="lede">The safest server is one the internet cannot reach at all. But you still need to log in to it, fix it and update it. This lesson builds a whole AWS network from an empty account: a VPC, a public and a private subnet, an internet gateway, two route tables, a NAT gateway with its Elastic IP, and two Ubuntu servers, one in each subnet. You test exactly what can reach what. Then you learn the <b>bastion host</b> pattern: one small, locked-down server in the public subnet that is the only way in. You hop through it the way the video does, then the right way, with SSH agent forwarding and <code>ssh -J</code>, never copying a private key onto a server. Finally you meet the two AWS services that let you skip the bastion completely: Session Manager and EC2 Instance Connect Endpoint. Every click is also given as AWS CLI commands and as Terraform.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">12 chapters</span><span class="chip">~105 min read</span><span class="chip">no experience needed</span><span class="chip">7 diagrams</span><span class="chip">AWS CLI v2 · Terraform 1.x · AWS provider 6.x</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/pI6glWVEkcY"><img src="https://i.ytimg.com/vi/pI6glWVEkcY/hqdefault.jpg" alt="" loading="lazy"><span><b>What is Bastion Host and why it is so important? - Step by Step tutorial (Part-6)</b><small>Rahul Wagh · 32:11 · whole video</small></span></a>
+    <a class="source" href="https://youtu.be/4dscVzCaXCU?t=1985"><img src="https://i.ytimg.com/vi/4dscVzCaXCU/hqdefault.jpg" alt="" loading="lazy"><span><b>AWS EC2 Full Course | From Beginner to Expert | Deploy Real-Time Projects on AWS</b><small>Rahul Wagh · 5:53:35 · this page uses 33:05 – 1:13:42 (course chapter 3 "Setting Up EC2 with VPC, Subnet, Route Table, Internet Gateway")</small></span></a>
+  </div>
 </header>
-<div class="shelf">
-  <div class="note careful" style="max-width:760px"><span class="k">This lesson is being written</span><p>The full lesson (plain-words chapters, diagrams, runnable code, timestamp links, quiz) is on its way. Meanwhile, these are the sources it is built from.</p></div>
-  <ol class="refs" style="max-width:760px"><li><a href="https://www.youtube.com/watch?v=pI6glWVEkcY">What is Bastion Host and why it is so important? - Step by Step tutorial (Part-6)</a><small>Rahul Wagh · YouTube video</small></li><li><a href="https://www.youtube.com/watch?v=4dscVzCaXCU">AWS EC2 Full Course | From Beginner to Expert | Deploy Real-Time Projects on AWS</a><small>Rahul Wagh · YouTube video</small></li></ol>
-  <nav class="pager" aria-label="More lessons">
-    <a class="prev" href="vpc-internet-nat.html"><small>← Previous</small><b>Previous lesson</b></a>
-    <a class="next" href="connecting-vpcs.html"><small>Next →</small><b>Next lesson</b></a>
-  </nav>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Why private servers need a door</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Sizing the network with CIDR</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Create the VPC and two subnets</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Internet gateway and route tables</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>NAT gateway and Elastic IP</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Launch the two servers</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Test what can reach what</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>The bastion hop, the video's way</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Agent forwarding and ProxyJump</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Locking the bastion down</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>No bastion: Session Manager &amp; EIC Endpoint</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>The whole build in Terraform</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The idea</div><h2>Why private servers need a door, and why only one</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Public and private servers in plain words</li><li>What a bastion host (also called a jump box) is: the castle-and-tunnel picture</li><li>The network you will build, piece by piece</li><li>The eight things you will know by the end</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=7">Rahul Wagh · 0:07 · castle &amp; tunnel</a><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=106">Rahul Wagh · 1:46 · bastion in the public</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=1985">Rahul Wagh · 33:05 · EC2 in VPC</a></div>
+
+  <p>When you run an application on AWS, some servers must be reachable from the internet: a web server, a load balancer. Many others must <i>not</i> be: the database, the internal API, the batch worker. If nobody on the internet can even send a packet to them, nobody on the internet can attack them.</p>
+  <p>So AWS networks are split in two. A <b>public subnet</b> is a part of the network whose servers can talk to the internet in both directions. A <b>private subnet</b> is a part whose servers have no path <i>in</i> from the internet at all. (Lesson <a href="vpc-internet-nat.html">Build a VPC: subnets, Internet &amp; NAT gateways</a> explains these in depth; this page repeats everything you need so it works on its own.)</p>
+  <p>That raises a practical question. You are a person at a laptop, on the internet. Your private server is broken, and you need a shell on it. How do you get in, if the whole point is that the internet can't get in?</p>
+  <p>The classic answer is a <b>bastion host</b>: one small server in the public subnet whose only job is to be the door. You log in to the bastion from your laptop, and from the bastion you log in to the private servers. The private servers accept logins <b>only from the bastion</b>. It is also called a <b>jump box</b> or <b>jump host</b>, because you "jump" through it.</p>
+
+  <div class="story"><p>The bastion video opens with a picture: a <b>castle</b>, an <b>intruder</b>, and between them a single <b>tunnel</b> that is the only entrance. It is no ordinary tunnel; it is heavily guarded, with an armoury. Anyone with a valid pass walks through without trouble. Anyone without one is stopped there and never reaches the castle. Map it onto AWS: the <b>castle</b> is your private subnet where the real resources run, the <b>tunnel</b> is the bastion host sitting in the public subnet where every visitor is screened, and the <b>intruder</b> is anyone on the internet. One entrance is easy to guard, easy to log and easy to lock at night. A castle with a door in every wall would be impossible to defend.</p></div>
+
+  <h3><span class="dot"></span>The network this page builds</h3>
+  <p>The EC2 course chapter builds this network by hand in the console, and so will you. Everything lives in one <b>Region</b> (the video uses <code>eu-north-1</code>, Stockholm) inside a <b>VPC</b> (Virtual Private Cloud): your own private network in AWS.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 430" role="img" aria-label="Your laptop on the internet connects through an internet gateway to a bastion EC2 in the public subnet 10.0.1.0/24 in zone a. The bastion connects by SSH to a private EC2 in the private subnet 10.0.2.0/24 in zone b. The private EC2 reaches the internet outbound through a NAT gateway with an Elastic IP in the public subnet, then the internet gateway. A dashed line from the laptop straight to the private EC2 is blocked.">
+      <defs><marker id="bh-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="30" width="120" height="64" rx="12" class="d-box"/>
+      <text x="70" y="58" text-anchor="middle" class="d-tb">Your laptop</text>
+      <text x="70" y="78" text-anchor="middle" class="d-ts">on the internet</text>
+      <rect x="180" y="10" width="510" height="380" rx="14" class="d-box"/>
+      <text x="352" y="32" class="d-th">VPC aws-demo-vpc · 10.0.0.0/16</text>
+      <rect x="200" y="40" width="130" height="54" rx="10" class="d-soft"/>
+      <text x="265" y="64" text-anchor="middle" class="d-tb">Internet</text>
+      <text x="265" y="82" text-anchor="middle" class="d-tb">gateway</text>
+      <rect x="196" y="104" width="230" height="270" rx="12" class="d-box d-dash"/>
+      <rect x="212" y="120" width="196" height="64" rx="10" class="d-soft"/>
+      <text x="310" y="146" text-anchor="middle" class="d-tb">Bastion EC2</text>
+      <text x="310" y="166" text-anchor="middle" class="d-ts">public IP + 10.0.1.250</text>
+      <rect x="212" y="250" width="196" height="64" rx="10" class="d-soft"/>
+      <text x="310" y="276" text-anchor="middle" class="d-tb">NAT gateway</text>
+      <text x="310" y="296" text-anchor="middle" class="d-ts">Elastic IP</text>
+      <text x="210" y="344" class="d-th">PUBLIC 10.0.1.0/24 · 1a</text>
+      <text x="210" y="362" class="d-ts">route 0.0.0.0/0 → IGW</text>
+      <rect x="446" y="104" width="230" height="270" rx="12" class="d-box d-dash"/>
+      <rect x="462" y="120" width="196" height="64" rx="10" class="d-soft"/>
+      <text x="560" y="146" text-anchor="middle" class="d-tb">Private EC2</text>
+      <text x="560" y="166" text-anchor="middle" class="d-ts">10.0.2.104 only</text>
+      <text x="460" y="344" class="d-th">PRIVATE 10.0.2.0/24 · 1b</text>
+      <text x="460" y="362" class="d-ts">route 0.0.0.0/0 → NAT</text>
+      <line x1="130" y1="56" x2="198" y2="56" class="d-hue" marker-end="url(#bh-ar1)"/>
+      <text x="136" y="48" class="d-tm">1 ssh</text>
+      <line x1="300" y1="96" x2="310" y2="118" class="d-hue" marker-end="url(#bh-ar1)"/>
+      <line x1="408" y1="152" x2="460" y2="152" class="d-hue" marker-end="url(#bh-ar1)"/>
+      <text x="412" y="142" class="d-tm">2 ssh</text>
+      <line x1="560" y1="186" x2="410" y2="276" class="d-line" marker-end="url(#bh-ar1)"/>
+      <text x="500" y="250" class="d-tm">3 out via NAT</text>
+      <polyline points="212,282 190,282 190,86 198,86" class="d-line" marker-end="url(#bh-ar1)"/>
+      <polyline points="70,96 70,404 560,404 560,378" class="d-bad d-dash" marker-end="url(#bh-ar1)"/>
+      <text x="200" y="424" class="d-tm">internet → 10.0.2.x directly: no route, blocked</text>
+    </svg>
+    <figcaption>The target network. (1) You SSH from your laptop to the bastion's public IP through the internet gateway. (2) From the bastion you SSH to the private server's private IP inside the VPC. (3) The private server can still start connections out (package updates) through the NAT gateway, but nothing from the internet can start a connection in to it.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Two videos, one build</h3>
+  <p>Both sources build this network by hand in the console, in nearly the same order (VPC, internet gateway, subnets, route tables, two servers, then the hop). They differ in a few details, and this page points them out as they come up:</p>
+  <div class="tbl"><table>
+    <tr><th></th><th>Bastion video (Part 6)</th><th>EC2 course chapter 3</th><th>This page</th></tr>
+    <tr><td>VPC range</td><td><code>12.0.0.0/16</code>, "test-vpc"</td><td><code>11.0.0.0/16</code>, "aws-demo-vpc"</td><td><code>10.0.0.0/16</code> (private range, see chapter 2)</td></tr>
+    <tr><td>Subnets</td><td>public <code>12.0.1.0/24</code>, private <code>12.0.3.0/24</code>, both in <code>eu-central-1a</code></td><td>public <code>11.0.1.0/24</code> in <code>eu-north-1a</code>, private <code>11.0.2.0/24</code> in <code>eu-north-1b</code></td><td><code>10.0.1.0/24</code> and <code>10.0.2.0/24</code> in two zones</td></tr>
+    <tr><td>NAT gateway</td><td>none: the private server has no internet at all</td><td>yes, with an Elastic IP</td><td>yes (chapter 5)</td></tr>
+    <tr><td>Instances</td><td>Ubuntu, <code>t2.micro</code>, one key pair for both</td><td>Ubuntu, <code>t3.micro</code>, a key pair per server</td><td>Ubuntu 24.04, <code>t3.micro</code>, one key you never copy</td></tr>
+    <tr><td>The hop</td><td>copy the private key onto the bastion</td><td>copy the private key onto the bastion</td><td>agent forwarding or <code>ssh -J</code> (chapter 9)</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>What you will be able to do</h3>
+  <p>The EC2 course chapter promises these skills, and this page adds the safe-access half on top:</p>
+  <ol class="steps">
+    <li>Explain what a <b>VPC</b> is and pick a <b>CIDR range</b> for it.</li>
+    <li>Split that range into a <b>public</b> and a <b>private subnet</b>, each in its own Availability Zone.</li>
+    <li>Create and attach an <b>internet gateway</b>.</li>
+    <li>Create a <b>NAT gateway</b> with an <b>Elastic IP</b>.</li>
+    <li>Create <b>route tables</b>, add routes, and <b>associate</b> them with the right subnets.</li>
+    <li>Launch <b>EC2 instances</b> into each subnet with the right security groups.</li>
+    <li>Reach the private server through a <b>bastion host</b> using <b>agent forwarding</b> or <b>ProxyJump</b>, with the bastion open only to your IP.</li>
+    <li>Know when to drop the bastion for <b>Session Manager</b> or <b>EC2 Instance Connect Endpoint</b>.</li>
+  </ol>
+  <div class="note tip"><span class="k">Before you start</span><p>You need an AWS account with MFA and the AWS CLI configured (lesson <a href="../aws/aws-account-cli.html">Your AWS account: sign-up, MFA, access keys, CLI &amp; profiles</a>). If "security group" is a new word, skim <a href="firewalls-flowlogs.html">Security groups, NACLs &amp; VPC Flow Logs</a>. If "/16" is new, chapter 2 explains it; <a href="networking-foundations.html">Networking foundations</a> goes deeper.</p></div>
+  <div class="note careful"><span class="k">This build costs a little money</span><p>Two <code>t3.micro</code> instances fit the free tier for new accounts, but the <b>NAT gateway is never free</b>: about $0.045–0.05 per hour plus a charge per GB processed, roughly $35 a month if you forget it. Public IPv4 addresses (the bastion's and the NAT's Elastic IP) cost about $0.005 per hour each. Do the build in one sitting and run the teardown in chapter 12.</p></div>
+  <div class="note key"><span class="k">Remember this</span><p>A private subnet removes the way <i>in</i>. A <b>bastion host</b> puts back exactly one way in, for exactly the people you choose, and nothing else. Everything on this page is about building that one door well, or replacing it with a door that has no open port at all.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Planning</div><h2>Sizing the network with CIDR</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What <code>10.0.0.0/16</code> means, in plain words</li><li>How the number after the slash sets the size: /8, /16, /24, /32</li><li>Why each subnet is a smaller slice of the VPC range</li><li>The five addresses AWS keeps in every subnet</li><li>Why you should not copy the video's <code>11.0.0.0/16</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=2023">Rahul Wagh · 33:43 · the VPC range</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=2128">Rahul Wagh · 35:28 · CIDR calculator</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=2231">Rahul Wagh · 37:11 · subnet ranges</a></div>
+
+  <p>Every server in a VPC gets an <b>IP address</b>: four numbers from 0 to 255 separated by dots, like <code>10.0.1.250</code>. When you create a VPC you must say which block of addresses it owns. You write that block in <b>CIDR notation</b> (Classless Inter-Domain Routing): a starting address, a slash, and a number.</p>
+  <p>The number after the slash says <b>how many of the 32 bits of the address are fixed</b>. The rest can change, and every combination of the changing bits is one address you can hand out. Fewer fixed bits means more addresses.</p>
+  <div class="story"><p>Think of phone numbers in a city. If the first four digits are fixed for your company (a "/4" of a 7-digit number), you have three free digits, so 1,000 extensions. If the first six digits are fixed, you get only 10 extensions. CIDR works the same way, except the digits are binary bits and there are 32 of them. The video's advice in one line: <b>the lower the number after the slash, the more addresses you get</b>.</p></div>
+
+  <h3><span class="dot"></span>The video's calculator demo</h3>
+  <p>The speaker opens a "CIDR range calculator" website, types the VPC range and presses Calculate. The results he reads out:</p>
+  <div class="tbl"><table>
+    <tr><th>CIDR</th><th>Fixed bits</th><th>Free bits</th><th>Addresses</th><th>What changes</th></tr>
+    <tr><td><code>x.0.0.0/8</code></td><td>8</td><td>24</td><td>16,777,216</td><td>the last three numbers</td></tr>
+    <tr><td><code>10.0.0.0/16</code></td><td>16</td><td>16</td><td><b>65,536</b></td><td>the last two numbers: <code>10.0.0.0</code> – <code>10.0.255.255</code></td></tr>
+    <tr><td><code>10.0.1.0/24</code></td><td>24</td><td>8</td><td><b>256</b></td><td>only the last number: <code>10.0.1.0</code> – <code>10.0.1.255</code></td></tr>
+    <tr><td><code>10.0.1.250/32</code></td><td>32</td><td>0</td><td>1</td><td>nothing: exactly one address</td></tr>
+  </table></div>
+  <p>The formula is <b>2<sup>(32 − prefix)</sup></b>. For /16 that is 2<sup>16</sup> = 65,536; for /24, 2<sup>8</sup> = 256. A VPC with a /16 can hold at most 65,536 addresses in total, across all its subnets: "that's the max limit for your VPC".</p>
+  <p>The subnets take smaller slices. The public subnet gets <code>10.0.1.0/24</code> and the private one <code>10.0.2.0/24</code>. In both, the first three numbers are fixed and only the last one moves from 0 to 255. Because the third number differs (1 versus 2), the two slices never overlap, and both sit inside the VPC's <code>10.0.x.x</code> block.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 250" role="img" aria-label="A long bar represents the VPC range 10.0.0.0/16 with 65,536 addresses. Two small slices near the start are carved out: 10.0.1.0/24 public and 10.0.2.0/24 private, 256 addresses each. Below, the five reserved addresses of the public subnet are listed: .0 network, .1 VPC router, .2 DNS, .3 reserved, .255 broadcast, leaving 251 usable.">
+      <rect x="20" y="40" width="660" height="44" rx="8" class="d-box"/>
+      <text x="30" y="30" class="d-th">VPC 10.0.0.0/16 · 65,536 addresses (10.0.0.0 – 10.0.255.255)</text>
+      <rect x="20" y="40" width="26" height="44" class="d-box"/>
+      <text x="33" y="104" text-anchor="middle" class="d-tm">.0.x</text>
+      <rect x="46" y="40" width="26" height="44" class="d-fill"/>
+      <rect x="72" y="40" width="26" height="44" class="d-soft"/>
+      <text x="200" y="67" class="d-ts">… 253 more /24-sized slices you can use later (10.0.3.0 … 10.0.255.0)</text>
+      <line x1="59" y1="86" x2="140" y2="130" class="d-line"/>
+      <line x1="85" y1="86" x2="420" y2="130" class="d-line"/>
+      <rect x="40" y="130" width="250" height="44" rx="8" class="d-fill"/>
+      <text x="165" y="157" text-anchor="middle" class="d-tw">10.0.1.0/24 public · 256</text>
+      <rect x="330" y="130" width="250" height="44" rx="8" class="d-soft"/>
+      <text x="455" y="157" text-anchor="middle" class="d-tb">10.0.2.0/24 private · 256</text>
+      <text x="40" y="200" class="d-tm">reserved in 10.0.1.0/24: .0 network · .1 VPC router · .2 DNS</text>
+      <text x="40" y="220" class="d-tm">.3 future use · .255 broadcast → 251 usable addresses</text>
+    </svg>
+    <figcaption>Subnets are slices of the VPC range. Each /24 holds 256 addresses, but AWS keeps five in every subnet, so 251 can be given to servers. The console shows "251 IPs available" in the subnet list.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Rules the video doesn't mention</h3>
+  <ul>
+    <li><b>Allowed VPC sizes are /16 to /28.</b> The calculator happily shows /8, but AWS will not create a VPC larger than /16 (65,536) or smaller than /28 (16). You can add up to four more CIDR blocks to a VPC later if you run out (the default quota is 5 per VPC).</li>
+    <li><b>Five addresses per subnet are reserved</b>: the first four and the last. In <code>10.0.1.0/24</code> those are <code>.0</code> (network address), <code>.1</code> (the VPC router), <code>.2</code> (the Amazon DNS server), <code>.3</code> (reserved), and <code>.255</code>. So a /24 gives 251 usable addresses and a /28 only 11.</li>
+    <li><b>A subnet's range can't change</b> after you create it. Plan generously.</li>
+    <li><b>Overlaps hurt later.</b> If you ever connect this VPC to another VPC or your office (lesson <a href="connecting-vpcs.html">Connecting VPCs</a>), their ranges must not overlap with yours. Give every VPC its own block, e.g. <code>10.0.0.0/16</code>, <code>10.1.0.0/16</code>, <code>10.2.0.0/16</code>.</li>
+  </ul>
+  <div class="note careful"><span class="k">Use 10.0.0.0/16, not the video's 11.0.0.0/16</span><p>The video types <code>11.0.0.0/16</code>, <code>11.0.1.0/24</code> and <code>11.0.2.0/24</code>. AWS accepts it, but <code>11.0.0.0/8</code> is <b>public internet address space</b> (it belongs to a real organisation). Inside your VPC, any packet to an <code>11.0.x.x</code> address would stay local, so your servers could never reach the real internet hosts that use those addresses. Private networks should use the ranges reserved for private use by RFC 1918: <code>10.0.0.0/8</code>, <code>172.16.0.0/12</code> or <code>192.168.0.0/16</code>. This page uses <code>10.0.0.0/16</code>, <code>10.0.1.0/24</code> and <code>10.0.2.0/24</code>; everything else is identical to the video.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>Do the CIDR maths yourself with Python, which is already installed on macOS and Linux, instead of a website.</p>
+    <div class="code"><pre><code>python3 -c "
+import ipaddress
+vpc = ipaddress.ip_network('10.0.0.0/16')
+print(vpc, vpc.num_addresses, 'addresses')
+for net in ['10.0.1.0/24', '10.0.2.0/24']:
+    s = ipaddress.ip_network(net)
+    print(s, s.num_addresses, 'total,', s.num_addresses - 5, 'usable,',
+          'inside VPC:', s.subnet_of(vpc), ' first host:', s[4], ' last host:', s[-2])
+"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>import ipaddress</dt><dd>Python's built-in module for IP addresses and networks</dd><dt>ip_network('10.0.0.0/16')</dt><dd>parse a CIDR block</dd><dt>num_addresses</dt><dd>2<sup>(32 − prefix)</sup></dd><dt>- 5</dt><dd>AWS reserves five addresses in every subnet</dd><dt>subnet_of(vpc)</dt><dd>True if the subnet sits entirely inside the VPC range</dd><dt>s[4] / s[-2]</dt><dd>the first address AWS will hand out (.4) and the last (.254)</dd></dl>
+    <div class="code"><pre><code>10.0.0.0/16 65536 addresses
+10.0.1.0/24 256 total, 251 usable, inside VPC: True  first host: 10.0.1.4  last host: 10.0.1.254
+10.0.2.0/24 256 total, 251 usable, inside VPC: True  first host: 10.0.2.4  last host: 10.0.2.254</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> each subnet can hold 251 servers, network interfaces, load balancer nodes and so on, and there is room for 254 more /24 subnets in this VPC.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How many usable IPs in a /27 subnet on AWS?" 2<sup>5</sup> = 32, minus 5 reserved = <b>27</b>. Interviewers like this one because the general networking answer (30) is wrong on AWS.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Build, part 1</div><h2>Create the VPC and two subnets</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>"VPC only" versus "VPC and more" in the console, and why the video picks VPC only</li><li>The VPC form field by field</li><li>Two subnets in two Availability Zones in one form</li><li>The same with the AWS CLI and with Terraform</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=2050">Rahul Wagh · 34:10 · create VPC</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=2335">Rahul Wagh · 38:55 · create subnets</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=2413">Rahul Wagh · 40:13 · private subnet</a><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=185">Bastion video · 3:05 · VPC</a><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=419">Bastion video · 6:59 · subnets</a></div>
+
+  <p>A <b>VPC</b> is an empty, isolated network that only you can see. On its own it does nothing: no internet, no servers. A <b>subnet</b> is a slice of the VPC that lives in exactly one <b>Availability Zone</b> (AZ, one or more data centres inside the Region). Servers are always launched into a subnet, never into "the VPC" directly.</p>
+
+  <h3><span class="dot"></span>Console click-path: the VPC</h3>
+  <ol class="steps">
+    <li>Sign in to the console, check the Region selector at the top right (the video uses <b>Europe (Stockholm) eu-north-1</b>). Type <b>VPC</b> in the search box and open the VPC dashboard.</li>
+    <li>Click <b>Create VPC</b>. Under <b>Resources to create</b> choose <b>VPC only</b>. ("VPC and more" builds subnets, route tables and gateways for you in one go. It is handy later, but it hides each piece, and the video wants you to learn every element, so it builds them one by one: "it will take a little bit more time but it will be really worth it".)</li>
+    <li><b>Name tag</b>: <code>aws-demo-vpc</code>.</li>
+    <li><b>IPv4 CIDR block</b>: <b>IPv4 CIDR manual input</b>, then <code>10.0.0.0/16</code>.</li>
+    <li><b>IPv6 CIDR block</b>: No IPv6 CIDR block.</li>
+    <li><b>Tenancy</b>: <b>Default</b>. (Dedicated means every instance runs on hardware reserved for you, which is much more expensive.)</li>
+    <li><b>Tags</b>: the Name tag is already there with your name. Click <b>Create VPC</b>. You land on the new VPC's page.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Console click-path: two subnets</h3>
+  <ol class="steps">
+    <li>In the left menu click <b>Subnets → Create subnet</b>.</li>
+    <li><b>VPC ID</b>: pick <code>aws-demo-vpc</code>. The form shows its CIDR, <code>10.0.0.0/16</code>.</li>
+    <li>Subnet 1: <b>Subnet name</b> <code>aws-demo-public-subnet</code>, <b>Availability Zone</b> <code>eu-north-1a</code>, <b>IPv4 subnet CIDR block</b> <code>10.0.1.0/24</code>. The form shows "256 IPs".</li>
+    <li>Click <b>Add new subnet</b>. Subnet 2: name <code>aws-<wbr>demo-<wbr>private-<wbr>subnet</code>, AZ <code>eu-north-1b</code> (a different zone on purpose), CIDR <code>10.0.2.0/24</code>.</li>
+    <li>Click <b>Create subnet</b>. Both appear in the list, both in <code>aws-demo-vpc</code>.</li>
+  </ol>
+  <p>At this moment the two subnets are identical in every way except their names. "Public" and "private" are only labels so far. What makes a subnet public is its <b>route table</b>, which you build in the next chapter.</p>
+
+  <div class="note tip"><span class="k">How the bastion video does it</span><p>Same "VPC only" choice, name <code>test-vpc</code>, range <code>12.0.0.0/16</code> ("a CIDR block you need to pay careful attention to"). It calls a VPC "a virtual physical data centre": every resource you create lives inside it. After creating it, the VPC list shows <b>two</b> VPCs: yours and the <b>default VPC</b> AWS creates in every Region (with default subnets, route table and internet gateway). The video ignores the default one and builds its own, which is what you should do for anything real. For the subnets it adds the zone to the name (<code>test-public-subnet-1a</code>) so you can tell where each one lives, and puts both public (<code>12.0.1.0/24</code>) and private (<code>12.0.3.0/24</code>) in <code>eu-central-1a</code>. The third number only has to differ from other subnets; 3 is as good as 2.</p></div>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the VPC, turn on DNS host names, and create the two subnets. Each command saves the new ID in a shell variable for the next step.</p>
+    <div class="code"><pre><code>export AWS_REGION=eu-north-1
+
+VPC_ID=$(aws ec2 create-vpc --cidr-block 10.0.0.0/16 \
+  --tag-specifications 'ResourceType=vpc,Tags=[{Key=Name,Value=aws-demo-vpc}]' \
+  --query Vpc.VpcId --output text)
+aws ec2 modify-vpc-attribute --vpc-id "$VPC_ID" --enable-dns-hostnames '{"Value":true}'
+
+PUB_SUBNET=$(aws ec2 create-subnet --vpc-id "$VPC_ID" \
+  --cidr-block 10.0.1.0/24 --availability-zone eu-north-1a \
+  --tag-specifications 'ResourceType=subnet,Tags=[{Key=Name,Value=aws-demo-public-subnet}]' \
+  --query Subnet.SubnetId --output text)
+
+PRIV_SUBNET=$(aws ec2 create-subnet --vpc-id "$VPC_ID" \
+  --cidr-block 10.0.2.0/24 --availability-zone eu-north-1b \
+  --tag-specifications 'ResourceType=subnet,Tags=[{Key=Name,Value=aws-demo-private-subnet}]' \
+  --query Subnet.SubnetId --output text)
+
+echo "$VPC_ID $PUB_SUBNET $PRIV_SUBNET"
+aws ec2 describe-subnets --filters Name=vpc-id,Values="$VPC_ID" \
+  --query 'Subnets[].[Tags[?Key==`Name`]|[0].Value,CidrBlock,AvailabilityZone,AvailableIpAddressCount]' \
+  --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>export AWS_REGION</dt><dd>every later <code>aws</code> command in this terminal uses Stockholm; change it to your Region</dd><dt>create-vpc --cidr-block</dt><dd>the VPC's address block</dd><dt>--tag-specifications</dt><dd>sets the Name tag you see in the console, at creation time</dd><dt>--query Vpc.VpcId --output text</dt><dd>print only the new ID (<code>vpc-…</code>) so <code>$( )</code> can store it</dd><dt>modify-vpc-attribute --enable-dns-hostnames</dt><dd>give instances DNS names like <code>ec2-<wbr>13-<wbr>50-<wbr>…compute.<wbr>amazonaws.<wbr>com</code>. The console's "VPC only" leaves this off; "VPC and more" turns it on. DNS resolution (<code>enableDnsSupport</code>) is on by default</dd><dt>create-subnet --availability-zone</dt><dd>pins the subnet to one AZ; it can never move</dd><dt>describe-subnets --filters</dt><dd>list only subnets in this VPC; the JMESPath query picks name, CIDR, AZ and free IPs</dd></dl>
+    <div class="code"><pre><code>vpc-0a1b2c3d4e5f60718 subnet-0aa11bb22cc33dd44 subnet-0ee55ff66aa77bb88
+-------------------------------------------------------------------
+|                         DescribeSubnets                         |
++--------------------------+--------------+--------------+-------+
+|  aws-demo-public-subnet  |  10.0.1.0/24 |  eu-north-1a |  251  |
+|  aws-demo-private-subnet |  10.0.2.0/24 |  eu-north-1b |  251  |
++--------------------------+--------------+--------------+-------+</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Note</b> the <code>251</code>: 256 minus the five reserved addresses from chapter 2. Keep this terminal open; chapters 4–7 reuse <code>$VPC_ID</code>, <code>$PUB_SUBNET</code> and <code>$PRIV_SUBNET</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>The same with Terraform</h3>
+  <p>Terraform describes what should exist; <code>terraform apply</code> makes it so (lesson <a href="../terraform/terraform-on-aws.html">Terraform on AWS</a>). Chapter 12 puts the complete file together; here is the first piece.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>The provider, the VPC and the two subnets, in a file named <code>main.tf</code>.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.6"
+  required_providers {
+    aws = { source = "hashicorp/aws", version = "~&gt; 6.0" }
+  }
+}
+
+provider "aws" {
+  region = "eu-north-1"
+  default_tags { tags = { Project = "aws-demo" } }
+}
+
+resource "aws_vpc" "demo" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+  tags                 = { Name = "aws-demo-vpc" }
+}
+
+resource "aws_subnet" "public" {
+  vpc_id            = aws_vpc.demo.id
+  cidr_block        = "10.0.1.0/24"
+  availability_zone = "eu-north-1a"
+  tags              = { Name = "aws-demo-public-subnet" }
+}
+
+resource "aws_subnet" "private" {
+  vpc_id            = aws_vpc.demo.id
+  cidr_block        = "10.0.2.0/24"
+  availability_zone = "eu-north-1b"
+  tags              = { Name = "aws-demo-private-subnet" }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>required_providers … "~&gt; 6.0"</dt><dd>use AWS provider version 6.x (any 6.something, never 7)</dd><dt>provider "aws" region</dt><dd>where everything is created</dd><dt>default_tags</dt><dd>a tag added to every resource, handy for finding and costing them</dd><dt>aws_vpc.demo</dt><dd>resource type <code>aws_vpc</code>, local name <code>demo</code></dd><dt>enable_dns_hostnames</dt><dd>same as the CLI attribute above</dd><dt>vpc_id = aws_vpc.demo.id</dt><dd>a reference: Terraform creates the VPC first and fills in its ID</dd><dt>availability_zone</dt><dd>one AZ per subnet, as in the console</dd></dl>
+    <p class="result"><b>Run</b> <code>terraform init</code> then <code>terraform plan</code>: <code>Plan: 3 to add, 0 to change, 0 to destroy.</code></p>
+  </div>
+  <div class="note tip"><span class="k">Real-world layout</span><p>The video puts the public subnet in zone a and the private one in zone b to show that subnets live in zones. Production networks use <b>a public and a private subnet in every zone</b> (two or three zones), so losing one data centre leaves a full copy running. The ideas on this page don't change; you just repeat each subnet per zone.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Build, part 2</div><h2>Internet gateway and route tables: what makes a subnet public</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What an internet gateway is, and where it really attaches</li><li>Route tables, routes and subnet associations</li><li>What <code>0.0.0.0/0</code> really means (the video's explanation, corrected)</li><li>Console, CLI and Terraform for all of it</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=2466">Rahul Wagh · 41:06 · internet gateway</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=2597">Rahul Wagh · 43:17 · route tables</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=2702">Rahul Wagh · 45:02 · associations</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=2781">Rahul Wagh · 46:21 · 0.0.0.0/0 route</a><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=350">Bastion video · 5:50 · IGW</a><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=623">Bastion video · 10:23 · public RT</a><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=879">Bastion video · 14:39 · private RT</a></div>
+
+  <p>An <b>internet gateway</b> (IGW) is the connection between your VPC and the public internet. It is fully managed by AWS: no size to choose, no bandwidth limit, nothing to patch, and it costs nothing by itself. A VPC can have one IGW.</p>
+  <p>The video describes it as being "associated with our public subnet" and says "we attach that internet gateway to our public subnet". That is a common way to talk about it, but it is not how AWS works, and the difference matters when you debug:</p>
+  <ul>
+    <li>The IGW is <b>attached to the VPC</b>, not to a subnet. There is no "attach to subnet" button.</li>
+    <li>A subnet becomes <b>public</b> because its <b>route table</b> has a route that sends internet-bound traffic to the IGW. Remove that route and the same subnet is private again.</li>
+    <li>A server also needs a <b>public IPv4 address</b> to use the IGW. The IGW swaps the server's private address for its public one on the way out, and back on the way in.</li>
+  </ul>
+  <p>The video is exactly right on the important rule: the private subnet never gets a route to the IGW. "Remember, we do not attach that internet gateway to our private subnet at all."</p>
+
+  <div class="story"><p>A <b>route table</b> is the signpost at every junction in a building. Each sign says "for rooms 100–199, go left; for anything else, take the main exit". The internet gateway is the main exit door of the whole building. The door exists for everyone, but a corridor only leads to it if its signpost says so. The public corridor's sign points to the exit; the private corridor's sign doesn't, so people there can wander as much as they like and never find the way out.</p></div>
+
+  <h3><span class="dot"></span>Console click-path: internet gateway</h3>
+  <ol class="steps">
+    <li>VPC dashboard, left menu <b>Internet gateways → Create internet gateway</b>.</li>
+    <li><b>Name tag</b>: <code>aws-demo-igw</code> (igw for internet gateway). Click <b>Create internet gateway</b>.</li>
+    <li>The new gateway shows <b>State: Detached</b>. Click <b>Actions → Attach to VPC</b>, choose <code>aws-demo-vpc</code>, click <b>Attach internet gateway</b>. State becomes <b>Attached</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Route tables, routes and associations</h3>
+  <p>A <b>route table</b> is a list of <b>routes</b>. Each route has a <b>destination</b> (a CIDR block) and a <b>target</b> (where to send matching packets: the IGW, a NAT gateway, a peering connection…). Every subnet is <b>associated</b> with exactly one route table. A route table can serve many subnets.</p>
+  <p>Every route table automatically contains the <b>local route</b>: destination <code>10.0.0.0/16</code>, target <code>local</code>. It means "anything inside this VPC, deliver directly". You can't delete it. That one line is why every subnet in a VPC can reach every other subnet with no extra work.</p>
+  <p>Every VPC also has a <b>main route table</b>, created with the VPC. Any subnet you don't explicitly associate uses the main table. The video creates two new tables and associates them explicitly, which is the right habit: it leaves no subnet depending on whatever someone puts in the main table later.</p>
+
+  <h3><span class="dot"></span>Console click-path: two route tables</h3>
+  <ol class="steps">
+    <li>Left menu <b>Route tables → Create route table</b>. Name <code>aws-<wbr>demo-<wbr>public-<wbr>route-<wbr>table</code>, VPC <code>aws-demo-vpc</code>, <b>Create route table</b>.</li>
+    <li>Again: <b>Create route table</b>, name <code>aws-<wbr>demo-<wbr>private-<wbr>route-<wbr>table</code>, same VPC.</li>
+    <li>Open the public table (click its ID) → tab <b>Subnet associations → Edit subnet associations</b> → tick only <code>aws-demo-public-subnet</code> → <b>Save associations</b>.</li>
+    <li>Open the private table → <b>Subnet associations → Edit subnet associations</b> → tick only <code>aws-<wbr>demo-<wbr>private-<wbr>subnet</code> → <b>Save associations</b>.</li>
+    <li>Open the public table again → tab <b>Routes → Edit routes → Add route</b>. <b>Destination</b> <code>0.0.0.0/0</code>; <b>Target</b> <b>Internet Gateway</b>, then pick <code>aws-demo-igw</code> from the list that pops up. <b>Save changes</b>.</li>
+  </ol>
+  <p>The public table now has two routes: <code>10.0.0.0/16 → local</code> and <code>0.0.0.0/0 → igw-…</code>. The private table only has the local route for now; chapter 5 adds its exit.</p>
+
+  <div class="note tip"><span class="k">The bastion video's private route table</span><p>In the bastion video the private table is created, associated with the private subnet, and left with <b>only the local route</b>: "it doesn't need an internet access… it will have an internal access within the VPC". That alone is enough for the bastion pattern, because the hop from bastion to private server is VPC-internal: the local route lets public-subnet resources reach private-subnet resources and the other way round. The only thing missing is outbound internet for updates, which is why the EC2 course adds a NAT gateway (chapter 5). The video also notes the console already contains a default internet gateway and default route tables (from the default VPC); don't reuse them.</p></div>
+
+  <h3><span class="dot"></span>What 0.0.0.0/0 means</h3>
+  <p>The video explains <code>0.0.0.0/0</code> as "we are allowing everyone to access the resources present in our public subnet". That mixes up two different jobs. In a <b>route table</b>, <code>0.0.0.0/0</code> is a <b>destination</b>: a /0 has zero fixed bits, so it matches <b>every IPv4 address</b>. It is the "anything else" sign, the <b>default route</b>. It decides where packets <i>go</i>; it allows or blocks nothing.</p>
+  <p>When a packet leaves a server, AWS compares its destination with every route and picks the <b>most specific</b> match (the longest prefix). <code>10.0.2.104</code> matches both <code>10.0.0.0/16</code> and <code>0.0.0.0/0</code>; /16 is more specific, so it stays local. <code>142.250.74.14</code> matches only <code>0.0.0.0/0</code>, so it goes to the IGW.</p>
+  <p>Who may connect to your servers is decided by <b>security groups</b> (and network ACLs), which you set in chapter 6. In a security group, <code>0.0.0.0/0</code> as a source really does mean "anyone on the internet", and that is where the video's meaning applies.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="A packet from the public server goes to the public route table. Destination 10.0.2.104 matches 10.0.0.0/16 local and is delivered inside the VPC. Destination 142.250.74.14 only matches 0.0.0.0/0 and goes to the internet gateway. In the private route table, the same 0.0.0.0/0 points to the NAT gateway instead.">
+      <defs><marker id="bh-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="300" height="120" rx="12" class="d-soft"/>
+      <text x="36" y="54" class="d-th">aws-demo-public-route-table</text>
+      <text x="36" y="80" class="d-tm">10.0.0.0/16  →  local</text>
+      <text x="36" y="104" class="d-tm">0.0.0.0/0    →  igw-0a1b…</text>
+      <text x="36" y="132" class="d-ts">associated: aws-demo-public-subnet</text>
+      <rect x="20" y="170" width="300" height="110" rx="12" class="d-box"/>
+      <text x="36" y="194" class="d-th">aws-demo-private-route-table</text>
+      <text x="36" y="220" class="d-tm">10.0.0.0/16  →  local</text>
+      <text x="36" y="244" class="d-tm">0.0.0.0/0    →  nat-0c3d… (ch 5)</text>
+      <text x="36" y="268" class="d-ts">associated: aws-demo-private-subnet</text>
+      <rect x="400" y="30" width="280" height="60" rx="10" class="d-box"/>
+      <text x="540" y="56" text-anchor="middle" class="d-tb">to 10.0.2.104</text>
+      <text x="540" y="76" text-anchor="middle" class="d-ts">/16 beats /0 → stays in the VPC</text>
+      <rect x="400" y="110" width="280" height="60" rx="10" class="d-box"/>
+      <text x="540" y="136" text-anchor="middle" class="d-tb">to 142.250.74.14</text>
+      <text x="540" y="156" text-anchor="middle" class="d-ts">only /0 matches → internet gateway</text>
+      <rect x="400" y="200" width="280" height="60" rx="10" class="d-box"/>
+      <text x="540" y="226" text-anchor="middle" class="d-tb">same packet, private subnet</text>
+      <text x="540" y="246" text-anchor="middle" class="d-ts">only /0 matches → NAT gateway</text>
+      <line x1="320" y1="76" x2="398" y2="60" class="d-hue" marker-end="url(#bh-ar2)"/>
+      <line x1="320" y1="100" x2="398" y2="138" class="d-hue" marker-end="url(#bh-ar2)"/>
+      <line x1="320" y1="240" x2="398" y2="230" class="d-line" marker-end="url(#bh-ar2)"/>
+    </svg>
+    <figcaption>Route tables pick the most specific matching route. The only difference between the two subnets is where their <code>0.0.0.0/0</code> line points: to the internet gateway (public) or to the NAT gateway (private).</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create and attach the IGW, create both route tables, associate them, and add the default route to the IGW in the public table. Uses the variables from chapter 3.</p>
+    <div class="code"><pre><code>IGW_ID=$(aws ec2 create-internet-gateway \
+  --tag-specifications 'ResourceType=internet-gateway,Tags=[{Key=Name,Value=aws-demo-igw}]' \
+  --query InternetGateway.InternetGatewayId --output text)
+aws ec2 attach-internet-gateway --internet-gateway-id "$IGW_ID" --vpc-id "$VPC_ID"
+
+PUB_RT=$(aws ec2 create-route-table --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=route-table,Tags=[{Key=Name,Value=aws-demo-public-route-table}]' \
+  --query RouteTable.RouteTableId --output text)
+PRIV_RT=$(aws ec2 create-route-table --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=route-table,Tags=[{Key=Name,Value=aws-demo-private-route-table}]' \
+  --query RouteTable.RouteTableId --output text)
+
+aws ec2 associate-route-table --route-table-id "$PUB_RT"  --subnet-id "$PUB_SUBNET"
+aws ec2 associate-route-table --route-table-id "$PRIV_RT" --subnet-id "$PRIV_SUBNET"
+
+aws ec2 create-route --route-table-id "$PUB_RT" \
+  --destination-cidr-block 0.0.0.0/0 --gateway-id "$IGW_ID"
+
+aws ec2 describe-route-tables --route-table-ids "$PUB_RT" \
+  --query 'RouteTables[0].Routes[].[DestinationCidrBlock,GatewayId,State]' --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-internet-gateway</dt><dd>creates a detached IGW (the console's "Detached" state)</dd><dt>attach-internet-gateway</dt><dd>Actions → Attach to VPC</dd><dt>create-route-table --vpc-id</dt><dd>a new table that already contains the local route</dd><dt>associate-route-table</dt><dd>Subnet associations → Edit; returns an association ID (<code>rtbassoc-…</code>) you need if you ever disassociate</dd><dt>create-route --destination-cidr-block 0.0.0.0/0 --gateway-id</dt><dd>the default route to the IGW; this single command is what makes the subnet public</dd><dt>describe-route-tables</dt><dd>shows each route's destination, target and state</dd></dl>
+    <div class="code"><pre><code>{ "AssociationId": "rtbassoc-0f1e2d3c4b5a69788", "AssociationState": { "State": "associated" } }
+{ "AssociationId": "rtbassoc-0a9b8c7d6e5f40312", "AssociationState": { "State": "associated" } }
+{ "Return": true }
+----------------------------------------------
+|            DescribeRouteTables             |
++--------------+-------------------+---------+
+|  10.0.0.0/16 |  local            |  active |
+|  0.0.0.0/0   |  igw-0a1b2c3d4e5f |  active |
++--------------+-------------------+---------+</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>If a route shows <code>blackhole</code></b>, its target was deleted or detached (for example the IGW was detached). Packets matching it are dropped.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>Add the IGW, both route tables with their routes, and the associations to <code>main.tf</code>. (The private table's NAT route is added in chapter 5.)</p>
+    <div class="code"><pre><code>resource "aws_internet_gateway" "igw" {
+  vpc_id = aws_vpc.demo.id
+  tags   = { Name = "aws-demo-igw" }
+}
+
+resource "aws_route_table" "public" {
+  vpc_id = aws_vpc.demo.id
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.igw.id
+  }
+  tags = { Name = "aws-demo-public-route-table" }
+}
+
+resource "aws_route_table" "private" {
+  vpc_id = aws_vpc.demo.id
+  tags   = { Name = "aws-demo-private-route-table" }
+}
+
+resource "aws_route_table_association" "public" {
+  subnet_id      = aws_subnet.public.id
+  route_table_id = aws_route_table.public.id
+}
+
+resource "aws_route_table_association" "private" {
+  subnet_id      = aws_subnet.private.id
+  route_table_id = aws_route_table.private.id
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_internet_gateway with vpc_id</dt><dd>creates and attaches in one step</dd><dt>route { … } inside aws_route_table</dt><dd>an inline route; the local route is implicit and never written</dd><dt>gateway_id</dt><dd>target type for an IGW (a NAT gateway uses <code>nat_gateway_id</code>)</dd><dt>aws_route_table_association</dt><dd>one per subnet; links a subnet to a table</dd></dl>
+    <p class="result"><b>Tip:</b> use either inline <code>route</code> blocks or separate <code>aws_route</code> resources for one table, never both, or Terraform will keep removing each other's routes.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"What makes a subnet public?" Its associated route table has a route to an internet gateway (and instances need a public IP). Not the name, not a checkbox, not the security group. A subnet whose table lacks that route is private, whatever it is called.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Build, part 3</div><h2>NAT gateway and Elastic IP: a one-way exit</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Two-way (IGW) versus one-way (NAT) in plain words</li><li>Why private servers still need the internet</li><li>Why the NAT gateway lives in the public subnet and needs an Elastic IP</li><li>What it costs, and the private table's default route</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=2860">Rahul Wagh · 47:40 · NAT idea</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=2991">Rahul Wagh · 49:51 · not free</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=3016">Rahul Wagh · 50:16 · create NAT</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=3122">Rahul Wagh · 52:02 · private route</a></div>
+
+  <p>The video puts the difference simply. The internet gateway is <b>two-way</b>: people outside can reach public servers, and public servers can reach out. A <b>NAT gateway</b> (Network Address Translation) is <b>one-way</b>: servers in the private subnet can <i>start</i> connections to the internet and receive the replies, but nobody outside can start a connection to them.</p>
+  <p>Why would a private server need the internet at all? The video's example: your application servers and your database run in the private subnet, and you need to <b>upgrade the operating system or software packages</b>. <code>apt update</code> has to download from the internet. So do calls to outside APIs, licence checks, and pulling container images.</p>
+  <div class="story"><p>A NAT gateway is like a company post room. Staff can send letters out, and the post room puts the company's return address on each envelope. Replies come back to the post room, which knows who sent what and hands each reply to the right desk. A stranger who doesn't know any staff member's desk can only write to the company address, and the post room throws away any letter that isn't a reply to something sent out.</p></div>
+
+  <h3><span class="dot"></span>How it works</h3>
+  <p>The private server has only a private address (<code>10.0.2.104</code>), which means nothing on the internet. The NAT gateway sits in the <b>public subnet</b>, has an <b>Elastic IP</b> (a fixed public IPv4 address you own until you release it), and uses the public subnet's route to the IGW. It rewrites each outgoing packet's source to its own address, remembers the connection, and rewrites the reply back.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 280" role="img" aria-label="The private server 10.0.2.104 sends a packet to ipinfo.io. The private route table sends it to the NAT gateway in the public subnet. The NAT gateway rewrites the source to its private address, and the internet gateway maps that to the Elastic IP 13.50.172.193. The reply comes back the same way. A new connection from the internet to the NAT has no matching entry and is dropped.">
+      <defs><marker id="bh-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="60" width="140" height="70" rx="10" class="d-soft"/>
+      <text x="80" y="88" text-anchor="middle" class="d-tb">Private EC2</text>
+      <text x="80" y="110" text-anchor="middle" class="d-tm">10.0.2.104</text>
+      <rect x="200" y="60" width="140" height="70" rx="10" class="d-soft"/>
+      <text x="270" y="88" text-anchor="middle" class="d-tb">NAT gateway</text>
+      <text x="270" y="110" text-anchor="middle" class="d-tm">10.0.1.37</text>
+      <rect x="390" y="60" width="140" height="70" rx="10" class="d-soft"/>
+      <text x="460" y="88" text-anchor="middle" class="d-tb">Internet gw</text>
+      <text x="460" y="110" text-anchor="middle" class="d-tm">↔ 13.50.172.193</text>
+      <rect x="570" y="60" width="120" height="70" rx="10" class="d-box"/>
+      <text x="630" y="88" text-anchor="middle" class="d-tb">ipinfo.io</text>
+      <text x="630" y="110" text-anchor="middle" class="d-ts">internet</text>
+      <line x1="150" y1="80" x2="198" y2="80" class="d-hue" marker-end="url(#bh-ar3)"/>
+      <line x1="340" y1="80" x2="388" y2="80" class="d-hue" marker-end="url(#bh-ar3)"/>
+      <line x1="530" y1="80" x2="568" y2="80" class="d-hue" marker-end="url(#bh-ar3)"/>
+      <line x1="568" y1="112" x2="532" y2="112" class="d-line" marker-end="url(#bh-ar3)"/>
+      <line x1="388" y1="112" x2="342" y2="112" class="d-line" marker-end="url(#bh-ar3)"/>
+      <line x1="198" y1="112" x2="152" y2="112" class="d-line" marker-end="url(#bh-ar3)"/>
+      <text x="20" y="170" class="d-tm">out (source): 10.0.2.104 → 10.0.1.37 → 13.50.172.193</text>
+      <text x="20" y="194" class="d-tm">back (dest.):  13.50.172.193 → 10.0.1.37 → 10.0.2.104</text>
+      <rect x="390" y="206" width="300" height="54" rx="10" class="d-box"/>
+      <text x="540" y="228" text-anchor="middle" class="d-tb">new connection from outside</text>
+      <text x="540" y="248" text-anchor="middle" class="d-ts">no entry in the NAT table → dropped</text>
+      <line x1="560" y1="204" x2="480" y2="134" class="d-bad d-dash" marker-end="url(#bh-ar3)"/>
+    </svg>
+    <figcaption>The NAT gateway remembers each connection a private server starts, so replies find their way back. A connection that starts outside has nothing to match and is dropped. That is the "one way".</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Console click-path: NAT gateway</h3>
+  <ol class="steps">
+    <li>VPC dashboard, left menu <b>NAT gateways → Create NAT gateway</b>.</li>
+    <li><b>Name</b>: <code>aws-demo-nat-gateway</code>.</li>
+    <li><b>Subnet</b>: <code>aws-demo-public-subnet</code>. It must be the <b>public</b> one: the NAT gateway itself needs the route to the IGW. Placing it in the private subnet is the classic mistake; it gets created but nothing works.</li>
+    <li><b>Connectivity type</b>: <b>Public</b>.</li>
+    <li><b>Elastic IP allocation ID</b>: click <b>Allocate Elastic IP</b>. AWS gives you one (the video got <code>13.50.172.193</code>). "Remember this point also, that it needs an Elastic IP."</li>
+    <li>Skip additional settings; click <b>Create NAT gateway</b>. <b>State</b> is <b>Pending</b>; after a couple of minutes it becomes <b>Available</b>.</li>
+    <li>Left menu <b>Route tables</b> → open <code>aws-<wbr>demo-<wbr>private-<wbr>route-<wbr>table</code> → <b>Routes → Edit routes → Add route</b>. Destination <code>0.0.0.0/0</code>, Target <b>NAT Gateway</b> → <code>aws-demo-nat-gateway</code>. <b>Save changes</b>. The route shows <b>Active</b>.</li>
+  </ol>
+  <p>Recap at this point, as the video does it: the private table's default route says <code>nat-…</code>, the public table's says <code>igw-…</code>. "Our whole networking setup is quite ready."</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Allocate an Elastic IP, create the NAT gateway in the public subnet, wait until it is available, then point the private table's default route at it.</p>
+    <div class="code"><pre><code>EIP_ALLOC=$(aws ec2 allocate-address --domain vpc \
+  --tag-specifications 'ResourceType=elastic-ip,Tags=[{Key=Name,Value=aws-demo-nat-eip}]' \
+  --query AllocationId --output text)
+
+NAT_ID=$(aws ec2 create-nat-gateway --subnet-id "$PUB_SUBNET" \
+  --allocation-id "$EIP_ALLOC" --connectivity-type public \
+  --tag-specifications 'ResourceType=natgateway,Tags=[{Key=Name,Value=aws-demo-nat-gateway}]' \
+  --query NatGateway.NatGatewayId --output text)
+
+aws ec2 wait nat-gateway-available --nat-gateway-ids "$NAT_ID"
+
+aws ec2 create-route --route-table-id "$PRIV_RT" \
+  --destination-cidr-block 0.0.0.0/0 --nat-gateway-id "$NAT_ID"
+
+aws ec2 describe-nat-gateways --nat-gateway-ids "$NAT_ID" \
+  --query 'NatGateways[0].[State,NatGatewayAddresses[0].PublicIp,NatGatewayAddresses[0].PrivateIp]' --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>allocate-address --domain vpc</dt><dd>reserve an Elastic IP for use in a VPC; returns an allocation ID (<code>eipalloc-…</code>)</dd><dt>create-nat-gateway --subnet-id "$PUB_SUBNET"</dt><dd>the public subnet, always</dd><dt>--allocation-id</dt><dd>the Elastic IP the NAT will use as its public address</dd><dt>--connectivity-type public</dt><dd>internet access. <code>private</code> NAT gateways exist too: they have no Elastic IP and only translate between private networks (for example to talk to an office through a VPN when ranges overlap)</dd><dt>wait nat-gateway-available</dt><dd>block until state is <code>available</code> (pending takes 1–3 minutes)</dd><dt>create-route … --nat-gateway-id</dt><dd>the private subnet's default route; note the different flag from the IGW's <code>--gateway-id</code></dd></dl>
+    <p class="result"><b>You'll see</b> <code>available  13.50.172.193  10.0.1.37</code>: the NAT's public address (the Elastic IP) and its private address in the public subnet.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>The Elastic IP, the NAT gateway and the private table's default route.</p>
+    <div class="code"><pre><code>resource "aws_eip" "nat" {
+  domain = "vpc"
+  tags   = { Name = "aws-demo-nat-eip" }
+}
+
+resource "aws_nat_gateway" "nat" {
+  allocation_id = aws_eip.nat.id
+  subnet_id     = aws_subnet.public.id
+  tags          = { Name = "aws-demo-nat-gateway" }
+  depends_on    = [aws_internet_gateway.igw]
+}
+
+resource "aws_route" "private_default" {
+  route_table_id         = aws_route_table.private.id
+  destination_cidr_block = "0.0.0.0/0"
+  nat_gateway_id         = aws_nat_gateway.nat.id
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_eip domain = "vpc"</dt><dd>an Elastic IP for VPC use (the old <code>vpc = true</code> argument was removed in provider 5)</dd><dt>aws_nat_gateway subnet_id</dt><dd>the public subnet</dd><dt>depends_on igw</dt><dd>AWS recommends creating the NAT only after the VPC has an internet gateway</dd><dt>aws_route private_default</dt><dd>a separate route resource, because the private table has no inline routes</dd></dl>
+    <p class="result"><b>Apply</b> takes about two minutes, mostly waiting for the NAT gateway.</p>
+  </div>
+  <div class="note careful"><span class="k">NAT gateways cost money every hour</span><p>The video is clear: "NAT gateway is not free… don't keep the NAT gateway up and running all the time; if you don't need it, just remove it." In 2026 a NAT gateway costs roughly <b>$0.045–0.05 per hour</b> depending on the Region (about $33–36 a month just for existing), plus about <b>$0.045 per GB</b> of data it processes, plus normal data transfer. An idle Elastic IP also costs about $0.005 per hour. Delete the NAT gateway and release the Elastic IP when you finish (chapter 12).</p></div>
+  <div class="note tip"><span class="k">Production pattern</span><p>A NAT gateway lives in one Availability Zone. If that zone fails, every private subnet using it loses the internet. Production networks put <b>one NAT gateway per AZ</b>, each private subnet routing to the NAT in its own zone (this also avoids cross-AZ data charges). For S3 and DynamoDB traffic, a free <b>gateway endpoint</b> skips the NAT entirely (lesson <a href="endpoints-privatelink.html">VPC endpoints &amp; PrivateLink</a>).</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Build, part 4</div><h2>Launch the two servers: the bastion and the private one</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Key pairs: which half goes where</li><li>The launch form for the public server (the bastion)</li><li>The launch form for the private server, with no public IP</li><li>Security groups for both, and why "source = the bastion's security group" beats a CIDR</li><li>All of it with the AWS CLI</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=3200">Rahul Wagh · 53:20 · plan</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=3252">Rahul Wagh · 54:12 · public EC2</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=3487">Rahul Wagh · 58:07 · private EC2</a><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=969">Bastion video · 16:09 · bastion server</a><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=1346">Bastion video · 22:26 · private server</a></div>
+
+  <p>The network is ready. Now the two servers. The plan the EC2 course states before launching: the <b>public</b> instance must be reachable from outside <i>and</i> able to reach the internet; the <b>private</b> instance must <i>not</i> be reachable from outside, but must still be able to <code>curl</code> or ping the internet (through the NAT). In the bastion video the public instance is renamed with a "bastion" suffix so it's obvious which server is the door.</p>
+
+  <h3><span class="dot"></span>Key pairs in one paragraph</h3>
+  <p>SSH logins on EC2 use a <b>key pair</b>: two matching files. The <b>public key</b> is like a lock: AWS copies it onto the server (into <code>~/.ssh/authorized_keys</code> of the <code>ubuntu</code> user) when it launches. The <b>private key</b> is the only key that opens it: when you click <b>Create key pair</b> your browser downloads it (a <code>.pem</code> file) once, and AWS never keeps a copy. Anyone holding that file can log in. Both videos stress the same point: the private key is downloaded to your laptop, the public key is "directly associated" with the instance.</p>
+  <p>The EC2 course makes a separate key pair for each server and moves both <code>.pem</code> files into a folder named <code>aws-demo</code>. The bastion video reuses one key pair for both servers. Either works; what matters is chapter 9's rule that private keys stay on your laptop.</p>
+
+  <h3><span class="dot"></span>Console click-path: the bastion (public) server</h3>
+  <ol class="steps">
+    <li>Search <b>EC2</b> → <b>Launch instance</b>. <b>Name</b>: <code>aws-demo-ec2-public</code> (or, following the bastion video, add a suffix: <code>aws-demo-bastion</code>).</li>
+    <li><b>Application and OS Images</b>: <b>Ubuntu</b> (Ubuntu Server 24.04 LTS). <b>Architecture</b>: 64-bit (x86).</li>
+    <li><b>Instance type</b>: <code>t3.micro</code>. (The bastion video uses <code>t2.micro</code>. Newer Regions such as Stockholm don't offer t2 at all, and t3 is cheaper per hour; the console marks which types are free-tier eligible for your account. The video's advice for a real environment: pick a size that suits the load. For a bastion, the smallest size is usually enough, because it only forwards SSH.)</li>
+    <li><b>Key pair</b>: <b>Create new key pair</b> → name <code>aws-demo-key</code> → type <b>ED25519</b> → format <b>.pem</b> → <b>Create key pair</b>. The private key downloads; move it into a folder such as <code>~/aws-demo</code>.</li>
+    <li><b>Network settings → Edit</b>. <b>VPC</b>: <code>aws-demo-vpc</code>. <b>Subnet</b>: <code>aws-demo-public-subnet</code>. <b>Auto-assign public IP</b>: <b>Enable</b> ("really important… so that you can access this machine from your remote system").</li>
+    <li><b>Firewall (security groups)</b>: <b>Create security group</b>, name <code>aws-demo-bastion-sg</code>. Rule 1: type <b>SSH</b>, port 22, source type <b>My IP</b>. Click <b>Add security group rule</b>; rule 2: type <b>All ICMP - IPv4</b>, source <b>My IP</b> (so you can ping it).</li>
+    <li><b>Configure storage</b>: keep <b>8 GiB gp3</b>. Click <b>Launch instance</b>, then <b>Instances</b>. State goes Pending → <b>Running</b>; status checks turn green after a couple of minutes. (The "Instance state = running" filter hides terminated ones.)</li>
+  </ol>
+  <div class="note careful"><span class="k">Both videos open SSH to the whole internet</span><p>The videos set the SSH and ICMP sources to <b>Anywhere</b> (<code>0.0.0.0/0</code>). Within minutes of launch, bots start trying passwords and old exploits against port 22 on every public IP. Key-only login stops the guessing, but there is no reason to let the whole world knock. Choose <b>My IP</b>, which writes your current address as <code>x.x.x.x/32</code>. Chapter 10 shows how to update it when your IP changes.</p></div>
+
+  <h3><span class="dot"></span>Console click-path: the private server</h3>
+  <ol class="steps">
+    <li><b>Launch instance</b> again. <b>Name</b>: <code>aws-demo-ec2-private</code>. <b>Ubuntu</b>, 64-bit, <code>t3.micro</code>.</li>
+    <li><b>Key pair</b>: choose <code>aws-demo-key</code> again. (The EC2 course creates a second pair here, <code>aws-<wbr>demo-<wbr>ssh-<wbr>key-<wbr>for-<wbr>private-<wbr>ec2</code>; fine too, it just means two keys to look after.)</li>
+    <li><b>Network settings → Edit</b>. VPC <code>aws-demo-vpc</code>, subnet <code>aws-<wbr>demo-<wbr>private-<wbr>subnet</code>. <b>Auto-assign public IP</b>: <b>Disable</b>. "We cannot assign the public IP to our private EC2 instances, because that's a private EC2 instance."</li>
+    <li><b>Create security group</b> <code>aws-demo-private-sg</code>. Rule 1: <b>SSH</b>, port 22, source type <b>Custom</b>, and in the source box start typing <code>sg-</code> and pick <code>aws-demo-bastion-sg</code>. Rule 2: <b>All ICMP - IPv4</b>, source <b>Custom</b> <code>10.0.1.0/24</code> (the public subnet's range, exactly as the video does).</li>
+    <li>Keep 8 GiB, <b>Launch instance</b>.</li>
+  </ol>
+  <p>The video explains the ICMP source like this: you cannot reach this server from outside AWS, but the public and private subnets are both inside the same VPC, so a server in the public subnet <i>can</i> reach it, as long as the security group lets that range in. The bastion video does the same for SSH: source <b>Custom</b>, the public subnet's range (<code>12.0.1.0/24</code>), "because we need to access this EC2 instance from our bastion host, and the bastion host resides in that range".</p>
+
+  <h3><span class="dot"></span>CIDR source or security-group source?</h3>
+  <div class="compare">
+    <div style="--hue:var(--c6)"><h4>Source = 10.0.1.0/24</h4><p>Allows <b>every</b> address in the public subnet: the bastion, but also the NAT gateway's interface, any web server or load balancer you add there later, and anything an attacker manages to start there.</p></div>
+    <div style="--hue:var(--c4)"><h4>Source = sg-bastion</h4><p>Allows only network interfaces that <b>carry the bastion's security group</b>, wherever they are and whatever their IP. Replace the bastion with a new server and give it the same group: no rule change. This is a <b>security group reference</b>.</p></div>
+  </div>
+  <p>Use a reference for SSH (only the bastion should log in). A CIDR is fine for ping, which is harmless, and it's how the video did it.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 270" role="img" aria-label="Security group rules. The bastion security group allows SSH port 22 and ICMP from my IP slash 32 only. The private security group allows SSH port 22 only from members of the bastion security group, and ICMP from 10.0.1.0/24. A web server elsewhere in the public subnet is blocked from SSH to the private server because it lacks the bastion group.">
+      <defs><marker id="bh-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="20" width="130" height="56" rx="10" class="d-box"/>
+      <text x="75" y="44" text-anchor="middle" class="d-tb">You</text>
+      <text x="75" y="64" text-anchor="middle" class="d-tm">203.0.113.7</text>
+      <rect x="190" y="14" width="220" height="110" rx="12" class="d-soft"/>
+      <text x="204" y="36" class="d-th">aws-demo-bastion-sg</text>
+      <text x="204" y="60" class="d-tm">in: tcp 22  203.0.113.7/32</text>
+      <text x="204" y="82" class="d-tm">in: icmp    203.0.113.7/32</text>
+      <text x="204" y="108" class="d-ts">on: the bastion's interface</text>
+      <rect x="460" y="14" width="230" height="110" rx="12" class="d-soft"/>
+      <text x="474" y="36" class="d-th">aws-demo-private-sg</text>
+      <text x="474" y="60" class="d-tm">in: tcp 22  sg-bastion</text>
+      <text x="474" y="82" class="d-tm">in: icmp    10.0.1.0/24</text>
+      <text x="474" y="108" class="d-ts">on: the private server</text>
+      <line x1="140" y1="48" x2="188" y2="48" class="d-good" marker-end="url(#bh-ar4)"/>
+      <line x1="410" y1="58" x2="458" y2="58" class="d-good" marker-end="url(#bh-ar4)"/>
+      <rect x="190" y="170" width="220" height="70" rx="12" class="d-box"/>
+      <text x="300" y="198" text-anchor="middle" class="d-tb">web server, 10.0.1.80</text>
+      <text x="300" y="220" text-anchor="middle" class="d-ts">public subnet, other SG</text>
+      <line x1="300" y1="168" x2="520" y2="127" class="d-good d-dash" marker-end="url(#bh-ar4)"/>
+      <text x="430" y="166" class="d-tm">ping: allowed</text>
+      <line x1="410" y1="226" x2="620" y2="128" class="d-bad" marker-end="url(#bh-ar4)"/>
+      <text x="520" y="250" class="d-tm">ssh: denied</text>
+    </svg>
+    <figcaption>Security groups are allow-lists attached to network interfaces. The private server accepts SSH only from interfaces in the bastion's group, so a second server in the same public subnet can ping it (CIDR rule) but cannot log in.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create one ED25519 key pair, both security groups, and both instances. Uses the variables from chapters 3–5.</p>
+    <div class="code"><pre><code>mkdir -p ~/aws-demo &amp;&amp; cd ~/aws-demo
+aws ec2 create-key-pair --key-name aws-demo-key --key-type ed25519 \
+  --query KeyMaterial --output text &gt; aws-demo-key.pem
+chmod 400 aws-demo-key.pem
+
+MY_IP=$(curl -s https://checkip.amazonaws.com)
+
+BASTION_SG=$(aws ec2 create-security-group --vpc-id "$VPC_ID" \
+  --group-name aws-demo-bastion-sg --description "SSH to bastion from my IP" \
+  --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$BASTION_SG" \
+  --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=$MY_IP/32,Description=me}]" \
+                   "IpProtocol=icmp,FromPort=-1,ToPort=-1,IpRanges=[{CidrIp=$MY_IP/32}]"
+
+PRIV_SG=$(aws ec2 create-security-group --vpc-id "$VPC_ID" \
+  --group-name aws-demo-private-sg --description "SSH only from bastion" \
+  --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$PRIV_SG" \
+  --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,UserIdGroupPairs=[{GroupId=$BASTION_SG}]" \
+                   "IpProtocol=icmp,FromPort=-1,ToPort=-1,IpRanges=[{CidrIp=10.0.1.0/24}]"
+
+AMI=resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+
+BASTION_ID=$(aws ec2 run-instances --image-id "$AMI" --instance-type t3.micro \
+  --key-name aws-demo-key --subnet-id "$PUB_SUBNET" --security-group-ids "$BASTION_SG" \
+  --associate-public-ip-address \
+  --metadata-options HttpTokens=required \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=aws-demo-bastion}]' \
+  --query 'Instances[0].InstanceId' --output text)
+
+PRIV_ID=$(aws ec2 run-instances --image-id "$AMI" --instance-type t3.micro \
+  --key-name aws-demo-key --subnet-id "$PRIV_SUBNET" --security-group-ids "$PRIV_SG" \
+  --no-associate-public-ip-address \
+  --metadata-options HttpTokens=required \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=aws-demo-ec2-private}]' \
+  --query 'Instances[0].InstanceId' --output text)
+
+aws ec2 wait instance-status-ok --instance-ids "$BASTION_ID" "$PRIV_ID"
+aws ec2 describe-instances --instance-ids "$BASTION_ID" "$PRIV_ID" \
+  --query 'Reservations[].Instances[].[Tags[?Key==`Name`]|[0].Value,PrivateIpAddress,PublicIpAddress,State.Name]' \
+  --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-key-pair --key-type ed25519</dt><dd>modern, short SSH key; the private half is printed once and saved to <code>aws-demo-key.pem</code></dd><dt>chmod 400</dt><dd>readable only by you; SSH refuses a key others can read</dd><dt>checkip.amazonaws.com</dt><dd>replies with your public IP, used for the <code>/32</code> rules</dd><dt>--ip-permissions … IpRanges</dt><dd>a CIDR source; <code>Description</code> shows in the console and helps later audits</dd><dt>FromPort=-1,ToPort=-1 with icmp</dt><dd>all ICMP types (the console's "All ICMP - IPv4")</dd><dt>UserIdGroupPairs=[{GroupId=…}]</dt><dd>a security-group reference: "from any interface in the bastion's group"</dd><dt>resolve:ssm:…/ubuntu/server/24.04/…</dt><dd>Canonical's public parameter that always holds the current Ubuntu 24.04 AMI ID for this Region</dd><dt>--associate-public-ip-address / --no-associate-public-ip-address</dt><dd>the console's Auto-assign public IP Enable / Disable</dd><dt>--metadata-options HttpTokens=required</dt><dd>enforce IMDSv2 (session tokens for the metadata service), a standard hardening step</dd><dt>wait instance-status-ok</dt><dd>blocks until both status checks pass (the green ticks in the console)</dd></dl>
+    <div class="code"><pre><code>-------------------------------------------------------------
+|                     DescribeInstances                     |
++-----------------------+--------------+-------------+-----------+
+|  aws-demo-bastion     |  10.0.1.250  |  13.53.88.21 |  running |
+|  aws-demo-ec2-private |  10.0.2.104  |  None        |  running |
++-----------------------+--------------+-------------+-----------+</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Note</b> <code>None</code> in the public IP column for the private server. That is the whole point. Your addresses will differ; this page reuses the video's <code>10.0.1.250</code> and <code>10.0.2.104</code> (with 10 in place of 11).</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How do you allow SSH to private instances only from the bastion?" Put the private instances' security group rule on port 22 with the <b>bastion's security group as the source</b>, not a subnet CIDR and never <code>0.0.0.0/0</code>. Bonus: the bastion's own SSH rule is limited to the company VPN or office ranges, and better still, there is no port 22 at all (chapter 11).</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Verify</div><h2>Test what can reach what</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Connect to the bastion with <code>ssh -i</code>, and the <code>chmod 400</code> step</li><li>Four tests the video runs: ping in, curl out, ping the private server from outside, ping it from inside</li><li>Why each result is what it is</li><li>Debugging when a test fails</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=3693">Rahul Wagh · 1:01:33 · connect</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=3851">Rahul Wagh · 1:04:11 · ping &amp; curl</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=4008">Rahul Wagh · 1:06:48 · private from</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=4060">Rahul Wagh · 1:07:40 · private from inside</a><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=1524">Bastion video · 25:24 · SSH to bastion</a></div>
+
+  <h3><span class="dot"></span>Connect to the bastion</h3>
+  <ol class="steps">
+    <li>EC2 → Instances → select the bastion → copy its <b>Public IPv4 address</b> → click <b>Connect</b> → tab <b>SSH client</b>. The page lists the steps and an example command.</li>
+    <li>Open a terminal and <code>cd</code> into the folder that holds the key (<code>~/aws-demo</code>). "You should be in the same directory where you have downloaded your SSH keys."</li>
+    <li>Run <code>chmod 400 aws-demo-key.pem</code>. Downloaded files are readable and writable; SSH refuses a private key that other users could read, so the console tells you to make it read-only by you.</li>
+    <li>Paste the example command. The bastion video edits it first: its key file had no <code>.pem</code> extension, so it removes the parts that don't match its file name. The command must name <i>your</i> private key file.</li>
+    <li>Type <code>yes</code> at "Are you sure you want to continue connecting?". This saves the server's fingerprint in <code>~/.ssh/known_hosts</code> so you'll be warned if it ever changes.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>Log in to the bastion and check which address it has inside the VPC.</p>
+    <div class="code"><pre><code>cd ~/aws-demo
+chmod 400 aws-demo-key.pem
+ssh -i aws-demo-key.pem ubuntu@13.53.88.21
+# now on the bastion:
+hostname -I</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ssh</dt><dd>open an encrypted remote shell</dd><dt>-i aws-demo-key.pem</dt><dd>"identity file": prove who you are with this private key</dd><dt>ubuntu@</dt><dd>the default user on Ubuntu AMIs (<code>ec2-user</code> on Amazon Linux)</dd><dt>13.53.88.21</dt><dd>the bastion's public IP (or its public DNS name <code>ec2-<wbr>13-<wbr>53-<wbr>88-<wbr>21.<wbr>eu-<wbr>north-<wbr>1.<wbr>compute.<wbr>amazonaws.<wbr>com</code>)</dd><dt>hostname -I</dt><dd>print the server's own IP addresses</dd></dl>
+    <div class="code"><pre><code>The authenticity of host '13.53.88.21 (13.53.88.21)' can't be established.
+ED25519 key fingerprint is SHA256:Qm4xT9...
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Welcome to Ubuntu 24.04.1 LTS (GNU/Linux 6.8.0-1015-aws x86_64)
+ubuntu@ip-10-0-1-250:~$ hostname -I
+10.0.1.250</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the server only knows its <b>private</b> address, inside the public subnet's range. The public IP lives on the internet gateway, which translates. The video checks the same number in three places: the prompt, the instance details page, and the console's Connect page.</p>
+  </div>
+
+  <h3><span class="dot"></span>The four tests</h3>
+  <p>The video keeps two terminals side by side: the left one logged in to the bastion, the right one on the laptop. Then it runs four tests.</p>
+  <div class="tbl"><table>
+    <tr><th>#</th><th>From</th><th>Command</th><th>Result</th><th>Why</th></tr>
+    <tr><td>1</td><td>laptop</td><td><code>ping 13.53.88.21</code></td><td>replies</td><td>public IP + IGW route + ICMP allowed from your IP</td></tr>
+    <tr><td>2</td><td>bastion</td><td><code>curl ipinfo.io</code></td><td>JSON with the bastion's public IP</td><td>default route to the IGW; security groups allow all outbound by default</td></tr>
+    <tr><td>3</td><td>laptop</td><td><code>ping 10.0.2.104</code></td><td>Request timeout, every time</td><td>a private address is not routable on the internet at all; your packets never even reach AWS</td></tr>
+    <tr><td>4</td><td>bastion</td><td><code>ping 10.0.2.104</code></td><td>replies</td><td>same VPC (local route) and the private SG allows ICMP from <code>10.0.1.0/24</code></td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">On the bastion</span>Tests 2 and 4: reach the internet, then reach the private server across the VPC.</p>
+    <div class="code"><pre><code>curl -s ipinfo.io
+ping -c 3 10.0.2.104</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>curl -s ipinfo.io</dt><dd>ask a public website "what address do you see me coming from?"; <code>-s</code> hides the progress bar. (The video first tries <code>curl google.com</code>, which only returns a short redirect page, then switches to ipinfo.io.)</dd><dt>ping -c 3</dt><dd>send three ICMP echo requests and stop (Linux ping runs forever otherwise; stop it with Ctrl+C)</dd></dl>
+    <div class="code"><pre><code>{
+  "ip": "13.53.88.21",
+  "hostname": "ec2-13-53-88-21.eu-north-1.compute.amazonaws.com",
+  "city": "Stockholm",
+  "country": "SE",
+  "org": "AS16509 Amazon.com, Inc."
+}
+PING 10.0.2.104 (10.0.2.104) 56(84) bytes of data.
+64 bytes from 10.0.2.104: icmp_seq=1 ttl=64 time=0.71 ms
+64 bytes from 10.0.2.104: icmp_seq=2 ttl=64 time=0.52 ms
+64 bytes from 10.0.2.104: icmp_seq=3 ttl=64 time=0.49 ms</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the bastion is on the internet in both directions, and it can see into the private subnet. That combination is exactly what makes it a door.</p>
+  </div>
+  <div class="note tip"><span class="k">Why test 3 fails, precisely</span><p>The video says the private server "is not accessible from outside but it is accessible within the VPC". Two separate things stop you. First, <code>10.0.2.104</code> is a private address: thousands of networks use it, so internet routers drop it; the ping never reaches AWS. Second, even if you could address it, the private subnet has no route to the IGW and the server has no public IP. You would need both a public address and a route, and you've deliberately given it neither.</p></div>
+
+  <h3><span class="dot"></span>When a test fails</h3>
+  <p>Check in the order a packet travels. Most problems are one of these:</p>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Likely cause</th><th>Check</th></tr>
+    <tr><td><code>ssh</code> hangs, then "Operation timed out"</td><td>SG doesn't allow your current IP; no route to IGW; no public IP</td><td><code>curl checkip.amazonaws.com</code> vs the SG rule; public route table; instance's public IP</td></tr>
+    <tr><td>"Permission denied (publickey)"</td><td>wrong key, wrong user, or key not for this instance</td><td><code>ssh -v</code>; user <code>ubuntu</code> vs <code>ec2-user</code>; the instance's Key pair name</td></tr>
+    <tr><td>"WARNING: UNPROTECTED PRIVATE KEY FILE!"</td><td>key readable by others</td><td><code>chmod 400 key.pem</code></td></tr>
+    <tr><td>Bastion can't ping the private server</td><td>private SG lacks the ICMP rule, or wrong source range</td><td>private SG inbound rules</td></tr>
+    <tr><td><code>curl</code> from the bastion hangs</td><td>outbound rules removed; NACL; public route missing</td><td>SG outbound; subnet NACL; route table</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Let AWS check the path for you: <b>Reachability Analyzer</b> works out whether a packet could get from A to B and names the component that blocks it, without sending any traffic.</p>
+    <div class="code"><pre><code>PATH_ID=$(aws ec2 create-network-insights-path \
+  --source "$BASTION_ID" --destination "$PRIV_ID" \
+  --protocol tcp --destination-port 22 \
+  --query NetworkInsightsPath.NetworkInsightsPathId --output text)
+ANALYSIS_ID=$(aws ec2 start-network-insights-analysis \
+  --network-insights-path-id "$PATH_ID" \
+  --query NetworkInsightsAnalysis.NetworkInsightsAnalysisId --output text)
+sleep 30
+aws ec2 describe-network-insights-analyses --network-insights-analysis-ids "$ANALYSIS_ID" \
+  --query 'NetworkInsightsAnalyses[0].[Status,NetworkPathFound]' --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-network-insights-path</dt><dd>define source, destination, protocol and port to check</dd><dt>start-network-insights-analysis</dt><dd>run the check; it reads route tables, SGs and NACLs</dd><dt>NetworkPathFound</dt><dd><code>True</code> if reachable; if <code>False</code>, the <code>Explanations</code> field names the blocking rule</dd></dl>
+    <p class="result"><b>You'll see</b> <code>succeeded True</code>. Each analysis costs $0.10, so use it for real puzzles, not every test.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">The hop</div><h2>The bastion hop, the way both videos do it, and why not to</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The video's method: copy the private key onto the bastion, then <code>ssh -i</code> again</li><li>The paste error in the video and how to avoid it</li><li>Proving the NAT gateway works from the private server</li><li>Why a private key on a server is a real risk</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=4060">Rahul Wagh · 1:07:40 · how to get in</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=4112">Rahul Wagh · 1:08:32 · copy the key</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=4221">Rahul Wagh · 1:10:21 · key error</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=4328">Rahul Wagh · 1:12:08 · curl via NAT</a><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=1707">Bastion video · 28:27 · key management</a><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=1822">Bastion video · 30:22 · SSH to private</a></div>
+
+  <p>You are logged in to the bastion. The private server accepts SSH from the bastion. But SSH also needs the <b>private key</b>, and that key is on your laptop, not on the bastion. Both videos solve this the same way: they copy the private key's contents onto the bastion.</p>
+  <h3><span class="dot"></span>What the videos do</h3>
+  <ol class="steps">
+    <li>On the laptop: <code>cat aws-demo-key.pem</code> and copy the whole output, from <code>-----BEGIN</code> to <code>-----END … KEY-----</code>.</li>
+    <li>On the bastion: create an empty file (<code>touch aws-ec2-private-key</code>; "you don't need any extension"), open it with <code>vi</code>, paste, then <code>Esc</code> and <code>:wq</code> to save and quit.</li>
+    <li><code>chmod 400 aws-ec2-private-key</code>, the same read-only rule as on the laptop.</li>
+    <li>Copy the private server's <b>private IPv4 address</b> from its details page ("there is no public IP address, because that's our private EC2 instance").</li>
+    <li>On the bastion: <code>ssh -i aws-ec2-private-key ubuntu@10.0.2.104</code>, type <code>yes</code>.</li>
+  </ol>
+  <p>In the EC2 course the first attempt fails with a key error. The speaker deletes the file, creates it again, pastes more carefully ("there should not be any spaces") and finds that one character was lost when pasting. The second try logs in. The prompt and the console agree on the address (<code>10.0.2.104</code>; <code>12.0.3.192</code> in the bastion video). "This is how this whole bastion setup works."</p>
+  <div class="term">
+    <p class="does"><span class="tag">For reference only</span>The videos' method, written out. It works, but read the warning below before you ever do it on a real system.</p>
+    <div class="code"><pre><code># on the bastion (ubuntu@ip-10-0-1-250)
+vi aws-ec2-private-key        # paste the full key, then Esc :wq
+chmod 400 aws-ec2-private-key
+ssh -i aws-ec2-private-key ubuntu@10.0.2.104</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>vi aws-ec2-private-key</dt><dd>creates the file if missing (the video's <code>touch</code> first is optional); press <code>i</code> to insert before pasting</dd><dt>chmod 400</dt><dd>without it SSH says "UNPROTECTED PRIVATE KEY FILE" and refuses</dd><dt>ssh -i … ubuntu@10.0.2.104</dt><dd>log in to the private server's private address, from inside the VPC</dd></dl>
+    <div class="code"><pre><code>Load key "aws-ec2-private-key": error in libcrypto
+ubuntu@10.0.2.104: Permission denied (publickey).</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>That error</b> is what a damaged paste looks like: a missing character, a missing final newline, or extra spaces. Retyping keys by hand is fragile; chapter 9 removes the need entirely.</p>
+  </div>
+
+  <h3><span class="dot"></span>The NAT gateway proves itself</h3>
+  <p>Now on the private server, the EC2 course runs the same <code>curl ipinfo.io</code>. It works. The request left through the private route table, found <code>0.0.0.0/0 → NAT</code>, went to the NAT gateway in the public subnet, and out through the IGW. The <code>"ip"</code> in the answer is the NAT gateway's Elastic IP, not anything belonging to the private server. Earlier, nothing on the internet could start a connection <i>to</i> this server; now it has shown it can start one <i>out</i>. That is the NAT's one-way behaviour from chapter 5, demonstrated.</p>
+  <div class="term">
+    <p class="does"><span class="tag">On the private server</span>Show that outbound internet works and that it leaves via the NAT's Elastic IP.</p>
+    <div class="code"><pre><code>hostname -I
+curl -s ipinfo.io/ip; echo
+sudo apt-get update -q | tail -n 2</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>hostname -I</dt><dd>confirms you are on 10.0.2.104</dd><dt>ipinfo.io/ip</dt><dd>prints only the address the internet sees</dd><dt>apt-get update</dt><dd>the real reason private servers need a NAT: package updates</dd></dl>
+    <div class="code"><pre><code>10.0.2.104
+13.50.172.193
+Reading package lists...
+Done</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> <code>13.50.172.193</code> is the NAT's Elastic IP from chapter 5. In the bastion video (no NAT gateway) this command would just hang: that private server has no way out at all.</p>
+  </div>
+  <div class="note careful"><span class="k">Never leave a private key on a server</span><p>The bastion is the one machine in your network that faces the internet. If it is ever compromised (a vulnerable package, a leaked key, a misconfigured rule) the attacker gets a copy of every private key stored on it, and with them every server those keys open. In the bastion video the same key opens both servers, so a copy on the bastion is a copy of everything. Other admins with access to the bastion, backups and disk snapshots can read the file too. Treat the bastion as a <b>pass-through</b>: it should hold no secrets. Chapter 9 shows two ways to hop that leave the key on your laptop.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"What's wrong with copying the .pem to the bastion?" The bastion becomes a store of credentials for the private network, so compromising one internet-facing host compromises everything behind it. Use SSH agent forwarding, or better ProxyJump, so the key never leaves the client; or use Session Manager, where there is no SSH key at all.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">The hop, done right</div><h2>Agent forwarding and ProxyJump: the key stays on your laptop</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The SSH agent: a key-holder on your laptop</li><li>Agent forwarding with <code>ssh -A</code>, and its one weakness</li><li>ProxyJump with <code>ssh -J</code>: a tunnel through the bastion</li><li>A <code>~/.ssh/config</code> that makes it one short command</li><li>Copying files with <code>scp</code> and port forwarding through the bastion</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=1707">Bastion video · 28:27 · the key problem</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=4086">Rahul Wagh · 1:08:06 · key for the private</a></div>
+
+  <p>The problem from chapter 8: the second SSH login (bastion → private server) needs your private key, and the key lives on your laptop. There are two clean ways to solve it, and neither puts the key on the bastion.</p>
+  <div class="story"><p>Copying the key to the bastion is like leaving your house key under the guard's desk in the lobby. <b>Agent forwarding</b> is like phoning home each time a door asks for your key: the guard's desk can ask your phone to answer the challenge, but never holds the key. <b>ProxyJump</b> is like walking through the lobby inside a sealed corridor: the guard only sees that someone passed; your key goes with you, unopened, to the inner door.</p></div>
+
+  <h3><span class="dot"></span>Option 1: agent forwarding (ssh -A)</h3>
+  <p>An <b>SSH agent</b> is a small program on your laptop that holds unlocked private keys in memory. SSH asks the agent to sign a login challenge instead of reading the key file itself. With <b>agent forwarding</b> (<code>-A</code>), the bastion gets a socket back to your laptop's agent. When you then SSH from the bastion to the private server, the challenge travels back to your laptop, your agent signs it, and the answer goes forward. The key itself never leaves your laptop.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>Load the key into your agent, connect to the bastion with forwarding, then hop with no <code>-i</code> at all.</p>
+    <div class="code"><pre><code># on your laptop
+eval "$(ssh-agent -s)"            # start an agent if one isn't running (macOS has one already)
+ssh-add ~/aws-demo/aws-demo-key.pem
+ssh-add -l                        # list loaded keys
+
+ssh -A ubuntu@13.53.88.21         # -A = forward the agent to the bastion
+
+# now on the bastion
+ssh-add -l                        # shows YOUR laptop's key, via the forwarded agent
+ssh ubuntu@10.0.2.104             # no -i needed</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>eval "$(ssh-agent -s)"</dt><dd>start an agent and set <code>SSH_AUTH_SOCK</code> so ssh can find it</dd><dt>ssh-add key.pem</dt><dd>load the private key into the agent (macOS: add <code>--apple-use-keychain</code> to remember it)</dd><dt>ssh-add -l</dt><dd>list fingerprints of loaded keys; on the bastion it proves forwarding works</dd><dt>-A</dt><dd>forward the agent connection to the remote host for this session only</dd><dt>ssh ubuntu@10.0.2.104</dt><dd>the bastion's ssh asks the forwarded agent to sign; nothing is stored on the bastion</dd></dl>
+    <div class="code"><pre><code>Agent pid 48211
+Identity added: /Users/you/aws-demo/aws-demo-key.pem (aws-demo-key)
+256 SHA256:8xQe1c... aws-demo-key (ED25519)
+...
+ubuntu@ip-10-0-1-250:~$ ssh-add -l
+256 SHA256:8xQe1c... aws-demo-key (ED25519)
+ubuntu@ip-10-0-1-250:~$ ssh ubuntu@10.0.2.104
+ubuntu@ip-10-0-2-104:~$</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Weakness:</b> while you are connected, anyone with root on the bastion can use your forwarded agent socket to log in as you to other servers. They can't steal the key, but they can borrow it for as long as you stay connected. Only forward to hosts you trust, and never put <code>ForwardAgent yes</code> under <code>Host *</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Option 2: ProxyJump (ssh -J), the recommended way</h3>
+  <p><b>ProxyJump</b> (OpenSSH 7.3 and newer, so every current macOS, Linux and Windows 10/11) asks the bastion to do just one thing: open a plain TCP connection to <code>10.0.2.104:22</code> and pipe the bytes. Your laptop then runs a <i>second</i> SSH session <b>through</b> that pipe, end to end with the private server. The bastion forwards encrypted bytes it can't read. Your key is used only by your laptop, and no agent is exposed on the bastion.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 310" role="img" aria-label="Three ways to hop. Top: copied key, the private key file sits on the bastion. Middle: agent forwarding, the bastion asks the laptop's agent to sign through a forwarded socket. Bottom: ProxyJump, an outer SSH session from laptop to bastion carries an inner end-to-end SSH session from laptop to the private server; the bastion only forwards encrypted TCP.">
+      <defs><marker id="bh-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="24" class="d-th">LAPTOP</text>
+      <text x="300" y="24" class="d-th">BASTION 10.0.1.250</text>
+      <text x="560" y="24" class="d-th">PRIVATE 10.0.2.104</text>
+      <rect x="20" y="36" width="130" height="56" rx="10" class="d-box"/>
+      <text x="85" y="60" text-anchor="middle" class="d-t">key.pem</text>
+      <text x="85" y="80" text-anchor="middle" class="d-ts">original</text>
+      <rect x="290" y="36" width="140" height="56" rx="10" class="d-box"/>
+      <text x="360" y="60" text-anchor="middle" class="d-t">key copy on disk</text>
+      <text x="360" y="80" text-anchor="middle" class="d-ts">risk if breached</text>
+      <rect x="550" y="36" width="130" height="56" rx="10" class="d-box"/>
+      <text x="615" y="68" text-anchor="middle" class="d-t">sshd</text>
+      <line x1="150" y1="64" x2="288" y2="64" class="d-bad" marker-end="url(#bh-ar5)"/>
+      <text x="168" y="56" class="d-tm">copy &amp; paste</text>
+      <line x1="430" y1="64" x2="548" y2="64" class="d-line" marker-end="url(#bh-ar5)"/>
+      <rect x="20" y="118" width="130" height="56" rx="10" class="d-soft"/>
+      <text x="85" y="142" text-anchor="middle" class="d-t">ssh-agent</text>
+      <text x="85" y="162" text-anchor="middle" class="d-ts">holds key</text>
+      <rect x="290" y="118" width="140" height="56" rx="10" class="d-box"/>
+      <text x="360" y="142" text-anchor="middle" class="d-t">ssh client</text>
+      <text x="360" y="162" text-anchor="middle" class="d-ts">agent socket</text>
+      <rect x="550" y="118" width="130" height="56" rx="10" class="d-box"/>
+      <text x="615" y="150" text-anchor="middle" class="d-t">sshd</text>
+      <line x1="150" y1="138" x2="288" y2="138" class="d-hue" marker-end="url(#bh-ar5)"/>
+      <line x1="288" y1="158" x2="152" y2="158" class="d-line d-dash" marker-end="url(#bh-ar5)"/>
+      <text x="168" y="194" class="d-tm">-A: sign requests go back to laptop</text>
+      <line x1="430" y1="146" x2="548" y2="146" class="d-hue" marker-end="url(#bh-ar5)"/>
+      <rect x="20" y="214" width="130" height="56" rx="10" class="d-soft"/>
+      <text x="85" y="238" text-anchor="middle" class="d-t">ssh -J</text>
+      <text x="85" y="258" text-anchor="middle" class="d-ts">key used here only</text>
+      <rect x="290" y="214" width="140" height="56" rx="10" class="d-box d-dash"/>
+      <text x="360" y="238" text-anchor="middle" class="d-t">TCP forward</text>
+      <text x="360" y="258" text-anchor="middle" class="d-ts">sees only ciphertext</text>
+      <rect x="550" y="214" width="130" height="56" rx="10" class="d-soft"/>
+      <text x="615" y="246" text-anchor="middle" class="d-t">sshd</text>
+      <line x1="150" y1="232" x2="288" y2="232" class="d-line" marker-end="url(#bh-ar5)"/>
+      <line x1="430" y1="232" x2="548" y2="232" class="d-line" marker-end="url(#bh-ar5)"/>
+      <line x1="150" y1="298" x2="548" y2="298" class="d-good" marker-end="url(#bh-ar5)"/>
+      <text x="200" y="291" class="d-tm">inner SSH session, laptop ↔ private server</text>
+    </svg>
+    <figcaption>Three ways to make the second hop. Top: the videos' copied key (avoid). Middle: agent forwarding, which keeps the key home but lends the agent to the bastion while connected. Bottom: ProxyJump, where the bastion only relays encrypted bytes and the real SSH session runs end to end from your laptop.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>One command from your laptop straight to the private server, jumping through the bastion.</p>
+    <div class="code"><pre><code>ssh -i ~/aws-demo/aws-demo-key.pem \
+    -J ubuntu@13.53.88.21 \
+    ubuntu@10.0.2.104</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-i …pem</dt><dd>the key, used for <b>both</b> logins (bastion and private server) from your laptop. If the two servers use different keys, load both with <code>ssh-add</code>, or use the config file below</dd><dt>-J ubuntu@13.53.88.21</dt><dd>"jump host": log in here first, then ask it to forward a TCP connection onward. Several jumps can be chained with commas: <code>-J a,b</code></dd><dt>ubuntu@10.0.2.104</dt><dd>the final target, by its private IP, which only the bastion can reach</dd></dl>
+    <div class="code"><pre><code>The authenticity of host '10.0.2.104 (&lt;no hostip for proxy command&gt;)' can't be established.
+ED25519 key fingerprint is SHA256:Vb7k2s...
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Welcome to Ubuntu 24.04.1 LTS (GNU/Linux 6.8.0-1015-aws x86_64)
+ubuntu@ip-10-0-2-104:~$</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> you are on the private server, and <code>ls ~</code> on the bastion shows no key file. The bastion's <code>sshd</code> needs <code>AllowTcpForwarding yes</code> (the Ubuntu default) for this to work.</p>
+  </div>
+
+  <h3><span class="dot"></span>Make it one short word with ~/.ssh/config</h3>
+  <div class="term">
+    <p class="does"><span class="tag">~/.ssh/config</span>Name both hosts once. After this, <code>ssh demo-private</code> does the jump automatically, and so do <code>scp</code>, <code>rsync</code>, VS Code Remote-SSH and Ansible.</p>
+    <div class="code"><pre><code>Host demo-bastion
+    HostName 13.53.88.21
+    User ubuntu
+    IdentityFile ~/aws-demo/aws-demo-key.pem
+    IdentitiesOnly yes
+
+Host demo-private
+    HostName 10.0.2.104
+    User ubuntu
+    IdentityFile ~/aws-demo/aws-demo-key.pem
+    IdentitiesOnly yes
+    ProxyJump demo-bastion
+
+# every server in the private subnet, by IP
+Host 10.0.2.*
+    User ubuntu
+    IdentityFile ~/aws-demo/aws-demo-key.pem
+    ProxyJump demo-bastion</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Host demo-bastion</dt><dd>a nickname you type instead of the address</dd><dt>HostName</dt><dd>the real address; update it if the bastion's public IP changes (or give the bastion an Elastic IP)</dd><dt>User / IdentityFile</dt><dd>default user and key, so no <code>-i</code> or <code>ubuntu@</code> needed</dd><dt>IdentitiesOnly yes</dt><dd>offer only this key; avoids "Too many authentication failures" when your agent holds many keys</dd><dt>ProxyJump demo-bastion</dt><dd>reach this host through the bastion, same as <code>-J</code></dd><dt>Host 10.0.2.*</dt><dd>a pattern: any private-subnet IP jumps through the bastion</dd></dl>
+    <div class="code"><pre><code>chmod 600 ~/.ssh/config
+ssh demo-private                                   # interactive shell
+scp ./app.tar.gz demo-private:/tmp/                # copy a file through the bastion
+ssh -L 5432:10.0.2.50:5432 demo-bastion -N         # local port 5432 → a private database</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>The last line</b> is <b>local port forwarding</b>: while it runs, connecting to <code>localhost:5432</code> on your laptop reaches a database at <code>10.0.2.50:5432</code> in the private subnet. <code>-N</code> means "no shell, just forward". It's how people use GUI database tools against private RDS instances.</p>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p>Private keys stay on the machine where you type. Use <code>ssh -J</code> (or <code>ProxyJump</code> in your config) by default; use <code>ssh -A</code> only when you must run commands on the bastion that themselves SSH onward, and only to a bastion you trust.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Hardening</div><h2>Locking the bastion down</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Port 22 open to your IP only, and a script for when your IP changes</li><li>A stable address with an Elastic IP</li><li>SSH server settings for a bastion, applied at first boot</li><li>Patching, logging and turning it off when nobody needs it</li><li>A checklist you can use in reviews</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=26">Bastion video · 0:26 · "heavily guarded"</a><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=1204">Bastion video · 20:04 · bastion security</a></div>
+
+  <p>The castle picture only works if the tunnel really is "heavily guarded". A bastion with SSH open to the world, an old kernel and a key file in its home folder is the opposite: one weak door in front of everything. Here is how to make the door strong.</p>
+
+  <h3><span class="dot"></span>1. Only your IP may knock</h3>
+  <p>The bastion's security group should allow port 22 from the smallest set of addresses possible: your own <code>/32</code>, your office's range, or your company VPN's exit addresses. Home IPs change, so keep a small script that swaps the rule.</p>
+  <div class="term">
+    <p class="does"><span class="tag">bash + AWS CLI</span>Replace every SSH rule on the bastion's security group with one for your current IP. Save as <code>bastion-myip.sh</code> and run it whenever SSH starts timing out.</p>
+    <div class="code"><pre><code>#!/usr/bin/env bash
+set -euo pipefail
+SG_ID="${1:?usage: bastion-myip.sh sg-xxxxxxxx}"
+MY_IP="$(curl -s https://checkip.amazonaws.com)/32"
+
+# remove existing port-22 rules
+OLD=$(aws ec2 describe-security-group-rules \
+  --filters Name=group-id,Values="$SG_ID" \
+  --query 'SecurityGroupRules[?IsEgress==`false` &amp;&amp; FromPort==`22`].SecurityGroupRuleId' \
+  --output text)
+[ -n "$OLD" ] &amp;&amp; aws ec2 revoke-security-group-ingress --group-id "$SG_ID" \
+  --security-group-rule-ids $OLD &gt;/dev/null
+
+aws ec2 authorize-security-group-ingress --group-id "$SG_ID" \
+  --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=$MY_IP,Description=me-$(date +%F)}]" \
+  --query 'SecurityGroupRules[0].CidrIpv4' --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>set -euo pipefail</dt><dd>stop at the first error or unset variable</dd><dt>${1:?usage…}</dt><dd>the security group ID is the first argument; print usage if missing</dd><dt>describe-security-group-rules --filters</dt><dd>list the group's rules, each with its own ID (<code>sgr-…</code>)</dd><dt>IsEgress==`false` &amp;&amp; FromPort==`22`</dt><dd>keep only inbound rules for port 22</dd><dt>revoke-security-group-ingress --security-group-rule-ids</dt><dd>delete those rules by ID</dd><dt>authorize-security-group-ingress</dt><dd>add the new <code>/32</code> rule, with today's date in the description</dd></dl>
+    <p class="result"><b>You'll see</b> your new rule, e.g. <code>198.51.100.23/32</code>. Run <code>chmod +x bastion-myip.sh</code> once, then <code>./bastion-myip.sh sg-0123…</code>.</p>
+  </div>
+  <div class="note tip"><span class="k">Teams: use a prefix list</span><p>When several people need access, put their addresses (or the VPN's) in a <b>customer-managed prefix list</b> and reference the list in the security group. Update the list once and every group using it follows. Never solve "my IP keeps changing" by going back to <code>0.0.0.0/0</code>.</p></div>
+
+  <h3><span class="dot"></span>2. A stable address</h3>
+  <p>An auto-assigned public IP changes every time the instance stops and starts, which breaks your <code>~/.ssh/config</code>. Give the bastion an <b>Elastic IP</b> (<code>aws ec2 allocate-address</code>, then <code>aws ec2 associate-address --instance-id … --allocation-id …</code>) or a DNS name in Route 53 (lesson <a href="route53.html">Route 53</a>). Note that public IPv4 addresses cost about $0.005 per hour whether elastic or not.</p>
+
+  <h3><span class="dot"></span>3. SSH server settings and patching at first boot</h3>
+  <div class="term">
+    <p class="does"><span class="tag">user data</span>A first-boot script for the bastion (paste into <b>Advanced details → User data</b>, or <code>--user-data file://bastion-init.sh</code>). It tightens <code>sshd</code>, turns on automatic security updates, and installs fail2ban.</p>
+    <div class="code"><pre><code>#!/bin/bash
+set -eux
+cat &gt; /etc/ssh/sshd_config.d/99-bastion.conf &lt;&lt;'EOF'
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+AllowUsers ubuntu
+MaxAuthTries 3
+LoginGraceTime 30
+X11Forwarding no
+AllowTcpForwarding yes
+AllowAgentForwarding no
+ClientAliveInterval 300
+ClientAliveCountMax 2
+LogLevel VERBOSE
+EOF
+sshd -t &amp;&amp; systemctl reload ssh
+
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y unattended-upgrades fail2ban
+dpkg-reconfigure -f noninteractive unattended-upgrades
+systemctl enable --now fail2ban</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>sshd_config.d/99-bastion.conf</dt><dd>a drop-in file; Ubuntu's main config includes this folder, so you don't edit the original</dd><dt>PasswordAuthentication no / KbdInteractiveAuthentication no</dt><dd>keys only (already true on AWS Ubuntu AMIs; stating it protects against drift)</dd><dt>PermitRootLogin no, AllowUsers ubuntu</dt><dd>only the named user may log in</dd><dt>MaxAuthTries 3, LoginGraceTime 30</dt><dd>fewer guesses per connection, less time to try</dd><dt>AllowTcpForwarding yes</dt><dd>required for <code>ssh -J</code> and <code>-L</code></dd><dt>AllowAgentForwarding no</dt><dd>refuse <code>ssh -A</code> on this host, forcing the safer ProxyJump</dd><dt>ClientAliveInterval 300 / CountMax 2</dt><dd>drop dead sessions after about 10 minutes</dd><dt>LogLevel VERBOSE</dt><dd>logs the key fingerprint used for each login in <code>/var/log/auth.log</code>, so you know who came in</dd><dt>sshd -t &amp;&amp; systemctl reload ssh</dt><dd>test the config first; only reload if it's valid, so a typo can't lock you out</dd><dt>unattended-upgrades</dt><dd>installs security updates automatically every day</dd><dt>fail2ban</dt><dd>temporarily bans addresses that keep failing to log in</dd></dl>
+    <p class="result"><b>Check</b> after launch: <code>sudo sshd -T | grep -E 'passwordauth|allowagent|permitroot'</code> prints <code>passwordauthentication no</code>, <code>allowagentforwarding no</code>, <code>permitrootlogin no</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>4. Logging, and switching it off</h3>
+  <ul>
+    <li><b>Who logged in:</b> <code>/var/log/auth.log</code> on the bastion (ship it to CloudWatch Logs with the CloudWatch agent so it survives the instance).</li>
+    <li><b>Who connected where:</b> VPC Flow Logs on the subnets show every accepted and rejected connection (lesson <a href="firewalls-flowlogs.html">Security groups, NACLs &amp; VPC Flow Logs</a>).</li>
+    <li><b>Who changed the rules:</b> CloudTrail records every <code>AuthorizeSecurityGroupIngress</code>.</li>
+    <li><b>Stop it when unused.</b> A stopped bastion has no attack surface and costs only its disk. Some teams start it with a script at the beginning of the day.</li>
+    <li><b>Self-healing:</b> run the bastion in an Auto Scaling group with min = max = 1 and a launch template, so a failed instance is replaced automatically (lesson <a href="../aws/autoscaling-alb.html">Auto Scaling &amp; the Application Load Balancer</a>).</li>
+    <li><b>No IAM role, or a tiny one.</b> A bastion needs no AWS permissions to forward SSH. An instance role with broad rights turns a bastion breach into an account breach.</li>
+  </ul>
+  <div class="note careful"><span class="k">Checklist for a review</span><p>Bastion SG port 22 from known ranges only (no <code>0.0.0.0/0</code>) · private SGs allow 22 only from the bastion SG · no private keys stored on the bastion · password login off · patched automatically · IMDSv2 required · no or minimal instance role · logs leave the instance · one bastion per environment, not one per team · a plan to replace it with Session Manager or EIC Endpoint (next chapter).</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Modern access</div><h2>No bastion at all: Session Manager and EC2 Instance Connect Endpoint</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why AWS now recommends not running a bastion</li><li>Session Manager: a shell over HTTPS, no port 22, no keys</li><li>EC2 Instance Connect Endpoint: real SSH to private IPs, no public bastion</li><li>Setup with the CLI and Terraform for both</li><li>Choosing between a bastion, Session Manager and EIC Endpoint</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=1922">Bastion video · 32:02 · takeaways</a></div>
+
+  <p>The videos teach the bastion because it shows clearly how public and private subnets work. In 2026 most teams no longer run one. A bastion is a server: it needs patching, it has an open port, and SSH keys have to be handed out and taken back when people leave. AWS offers two managed ways in that avoid most of that work.</p>
+
+  <h3><span class="dot"></span>Session Manager (part of AWS Systems Manager)</h3>
+  <p><b>Session Manager</b> gives you a shell on an instance through the AWS API. A small program on the instance, the <b>SSM Agent</b>, opens an <i>outbound</i> HTTPS connection to the Systems Manager service and waits. When you run <code>aws ssm start-session</code>, your shell travels over that connection. The instance needs <b>no inbound rules at all</b>, no public IP, no SSH key. Who may connect is decided by <b>IAM</b> (lesson <a href="../aws/iam.html">IAM</a>), and every session can be recorded to S3 or CloudWatch Logs.</p>
+  <p>What it needs:</p>
+  <ol class="steps">
+    <li><b>The SSM Agent</b> on the instance. It is preinstalled on Amazon Linux 2023 and on Canonical's Ubuntu Server AMIs (as a snap).</li>
+    <li><b>Permission for the agent</b>: an instance profile with the AWS managed policy <code>AmazonSSMManagedInstanceCore</code> (or turn on Systems Manager's <b>Default Host Management Configuration</b>, which grants it account-wide).</li>
+    <li><b>A network path to the SSM service</b>: through the NAT gateway you built, or with no internet at all through three interface VPC endpoints (<code>ssm</code>, <code>ssmmessages</code>, <code>ec2messages</code>; lesson <a href="endpoints-privatelink.html">VPC endpoints &amp; PrivateLink</a>).</li>
+    <li><b>On your laptop</b>: the AWS CLI and the <b>Session Manager plugin</b> (<code>brew install --cask session-manager-plugin</code> on macOS).</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Give the private server an instance profile for Session Manager, then open a shell, forward a port, and run SSH over Session Manager.</p>
+    <div class="code"><pre><code>cat &gt; ec2-trust.json &lt;&lt;'EOF'
+{ "Version": "2012-10-17",
+  "Statement": [{ "Effect": "Allow",
+                  "Principal": { "Service": "ec2.amazonaws.com" },
+                  "Action": "sts:AssumeRole" }] }
+EOF
+aws iam create-role --role-name aws-demo-ssm-role \
+  --assume-role-policy-document file://ec2-trust.json
+aws iam attach-role-policy --role-name aws-demo-ssm-role \
+  --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+aws iam create-instance-profile --instance-profile-name aws-demo-ssm-profile
+aws iam add-role-to-instance-profile --instance-profile-name aws-demo-ssm-profile \
+  --role-name aws-demo-ssm-role
+aws ec2 associate-iam-instance-profile --instance-id "$PRIV_ID" \
+  --iam-instance-profile Name=aws-demo-ssm-profile
+
+# a minute later the instance shows up as managed
+aws ssm describe-instance-information \
+  --query 'InstanceInformationList[].[InstanceId,PingStatus,PlatformName]' --output text
+
+aws ssm start-session --target "$PRIV_ID"
+
+aws ssm start-session --target "$PRIV_ID" \
+  --document-name AWS-StartPortForwardingSessionToRemoteHost \
+  --parameters '{"host":["10.0.2.50"],"portNumber":["5432"],"localPortNumber":["5432"]}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ec2-trust.json</dt><dd>trust policy: EC2 instances may assume this role (lesson <a href="../aws/iam-roles.html">IAM roles</a>)</dd><dt>AmazonSSMManagedInstanceCore</dt><dd>the minimum the SSM Agent needs to register and accept sessions</dd><dt>create-instance-profile / add-role-to-instance-profile</dt><dd>the wrapper that lets an EC2 instance carry a role</dd><dt>associate-iam-instance-profile</dt><dd>attach it to a running instance, no restart needed</dd><dt>describe-instance-information</dt><dd><code>PingStatus Online</code> means the agent is connected</dd><dt>start-session --target</dt><dd>an interactive shell as user <code>ssm-user</code></dd><dt>AWS-StartPortForwardingSessionToRemoteHost</dt><dd>like <code>ssh -L</code>: local port 5432 reaches <code>10.0.2.50:5432</code> through the instance</dd></dl>
+    <div class="code"><pre><code>i-0b2c3d4e5f6a7b8c9    Online    Ubuntu
+
+Starting session with SessionId: you-0a1b2c3d4e5f67890
+$ hostname -I
+10.0.2.104</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> a shell on the private server with no bastion, no port 22 and no key. To keep using <code>ssh</code>/<code>scp</code>, add to <code>~/.ssh/config</code>: <code>Host i-*</code> with <code>ProxyCommand aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>EC2 Instance Connect Endpoint (EIC Endpoint)</h3>
+  <p>Launched in 2023, an <b>EC2 Instance Connect Endpoint</b> is a managed network interface you place in a private subnet. Your CLI opens a WebSocket tunnel over HTTPS to the endpoint, authenticated and authorised by IAM (<code>ec2-<wbr>instance-<wbr>connect:<wbr>OpenTunnel</code>), and the endpoint forwards the TCP connection to the instance's private IP on port 22 (or 3389 for Windows RDP). It is real SSH, so your tools work, but nothing in the VPC faces the internet and the instance needs no agent and no NAT. There is no hourly charge for the endpoint.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Three ways into the private server. Bastion: laptop to bastion port 22 through the internet gateway, then SSH to the private server. Session Manager: the SSM agent on the private server makes an outbound HTTPS connection to the Systems Manager service; the laptop connects to the same service with IAM; no inbound port. EIC Endpoint: the laptop opens an IAM-authorised HTTPS tunnel to the EC2 Instance Connect service, which reaches an endpoint in the private subnet that forwards to port 22 on the private IP.">
+      <defs><marker id="bh-ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="110" width="110" height="70" rx="10" class="d-box"/>
+      <text x="65" y="140" text-anchor="middle" class="d-tb">Laptop</text>
+      <text x="65" y="160" text-anchor="middle" class="d-ts">AWS CLI + IAM</text>
+      <rect x="440" y="20" width="250" height="260" rx="14" class="d-box d-dash"/>
+      <text x="454" y="40" class="d-th">VPC · private subnet</text>
+      <rect x="560" y="120" width="120" height="60" rx="10" class="d-soft"/>
+      <text x="620" y="146" text-anchor="middle" class="d-tb">Private EC2</text>
+      <text x="620" y="166" text-anchor="middle" class="d-ts">no public IP</text>
+      <rect x="454" y="54" width="90" height="44" rx="8" class="d-box"/>
+      <text x="499" y="81" text-anchor="middle" class="d-t">bastion</text>
+      <rect x="454" y="214" width="90" height="50" rx="8" class="d-soft"/>
+      <text x="499" y="236" text-anchor="middle" class="d-t">EIC</text>
+      <text x="499" y="254" text-anchor="middle" class="d-ts">endpoint</text>
+      <rect x="230" y="122" width="150" height="46" rx="10" class="d-soft"/>
+      <text x="305" y="150" text-anchor="middle" class="d-tb">Systems Manager</text>
+      <rect x="230" y="222" width="150" height="46" rx="10" class="d-soft"/>
+      <text x="305" y="250" text-anchor="middle" class="d-tb">EIC service</text>
+      <line x1="120" y1="120" x2="452" y2="76" class="d-line" marker-end="url(#bh-ar6)"/>
+      <text x="134" y="72" class="d-tm">1 ssh :22 in (open port)</text>
+      <line x1="544" y1="80" x2="590" y2="118" class="d-line" marker-end="url(#bh-ar6)"/>
+      <line x1="120" y1="145" x2="228" y2="145" class="d-hue" marker-end="url(#bh-ar6)"/>
+      <line x1="558" y1="150" x2="382" y2="150" class="d-hue" marker-end="url(#bh-ar6)"/>
+      <text x="454" y="198" class="d-tm">2 dials out</text>
+      <line x1="120" y1="170" x2="228" y2="240" class="d-hue" marker-end="url(#bh-ar6)"/>
+      <line x1="380" y1="245" x2="452" y2="240" class="d-hue" marker-end="url(#bh-ar6)"/>
+      <line x1="544" y1="232" x2="600" y2="182" class="d-hue" marker-end="url(#bh-ar6)"/>
+      <text x="200" y="290" class="d-tm">3 HTTPS tunnel → endpoint → private IP :22</text>
+    </svg>
+    <figcaption>(1) A bastion needs an inbound port open on the internet. (2) Session Manager needs no inbound port: the agent connects out and your session rides on that connection. (3) EIC Endpoint keeps everything private and authorises each tunnel with IAM; the instance sees an ordinary SSH connection from the endpoint.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create an EIC Endpoint in the private subnet, allow it to reach port 22 on the private server, and connect.</p>
+    <div class="code"><pre><code>EICE_SG=$(aws ec2 create-security-group --vpc-id "$VPC_ID" \
+  --group-name aws-demo-eice-sg --description "EC2 Instance Connect Endpoint" \
+  --query GroupId --output text)
+aws ec2 revoke-security-group-egress --group-id "$EICE_SG" \
+  --ip-permissions 'IpProtocol=-1,IpRanges=[{CidrIp=0.0.0.0/0}]'
+aws ec2 authorize-security-group-egress --group-id "$EICE_SG" \
+  --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,UserIdGroupPairs=[{GroupId=$PRIV_SG}]"
+aws ec2 authorize-security-group-ingress --group-id "$PRIV_SG" \
+  --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,UserIdGroupPairs=[{GroupId=$EICE_SG}]"
+
+aws ec2 create-instance-connect-endpoint --subnet-id "$PRIV_SUBNET" \
+  --security-group-ids "$EICE_SG" \
+  --tag-specifications 'ResourceType=instance-connect-endpoint,Tags=[{Key=Name,Value=aws-demo-eice}]'
+
+# when State is create-complete (a few minutes):
+aws ec2-instance-connect ssh --instance-id "$PRIV_ID" \
+  --connection-type eice --os-user ubuntu</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws-demo-eice-sg</dt><dd>the endpoint's own security group; it needs no inbound rules</dd><dt>revoke / authorize-security-group-egress</dt><dd>replace "all outbound" with "only port 22 to the private servers' group" (least privilege)</dd><dt>ingress on $PRIV_SG from $EICE_SG</dt><dd>the private server accepts SSH from the endpoint</dd><dt>create-instance-connect-endpoint</dt><dd>places the endpoint's network interface in that subnet; it can reach any instance in the VPC that its SG rules allow</dd><dt>ec2-instance-connect ssh --connection-type eice</dt><dd>opens the tunnel and SSHes through it; it pushes a one-time public key valid for 60 seconds (the Ubuntu AMI includes the <code>ec2-instance-connect</code> package), or pass <code>--private-key-file</code> to use your own key</dd></dl>
+    <p class="result"><b>You'll see</b> a normal Ubuntu login prompt on <code>ip-10-0-2-104</code>. For <code>scp</code> or other tools, run <code>aws ec2-instance-connect open-tunnel --instance-id … --local-port 2222</code> and connect to <code>localhost:2222</code>. Quotas to know: one endpoint per VPC by default, 20 concurrent connections each, tunnels last at most one hour.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>The EIC Endpoint, and an IAM policy that lets a group of engineers open tunnels only to instances tagged for the demo.</p>
+    <div class="code"><pre><code>resource "aws_ec2_instance_connect_endpoint" "eice" {
+  subnet_id          = aws_subnet.private.id
+  security_group_ids = [aws_security_group.eice.id]
+  preserve_client_ip = false
+  tags               = { Name = "aws-demo-eice" }
+}
+
+data "aws_iam_policy_document" "eice_users" {
+  statement {
+    actions   = ["ec2-instance-connect:OpenTunnel"]
+    resources = [aws_ec2_instance_connect_endpoint.eice.arn]
+    condition {
+      test     = "NumericEquals"
+      variable = "ec2-instance-connect:remotePort"
+      values   = ["22"]
+    }
+  }
+  statement {
+    actions   = ["ec2-instance-connect:SendSSHPublicKey"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Project"
+      values   = ["aws-demo"]
+    }
+  }
+  statement {
+    actions   = ["ec2:DescribeInstances", "ec2:DescribeInstanceConnectEndpoints"]
+    resources = ["*"]
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_ec2_instance_connect_endpoint</dt><dd>one per VPC is enough; it reaches instances in other subnets too if security groups allow</dd><dt>preserve_client_ip = false</dt><dd>the instance sees the endpoint's private IP as the source, so SG rules can reference the endpoint's group</dd><dt>OpenTunnel + remotePort 22</dt><dd>may open tunnels through this endpoint, only to port 22</dd><dt>SendSSHPublicKey with ResourceTag</dt><dd>may push a temporary key only to instances tagged <code>Project=aws-demo</code></dd><dt>Describe…</dt><dd>read-only calls the CLI needs to find the instance and endpoint</dd></dl>
+    <p class="result"><b>Attach</b> the policy document to a group or permission set with <code>aws_iam_policy</code>. Remove someone from the group and their access ends at once; no keys to rotate.</p>
+  </div>
+
+  <h3><span class="dot"></span>Which one?</h3>
+  <div class="tbl"><table>
+    <tr><th></th><th>Bastion host</th><th>Session Manager</th><th>EIC Endpoint</th></tr>
+    <tr><td>Inbound port on the internet</td><td>yes, 22</td><td>none</td><td>none</td></tr>
+    <tr><td>Server to patch</td><td>yes</td><td>no</td><td>no</td></tr>
+    <tr><td>Who may connect</td><td>whoever holds a key</td><td>IAM</td><td>IAM (+ SSH key, often temporary)</td></tr>
+    <tr><td>Needs on the instance</td><td>sshd</td><td>SSM Agent + instance role + path to SSM</td><td>sshd only</td></tr>
+    <tr><td>Session recording</td><td>DIY</td><td>built in (S3 / CloudWatch)</td><td>CloudTrail logs each tunnel</td></tr>
+    <tr><td>Cost</td><td>instance + public IP</td><td>free (endpoints cost if no NAT)</td><td>free</td></tr>
+    <tr><td>Good for</td><td>learning; tools that need a plain SSH host</td><td>fleet access, audited shells, port forwarding</td><td>SSH/RDP habits, private subnets with no internet</td></tr>
+  </table></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Would you build a bastion today?" Usually not. Session Manager removes inbound ports and SSH keys, controls access with IAM and records sessions; EIC Endpoint gives real SSH to private IPs without a public host. A bastion still appears for third-party tools that need a plain SSH jump host, or in exams, and then it is locked to known IP ranges, holds no keys, and private SGs reference its security group.</p></div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Everything as code</div><h2>The whole build in Terraform, costs, and teardown</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>One complete Terraform configuration for chapters 3–9</li><li>Outputs that print the ready-made <code>ssh -J</code> command</li><li>What the build costs per hour and per month</li><li>Deleting everything, with Terraform or the CLI, in the right order</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=4380">Rahul Wagh · 1:13:00 · wrap-up</a><a class="watch" href="https://youtu.be/pI6glWVEkcY?t=1884">Bastion video · 31:24 · recap</a></div>
+
+  <p>Both videos end with a recap of the same list: VPC, internet gateway, public subnet, private subnet, route tables, (NAT gateway), the bastion and the private instance. Clicking it together once teaches you what each piece does. After that, you describe it in code so it can be rebuilt, reviewed and deleted in one command. Make a new folder, save the two files below, and run it.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span><code>main.tf</code>: the complete network and both servers from this page, with SSH locked to your IP and the private server reachable only from the bastion's security group.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.6"
+  required_providers {
+    aws = { source = "hashicorp/aws", version = "~&gt; 6.0" }
+  }
+}
+
+provider "aws" {
+  region = var.region
+  default_tags { tags = { Project = "aws-demo" } }
+}
+
+variable "region"         { default = "eu-north-1" }
+variable "my_ip_cidr"     { description = "your IP as x.x.x.x/32" }
+variable "public_key_path" { default = "~/.ssh/aws-demo-key.pub" }
+
+data "aws_availability_zones" "az" { state = "available" }
+
+data "aws_ssm_parameter" "ubuntu" {
+  name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+}
+
+# ---------- network ----------
+resource "aws_vpc" "demo" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+  tags                 = { Name = "aws-demo-vpc" }
+}
+
+resource "aws_subnet" "public" {
+  vpc_id                  = aws_vpc.demo.id
+  cidr_block              = "10.0.1.0/24"
+  availability_zone       = data.aws_availability_zones.az.names[0]
+  map_public_ip_on_launch = true
+  tags                    = { Name = "aws-demo-public-subnet" }
+}
+
+resource "aws_subnet" "private" {
+  vpc_id            = aws_vpc.demo.id
+  cidr_block        = "10.0.2.0/24"
+  availability_zone = data.aws_availability_zones.az.names[1]
+  tags              = { Name = "aws-demo-private-subnet" }
+}
+
+resource "aws_internet_gateway" "igw" {
+  vpc_id = aws_vpc.demo.id
+  tags   = { Name = "aws-demo-igw" }
+}
+
+resource "aws_eip" "nat" {
+  domain = "vpc"
+  tags   = { Name = "aws-demo-nat-eip" }
+}
+
+resource "aws_nat_gateway" "nat" {
+  allocation_id = aws_eip.nat.id
+  subnet_id     = aws_subnet.public.id
+  tags          = { Name = "aws-demo-nat-gateway" }
+  depends_on    = [aws_internet_gateway.igw]
+}
+
+resource "aws_route_table" "public" {
+  vpc_id = aws_vpc.demo.id
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.igw.id
+  }
+  tags = { Name = "aws-demo-public-route-table" }
+}
+
+resource "aws_route_table" "private" {
+  vpc_id = aws_vpc.demo.id
+  route {
+    cidr_block     = "0.0.0.0/0"
+    nat_gateway_id = aws_nat_gateway.nat.id
+  }
+  tags = { Name = "aws-demo-private-route-table" }
+}
+
+resource "aws_route_table_association" "public" {
+  subnet_id      = aws_subnet.public.id
+  route_table_id = aws_route_table.public.id
+}
+
+resource "aws_route_table_association" "private" {
+  subnet_id      = aws_subnet.private.id
+  route_table_id = aws_route_table.private.id
+}
+
+# ---------- security groups ----------
+resource "aws_security_group" "bastion" {
+  name        = "aws-demo-bastion-sg"
+  description = "SSH to bastion from my IP"
+  vpc_id      = aws_vpc.demo.id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "bastion_ssh" {
+  security_group_id = aws_security_group.bastion.id
+  ip_protocol       = "tcp"
+  from_port         = 22
+  to_port           = 22
+  cidr_ipv4         = var.my_ip_cidr
+}
+
+resource "aws_vpc_security_group_ingress_rule" "bastion_icmp" {
+  security_group_id = aws_security_group.bastion.id
+  ip_protocol       = "icmp"
+  from_port         = -1
+  to_port           = -1
+  cidr_ipv4         = var.my_ip_cidr
+}
+
+resource "aws_security_group" "private" {
+  name        = "aws-demo-private-sg"
+  description = "SSH only from the bastion"
+  vpc_id      = aws_vpc.demo.id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "private_ssh" {
+  security_group_id            = aws_security_group.private.id
+  ip_protocol                  = "tcp"
+  from_port                    = 22
+  to_port                      = 22
+  referenced_security_group_id = aws_security_group.bastion.id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "private_icmp" {
+  security_group_id = aws_security_group.private.id
+  ip_protocol       = "icmp"
+  from_port         = -1
+  to_port           = -1
+  cidr_ipv4         = aws_subnet.public.cidr_block
+}
+
+resource "aws_vpc_security_group_egress_rule" "all_out" {
+  for_each          = { bastion = aws_security_group.bastion.id, private = aws_security_group.private.id }
+  security_group_id = each.value
+  ip_protocol       = "-1"
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+# ---------- servers ----------
+resource "aws_key_pair" "demo" {
+  key_name   = "aws-demo-key"
+  public_key = file(pathexpand(var.public_key_path))
+}
+
+resource "aws_instance" "bastion" {
+  ami                    = data.aws_ssm_parameter.ubuntu.value
+  instance_type          = "t3.micro"
+  subnet_id              = aws_subnet.public.id
+  vpc_security_group_ids = [aws_security_group.bastion.id]
+  key_name               = aws_key_pair.demo.key_name
+  metadata_options { http_tokens = "required" }
+  tags = { Name = "aws-demo-bastion" }
+}
+
+resource "aws_instance" "private" {
+  ami                         = data.aws_ssm_parameter.ubuntu.value
+  instance_type               = "t3.micro"
+  subnet_id                   = aws_subnet.private.id
+  vpc_security_group_ids      = [aws_security_group.private.id]
+  key_name                    = aws_key_pair.demo.key_name
+  associate_public_ip_address = false
+  metadata_options { http_tokens = "required" }
+  depends_on                  = [aws_route_table_association.private]
+  tags = { Name = "aws-demo-ec2-private" }
+}
+
+# ---------- outputs ----------
+output "bastion_public_ip" { value = aws_instance.bastion.public_ip }
+output "private_ip"        { value = aws_instance.private.private_ip }
+output "nat_public_ip"     { value = aws_eip.nat.public_ip }
+output "ssh_command" {
+  value = "ssh -J ubuntu@${aws_instance.bastion.public_ip} ubuntu@${aws_instance.private.private_ip}"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>variable "my_ip_cidr"</dt><dd>no default, so Terraform makes you supply it; this is the bastion's only allowed source</dd><dt>data "aws_availability_zones"</dt><dd>picks the first two zones of whatever Region you choose, so the file isn't tied to Stockholm</dd><dt>data "aws_ssm_parameter" "ubuntu"</dt><dd>reads Canonical's public parameter for the current Ubuntu 24.04 AMI</dd><dt>map_public_ip_on_launch = true</dt><dd>the subnet setting behind "Auto-assign public IP: Enable" for every instance launched in it</dd><dt>route { nat_gateway_id }</dt><dd>the private subnet's default route to the NAT</dd><dt>aws_vpc_security_group_ingress_rule</dt><dd>one resource per rule, the current recommended style (the old inline <code>ingress {}</code> blocks still work but are harder to change safely)</dd><dt>referenced_security_group_id</dt><dd>the security-group reference: SSH only from the bastion's group</dd><dt>cidr_ipv4 = aws_subnet.public.cidr_block</dt><dd>ICMP from the public subnet, as in the video</dd><dt>aws_vpc_security_group_egress_rule all_out</dt><dd>new groups created by Terraform start with <b>no</b> outbound rule, unlike the console; this restores "all outbound" for both</dd><dt>aws_key_pair</dt><dd>uploads <b>your</b> public key; the private key never leaves your laptop (better than letting AWS generate one)</dd><dt>metadata_options http_tokens = "required"</dt><dd>IMDSv2 only</dd><dt>depends_on private association</dt><dd>start the private server only after its route to the NAT exists, so its first-boot updates succeed</dd><dt>output "ssh_command"</dt><dd>prints the ready-to-paste ProxyJump command</dd></dl>
+    <p class="result"><b>Note</b> that the private server has no instance role here; add the Session Manager profile or the EIC Endpoint from chapter 11 if you want those.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>Create a key on your laptop, apply, and connect through the bastion.</p>
+    <div class="code"><pre><code>ssh-keygen -t ed25519 -f ~/.ssh/aws-demo-key -C aws-demo -N ''
+ssh-add ~/.ssh/aws-demo-key
+
+terraform init
+terraform apply -var "my_ip_cidr=$(curl -s https://checkip.amazonaws.com)/32"
+
+$(terraform output -raw ssh_command)</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ssh-keygen -t ed25519 -f … -N ''</dt><dd>make a key pair on your laptop: private <code>~/.ssh/aws-demo-key</code>, public <code>.pub</code>; <code>-N ''</code> means no passphrase (use one for real keys)</dd><dt>ssh-add</dt><dd>load it into the agent so <code>ssh -J</code> uses it for both hops</dd><dt>terraform init</dt><dd>downloads the AWS provider 6.x</dd><dt>apply -var</dt><dd>passes your current IP; review the plan and type <code>yes</code></dd><dt>$(terraform output -raw ssh_command)</dt><dd>runs the printed <code>ssh -J</code> command</dd></dl>
+    <div class="code"><pre><code>Plan: 21 to add, 0 to change, 0 to destroy.
+...
+Apply complete! Resources: 21 added, 0 changed, 0 destroyed.
+
+Outputs:
+bastion_public_ip = "13.53.88.21"
+nat_public_ip = "13.50.172.193"
+private_ip = "10.0.2.104"
+ssh_command = "ssh -J ubuntu@13.53.88.21 ubuntu@10.0.2.104"</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Then</b> on the private server, <code>curl -s ipinfo.io/ip</code> prints the <code>nat_public_ip</code>. Same result as the videos, from two commands.</p>
+  </div>
+
+  <h3><span class="dot"></span>What it costs</h3>
+  <div class="tbl"><table>
+    <tr><th>Resource</th><th>Rough price (2026, e.g. eu-north-1 / us-east-1)</th><th>Per month if left running</th></tr>
+    <tr><td>NAT gateway</td><td>~$0.045–0.05 / hour + ~$0.045 / GB processed</td><td>~$33–36 + data</td></tr>
+    <tr><td>2 × t3.micro</td><td>~$0.0104–0.0108 / hour each (free tier may cover)</td><td>~$15 together</td></tr>
+    <tr><td>2 public IPv4 (bastion + NAT EIP)</td><td>$0.005 / hour each</td><td>~$7.30</td></tr>
+    <tr><td>2 × 8 GiB gp3</td><td>~$0.08 / GiB-month</td><td>~$1.30</td></tr>
+    <tr><td>VPC, subnets, route tables, IGW, SGs</td><td>free</td><td>$0</td></tr>
+  </table></div>
+  <p>About <b>$0.08 per hour</b> in total. An hour of practice costs a few cents; a forgotten weekend costs a few dollars; a forgotten month costs about $60. Check the <a href="https://aws.amazon.com/vpc/pricing/">VPC pricing page</a> for your Region.</p>
+
+  <h3><span class="dot"></span>Teardown</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span>Delete everything this configuration created.</p>
+    <div class="code"><pre><code>terraform destroy -var "my_ip_cidr=0.0.0.0/32"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>destroy</dt><dd>removes all 21 resources in reverse dependency order</dd><dt>-var my_ip_cidr=…</dt><dd>the variable is still required; any value works for destroy</dd></dl>
+    <p class="result"><b>You'll see</b> <code>Destroy complete! Resources: 21 destroyed.</code> (about two minutes, mostly the NAT gateway).</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>If you built it by hand (console or chapters 3–7), delete in this order. Things that depend on others go first.</p>
+    <div class="code"><pre><code>aws ec2 terminate-instances --instance-ids "$BASTION_ID" "$PRIV_ID"
+aws ec2 wait instance-terminated --instance-ids "$BASTION_ID" "$PRIV_ID"
+
+aws ec2 delete-nat-gateway --nat-gateway-id "$NAT_ID"
+aws ec2 wait nat-gateway-deleted --nat-gateway-ids "$NAT_ID"
+aws ec2 release-address --allocation-id "$EIP_ALLOC"
+
+aws ec2 delete-security-group --group-id "$PRIV_SG"
+aws ec2 delete-security-group --group-id "$BASTION_SG"
+aws ec2 delete-key-pair --key-name aws-demo-key
+
+aws ec2 delete-subnet --subnet-id "$PUB_SUBNET"
+aws ec2 delete-subnet --subnet-id "$PRIV_SUBNET"
+aws ec2 delete-route-table --route-table-id "$PUB_RT"
+aws ec2 delete-route-table --route-table-id "$PRIV_RT"
+aws ec2 detach-internet-gateway --internet-gateway-id "$IGW_ID" --vpc-id "$VPC_ID"
+aws ec2 delete-internet-gateway --internet-gateway-id "$IGW_ID"
+aws ec2 delete-vpc --vpc-id "$VPC_ID"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terminate first</dt><dd>instances hold network interfaces in the subnets and use the security groups</dd><dt>wait nat-gateway-deleted, then release-address</dt><dd>the Elastic IP can't be released while the NAT still uses it; an unreleased EIP keeps billing</dd><dt>private SG before bastion SG</dt><dd>the private group's rule references the bastion group, so the bastion group can't be deleted while that rule exists</dd><dt>subnets before route tables</dt><dd>deleting a subnet removes its association; a table with associations can't be deleted</dd><dt>detach, then delete the IGW</dt><dd>an attached gateway can't be deleted, and the VPC can't be deleted while one is attached</dd><dt>delete-vpc last</dt><dd>also removes the main route table, default NACL and default SG</dd></dl>
+    <p class="result"><b>Check</b> with <code>aws ec2 describe-addresses</code> and <code>aws ec2 describe-nat-gateways --filter Name=<wbr>state,<wbr>Values=<wbr>available</code> that nothing billable is left. In the console, deleting the VPC from <b>Your VPCs → Actions → Delete VPC</b> also deletes its subnets, route tables, IGW and security groups, but you must terminate instances and delete the NAT gateway first.</p>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p>A VPC build is always the same chain: VPC → subnets → internet gateway (attached to the VPC) → route tables (routes + associations) → NAT gateway with an Elastic IP in the public subnet → instances with the right security groups. Access to the private side is one guarded door: a bastion that holds no keys and is open only to you, or no open door at all with Session Manager or EIC Endpoint.</p></div>
+  <p>Next, lesson <a href="connecting-vpcs.html">Connecting VPCs: peering &amp; Transit Gateway</a> takes this single VPC and connects it to others. The hands-on lab <a href="lab-aws-networking.html">a two-tier VPC with a bastion and private API</a> puts this page to work.</p>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of both videos this page uses, in order, and where this page explains it. Tap a time to open the video there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>2 videos · 32 min + 41 min range</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>What is Bastion Host and why it is so important? - Step by Step tutorial (Part-6)</b><small>Rahul Wagh · 32:11 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>Explains the bastion host with a castle, a guarded tunnel and an intruder, maps it onto a VPC with public and private subnets, then builds the environment in the console: a VPC (<code>12.0.0.0/16</code>), an internet gateway, public and private subnets, a public route table with <code>0.0.0.0/0 → IGW</code>, a private route table with only the local route, a bastion instance in the public subnet with SSH open, and a private instance whose security group allows SSH only from the public subnet's range. It SSHes to the bastion, copies the private key onto it, and SSHes on to the private instance's private IP.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>The bastion always sits in the public subnet; it is the only way into the private network.</li><li>A subnet's route table decides whether it has internet access.</li><li>The private route table needs only the local route for the bastion hop to work.</li><li>The private instance's SSH rule should name the bastion's location as its source.</li><li>The video copies the private key to the bastion; this page replaces that with ProxyJump (chapter 9).</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=0">0:00</a></td><td>Intro: the concept first, with a simple example (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=26">0:26</a></td><td>Castle, tunnel, intruder; a heavily guarded tunnel (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=53">0:53</a></td><td>Invalid access is stopped; the tunnel does all security checks (<a href="#ch1">ch 1</a>, <a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=79">1:19</a></td><td>Tunnel = bastion host, castle = AWS environment; user reaches the IGW (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=106">1:46</a></td><td>Bastion is always in the public subnet (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=133">2:13</a></td><td>All users pass the bastion to reach the private subnet (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=185">3:05</a></td><td>Target architecture; AWS account boundary; VPC = virtual data centre (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=239">3:59</a></td><td>Create VPC: VPC only, name test-vpc, IP range for resources (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=265">4:25</a></td><td>CIDR 12.0.0.0/16, pay careful attention; tags (<a href="#ch2">ch 2</a>, <a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=290">4:50</a></td><td>Two VPCs listed: yours and the default VPC (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=315">5:15</a></td><td>Internet gateway next, found under VPC (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=340">5:40</a></td><td>Ignore the default IGW; create igw-test (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=367">6:07</a></td><td>IGW not attached yet (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=394">6:34</a></td><td>Actions → Attach to VPC (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=419">6:59</a></td><td>Create subnet; ignore default subnets (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=445">7:25</a></td><td>Select the VPC; name the subnet (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=472">7:52</a></td><td>"1a" suffix and AZ eu-central-1a (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=498">8:18</a></td><td>Subnet range: instances get IPs from it; 12.0.1.0 (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=524">8:44</a></td><td>Public subnet done; add the private one in the same form (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=549">9:09</a></td><td>Private subnet, 1a, range 12.0.3.0/24 (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=574">9:34</a></td><td>Review and Create subnet (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=601">10:01</a></td><td>Route tables needed to route traffic to the subnets (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=626">10:26</a></td><td>Create route table; ignore defaults (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=652">10:52</a></td><td>Name test-public-rt, select VPC (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=705">11:45</a></td><td>Subnet association → public subnet (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=731">12:11</a></td><td>Public table needs internet access (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=783">13:03</a></td><td>Routes → Edit → Add route 0.0.0.0/0 (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=809">13:29</a></td><td>Target: the internet gateway; save (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=835">13:55</a></td><td>Recap: users need internet to reach the bastion (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=861">14:21</a></td><td>Create test-private-rt (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=887">14:47</a></td><td>Private table keeps only the local route (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=912">15:12</a></td><td>Public ↔ private reachable inside the VPC; associate private subnet (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=967">16:07</a></td><td>Two EC2 instances: tunnel and castle (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=994">16:34</a></td><td>Launch "test-ec2-public-instance", Ubuntu (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1020">17:00</a></td><td>Free tier for demo; 64-bit; t2.micro (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1045">17:25</a></td><td>Create key pair: public and private key (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1098">18:18</a></td><td>.pem downloads; public key attached to the instance (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1124">18:44</a></td><td>Uses an existing key; network settings matter (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1150">19:10</a></td><td>Edit network: test-vpc, public subnet (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1176">19:36</a></td><td>Auto-assign public IP: enable (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1204">20:04</a></td><td>Security group public-instance-sg (<a href="#ch6">ch 6</a>, <a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1230">20:30</a></td><td>SSH rule, port 22; 8 GB; launch (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1281">21:21</a></td><td>Pending → running; running filter (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1309">21:49</a></td><td>Rename with a "bastion" suffix (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1335">22:15</a></td><td>Launch "test-ec2-private-instance" (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1361">22:41</a></td><td>Same key pair; test-vpc, private subnet (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1387">23:07</a></td><td>No public IP; private SG (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1413">23:33</a></td><td>SSH source = where the bastion lives (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1440">24:00</a></td><td>Custom source 12.0.1.0/24 (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1466">24:26</a></td><td>Launch; both instances running (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1517">25:17</a></td><td>Copy bastion public IP; Connect page (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1544">25:44</a></td><td>Identify your private key file (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1597">26:37</a></td><td><code>chmod 400</code> the key (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1622">27:02</a></td><td>Edit the example ssh command to match the key name (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1648">27:28</a></td><td><code>-i</code>, user ubuntu, public IP; yes; logged in (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1673">27:53</a></td><td>Bastion's private IP in the public range (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1699">28:19</a></td><td>Same key for both instances; copy it to the bastion (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1724">28:44</a></td><td><code>cat</code> the key, copy contents (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1752">29:12</a></td><td>Create file on bastion, paste in vi, save (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1778">29:38</a></td><td><code>chmod 400</code>; key now on the bastion (<a href="#ch8">ch 8</a>; the risk is explained there)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1803">30:03</a></td><td>Private instance has no public IP; copy private IP (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1830">30:30</a></td><td><code>ssh -i key ubuntu@private-ip</code> (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1856">30:56</a></td><td>Logged in to 12.0.3.192 (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1884">31:24</a></td><td>Recap of the whole setup (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/pI6glWVEkcY?t=1909">31:49</a></td><td>Outro and channel plans (skipped)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>AWS EC2 Full Course | From Beginner to Expert | Deploy Real-Time Projects on AWS</b><small>Rahul Wagh · 5:53:35 · range used 33:05 – 1:13:42 · chapter 3 "Setting Up EC2 with VPC, Subnet, Route Table, Internet Gateway"</small></span></summary>
+    <div class="vbody">
+      <p>A console build of a complete VPC: a <code>11.0.0.0/16</code> VPC with a CIDR calculator explanation, a public subnet in eu-north-1a and a private subnet in eu-north-1b, an internet gateway, public and private route tables with associations, a NAT gateway with an Elastic IP, then an Ubuntu instance in each subnet with SSH and ICMP rules. It proves the public instance is reachable and can reach the internet, the private one can't be reached from outside but can from the public instance, then hops in by copying the key and shows the private instance reaching the internet through the NAT gateway.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Lower prefix number, more addresses: /16 = 65,536, /24 = 256, /32 = 1.</li><li>The IGW gives two-way internet; the NAT gateway one-way, for private servers.</li><li>The NAT gateway goes in the public subnet, needs an Elastic IP, and is not free.</li><li>Route tables only work once they are associated with subnets and have the right routes.</li><li>Private instances get no public IP and are reachable only from inside the VPC.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=1985">33:05</a></td><td>Chapter goals: VPC, CIDR, subnets, IGW, NAT, EIP, route tables (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2023">33:43</a></td><td>AWS account box; VPC range 11.0.0.0/16 (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2050">34:10</a></td><td>Create VPC: VPC only vs VPC and more (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2076">34:36</a></td><td>Name aws-demo-vpc, CIDR /16 (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2102">35:02</a></td><td>Tenancy default, tags, create (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2128">35:28</a></td><td>CIDR calculator demo (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2155">35:55</a></td><td>/16 gives 65,536 addresses (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2180">36:20</a></td><td>/8 more, /32 exactly one (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2231">37:11</a></td><td>Subnets smaller than the VPC; lower number, more IPs (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2285">38:05</a></td><td>/24 = 256; public .1.0 and private .2.0 (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2310">38:30</a></td><td>Only the last number changes, 0–255 (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2335">38:55</a></td><td>Create subnet, select the VPC (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2361">39:21</a></td><td>Public subnet name, AZ eu-north-1a (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2387">39:47</a></td><td>CIDR /24, 256 IPs shown (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2413">40:13</a></td><td>Add private subnet (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2439">40:39</a></td><td>AZ 1b, .2.0/24; create (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2466">41:06</a></td><td>What an internet gateway is; public subnet meaning (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2493">41:33</a></td><td>Public resources reachable via the IGW (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2518">41:58</a></td><td>Never for the private subnet; find IGW in the menu (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2544">42:24</a></td><td>Create aws-demo-igw; detached (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2570">42:50</a></td><td>Actions → Attach to VPC (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2597">43:17</a></td><td>Route tables give the subnet its internet path (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2623">43:43</a></td><td>Create route table (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2649">44:09</a></td><td>aws-demo-public-route-table (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2675">44:35</a></td><td>aws-demo-private-route-table (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2702">45:02</a></td><td>Associate public table with public subnet (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2729">45:29</a></td><td>Associate private table; next the IGW route (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2756">45:56</a></td><td>Why the route is needed (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2781">46:21</a></td><td>Edit routes → 0.0.0.0/0 → IGW (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2807">46:47</a></td><td>Meaning of 0.0.0.0/0 (corrected in <a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2835">47:15</a></td><td>Save; IGW route active (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2860">47:40</a></td><td>NAT gateway is for the private subnet (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2885">48:05</a></td><td>IGW two-way, NAT one-way (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2913">48:33</a></td><td>Outside can't reach private resources (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2940">49:00</a></td><td>Use case: OS and package updates for EC2/RDS (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=2991">49:51</a></td><td>NAT gateway is not free; remove when unused (<a href="#ch5">ch 5</a>, <a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3016">50:16</a></td><td>Create NAT; must be in the public subnet (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3043">50:43</a></td><td>Select public subnet; needs an Elastic IP (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3069">51:09</a></td><td>Allocate EIP 13.50.172.193; create (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3096">51:36</a></td><td>Pending → available (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3122">52:02</a></td><td>Private route table: add route (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3147">52:27</a></td><td>0.0.0.0/0 → NAT; save (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3173">52:53</a></td><td>Revise: NAT in private table, IGW in public (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3200">53:20</a></td><td>Plan for the two instances and expected tests (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3252">54:12</a></td><td>Launch public instance: Ubuntu, 64-bit, t3.micro (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3278">54:38</a></td><td>Key pair: private downloaded, public on instance (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3303">55:03</a></td><td>Create key for the public EC2 (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3328">55:28</a></td><td>Move key into an aws-demo folder (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3382">56:22</a></td><td>Network: VPC, public subnet, public IP on (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3409">56:49</a></td><td>SG: SSH 22 and ICMP from anywhere (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3436">57:16</a></td><td>8 GB; launch; running (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3487">58:07</a></td><td>Launch private instance; new key pair (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3513">58:33</a></td><td>Private subnet; no public IP (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3564">59:24</a></td><td>ICMP from the public subnet's range (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3616">1:00:16</a></td><td>Reachable from the public subnet, not from outside (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3668">1:01:08</a></td><td>Launch; both instances (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3693">1:01:33</a></td><td>Connect → SSH client (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3744">1:02:24</a></td><td><code>chmod 400</code> both keys (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3800">1:03:20</a></td><td>Paste ssh command from the key folder; logged in (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3825">1:03:45</a></td><td>IP .1.250 in three places (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3851">1:04:11</a></td><td>Ping the public IP from the laptop (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3877">1:04:37</a></td><td>curl google.com, then ipinfo.io (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3928">1:05:28</a></td><td>Two-way works; next, the private instance (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=3982">1:06:22</a></td><td>Private instance has no public IP (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=4008">1:06:48</a></td><td>Ping from the laptop times out (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=4035">1:07:15</a></td><td>Reachable within the VPC by SG rule (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=4060">1:07:40</a></td><td>Ping from the public instance works; how to log in? (<a href="#ch7">ch 7</a>, <a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=4086">1:08:06</a></td><td>Use the private EC2's key from the public EC2 (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=4138">1:08:58</a></td><td><code>cat</code> key; <code>touch</code> a file on the bastion (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=4167">1:09:27</a></td><td>Paste in vi; <code>chmod</code>; build the ssh command (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=4221">1:10:21</a></td><td>Key content error; recreate the file (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=4273">1:11:13</a></td><td>A missing character found; fixed (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=4301">1:11:41</a></td><td>Logged in to the private instance (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=4328">1:12:08</a></td><td><code>curl ipinfo.io</code> works from the private instance (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=4354">1:12:34</a></td><td>Request path through the route table to the NAT (<a href="#ch5">ch 5</a>, <a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=4380">1:13:00</a></td><td>Wrap-up of the networking setup (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=4408">1:13:28</a></td><td>Next chapter (user data) begins; belongs to another lesson</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Agent forwarding</dt><dd><code>ssh -A</code>: lets a remote host ask your laptop's SSH agent to sign logins; the key stays home.</dd>
+    <dt>Association (route table)</dt><dd>The link between a subnet and the one route table it uses.</dd>
+    <dt>Availability Zone (AZ)</dt><dd>One or more data centres in a Region; each subnet lives in exactly one.</dd>
+    <dt>Bastion host / jump box</dt><dd>A small, hardened server in a public subnet that is the only way to log in to private servers.</dd>
+    <dt>CIDR</dt><dd>Address-block notation <code>10.0.0.0/16</code>; the number after the slash is how many bits are fixed.</dd>
+    <dt>Default route</dt><dd><code>0.0.0.0/0</code> in a route table: matches anything no more specific route matches.</dd>
+    <dt>Default VPC</dt><dd>A ready-made VPC AWS creates in every Region; fine for tests, not for real builds.</dd>
+    <dt>EC2 Instance Connect Endpoint</dt><dd>Managed endpoint in a private subnet that tunnels IAM-authorised SSH/RDP to private IPs.</dd>
+    <dt>Elastic IP</dt><dd>A static public IPv4 address you allocate and keep until you release it.</dd>
+    <dt>ICMP</dt><dd>The protocol <code>ping</code> uses.</dd>
+    <dt>IMDSv2</dt><dd>Token-protected instance metadata service; set <code>HttpTokens=required</code>.</dd>
+    <dt>Instance profile</dt><dd>Wrapper that lets an EC2 instance carry an IAM role.</dd>
+    <dt>Internet gateway (IGW)</dt><dd>Attached to a VPC; gives two-way internet to resources with public IPs in subnets that route to it.</dd>
+    <dt>Key pair</dt><dd>Public key on the server, private key with you; used for SSH login.</dd>
+    <dt>Local route</dt><dd>The undeletable route for the VPC's own range; makes all subnets reach each other.</dd>
+    <dt>Longest prefix match</dt><dd>When several routes match, the most specific (largest prefix) wins.</dd>
+    <dt>Main route table</dt><dd>The table any subnet without an explicit association uses.</dd>
+    <dt>NAT gateway</dt><dd>Managed one-way exit: private servers start connections out; nothing can start one in.</dd>
+    <dt>Port forwarding (ssh -L)</dt><dd>Makes a local port reach a remote host:port through an SSH connection.</dd>
+    <dt>Private subnet</dt><dd>A subnet whose route table has no route to an internet gateway.</dd>
+    <dt>ProxyJump (ssh -J)</dt><dd>SSH through a jump host using a TCP tunnel; the session runs end to end from your laptop.</dd>
+    <dt>Public subnet</dt><dd>A subnet whose route table sends <code>0.0.0.0/0</code> to an internet gateway.</dd>
+    <dt>Reachability Analyzer</dt><dd>VPC tool that checks whether a path between two resources is open and names any blocker.</dd>
+    <dt>RFC 1918</dt><dd>The private IPv4 ranges: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16.</dd>
+    <dt>Route table</dt><dd>A list of destination → target rules a subnet uses to forward packets.</dd>
+    <dt>Security group</dt><dd>Stateful allow-list firewall attached to network interfaces.</dd>
+    <dt>Security group reference</dt><dd>A rule whose source is another security group instead of an address range.</dd>
+    <dt>Session Manager</dt><dd>Systems Manager feature giving shell and port-forwarding sessions over HTTPS with IAM, no inbound port.</dd>
+    <dt>SSH agent</dt><dd>Program on your laptop holding unlocked private keys for SSH to use.</dd>
+    <dt>SSM Agent</dt><dd>Software on an instance that connects out to Systems Manager.</dd>
+    <dt>Subnet</dt><dd>A slice of a VPC's range in one AZ; instances launch into subnets.</dd>
+    <dt>Tenancy</dt><dd>Default (shared hardware) or dedicated (hardware only for you).</dd>
+    <dt>VPC</dt><dd>Virtual Private Cloud: your isolated network in one AWS Region.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Your two subnets look identical. What single change makes one of them public?</summary><div><p>Associate it with a route table that has <code>0.0.0.0/0 → igw-…</code> (and give its instances public IPs). Names and checkboxes don't make a subnet public; the route does.</p></div></details>
+  <details class="q"><summary>How many addresses can servers use in a /24 subnet on AWS, and why not 256?</summary><div><p>251. AWS reserves the first four (network, VPC router, DNS, future use) and the last one in every subnet.</p></div></details>
+  <details class="q"><summary>You put the NAT gateway in the private subnet. It shows Available, but <code>apt update</code> on private servers hangs. Why?</summary><div><p>The NAT gateway itself needs a route to the internet gateway, which only the public subnet has. Delete it and create it in the public subnet, then point the private table's <code>0.0.0.0/0</code> at the new one.</p></div></details>
+  <details class="q"><summary>From your laptop, <code>ping 10.0.2.104</code> times out, but from the bastion it works. Explain both results.</summary><div><p>A private address isn't routable on the internet, and the private subnet has no IGW route or public IP, so the laptop can never reach it. The bastion is in the same VPC (local route) and the private SG allows ICMP from the public subnet's range.</p></div></details>
+  <details class="q"><summary>What command would you run to log in to 10.0.2.104 through a bastion at 13.53.88.21 without copying any key to the bastion?</summary><div><p><code>ssh -i ~/<wbr>aws-<wbr>demo/<wbr>aws-<wbr>demo-<wbr>key.<wbr>pem -J ubuntu@13.53.88.21 ubuntu@10.0.2.104</code>, or add <code>ProxyJump</code> to <code>~/.ssh/config</code> and run <code>ssh demo-private</code>.</p></div></details>
+  <details class="q"><summary>What is the risk of <code>ssh -A</code> compared with <code>ssh -J</code>?</summary><div><p>With <code>-A</code>, root on the bastion can use your forwarded agent to authenticate as you to other hosts while you're connected. With <code>-J</code> the bastion only forwards encrypted TCP and never gets access to your agent.</p></div></details>
+  <details class="q"><summary>The private server's SSH rule allows <code>10.0.1.0/24</code>. Why is "source = the bastion's security group" better?</summary><div><p>The CIDR lets in every interface in the public subnet (web servers, the NAT, anything added later). A security-group reference allows only interfaces carrying the bastion's group, and keeps working if the bastion is replaced with a new IP.</p></div></details>
+  <details class="q"><summary>Your home IP changed and SSH to the bastion now times out. What AWS CLI commands fix it?</summary><div><p>Find the old rule with <code>aws ec2 describe-<wbr>security-<wbr>group-<wbr>rules --filters Name=<wbr>group-<wbr>id,<wbr>Values=<wbr>sg-<wbr>…</code>, remove it with <code>revoke-<wbr>security-<wbr>group-<wbr>ingress -<wbr>-<wbr>security-<wbr>group-<wbr>rule-<wbr>ids sgr-…</code>, add <code>authorize-<wbr>security-<wbr>group-<wbr>ingress</code> with <code>CidrIp=$(curl -s https:<wbr>/<wbr>/<wbr>checkip.<wbr>amazonaws.<wbr>com)/<wbr>32</code> on port 22. Not <code>0.0.0.0/0</code>.</p></div></details>
+  <details class="q"><summary>What three things does a private instance need before <code>aws ssm start-session</code> works?</summary><div><p>The SSM Agent running; an instance profile with <code>AmazonSSMManagedInstanceCore</code> (or Default Host Management Configuration); and a network path to the SSM endpoints (NAT gateway or interface endpoints for ssm, ssmmessages, ec2messages). Plus the Session Manager plugin on your laptop.</p></div></details>
+  <details class="q"><summary>What command opens SSH to a private instance through an EC2 Instance Connect Endpoint?</summary><div><p><code>aws ec2-instance-connect ssh --instance-id i-… --connection-type eice --os-user ubuntu</code>, with an endpoint in the VPC, the instance's SG allowing 22 from the endpoint's SG, and IAM permission <code>ec2-<wbr>instance-<wbr>connect:<wbr>OpenTunnel</code>.</p></div></details>
+  <details class="q"><summary>Why should you not use the video's 11.0.0.0/16 for a VPC?</summary><div><p>It is public internet address space. Traffic from your VPC to real hosts in that range would be routed locally and never reach them. Use RFC 1918 private ranges like 10.0.0.0/16.</p></div></details>
+  <details class="q"><summary>In what order must you delete the NAT gateway and its Elastic IP, and why does it matter for cost?</summary><div><p>Delete the NAT gateway, wait for <code>deleted</code>, then <code>release-address</code>. The EIP can't be released while in use, and an allocated EIP keeps billing hourly until released.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/pI6glWVEkcY">What is Bastion Host and why it is so important? - Step by Step tutorial (Part-6)</a><small>Rahul Wagh · YouTube · whole video · a source of this page</small></li>
+    <li><a href="https://youtu.be/4dscVzCaXCU?t=1985">AWS EC2 Full Course | From Beginner to Expert | Deploy Real-Time Projects on AWS</a><small>Rahul Wagh · YouTube · 33:05 – 1:13:42 · a source of this page</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-cidr-blocks.html">VPC CIDR blocks</a><small>AWS docs · allowed sizes, RFC 1918 ranges</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html">Subnet CIDR blocks</a><small>AWS docs · the five reserved addresses</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Internet_Gateway.html">Enable internet access using an internet gateway</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Route_Tables.html">Configure route tables</a><small>AWS docs · main table, associations, longest prefix match</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html">NAT gateways</a><small>AWS docs · public and private NAT, one per AZ</small></li>
+    <li><a href="https://aws.amazon.com/vpc/pricing/">Amazon VPC pricing</a><small>AWS · NAT gateway, public IPv4, Reachability Analyzer</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html">Control traffic to your AWS resources using security groups</a><small>AWS docs · security group references</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/reachability/what-is-reachability-analyzer.html">What is Reachability Analyzer?</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connect-linux-inst-ssh.html">Connect to your Linux instance using SSH</a><small>AWS docs · chmod 400, default user names</small></li>
+    <li><a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html">AWS Systems Manager Session Manager</a><small>AWS docs · prerequisites, port forwarding, logging</small></li>
+    <li><a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-getting-started-enable-ssh-connections.html">Allow and control permissions for SSH connections through Session Manager</a><small>AWS docs · AWS-StartSSHSession ProxyCommand</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connect-with-ec2-instance-connect-endpoint.html">Connect to your instances using EC2 Instance Connect Endpoint</a><small>AWS docs · security groups, IAM, quotas</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/ec2-instance-connect/ssh.html">aws ec2-instance-connect ssh</a><small>AWS CLI reference</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/ec2/create-nat-gateway.html">aws ec2 create-nat-gateway</a><small>AWS CLI reference (create-vpc, create-subnet, create-route on the same site)</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/nat_gateway">aws_nat_gateway</a><small>Terraform AWS provider docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ec2_instance_connect_endpoint">aws_ec2_instance_connect_endpoint</a><small>Terraform AWS provider docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule">aws_vpc_security_group_ingress_rule</a><small>Terraform AWS provider docs</small></li>
+    <li><a href="https://man.openbsd.org/ssh_config#ProxyJump">ssh_config(5): ProxyJump</a><small>OpenSSH manual</small></li>
+    <li><a href="https://man.openbsd.org/sshd_config">sshd_config(5)</a><small>OpenSSH manual · server hardening options</small></li>
+    <li><a href="https://datatracker.ietf.org/doc/html/rfc1918">RFC 1918: Address Allocation for Private Internets</a><small>IETF</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="vpc-internet-nat.html"><small>← Previous</small><b>Build a VPC: subnets, Internet &amp; NAT gateways</b></a>
+  <a class="next" href="connecting-vpcs.html"><small>Next →</small><b>Connecting VPCs: peering &amp; Transit Gateway</b></a>
+</nav>
+</main>
 </div>
+
+<footer>Notes made from the videos listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all tracks</a>.</footer>
 <script src="../assets/site.js"></script>
 </body>
 </html>

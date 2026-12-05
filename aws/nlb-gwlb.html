@@ -1,34 +1,1686 @@
 <!doctype html>
-<html lang="en" data-stub="1">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Network &amp; Gateway Load Balancers · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="AWS Network Load Balancer and Gateway Load Balancer for complete beginners: layer 4 vs layer 7, building a VPC with public subnets, two Apache web servers, a TCP target group and an internet-facing NLB, static and Elastic IPs per Availability Zone, client IP preservation, NLB security groups, cross-zone load balancing, an ALB with path-based rules for /foo and /bar, a full ALB vs NLB comparison, then a Gateway Load Balancer demo with GENEVE on port 6081, an appliance target group, a GWLB endpoint service, a GWLB endpoint and route-table insertion, verified with tcpdump. Every console click-path also as AWS CLI and Terraform.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body style="--hue:var(--c9)">
+
 <div class="topbar">
   <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
   <div class="crumbs"><a href="index.html">Topic 8 · AWS Core Services</a><span>/</span>Network &amp; Gateway Load Balancers</div>
   <button class="theme" type="button">☾ Dark</button>
 </div>
+
 <header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
   <div class="kicker">Topic 8 · Lesson 8</div>
-  <h1>Network &amp; Gateway Load Balancers</h1>
-  <p class="lede">When ALB isn&rsquo;t enough: NLB for TCP/UDP speed, GWLB for appliances.</p>
-  <div class="meta"><span class="prio rec">Recommended</span></div>
+  <h1>When ALB isn't enough: <em>NLB</em> and GWLB</h1>
+  <p class="lede">The Application Load Balancer from the previous lesson reads every web request and decides where it goes. Sometimes you don't want that. You want raw speed for millions of connections, a fixed IP address your customers can put in their firewall, protocols that aren't HTTP at all, or every packet leaving your network to pass through a firewall first. That is what the other two AWS load balancers are for. This lesson builds a small network from nothing, puts two web servers in it and reaches them through a Network Load Balancer; then it adds an Application Load Balancer next to it to show the one thing the NLB can't do. In the second half you build a Gateway Load Balancer that quietly pushes all traffic from one VPC through an inspection server in another VPC, and you watch the packets arrive with <code>tcpdump</code>. Every console click-path is also given as AWS CLI commands and Terraform.</p>
+  <div class="meta"><span class="prio rec">Recommended</span><span class="chip">12 chapters</span><span class="chip">~100 min read</span><span class="chip">no experience needed</span><span class="chip">6 diagrams</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/_d8xGNKAqeo"><img src="https://i.ytimg.com/vi/_d8xGNKAqeo/hqdefault.jpg" alt="" loading="lazy"><span><b>Mastering AWS Network Load Balancer | ALB vs NLB | Step by Step Tutorial - Part 18</b><small>Rahul Wagh · 50:19 · whole video (chapters 1–9 of this page)</small></span></a>
+    <a class="source" href="https://youtu.be/x9kBmD2YVkM"><img src="https://i.ytimg.com/vi/x9kBmD2YVkM/hqdefault.jpg" alt="" loading="lazy"><span><b>Master AWS Gateway Loadbalancer | Demo</b><small>Rahul Wagh · 39:25 · whole video (chapters 10–12 of this page)</small></span></a>
+  </div>
 </header>
-<div class="shelf">
-  <div class="note careful" style="max-width:760px"><span class="k">This lesson is being written</span><p>The full lesson (plain-words chapters, diagrams, runnable code, timestamp links, quiz) is on its way. Meanwhile, these are the sources it is built from.</p></div>
-  <ol class="refs" style="max-width:760px"><li><a href="https://www.youtube.com/watch?v=_d8xGNKAqeo">Mastering AWS Network Load Balancer | ALB vs NLB | Step by Step Tutorial - Part 18</a><small>Rahul Wagh · YouTube video</small></li><li><a href="https://www.youtube.com/watch?v=x9kBmD2YVkM">Master AWS Gateway Loadbalancer | Demo</a><small>Rahul Wagh · YouTube video</small></li></ol>
-  <nav class="pager" aria-label="More lessons">
-    <a class="prev" href="autoscaling-alb.html"><small>← Previous</small><b>Previous lesson</b></a>
-    <a class="next" href="ebs-spot.html"><small>Next →</small><b>Next lesson</b></a>
-  </nav>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Load balancers and the ELB family</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Layer 4 vs layer 7: what an NLB is</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Build the network</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Two Apache servers with /foo and /bar</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>A TCP target group</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Create the NLB and open its door</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>NLB features for production</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>ALB path rules: what NLB can't do</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>ALB vs NLB: how to choose</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Gateway Load Balancer: the idea</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>GWLB demo: two VPCs and an appliance</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Endpoints, routes and inspection</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The idea</div><h2>Why load balancers, and the four members of the ELB family</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a load balancer does, in plain words</li><li>Elastic Load Balancing and its four types: ALB, NLB, GWLB and the old Classic</li><li>The pieces every AWS load balancer is built from: listener, target group, target, health check</li><li>The plan of the NLB video, drawn as one picture</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=0">Rahul Wagh · 0:00 · target layout</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=51">Rahul Wagh · 0:51 · why ALB and NLB</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=77">Rahul Wagh · 1:17 · the plan</a></div>
+
+  <p>A website that runs on one server has two problems. If that server breaks, the site is gone. If too many people arrive at once, the server slows down and then falls over. The fix is to run the same website on <b>several servers</b> and put something in front of them that hands each visitor to one of the servers. That "something" is a <b>load balancer</b>.</p>
+  <div class="story"><p>Think of a big post office with six counters. Customers don't pick a counter themselves; a person at the door looks at who is free and sends each customer to an open counter. If one clerk goes home sick, the door person simply stops sending people there. Customers only ever see the front door. The door person is the load balancer, the counters are servers, and "is this clerk at their desk?" is a <b>health check</b>.</p></div>
+
+  <p>In AWS the service is called <b>Elastic Load Balancing</b> (<b>ELB</b>). "Elastic" means AWS runs and scales the load balancer for you: you never see or patch the machines it runs on. ELB has four types today:</p>
+  <div class="tbl"><table>
+    <tr><th>Type</th><th>Works at</th><th>Understands</th><th>Typical job</th></tr>
+    <tr><td><b>Application Load Balancer</b> (ALB)</td><td>Layer 7</td><td>HTTP, HTTPS, gRPC, WebSocket: reads URLs, headers, cookies</td><td>Websites and APIs; route <code>/api</code> to one group of servers and <code>/images</code> to another (<a href="autoscaling-alb.html">previous lesson</a>)</td></tr>
+    <tr><td><b>Network Load Balancer</b> (NLB)</td><td>Layer 4</td><td>TCP, UDP, TLS connections; never reads the content</td><td>Very high traffic, very low latency, fixed IP addresses, non-HTTP protocols (games, MQTT, databases, VoIP)</td></tr>
+    <tr><td><b>Gateway Load Balancer</b> (GWLB)</td><td>Layer 3</td><td>Whole IP packets, of any protocol</td><td>Sending traffic through a fleet of firewalls or inspection appliances, invisibly</td></tr>
+    <tr><td>Classic Load Balancer (CLB)</td><td>4 and 7</td><td>Old mix of both</td><td>Legacy only (2009). AWS recommends migrating to ALB or NLB; don't create new ones.</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>The parts every load balancer is made of</h3>
+  <p>All three modern types use the same building blocks. Learn these four words now; the whole lesson uses them.</p>
+  <ul>
+    <li><b>Listener</b>: "which door am I watching?" A protocol and a port, for example <code>TCP:80</code>. Traffic arriving on that door is handled by the listener's rules.</li>
+    <li><b>Target group</b>: a named list of destinations, plus the settings for how to talk to them (protocol, port) and how to check they are alive. The video calls it "just a logical group where we will be mapping our EC2 instances".</li>
+    <li><b>Target</b>: one destination inside a target group: an EC2 instance, an IP address, a Lambda function (ALB only), or a whole ALB (NLB only).</li>
+    <li><b>Health check</b>: a small test the load balancer repeats every few seconds against every target. Targets that fail stop getting traffic until they pass again.</li>
+  </ul>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 340" role="img" aria-label="The NLB video's target layout. Inside VPC 11.0.0.0/16 there are two public subnets with an internet gateway and a public route table. Two EC2 instances run Apache with pages foo and bar. A target group contains both instances. A Network Load Balancer and an Application Load Balancer both forward to target groups. Users reach each load balancer by its DNS name.">
+      <defs><marker id="nlb-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="10" width="110" height="60" rx="10" class="d-soft"/>
+      <text x="65" y="36" text-anchor="middle" class="d-tb">You</text>
+      <text x="65" y="56" text-anchor="middle" class="d-ts">browser</text>
+      <rect x="150" y="10" width="540" height="320" rx="14" class="d-box"/>
+      <text x="166" y="34" class="d-th">VPC demo-nlb-vpc 11.0.0.0/16 (eu-central-1)</text>
+      <rect x="166" y="48" width="96" height="44" rx="8" class="d-box"/>
+      <text x="214" y="68" text-anchor="middle" class="d-t">IGW</text>
+      <text x="214" y="84" text-anchor="middle" class="d-ts">internet gw</text>
+      <rect x="166" y="110" width="150" height="62" rx="10" class="d-soft"/>
+      <text x="241" y="134" text-anchor="middle" class="d-tb">NLB</text>
+      <text x="241" y="154" text-anchor="middle" class="d-tm">TCP:80</text>
+      <rect x="166" y="196" width="150" height="62" rx="10" class="d-soft"/>
+      <text x="241" y="220" text-anchor="middle" class="d-tb">ALB</text>
+      <text x="241" y="240" text-anchor="middle" class="d-tm">HTTP:80 + rules</text>
+      <rect x="360" y="110" width="140" height="62" rx="10" class="d-box"/>
+      <text x="430" y="134" text-anchor="middle" class="d-t">target group</text>
+      <text x="430" y="154" text-anchor="middle" class="d-tm">TCP:80</text>
+      <rect x="360" y="196" width="140" height="62" rx="10" class="d-box"/>
+      <text x="430" y="220" text-anchor="middle" class="d-t">foo / bar TGs</text>
+      <text x="430" y="240" text-anchor="middle" class="d-tm">HTTP:80</text>
+      <rect x="540" y="60" width="136" height="96" rx="10" class="d-box"/>
+      <text x="608" y="80" class="d-th" text-anchor="middle">11.0.1.0/24 · 1a</text>
+      <rect x="556" y="92" width="104" height="50" rx="8" class="d-soft"/>
+      <text x="608" y="114" text-anchor="middle" class="d-t">EC2 #1</text>
+      <text x="608" y="132" text-anchor="middle" class="d-ts">Apache /foo</text>
+      <rect x="540" y="176" width="136" height="96" rx="10" class="d-box"/>
+      <text x="608" y="196" class="d-th" text-anchor="middle">11.0.2.0/24 · 1b</text>
+      <rect x="556" y="208" width="104" height="50" rx="8" class="d-soft"/>
+      <text x="608" y="230" text-anchor="middle" class="d-t">EC2 #2</text>
+      <text x="608" y="248" text-anchor="middle" class="d-ts">Apache /bar</text>
+      <line x1="120" y1="40" x2="164" y2="66" class="d-line" marker-end="url(#nlb-ar1)"/>
+      <line x1="214" y1="92" x2="226" y2="108" class="d-line" marker-end="url(#nlb-ar1)"/>
+      <path d="M166,72 L158,72 L158,227 L164,227" class="d-line d-dash" marker-end="url(#nlb-ar1)"/>
+      <line x1="316" y1="141" x2="358" y2="141" class="d-hue" marker-end="url(#nlb-ar1)"/>
+      <line x1="316" y1="227" x2="358" y2="227" class="d-hue" marker-end="url(#nlb-ar1)"/>
+      <line x1="500" y1="135" x2="554" y2="118" class="d-line" marker-end="url(#nlb-ar1)"/>
+      <line x1="500" y1="148" x2="554" y2="230" class="d-line" marker-end="url(#nlb-ar1)"/>
+      <line x1="500" y1="220" x2="554" y2="126" class="d-line d-dash" marker-end="url(#nlb-ar1)"/>
+      <line x1="500" y1="234" x2="554" y2="236" class="d-line d-dash" marker-end="url(#nlb-ar1)"/>
+      <text x="166" y="296" class="d-ts">private subnets 11.0.3.0/24 (1a) and 11.0.4.0/24 (1b) are created too, with their own</text>
+      <text x="166" y="314" class="d-ts">route table, but nothing runs in them in this demo.</text>
+    </svg>
+    <figcaption>The plan of the NLB video. One VPC, two public subnets, two Apache servers. First an NLB forwards everything to one target group; later an ALB with path rules sends <code>/foo</code> and <code>/bar</code> to separate target groups. Users only ever type a load balancer's DNS name.</figcaption>
+  </figure>
+
+  <p>The video builds this in pieces, in this order, and so does this page: the VPC and its subnets, internet gateway and route tables (<a href="#ch3">chapter 3</a>); two EC2 instances running Apache (<a href="#ch4">chapter 4</a>); a target group (<a href="#ch5">chapter 5</a>); the Network Load Balancer (<a href="#ch6">chapter 6</a>); and finally an Application Load Balancer, to see the difference (<a href="#ch8">chapter 8</a>). As the video puts it, ALB and NLB are both in the picture "because you need to understand the basic difference between ALB and NLB and when you need to use it".</p>
+  <div class="note key"><span class="k">Remember this</span><p>Every AWS load balancer = <b>listeners</b> (doors) that forward to <b>target groups</b> (lists of servers with a health check). The type decides how much the load balancer understands: ALB reads HTTP, NLB only sees connections, GWLB only sees packets.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Concepts</div><h2>Layer 4 vs layer 7: what a Network Load Balancer really is</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Network "layers" in plain words: why layer 4 can't see a URL</li><li>How an NLB picks a target: flow hashing</li><li>What makes an NLB special: one static IP per zone, client IP preserved, millions of requests per second</li><li>Listener protocols: TCP, UDP, TCP_UDP, TLS</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=2887">Rahul Wagh · 48:07 · layer 7 vs layer 4</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=2967">Rahul Wagh · 49:27 · ultra-low latency</a></div>
+  <p>The video saves the theory for its last two minutes. It is easier to build with the theory first, so it comes here.</p>
+
+  <h3><span class="dot"></span>Layers, in plain words</h3>
+  <p>Network engineers describe a message on the network as layers wrapped around each other, like envelopes inside envelopes. The two that matter here:</p>
+  <ul>
+    <li><b>Layer 4, the transport layer</b>: the outer envelope. It says <i>from which IP address and port</i> to <i>which IP address and port</i>, and whether it's <b>TCP</b> (a reliable, ordered connection: web, databases, SSH) or <b>UDP</b> (fire-and-forget datagrams: DNS, video calls, games).</li>
+    <li><b>Layer 7, the application layer</b>: the letter inside. For the web that is <b>HTTP</b>: the method (<code>GET</code>), the path (<code>/foo/index.html</code>), the host name, headers and cookies.</li>
+  </ul>
+  <div class="story"><p>A courier company that only reads the address on the parcel is working at layer 4: it is fast because it never opens anything, and it can carry any parcel. A mailroom clerk who opens each envelope, reads the letter and decides "this is an invoice, send it to accounts" is working at layer 7: slower, but smarter. The NLB is the courier. The ALB is the clerk.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="A request shown as nested envelopes. The outer IP and TCP header holds source and destination IP and port; the GWLB sees the IP header, the NLB sees up to the TCP header, the ALB opens the inner HTTP request with method, path, host and headers.">
+      <rect x="20" y="20" width="660" height="200" rx="14" class="d-box"/>
+      <text x="36" y="44" class="d-th">LAYER 3 · IP header  (GWLB looks here: whole packets, any protocol)</text>
+      <text x="36" y="64" class="d-tm">src 203.0.113.7  →  dst 3.120.45.10    protocol 6 (TCP)</text>
+      <rect x="40" y="78" width="620" height="130" rx="12" class="d-box"/>
+      <text x="56" y="100" class="d-th">LAYER 4 · TCP header  (NLB decides here)</text>
+      <text x="56" y="120" class="d-tm">src port 51544  →  dst port 80     flags SYN/ACK…</text>
+      <rect x="60" y="134" width="580" height="64" rx="10" class="d-soft"/>
+      <text x="76" y="156" class="d-th">LAYER 7 · HTTP request  (ALB reads this)</text>
+      <text x="76" y="178" class="d-tm">GET /foo/index.html   Host: my-lb…   Cookie: …</text>
+      <rect x="20" y="236" width="210" height="48" rx="10" class="d-soft"/>
+      <text x="125" y="258" text-anchor="middle" class="d-tb">GWLB · layer 3</text>
+      <text x="125" y="274" text-anchor="middle" class="d-ts">forwards packets, unchanged</text>
+      <rect x="245" y="236" width="210" height="48" rx="10" class="d-soft"/>
+      <text x="350" y="258" text-anchor="middle" class="d-tb">NLB · layer 4</text>
+      <text x="350" y="274" text-anchor="middle" class="d-ts">picks a target per connection</text>
+      <rect x="470" y="236" width="210" height="48" rx="10" class="d-soft"/>
+      <text x="575" y="258" text-anchor="middle" class="d-tb">ALB · layer 7</text>
+      <text x="575" y="274" text-anchor="middle" class="d-ts">picks a target per request</text>
+    </svg>
+    <figcaption>Each load balancer type opens the message to a different depth. Because the NLB never opens the HTTP part, it cannot route on <code>/foo</code> or <code>/bar</code>, which is exactly the difference the video demonstrates.</figcaption>
+  </figure>
+
+  <p>This explains the video's main point: "application load balancer works on layer seven and our network load balancer works on our transport layer, which is layer number four… for transport layer 4 we only support TCP, UDP, that's why we were not able to set up those HTTP custom rules like foo and bar".</p>
+
+  <h3><span class="dot"></span>How an NLB picks a target: flow hashing</h3>
+  <p>An NLB treats each connection (a <b>flow</b>) as one unit. When the first packet of a new TCP connection arrives, the NLB takes five values: protocol, source IP, source port, destination IP, destination port (the <b>5-tuple</b>), runs them through a hash, and the result picks one healthy target. Every later packet of the same connection gives the same hash, so it goes to the same target for the whole life of the connection. A browser that opens a new connection (new source port) may land on a different server. That is why, in the video, refreshing the NLB's URL sometimes shows instance 1 and sometimes instance 2, and sometimes stays on one for a while (browsers reuse connections).</p>
+
+  <h3><span class="dot"></span>What makes the NLB special</h3>
+  <ul>
+    <li><b>Performance</b>: it is built on AWS's software-defined network (Hyperplane) and scales to millions of requests per second with very low added latency. The video: "an ultra low latency load balancer… if you have an application where millions of requests are landing… I would recommend you to use the network load balancer".</li>
+    <li><b>One static IP address per Availability Zone</b>: an ALB's IPs change over time, so you must always use its DNS name. An NLB gets one IP per enabled zone that never changes for its lifetime, and for an internet-facing NLB you can attach your own <b>Elastic IP</b> (a public IP you own in your account). The video's closing remark: "in some of the cases you need to specify the static IP for your network load balancer". Partners who allow-list IPs in their firewall need this.</li>
+    <li><b>Client IP preservation</b>: by default the server sees the real visitor's IP as the source of the connection, not the load balancer's. (An ALB replaces it and passes the original in the <code>X-Forwarded-For</code> header.)</li>
+    <li><b>Any TCP or UDP protocol</b>: not just web. Listener protocols are <code>TCP</code>, <code>UDP</code>, <code>TCP_UDP</code> (both on the same port, e.g. DNS on 53) and <code>TLS</code> (the NLB decrypts TLS with a certificate from <a href="../aws-networking/acm.html">ACM</a> and passes plain TCP on).</li>
+    <li><b>Long-lived connections</b>: ideal for WebSockets, MQTT for IoT devices, database proxies; the TCP idle timeout is 350 seconds by default and can be set from 60 to 6,000 seconds.</li>
+  </ul>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Why can't an NLB do path-based routing?" Because it works at layer 4: it balances TCP/UDP connections by their 5-tuple and never parses HTTP, so it never sees the path. If you need both a static IP and path rules, put an ALB behind the NLB as an <b>ALB-type target</b> (<a href="#ch7">chapter 7</a>).</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Demo, part 1</div><h2>Build the network: VPC, four subnets, internet gateway, route tables</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Create the VPC <code>demo-nlb-vpc</code> with <code>11.0.0.0/16</code></li><li>Two public and two private <code>/24</code> subnets in two Availability Zones</li><li>Create and attach an internet gateway</li><li>Two route tables, subnet associations, and the <code>0.0.0.0/0</code> route</li><li>The same with the AWS CLI, and a warning about the video's address range</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=123">Rahul Wagh · 2:03 · VPC</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=181">Rahul Wagh · 3:01 · subnets</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=445">Rahul Wagh · 7:25 · internet gateway</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=576">Rahul Wagh · 9:36 · route tables</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=758">Rahul Wagh · 12:38 · route to IGW</a></div>
+
+  <p>A load balancer lives inside a <b>VPC</b> (Virtual Private Cloud: your own private network in AWS), in <b>subnets</b> (slices of the VPC's addresses, each in one Availability Zone). Before anything else the video builds that network by hand. The lessons <a href="../aws-networking/networking-foundations.html">Networking foundations</a> and <a href="../aws-networking/vpc-internet-nat.html">Build a VPC</a> explain every piece in depth; here is what you need to follow along.</p>
+  <div class="story"><p>A VPC is a fenced plot of land. Subnets are the buildings on it, each built in one neighbourhood (Availability Zone). The internet gateway is the gate in the fence onto the public road. A route table is the signpost inside each building that says which corridor leads where; a building is "public" only if its signpost has an arrow "everything else → the gate".</p></div>
+
+  <h3><span class="dot"></span>Step 1: the VPC</h3>
+  <ol class="steps">
+    <li>Console home → search <b>VPC</b> → open it → <b>Create VPC</b>.</li>
+    <li><b>Resources to create</b>: <b>VPC only</b> (the video builds each piece separately so you see them; "VPC and more" would create everything at once).</li>
+    <li><b>Name tag</b>: <code>demo-nlb-vpc</code>. <b>IPv4 CIDR</b>: <code>11.0.0.0/16</code>. No IPv6, default tenancy, default tags.</li>
+    <li><b>Create VPC</b>. Back on <b>Your VPCs</b>, open <code>demo-nlb-vpc</code> to see its details.</li>
+  </ol>
+  <div class="note careful"><span class="k">Use private address ranges</span><p>The video uses <code>11.0.0.0/16</code>, and the GWLB video later uses <code>81.0.0.0/16</code>. Those are <b>public</b> internet addresses owned by other organisations. AWS lets you use them inside a VPC, but then your servers can never reach the real owners of those addresses, and it confuses anyone reading your network. Always pick from the private ranges in RFC 1918: <code>10.0.0.0/8</code>, <code>172.16.0.0/12</code> or <code>192.168.0.0/16</code>. The CLI and Terraform on this page use <code>10.0.0.0/16</code> with the same third numbers (<code>10.0.1.0/24</code>, <code>10.0.2.0/24</code>…).</p></div>
+
+  <h3><span class="dot"></span>Step 2: four subnets</h3>
+  <p>Two <b>public</b> subnets (for things reachable from the internet) and two <b>private</b> ones, each pair spread over two zones "so that I have maximum availability". A <code>/24</code> gives 256 addresses (AWS keeps 5 in each subnet), "sufficient for demo"; a <code>/16</code> would be about 65,000.</p>
+  <ol class="steps">
+    <li>VPC dashboard → <b>Subnets</b> → <b>Create subnet</b>. <b>VPC ID</b>: <code>demo-nlb-vpc</code>.</li>
+    <li>Subnet 1: name <code>demo-<wbr>nlb-<wbr>public-<wbr>subnet-<wbr>1a</code>, Availability Zone <code>eu-central-1a</code> (Frankfurt; the name suffix "1a" tells you the zone at a glance), CIDR <code>11.0.1.0/24</code>.</li>
+    <li><b>Add new subnet</b>. Subnet 2: <code>demo-<wbr>nlb-<wbr>public-<wbr>subnet-<wbr>1b</code>, zone <code>eu-central-1b</code>, <code>11.0.2.0/24</code>.</li>
+    <li><b>Add new subnet</b>. Subnet 3: <code>demo-<wbr>nlb-<wbr>private-<wbr>subnet-<wbr>1a</code>, zone <code>eu-central-1a</code>, <code>11.0.3.0/24</code>.</li>
+    <li><b>Add new subnet</b>. Subnet 4: <code>demo-<wbr>nlb-<wbr>private-<wbr>subnet-<wbr>1b</code>, zone <code>eu-central-1b</code>, <code>11.0.4.0/24</code>. The page says "4 of 4"; check the details and click <b>Create subnet</b>.</li>
+    <li>Tip from the video: in the subnet list, use the <b>VPC filter</b> dropdown and pick <code>demo-nlb-vpc</code> so you only see your own subnets.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Step 3: the internet gateway</h3>
+  <p>An <b>internet gateway</b> (IGW) is "just a route to getting an internet access". Resources in a public subnet use it to reach the internet and to be reached from your laptop.</p>
+  <ol class="steps">
+    <li>VPC dashboard → <b>Internet gateways</b> → <b>Create internet gateway</b>, name <code>demo-nlb-igw</code> → <b>Create</b>.</li>
+    <li>It shows <b>State: Detached</b>. (If you had the VPC filter on, clear it: a detached gateway belongs to no VPC yet.)</li>
+    <li><b>Actions → Attach to VPC</b> → pick <code>demo-nlb-vpc</code> → <b>Attach internet gateway</b>. State becomes <b>Attached</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Step 4: two route tables, associations, and the internet route</h3>
+  <ol class="steps">
+    <li>VPC dashboard → <b>Route tables</b> → <b>Create route table</b>: name <code>demo-nlb-public-rt</code>, VPC <code>demo-nlb-vpc</code> → <b>Create</b>.</li>
+    <li>Again: <code>demo-nlb-private-rt</code> in the same VPC.</li>
+    <li>Open the public route table → <b>Subnet associations</b> tab → <b>Edit subnet associations</b> → tick both <b>public</b> subnets → <b>Save associations</b>.</li>
+    <li>Open the private route table → same, tick both <b>private</b> subnets → <b>Save</b>.</li>
+    <li>Open the public route table → <b>Routes</b> tab. You see one route, <code>11.0.0.0/16 → local</code>: traffic inside the VPC stays inside. Click <b>Edit routes → Add route</b>: Destination <code>0.0.0.0/0</code> ("all the IP addresses"), Target <b>Internet Gateway</b> → <code>demo-nlb-igw</code> → <b>Save changes</b>.</li>
+  </ol>
+  <p>Now the public subnets really are public: their route table sends every non-VPC destination to the internet gateway. The private route table has only the <code>local</code> route; those subnets can't reach the internet (nothing in this demo runs there).</p>
+
+  <h3><span class="dot"></span>The same network with the AWS CLI</h3>
+  <p>You need the AWS CLI v2 with credentials (lesson <a href="aws-account-cli.html">Your AWS account: CLI &amp; profiles</a>). Every command prints an ID that the next one needs, so we capture them in shell variables.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the VPC, four subnets, an attached internet gateway, a public and a private route table with associations and the default route. Uses private addresses <code>10.0.0.0/16</code>.</p>
+    <div class="code"><pre><code>export AWS_REGION=eu-central-1
+
+VPC_ID=$(aws ec2 create-vpc --cidr-block 10.0.0.0/16 \
+  --tag-specifications 'ResourceType=vpc,Tags=[{Key=Name,Value=demo-nlb-vpc}]' \
+  --query Vpc.VpcId --output text)
+aws ec2 modify-vpc-attribute --vpc-id "$VPC_ID" --enable-dns-hostnames
+
+mk_subnet() {   # name cidr az
+  aws ec2 create-subnet --vpc-id "$VPC_ID" --cidr-block "$2" --availability-zone "$3" \
+    --tag-specifications "ResourceType=subnet,Tags=[{Key=Name,Value=$1}]" \
+    --query Subnet.SubnetId --output text
+}
+PUB_A=$(mk_subnet demo-nlb-public-subnet-1a  10.0.1.0/24 eu-central-1a)
+PUB_B=$(mk_subnet demo-nlb-public-subnet-1b  10.0.2.0/24 eu-central-1b)
+PRV_A=$(mk_subnet demo-nlb-private-subnet-1a 10.0.3.0/24 eu-central-1a)
+PRV_B=$(mk_subnet demo-nlb-private-subnet-1b 10.0.4.0/24 eu-central-1b)
+
+IGW_ID=$(aws ec2 create-internet-gateway \
+  --tag-specifications 'ResourceType=internet-gateway,Tags=[{Key=Name,Value=demo-nlb-igw}]' \
+  --query InternetGateway.InternetGatewayId --output text)
+aws ec2 attach-internet-gateway --internet-gateway-id "$IGW_ID" --vpc-id "$VPC_ID"
+
+PUB_RT=$(aws ec2 create-route-table --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=route-table,Tags=[{Key=Name,Value=demo-nlb-public-rt}]' \
+  --query RouteTable.RouteTableId --output text)
+PRV_RT=$(aws ec2 create-route-table --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=route-table,Tags=[{Key=Name,Value=demo-nlb-private-rt}]' \
+  --query RouteTable.RouteTableId --output text)
+
+for s in $PUB_A $PUB_B; do aws ec2 associate-route-table --route-table-id "$PUB_RT" --subnet-id "$s"; done
+for s in $PRV_A $PRV_B; do aws ec2 associate-route-table --route-table-id "$PRV_RT" --subnet-id "$s"; done
+
+aws ec2 create-route --route-table-id "$PUB_RT" \
+  --destination-cidr-block 0.0.0.0/0 --gateway-id "$IGW_ID"
+
+# instances launched in public subnets get a public IP automatically
+for s in $PUB_A $PUB_B; do aws ec2 modify-subnet-attribute --subnet-id "$s" --map-public-ip-on-launch; done</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>export AWS_REGION</dt><dd>all later commands go to Frankfurt (eu-central-1), the video's Region</dd><dt>create-vpc --cidr-block</dt><dd>the VPC and its address range; <code>--query Vpc.VpcId --output text</code> prints only the new <code>vpc-…</code> ID</dd><dt>modify-vpc-attribute --enable-dns-hostnames</dt><dd>give instances public DNS names (the console's VPC wizard does this; "VPC only" does not)</dd><dt>mk_subnet()</dt><dd>a small shell function so we don't repeat <code>create-subnet</code> four times; <code>$1 $2 $3</code> are name, CIDR and zone</dd><dt>--availability-zone</dt><dd>a subnet lives in exactly one zone</dd><dt>create-internet-gateway / attach-internet-gateway</dt><dd>make the gateway, then attach it (it starts detached, as in the console)</dd><dt>create-route-table</dt><dd>a new, empty table with just the <code>local</code> route</dd><dt>associate-route-table</dt><dd>the console's "Edit subnet associations"</dd><dt>create-route … 0.0.0.0/0 --gateway-id</dt><dd>the default route to the internet gateway: this is what makes a subnet public</dd><dt>--map-public-ip-on-launch</dt><dd>new instances in these subnets get a public IP without asking</dd></dl>
+    <p class="result"><b>You'll see</b> mostly no output (for <code>attach</code> and <code>modify</code>), JSON with an <code>AssociationId</code> for each association, and <code>{"Return": true}</code> for <code>create-route</code>. Check with <code>aws ec2 describe-route-tables --route-table-ids $PUB_RT --query 'RouteTables[<wbr>0]<wbr>.<wbr>Routes'</code>: two routes, <code>10.0.0.0/16 local</code> and <code>0.0.0.0/0 igw-…</code>.</p>
+  </div>
+  <div class="note tip"><span class="k">Why two public subnets?</span><p>An internet-facing load balancer needs at least one subnet, but AWS strongly recommends at least two zones, and an ALB <b>requires</b> two. The load balancer puts a node in each subnet you give it; if one zone fails, the other keeps working.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Demo, part 2</div><h2>Two Apache web servers with /foo and /bar pages</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Launch an Ubuntu instance into the public subnet with SSH and HTTP open</li><li>A user-data script that installs Apache and writes a page with the host name and IP</li><li>SSH in and create <code>/var/www/html/foo</code> and <code>/bar</code> pages</li><li>A second, identical server, and naming the pages so you can see which server answered</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=837">Rahul Wagh · 13:57 · launch EC2</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=1020">Rahul Wagh · 17:00 · user data</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=1177">Rahul Wagh · 19:37 · SSH in</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=1258">Rahul Wagh · 20:58 · foo and bar</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=1444">Rahul Wagh · 24:04 · second instance</a></div>
+
+  <p>The load balancer needs something to send traffic to. The video launches two small Ubuntu servers running <b>Apache</b> (the web server program <code>apache2</code>), each showing its host name and IP so you can tell them apart. Each also gets two extra pages, <code>/foo</code> and <code>/bar</code>. Those pages don't matter for the NLB, but <a href="#ch8">chapter 8</a> uses them to show what an ALB can do that an NLB can't.</p>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>Console → <b>EC2</b> → <b>Launch instances</b>. <b>Name</b>: <code>demo-nlb-ec2-1</code> ("1", because we'll launch more than one).</li>
+    <li><b>AMI</b>: <b>Ubuntu</b> (Ubuntu Server 24.04 LTS). <b>Instance type</b>: the video picks <code>t2.micro</code>; on accounts made after July 2025 pick <code>t3.micro</code>, which is free-plan eligible in every Region and faster.</li>
+    <li><b>Key pair</b>: <b>Create new key pair</b> → name <code>demo-nlb-key</code> → <b>Create</b>. The browser downloads the private key <code>demo-nlb-key.pem</code>; AWS puts the public half on the instance.</li>
+    <li><b>Network settings → Edit</b>: VPC <code>demo-nlb-vpc</code>, subnet <code>demo-<wbr>nlb-<wbr>public-<wbr>subnet-<wbr>1a</code>, <b>Auto-assign public IP: Enable</b>.</li>
+    <li><b>Security group</b>: create one with <b>SSH (22)</b>, then <b>Add security group rule</b> → <b>HTTP (80)</b>, source <b>Anywhere</b> ("because this is just a demo"; for SSH use <b>My IP</b> in real life).</li>
+    <li><b>Advanced details → User data</b>: paste the script below. It runs once, as root, on first boot.</li>
+    <li><b>Launch instance</b>. Wait for <b>Running</b>, copy the <b>Public IPv4 address</b>, open <code>http://THAT-IP</code> in a new tab: Apache's page with the host name and IP.</li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">Bash · user data</span>Install Apache, write a home page that shows this server's host name and private IP, and restart Apache. The video's script does these four steps; this version also creates the <code>foo</code> and <code>bar</code> pages that the video adds by hand over SSH, so you can skip that part if you like.</p>
+    <div class="code"><pre><code>#!/bin/bash
+apt-get update -y
+apt-get install -y apache2
+
+HOST=$(hostname -f)
+IP=$(hostname -I | awk '{print $1}')
+echo "&lt;h1&gt;Hello from $HOST ($IP)&lt;/h1&gt;" &gt; /var/www/html/index.html
+
+mkdir -p /var/www/html/foo /var/www/html/bar
+echo "&lt;h1&gt;This is foo from $HOST&lt;/h1&gt;" &gt; /var/www/html/foo/index.html
+echo "&lt;h1&gt;This is bar from $HOST&lt;/h1&gt;" &gt; /var/www/html/bar/index.html
+
+systemctl enable apache2
+systemctl restart apache2</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>#!/bin/bash</dt><dd>run the file with bash; user data must start with this line to be treated as a script</dd><dt>apt-get update -y</dt><dd>refresh Ubuntu's list of available packages ("update the package manager")</dd><dt>apt-get install -y apache2</dt><dd>install Apache; <code>-y</code> answers "yes" to the prompt, since nobody is there to type it</dd><dt>hostname -f</dt><dd>the full host name, e.g. <code>ip-<wbr>10-<wbr>0-<wbr>1-<wbr>37.<wbr>eu-<wbr>central-<wbr>1.<wbr>compute.<wbr>internal</code></dd><dt>hostname -I | awk '{print $1}'</dt><dd>all IP addresses of the machine; <code>awk</code> keeps the first one, the private IP</dd><dt>echo "…" &gt; file</dt><dd>write the text into the file, replacing Apache's default page; <code>/var/www/html</code> is Apache's document root on Ubuntu</dd><dt>mkdir -p</dt><dd>create the two folders (no error if they exist); a folder's <code>index.html</code> is served at <code>/foo/</code></dd><dt>systemctl enable / restart apache2</dt><dd>start Apache at every boot, and restart it now so it serves the new files</dd></dl>
+    <p class="result"><b>You'll see</b> at <code>http://PUBLIC-IP/</code>: <code>Hello from ip-10-0-1-37… (10.0.1.37)</code>, and at <code>/foo/</code> and <code>/bar/</code> the two extra pages. If nothing loads after 3 minutes, check the log on the instance: <code>sudo tail -50 /<wbr>var/<wbr>log/<wbr>cloud-<wbr>init-<wbr>output.<wbr>log</code>.</p>
+  </div>
+  <p>The user-data lesson, <a href="ec2-userdata-sg-templates.html">User data, security groups &amp; launch templates</a>, explains how this boot script works in more detail (the video also points to its own session on user data).</p>
+
+  <h3><span class="dot"></span>The video's way: SSH in and add the pages by hand</h3>
+  <p>In the video, the user data only installs Apache and the home page. The <code>foo</code> and <code>bar</code> pages are made by logging in. This is worth doing once, because it's how you debug a server behind a load balancer.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>On your laptop: protect the key and connect. Then on the server: check Apache, make the two folders and pages, restart Apache.</p>
+    <div class="code"><pre><code><span class="c"># on your laptop, in the folder where the key was downloaded</span>
+ls -l | grep demo
+chmod 400 demo-nlb-key.pem
+ssh -i demo-nlb-key.pem ubuntu@3.70.12.34     <span class="c"># your instance's public IP</span>
+
+<span class="c"># on the server</span>
+systemctl status apache2
+sudo mkdir /var/www/html/foo
+sudo mkdir /var/www/html/bar
+ls -lrt /var/www/html
+sudo touch /var/www/html/foo/index.html /var/www/html/bar/index.html
+sudo vi /var/www/html/foo/index.html      <span class="c"># press i, type &lt;h1&gt;foo from demo-nlb-ec2-1&lt;/h1&gt;, Esc, :wq</span>
+sudo vi /var/www/html/bar/index.html      <span class="c"># same with bar</span>
+sudo systemctl restart apache2</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ls -l | grep demo</dt><dd>check the key file is in this folder</dd><dt>chmod 400</dt><dd>make the key readable only by you; the console's Connect page shows this exact command, and SSH refuses keys others can read</dd><dt>ssh -i … ubuntu@IP</dt><dd>log in as <code>ubuntu</code>, the default user on Ubuntu images; type <code>yes</code> the first time to trust the server</dd><dt>systemctl status apache2</dt><dd>shows <code>active (running)</code> if the user data worked; press <code>q</code> to leave</dd><dt>sudo mkdir</dt><dd>create the folders; <code>/var/www/html</code> belongs to root, hence <code>sudo</code></dd><dt>ls -lrt</dt><dd>list with details, oldest first: you see <code>index.html</code>, <code>foo</code>, <code>bar</code></dd><dt>touch</dt><dd>create empty files</dd><dt>vi</dt><dd>a text editor: <code>i</code> starts typing, <code>Esc</code> stops, <code>:wq</code> writes and quits</dd><dt>systemctl restart apache2</dt><dd>restart the web server (not strictly needed for new static files, but harmless)</dd></dl>
+    <p class="result"><b>You'll see</b> <code>http://PUBLIC-IP/foo/</code> show the foo page and <code>/bar/</code> the bar page.</p>
+  </div>
+
+  <h3><span class="dot"></span>The second server</h3>
+  <p>Repeat everything for <code>demo-nlb-ec2-2</code>. Put it in <code>demo-<wbr>nlb-<wbr>public-<wbr>subnet-<wbr>1b</code> so the two servers are in different zones (the video does not say which subnet; a second zone is the better choice), reuse the same key pair and security group. The video also edits each server's pages to include its name, e.g. "foo from demo-nlb-ec2-1", "so that we can identify where the requests are going" once we reach them through a load balancer. The user-data script above does that automatically with the host name.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the key pair and a web security group, then launch both servers (one per public subnet) with the user-data script saved as <code>web.sh</code>.</p>
+    <div class="code"><pre><code>aws ec2 create-key-pair --key-name demo-nlb-key --key-type ed25519 \
+  --query KeyMaterial --output text &gt; demo-nlb-key.pem &amp;&amp; chmod 400 demo-nlb-key.pem
+
+WEB_SG=$(aws ec2 create-security-group --group-name demo-nlb-web \
+  --description "SSH and HTTP for NLB demo" --vpc-id "$VPC_ID" \
+  --query GroupId --output text)
+MY_IP=$(curl -s https://checkip.amazonaws.com)
+aws ec2 authorize-security-group-ingress --group-id "$WEB_SG" --protocol tcp --port 22 --cidr "$MY_IP/32"
+aws ec2 authorize-security-group-ingress --group-id "$WEB_SG" --protocol tcp --port 80 --cidr 0.0.0.0/0
+
+AMI=resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+i=1
+for SUBNET in $PUB_A $PUB_B; do
+  aws ec2 run-instances --image-id "$AMI" --instance-type t3.micro \
+    --key-name demo-nlb-key --subnet-id "$SUBNET" --security-group-ids "$WEB_SG" \
+    --user-data file://web.sh \
+    --metadata-options HttpTokens=required \
+    --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=demo-nlb-ec2-$i}]" \
+    --query 'Instances[0].InstanceId' --output text
+  i=$((i+1))
+done</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-key-pair --key-type ed25519</dt><dd>new SSH key; only the private part is printed and saved</dd><dt>create-security-group</dt><dd>the instance firewall; <code>--vpc-id</code> puts it in our VPC</dd><dt>port 22 from MY_IP/32</dt><dd>SSH only from your own address (safer than the video's "anywhere")</dd><dt>port 80 from 0.0.0.0/0</dt><dd>HTTP from anywhere; needed because the NLB preserves the visitor's IP (chapter 5)</dd><dt>resolve:ssm:…</dt><dd>look up the current Ubuntu 24.04 AMI for this Region</dd><dt>--user-data file://web.sh</dt><dd>send the boot script; the CLI base64-encodes it for you</dd><dt>--metadata-options HttpTokens=required</dt><dd>force IMDSv2, the secure version of the instance metadata service</dd><dt>loop with i</dt><dd>one instance per public subnet, named <code>demo-nlb-ec2-1</code> and <code>-2</code></dd></dl>
+    <p class="result"><b>You'll see</b> two instance IDs (<code>i-0…</code>). Note them as <code>I1</code> and <code>I2</code>; chapter 5 registers them.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Demo, part 3</div><h2>A TCP target group for the NLB</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Create the target group <code>nlb-demo-tg</code>: type instances, protocol TCP, port 80</li><li>Why an HTTP target group can't be used with an NLB</li><li>The three NLB target types: instance, IP, ALB</li><li>Health checks: protocol, path, thresholds, interval</li><li>Client IP preservation and what it means for security groups</li><li>CLI: <code>create-target-group</code>, <code>register-targets</code>, <code>describe-target-health</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=1523">Rahul Wagh · 25:23 · what a target group</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=1575">Rahul Wagh · 26:15 · create</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=1601">Rahul Wagh · 26:41 · TCP, not HTTP</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=1652">Rahul Wagh · 27:32 · register</a></div>
+
+  <p>A target group is the list the load balancer chooses from. You create it before the load balancer, because the load balancer's listener needs something to forward to.</p>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>Console → <b>EC2</b> → left menu <b>Load Balancing → Target Groups</b> → <b>Create target group</b>.</li>
+    <li><b>Choose a target type</b>: <b>Instances</b>.</li>
+    <li><b>Target group name</b>: <code>nlb-demo-tg</code> ("TG" for target group).</li>
+    <li><b>Protocol : Port</b>: <b>TCP : 80</b>. This is the key point of the step: "we cannot use the HTTP over here… if you choose HTTP or HTTPS then you will not be able to set this target group with a network load balancer". The dropdown even labels TCP, UDP, TCP_UDP and TLS as "used with Network Load Balancer".</li>
+    <li><b>IP address type</b>: IPv4. <b>VPC</b>: <code>demo-nlb-vpc</code>.</li>
+    <li><b>Health checks</b>: protocol <b>HTTP</b>, path <code>/</code>. Leave the advanced settings and attributes at their defaults → <b>Next</b>.</li>
+    <li><b>Register targets</b>: tick both instances → <b>Include as pending below</b> → <b>Create target group</b>.</li>
+  </ol>
+  <p>The protocol of the target group must fit the load balancer type: ALB target groups use HTTP, HTTPS (or gRPC as a protocol version); NLB target groups use TCP, UDP, TCP_UDP or TLS; GWLB target groups use GENEVE (<a href="#ch11">chapter 11</a>). That's why AWS asks for the protocol here and not later.</p>
+
+  <h3><span class="dot"></span>Target types</h3>
+  <div class="tbl"><table>
+    <tr><th>Target type</th><th>You register</th><th>When to use it</th></tr>
+    <tr><td><b>instance</b></td><td>EC2 instance IDs; traffic goes to the instance's primary private IP on the TG port</td><td>Plain EC2 and Auto Scaling groups (as in the video)</td></tr>
+    <tr><td><b>ip</b></td><td>IP addresses: inside the VPC, a peered VPC, or on-premises over VPN / Direct Connect</td><td>Containers (ECS awsvpc, Kubernetes pods with the AWS Load Balancer Controller), servers outside the VPC</td></tr>
+    <tr><td><b>alb</b></td><td>One Application Load Balancer (TCP target group only)</td><td>When you need the NLB's static IPs or PrivateLink <i>and</i> the ALB's HTTP rules (<a href="#ch7">chapter 7</a>)</td></tr>
+  </table></div>
+  <p>A <b>Lambda</b> target type exists too, but only for ALBs (lesson <a href="lambda.html">Lambda</a>).</p>
+
+  <h3><span class="dot"></span>Health checks</h3>
+  <p>Every few seconds, each load balancer node sends a check to every registered target. The video keeps the defaults, which is fine, but you should know what they are.</p>
+  <ul>
+    <li><b>Protocol</b>: <code>TCP</code> (can a connection be opened?), <code>HTTP</code> or <code>HTTPS</code> (does a GET on a path return a good status?). HTTP checks are better for a web server: Apache can accept connections while the site is broken, but it can't fake a <code>200</code> on a page that's missing.</li>
+    <li><b>Port</b>: <code>traffic-port</code> (the port the target receives traffic on) by default, or any other.</li>
+    <li><b>Healthy threshold</b> (default 5) and <b>unhealthy threshold</b> (default 2): how many checks in a row must succeed or fail before the state changes.</li>
+    <li><b>Interval</b> (default 30 s, allowed 5–300 s) and <b>timeout</b>. For NLB HTTP checks the success codes are a range inside 200–599 (default <code>200-399</code>).</li>
+  </ul>
+  <p>States you will see in the <b>Targets</b> tab: <code>initial</code> (just registered, checks running), <code>healthy</code>, <code>unhealthy</code>, <code>unused</code> (target in a zone the load balancer isn't enabled in), <code>draining</code> (being deregistered; existing connections are allowed to finish for the <b>deregistration delay</b>, 300 s by default).</p>
+  <div class="note careful"><span class="k">Fail open</span><p>If <b>every</b> target in a target group is unhealthy, an NLB (like an ALB) sends traffic to all of them anyway, on the theory that a sick server is better than no server. So "all unhealthy" does not look like an outage in a quick test. Always look at the target health, not just at whether the page loads.</p></div>
+
+  <h3><span class="dot"></span>Client IP preservation</h3>
+  <p>With <b>instance</b> targets, the NLB delivers the visitor's own IP address as the source of the connection. Your Apache log shows <code>203.0.113.7</code>, not an AWS address. That is nice for logging and for IP-based rules, but it has one consequence that surprises everyone: <b>the target's security group must allow the clients' IPs</b> (for a public site, <code>0.0.0.0/0</code> on port 80). That's why the video's instance security group opens port 80 to anywhere.</p>
+  <ul>
+    <li>Instance targets: client IP always preserved for TCP and UDP; for TLS it can be turned off.</li>
+    <li>IP targets: off by default for TCP and TLS (the target sees the NLB's private IP), on for UDP and TCP_UDP. Attribute <code>preserve_<wbr>client_<wbr>ip.<wbr>enabled</code>.</li>
+    <li>When preservation is off and you still want the visitor's IP, enable <b>Proxy Protocol v2</b> on the target group: the NLB adds a small header with the original addresses at the start of each connection. Your server must understand it (nginx: <code>listen 80 proxy_protocol;</code>), or every request will fail.</li>
+    <li>If the NLB has a security group (next chapter), the cleanest target rule is "allow port 80 from the NLB's security group" instead of from <code>0.0.0.0/0</code>.</li>
+  </ul>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the TCP target group with an HTTP health check, register both instances, then ask for their health.</p>
+    <div class="code"><pre><code>TG_ARN=$(aws elbv2 create-target-group \
+  --name nlb-demo-tg \
+  --protocol TCP --port 80 \
+  --target-type instance \
+  --vpc-id "$VPC_ID" \
+  --health-check-protocol HTTP --health-check-path / \
+  --health-check-interval-seconds 10 \
+  --healthy-threshold-count 3 --unhealthy-threshold-count 2 \
+  --query 'TargetGroups[0].TargetGroupArn' --output text)
+
+aws elbv2 register-targets --target-group-arn "$TG_ARN" \
+  --targets Id="$I1" Id="$I2"
+
+aws elbv2 describe-target-health --target-group-arn "$TG_ARN" \
+  --query 'TargetHealthDescriptions[].{Id:Target.Id,Port:Target.Port,State:TargetHealth.State,Reason:TargetHealth.Reason}' \
+  --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws elbv2</dt><dd>the CLI namespace for ALB, NLB and GWLB ("ELB version 2"); the old <code>aws elb</code> is for Classic only</dd><dt>--protocol TCP --port 80</dt><dd>how the NLB talks to targets: plain TCP to port 80</dd><dt>--target-type instance</dt><dd>register EC2 instance IDs (other values: <code>ip</code>, <code>alb</code>; <code>lambda</code> is ALB-only)</dd><dt>--health-check-protocol HTTP --health-check-path /</dt><dd>the console's choice in the video: GET <code>/</code> must return 200–399</dd><dt>--health-check-interval-seconds 10</dt><dd>check every 10 s instead of 30 s so the demo turns healthy faster</dd><dt>--healthy/unhealthy-threshold-count</dt><dd>3 passes in a row to become healthy, 2 failures to become unhealthy</dd><dt>register-targets --targets Id=…</dt><dd>add the instances; with no <code>Port=</code> they use the target group's port 80</dd><dt>describe-target-health</dt><dd>the state of every target; <code>--output table</code> prints a readable grid</dd></dl>
+    <div class="code"><pre><code>------------------------------------------------------------
+|                   DescribeTargetHealth                   |
++----------------------+-------+-------------------+--------+
+|          Id          | Port  |      Reason       | State  |
++----------------------+-------+-------------------+--------+
+|  i-0a1b2c3d4e5f60718 |  80   |  Target.NotInUse  | unused |
+|  i-0f9e8d7c6b5a40312 |  80   |  Target.NotInUse  | unused |
++----------------------+-------+-------------------+--------+</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> until a load balancer uses this target group, the state stays <code>unused</code> with reason <code>Target.NotInUse</code>; once the NLB exists it moves to <code>initial</code> (<code>Elb.<wbr>RegistrationInProgress</code>). After the NLB exists, both should be <code>healthy</code>. <code>unhealthy</code> with <code>Target.<wbr>FailedHealthChecks</code> usually means the security group blocks the health checks or Apache isn't running.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Demo, part 4</div><h2>Create the Network Load Balancer, and open its door</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Create <code>demo-network-lb</code>: internet-facing, two public subnets, a TCP:80 listener</li><li>Why the first try timed out: the NLB's security group</li><li>Test through the DNS name; see which server answers</li><li>How the request travels: DNS, one node per zone, target</li><li>The same with the AWS CLI</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=1675">Rahul Wagh · 27:55 · create NLB</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=1757">Rahul Wagh · 29:17 · scheme and subnets</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=1783">Rahul Wagh · 29:43 · listener</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=1914">Rahul Wagh · 31:54 · not reachable</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=1939">Rahul Wagh · 32:19 · fix the SG</a></div>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>EC2 → <b>Load Balancing → Load Balancers</b> → <b>Create load balancer</b>. You see cards for Application, Network and Gateway Load Balancer (the ALB was covered in the <a href="autoscaling-alb.html">previous lesson</a>). Under <b>Network Load Balancer</b> click <b>Create</b>.</li>
+    <li><b>Load balancer name</b>: <code>demo-network-lb</code>.</li>
+    <li><b>Scheme</b>: <b>Internet-facing</b> (reachable from the internet; <b>Internal</b> would only get private IPs). <b>Load balancer IP address type</b>: <b>IPv4</b>.</li>
+    <li><b>Network mapping</b>: VPC <code>demo-nlb-vpc</code>. Tick <code>eu-central-1a</code> → subnet <code>demo-<wbr>nlb-<wbr>public-<wbr>subnet-<wbr>1a</code>, and <code>eu-central-1b</code> → <code>demo-<wbr>nlb-<wbr>public-<wbr>subnet-<wbr>1b</code>. For each zone you could also choose <b>IPv4 address: Use an Elastic IP</b> here (<a href="#ch7">chapter 7</a>); the video keeps "Assigned by AWS".</li>
+    <li><b>Security groups</b>: the video keeps the VPC's <b>default</b> security group ("later if we need it we are going to modify"). Keep one selected: an NLB created with <b>no</b> security group can never have one added later.</li>
+    <li><b>Listeners and routing</b>: Protocol <b>TCP</b>, Port <b>80</b>, Default action <b>Forward to</b> <code>nlb-demo-tg</code>.</li>
+    <li>Skip the optional add-on <b>AWS Global Accelerator</b> (lesson <a href="../aws-networking/global-accelerator.html">Global Accelerator</a>). Check the <b>Summary</b> (basic configuration, security groups, network mapping, listeners) → <b>Create load balancer</b>.</li>
+    <li>State is <b>Provisioning</b> for a few minutes, then <b>Active</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>"It is not accessible": the security group</h3>
+  <p>The video copies the NLB's <b>DNS name</b> into a browser and gets nothing: the page just spins until it times out. The reason is the <b>default security group</b>. Its only inbound rule allows traffic from members of the same group, so traffic from the internet is dropped at the NLB.</p>
+  <ol class="steps">
+    <li>Open the NLB → <b>Security</b> tab → click the security group's ID.</li>
+    <li><b>Edit inbound rules → Add rule</b>: Type <b>HTTP</b>, port 80, Source <code>0.0.0.0/0</code> → <b>Save rules</b>.</li>
+    <li>Reload the DNS name: the Apache home page of one of the instances. Add <code>/foo</code> and <code>/bar</code>: both pages load, because both servers have both pages.</li>
+  </ol>
+  <p>Security groups on NLBs are newer than the NLB itself: until August 2023 an NLB had no security group at all and only the targets' groups filtered traffic. Older tutorials won't show this step. Today the recommended setup is the one the video stumbles into: a security group on the NLB that allows the clients, and target security groups that allow traffic from the NLB's group. Don't modify the VPC's <i>default</i> group in real work; create a dedicated one, e.g. <code>demo-nlb-lb-sg</code>.</p>
+  <div class="note tip"><span class="k">Timeout vs refused</span><p>A browser that spins and then times out almost always means a security group or NACL is <b>dropping</b> packets. "Connection refused" means the packet arrived but nothing listens on that port. A <code>502</code>/<code>503</code> page comes from an ALB, never from an NLB: the NLB doesn't speak HTTP, so a broken target simply looks like a reset or timeout.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 340" role="img" aria-label="Request path through a Network Load Balancer. The browser asks DNS for the load balancer name and gets two IP addresses, one per zone. The connection goes to the NLB node in zone 1a, which has a static IP. The node forwards to a healthy instance, keeping the client's source IP 203.0.113.7. Health checks run from every node to every target.">
+      <defs><marker id="nlb-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="30" width="140" height="64" rx="10" class="d-soft"/>
+      <text x="80" y="56" text-anchor="middle" class="d-tb">Browser</text>
+      <text x="80" y="76" text-anchor="middle" class="d-tm">203.0.113.7</text>
+      <rect x="10" y="180" width="140" height="120" rx="10" class="d-box"/>
+      <text x="80" y="204" text-anchor="middle" class="d-tb">DNS</text>
+      <text x="22" y="226" class="d-ts">demo-network-lb-…</text>
+      <text x="22" y="242" class="d-ts">.elb.eu-central-1</text>
+      <text x="22" y="258" class="d-ts">.amazonaws.com</text>
+      <text x="22" y="278" class="d-tm">→ 3.120.1.10</text>
+      <text x="22" y="294" class="d-tm">→ 18.192.2.20</text>
+      <line x1="60" y1="96" x2="60" y2="178" class="d-line" marker-end="url(#nlb-ar3)"/>
+      <line x1="100" y1="178" x2="100" y2="96" class="d-line" marker-end="url(#nlb-ar3)"/>
+      <rect x="190" y="20" width="500" height="150" rx="12" class="d-box"/>
+      <text x="204" y="42" class="d-th">AZ eu-central-1a · public subnet</text>
+      <rect x="204" y="56" width="170" height="64" rx="10" class="d-soft"/>
+      <text x="289" y="80" text-anchor="middle" class="d-tb">NLB node</text>
+      <text x="289" y="100" text-anchor="middle" class="d-tm">3.120.1.10 (static)</text>
+      <rect x="500" y="56" width="170" height="64" rx="10" class="d-soft"/>
+      <text x="585" y="80" text-anchor="middle" class="d-tb">demo-nlb-ec2-1</text>
+      <text x="585" y="100" text-anchor="middle" class="d-tm">10.0.1.37:80</text>
+      <line x1="150" y1="62" x2="202" y2="86" class="d-hue" marker-end="url(#nlb-ar3)"/>
+      <line x1="374" y1="88" x2="498" y2="88" class="d-hue" marker-end="url(#nlb-ar3)"/>
+      <text x="386" y="140" class="d-ts">src 203.0.113.7 kept</text>
+      <text x="386" y="156" class="d-ts">dst 10.0.1.37:80</text>
+      <rect x="190" y="186" width="500" height="140" rx="12" class="d-box"/>
+      <text x="204" y="208" class="d-th">AZ eu-central-1b · public subnet</text>
+      <rect x="204" y="222" width="170" height="64" rx="10" class="d-soft"/>
+      <text x="289" y="246" text-anchor="middle" class="d-tb">NLB node</text>
+      <text x="289" y="266" text-anchor="middle" class="d-tm">18.192.2.20 (static)</text>
+      <rect x="500" y="222" width="170" height="64" rx="10" class="d-soft"/>
+      <text x="585" y="246" text-anchor="middle" class="d-tb">demo-nlb-ec2-2</text>
+      <text x="585" y="266" text-anchor="middle" class="d-tm">10.0.2.81:80</text>
+      <line x1="374" y1="254" x2="498" y2="254" class="d-line d-dash" marker-end="url(#nlb-ar3)"/>
+      <text x="386" y="306" class="d-ts">dashed: health check GET / every 10–30 s</text>
+    </svg>
+    <figcaption>DNS returns one static IP per enabled zone. The browser connects to one of them; that zone's NLB node hashes the connection to a healthy target and forwards it with the visitor's IP still as the source. With cross-zone load balancing off (the NLB default), a node only sends to targets in its own zone (<a href="#ch7">chapter 7</a>).</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create a security group for the NLB, the internet-facing NLB in both public subnets, and a TCP:80 listener that forwards to the target group. Then lock the targets down to "port 80 from the NLB".</p>
+    <div class="code"><pre><code>LB_SG=$(aws ec2 create-security-group --group-name demo-nlb-lb-sg \
+  --description "Clients to NLB" --vpc-id "$VPC_ID" --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$LB_SG" \
+  --protocol tcp --port 80 --cidr 0.0.0.0/0
+
+NLB_ARN=$(aws elbv2 create-load-balancer \
+  --name demo-network-lb \
+  --type network \
+  --scheme internet-facing \
+  --ip-address-type ipv4 \
+  --subnets "$PUB_A" "$PUB_B" \
+  --security-groups "$LB_SG" \
+  --query 'LoadBalancers[0].LoadBalancerArn' --output text)
+
+aws elbv2 wait load-balancer-available --load-balancer-arns "$NLB_ARN"
+
+aws elbv2 create-listener \
+  --load-balancer-arn "$NLB_ARN" \
+  --protocol TCP --port 80 \
+  --default-actions Type=forward,TargetGroupArn="$TG_ARN"
+
+<span class="c"># targets: allow HTTP only from the NLB's security group</span>
+aws ec2 authorize-security-group-ingress --group-id "$WEB_SG" \
+  --protocol tcp --port 80 --source-group "$LB_SG"
+aws ec2 revoke-security-group-ingress --group-id "$WEB_SG" \
+  --protocol tcp --port 80 --cidr 0.0.0.0/0
+
+DNS=$(aws elbv2 describe-load-balancers --load-balancer-arns "$NLB_ARN" \
+  --query 'LoadBalancers[0].DNSName' --output text)
+for n in 1 2 3 4 5 6; do curl -s "http://$DNS/"; echo; done</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-security-group demo-nlb-lb-sg</dt><dd>a dedicated group for the load balancer (better than editing the default group)</dd><dt>--type network</dt><dd>an NLB (<code>application</code> = ALB, <code>gateway</code> = GWLB)</dd><dt>--scheme internet-facing</dt><dd>public IPs in each subnet; <code>internal</code> for private only</dd><dt>--subnets</dt><dd>one subnet per zone; the NLB puts one node (and one IP) in each</dd><dt>--security-groups</dt><dd>must be given now if you ever want security groups on this NLB</dd><dt>wait load-balancer-available</dt><dd>blocks until the state is <code>active</code> (a few minutes)</dd><dt>create-listener --protocol TCP --port 80</dt><dd>the door: TCP connections on port 80</dd><dt>--default-actions Type=forward</dt><dd>the only action an NLB listener has: forward to one target group (or a weighted set)</dd><dt>--source-group "$LB_SG"</dt><dd>target rule that allows anything coming through the NLB, including its health checks, even with client IP preservation on</dd><dt>revoke … 0.0.0.0/0</dt><dd>remove the "anywhere" rule so the servers can't be reached directly any more</dd><dt>curl in a loop</dt><dd>six separate connections; the answers come from both servers</dd></dl>
+    <div class="code"><pre><code>&lt;h1&gt;Hello from ip-10-0-1-37.eu-central-1.compute.internal (10.0.1.37)&lt;/h1&gt;
+&lt;h1&gt;Hello from ip-10-0-2-81.eu-central-1.compute.internal (10.0.2.81)&lt;/h1&gt;
+&lt;h1&gt;Hello from ip-10-0-1-37.eu-central-1.compute.internal (10.0.1.37)&lt;/h1&gt;
+...</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the NLB spreads new connections over both servers. If you get no answer for the first minute or two, DNS for the new name may not have spread yet; <code>dig +short $DNS</code> shows two IPs once it has.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"An NLB's targets are healthy but clients time out." Check, in order: the NLB's security group allows the client port; the target security group allows the client IPs (client IP preservation) or the NLB's security group; the subnet's NACLs allow the traffic and the ephemeral return ports; the NLB's subnets route to an internet gateway (for internet-facing).</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Going further</div><h2>NLB features you need in production, and the whole NLB in Terraform</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Elastic IPs per zone, and private IPs for internal NLBs</li><li>Cross-zone load balancing: off by default, and why</li><li>TLS listeners with an ACM certificate; UDP and TCP_UDP</li><li>An ALB as the target of an NLB; NLB behind PrivateLink</li><li>Idle timeouts, metrics, access logs, cost</li><li>A complete Terraform file for this chapter's demo</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=2967">Rahul Wagh · 49:27 · high throughput</a></div>
+  <p>The video's demo uses the defaults. The video's description also lists the features that make an NLB worth choosing: TCP and UDP load balancing, target groups and health checks, cross-zone load balancing, source-IP affinity, high performance and scalability. This chapter explains each, plus the ones you'll meet in real projects.</p>
+
+  <h3><span class="dot"></span>Elastic IPs: addresses you own</h3>
+  <p>An internet-facing NLB gets one public IP per zone from AWS, which stays the same for the life of the NLB. If you delete and recreate the NLB, the IPs change. To keep the same IPs forever (for example, a bank partner has put them in their firewall), allocate <b>Elastic IPs</b> first and give one per subnet when you create the NLB. This can only be chosen at creation time.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Allocate two Elastic IPs and create an NLB that uses them, one per zone.</p>
+    <div class="code"><pre><code>EIP_A=$(aws ec2 allocate-address --domain vpc --query AllocationId --output text)
+EIP_B=$(aws ec2 allocate-address --domain vpc --query AllocationId --output text)
+
+aws elbv2 create-load-balancer --name demo-nlb-eip --type network \
+  --scheme internet-facing --security-groups "$LB_SG" \
+  --subnet-mappings SubnetId="$PUB_A",AllocationId="$EIP_A" \
+                    SubnetId="$PUB_B",AllocationId="$EIP_B"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>allocate-address --domain vpc</dt><dd>reserve a public IPv4 address in your account (billed per hour like every public IPv4, about $0.005/h)</dd><dt>--subnet-mappings</dt><dd>instead of <code>--subnets</code>: one subnet per zone, each with options</dd><dt>AllocationId=</dt><dd>use this Elastic IP for that zone's node</dd></dl>
+    <p class="result"><b>You'll see</b> the load balancer JSON; under <code>AvailabilityZones[<wbr>]<wbr>.<wbr>LoadBalancerAddresses</code> each zone shows <code>IpAddress</code> and <code>AllocationId</code>. For an <b>internal</b> NLB use <code>PrivateIPv4Address=<wbr>10.<wbr>0.<wbr>3.<wbr>50</code> in the mapping instead, to fix its private IP.</p>
+  </div>
+
+  <h3><span class="dot"></span>Cross-zone load balancing</h3>
+  <p>With cross-zone <b>off</b>, which is the NLB default, each zone's node only sends to targets in its own zone. DNS gives clients both IPs about equally, so each zone gets half the traffic, however many servers it has. With 1 server in zone a and 4 in zone b, the lone server gets 50% of all traffic. With cross-zone <b>on</b>, every node spreads across all healthy targets in all zones, so each of the 5 gets 20%.</p>
+  <div class="compare">
+    <div style="--hue:var(--c7)"><h4>Cross-zone off (NLB, GWLB default)</h4><ul><li>No data charges between zones</li><li>A zone failure stays in that zone</li><li>Needs the same number of targets in every zone</li></ul></div>
+    <div style="--hue:var(--c4)"><h4>Cross-zone on (ALB default)</h4><ul><li>Even spread over all targets</li><li>NLB/GWLB: you pay inter-AZ data transfer</li><li>Works with uneven zones</li></ul></div>
+  </div>
+  <p>Turn it on for the whole NLB with the attribute <code>load_<wbr>balancing.<wbr>cross_<wbr>zone.<wbr>enabled=<wbr>true</code>, or per target group (target-group attribute with the same name, values <code>true</code>, <code>false</code>, <code>use_<wbr>load_<wbr>balancer_<wbr>configuration</code>).</p>
+
+  <h3><span class="dot"></span>TLS, UDP and other listeners</h3>
+  <ul>
+    <li><b>TLS listener</b>: the NLB holds the certificate (from <a href="../aws-networking/acm.html">ACM</a>), decrypts, and sends TCP (or re-encrypted TLS) to targets. You choose a <b>security policy</b> such as <code>ELBSecurityPolicy-<wbr>TLS13-<wbr>1-<wbr>2-<wbr>2021-<wbr>06</code>, and optionally an <b>ALPN policy</b> (<code>HTTP2Preferred</code>…). TLS listeners can write <b>access logs</b> to S3; plain TCP/UDP listeners can't.</li>
+    <li><b>TCP passthrough</b>: a TCP:443 listener sends the encrypted bytes untouched; the servers hold the certificate. Use this when the servers must see the TLS handshake (mutual TLS with client certificates on the server, end-to-end encryption rules).</li>
+    <li><b>UDP</b> and <b>TCP_UDP</b>: DNS servers, game servers, syslog, VoIP. Health checks for UDP target groups must use TCP, HTTP or HTTPS, since there's no reliable "UDP ping".</li>
+  </ul>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Add a TLS:443 listener that decrypts with an ACM certificate and forwards plain TCP to the same targets.</p>
+    <div class="code"><pre><code>aws elbv2 create-listener --load-balancer-arn "$NLB_ARN" \
+  --protocol TLS --port 443 \
+  --certificates CertificateArn=arn:aws:acm:eu-central-1:111122223333:certificate/1a2b3c4d-… \
+  --ssl-policy ELBSecurityPolicy-TLS13-1-2-2021-06 \
+  --default-actions Type=forward,TargetGroupArn="$TG_ARN"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--protocol TLS --port 443</dt><dd>clients speak TLS to the NLB on 443</dd><dt>--certificates</dt><dd>the ACM certificate for your domain (must be in the same Region)</dd><dt>--ssl-policy</dt><dd>which TLS versions and ciphers are allowed: here TLS 1.3 and 1.2</dd><dt>forward to $TG_ARN</dt><dd>a TCP target group, so targets receive decrypted traffic on port 80</dd></dl>
+    <p class="result"><b>You'll see</b> the listener JSON. Also allow 443 in the NLB's security group, and point a DNS record for your domain at the NLB (an alias record in <a href="../aws-networking/route53.html">Route 53</a>).</p>
+  </div>
+
+  <h3><span class="dot"></span>NLB in front of an ALB, and NLB behind PrivateLink</h3>
+  <ul>
+    <li><b>ALB-type target group</b>: register a whole ALB as the single target of an NLB TCP target group. Clients get the NLB's static IPs; the ALB still does path rules, WAF, HTTPS. This is the standard answer to "we need path-based routing <i>and</i> fixed IPs".</li>
+    <li><b>PrivateLink</b>: to offer your service privately to other VPCs or other AWS accounts, you put it behind an NLB and create a <b>VPC endpoint service</b> on that NLB; consumers create an interface endpoint in their VPC (lesson <a href="../aws-networking/endpoints-privatelink.html">VPC endpoints &amp; PrivateLink</a>). The GWLB uses the same machinery, as you'll see in chapter 12.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Operating an NLB</h3>
+  <div class="tbl"><table>
+    <tr><th>Topic</th><th>What to know</th></tr>
+    <tr><td>Idle timeout</td><td>TCP flows idle for 350 s are dropped by default (configurable 60–6,000 s with the listener attribute <code>tcp.<wbr>idle_<wbr>timeout.<wbr>seconds</code>); UDP after 120 s. Long-lived clients should send TCP keepalives more often than that.</td></tr>
+    <tr><td>Metrics (CloudWatch, namespace <code>AWS/NetworkELB</code>)</td><td><code>HealthyHostCount</code>, <code>UnHealthyHostCount</code>, <code>ActiveFlowCount</code>, <code>NewFlowCount</code>, <code>ProcessedBytes</code>, <code>TCP_Client_Reset_Count</code>, <code>TCP_Target_Reset_Count</code>, <code>TCP_ELB_Reset_Count</code>. Alarm on unhealthy hosts and on target resets.</td></tr>
+    <tr><td>Stickiness</td><td>Target-group attribute <code>stickiness.<wbr>type=<wbr>source_<wbr>ip</code>: the same client IP always lands on the same target (the description's "source IP affinity"). Breaks down when many users share one NAT IP.</td></tr>
+    <tr><td>Deregistration</td><td>Deregistration delay (300 s default) lets existing connections finish; for faster deploys lower it to 30–60 s.</td></tr>
+    <tr><td>Deletion protection</td><td>Attribute <code>deletion_<wbr>protection.<wbr>enabled=<wbr>true</code> on production load balancers.</td></tr>
+    <tr><td>Cost (us-east-1, check the pricing page)</td><td>About $0.0225 per hour plus about $0.006 per NLCU-hour. An NLCU measures new connections, active connections and bytes; for most small services it's a few dollars a month above the hourly charge.</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>The whole NLB demo in Terraform</h3>
+  <p>Terraform describes the same resources in a file and creates them in the right order (lessons <a href="../terraform/what-is-terraform.html">What is Terraform</a> and <a href="../terraform/terraform-on-aws.html">Terraform on AWS</a>). This file builds chapters 3 to 6 in one go, using private addresses and a dedicated NLB security group. It uses the AWS provider version 6.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform · main.tf</span>VPC, two public subnets with an internet gateway and route table, two Apache instances, a TCP target group, an internet-facing NLB with a TCP:80 listener, and the security groups.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.6"
+  required_providers {
+    aws = { source = "hashicorp/aws", version = "~&gt; 6.0" }
+  }
+}
+
+provider "aws" { region = "eu-central-1" }
+
+locals {
+  azs = ["eu-central-1a", "eu-central-1b"]
+}
+
+resource "aws_vpc" "demo" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_hostnames = true
+  tags = { Name = "demo-nlb-vpc" }
+}
+
+resource "aws_subnet" "public" {
+  count                   = 2
+  vpc_id                  = aws_vpc.demo.id
+  cidr_block              = "10.0.${count.index + 1}.0/24"
+  availability_zone       = local.azs[count.index]
+  map_public_ip_on_launch = true
+  tags = { Name = "demo-nlb-public-subnet-${substr(local.azs[count.index], -2, 2)}" }
+}
+
+resource "aws_internet_gateway" "igw" {
+  vpc_id = aws_vpc.demo.id
+  tags   = { Name = "demo-nlb-igw" }
+}
+
+resource "aws_route_table" "public" {
+  vpc_id = aws_vpc.demo.id
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.igw.id
+  }
+  tags = { Name = "demo-nlb-public-rt" }
+}
+
+resource "aws_route_table_association" "public" {
+  count          = 2
+  subnet_id      = aws_subnet.public[count.index].id
+  route_table_id = aws_route_table.public.id
+}
+
+resource "aws_security_group" "lb" {
+  name   = "demo-nlb-lb-sg"
+  vpc_id = aws_vpc.demo.id
+  ingress {
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_security_group" "web" {
+  name   = "demo-nlb-web"
+  vpc_id = aws_vpc.demo.id
+  ingress {
+    description     = "HTTP via the NLB only"
+    from_port       = 80
+    to_port         = 80
+    protocol        = "tcp"
+    security_groups = [aws_security_group.lb.id]
+  }
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+data "aws_ssm_parameter" "ubuntu" {
+  name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+}
+
+resource "aws_instance" "web" {
+  count                  = 2
+  ami                    = data.aws_ssm_parameter.ubuntu.value
+  instance_type          = "t3.micro"
+  subnet_id              = aws_subnet.public[count.index].id
+  vpc_security_group_ids = [aws_security_group.web.id]
+  user_data              = file("${path.module}/web.sh")
+  metadata_options { http_tokens = "required" }
+  tags = { Name = "demo-nlb-ec2-${count.index + 1}" }
+}
+
+resource "aws_lb_target_group" "tcp" {
+  name        = "nlb-demo-tg"
+  port        = 80
+  protocol    = "TCP"
+  target_type = "instance"
+  vpc_id      = aws_vpc.demo.id
+
+  deregistration_delay = 60
+
+  health_check {
+    protocol            = "HTTP"
+    path                = "/"
+    interval            = 10
+    healthy_threshold   = 3
+    unhealthy_threshold = 2
+  }
+}
+
+resource "aws_lb_target_group_attachment" "web" {
+  count            = 2
+  target_group_arn = aws_lb_target_group.tcp.arn
+  target_id        = aws_instance.web[count.index].id
+  port             = 80
+}
+
+resource "aws_lb" "nlb" {
+  name                             = "demo-network-lb"
+  load_balancer_type               = "network"
+  internal                         = false
+  subnets                          = aws_subnet.public[*].id
+  security_groups                  = [aws_security_group.lb.id]
+  enable_cross_zone_load_balancing = false
+}
+
+resource "aws_lb_listener" "tcp80" {
+  load_balancer_arn = aws_lb.nlb.arn
+  port              = 80
+  protocol          = "TCP"
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.tcp.arn
+  }
+}
+
+output "nlb_dns_name" { value = aws_lb.nlb.dns_name }</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>required_providers … "~&gt; 6.0"</dt><dd>any AWS provider 6.x</dd><dt>locals.azs</dt><dd>the two zones, used by index in the subnets</dd><dt>aws_vpc … enable_dns_hostnames</dt><dd>the VPC with DNS names for instances</dd><dt>aws_subnet.public (count = 2)</dt><dd>two subnets, <code>10.0.1.0/24</code> in 1a and <code>10.0.2.0/24</code> in 1b; <code>substr(…, -2, 2)</code> makes the "1a"/"1b" suffix</dd><dt>aws_internet_gateway</dt><dd>created and attached in one resource (<code>vpc_id</code>)</dd><dt>aws_route_table + route block</dt><dd>public route table with <code>0.0.0.0/0 → IGW</code>; the <code>local</code> route is implicit</dd><dt>aws_route_table_association</dt><dd>the subnet associations</dd><dt>aws_security_group.lb</dt><dd>NLB's group: port 80 from anywhere; egress everything so it can reach targets and run health checks</dd><dt>aws_security_group.web</dt><dd>targets accept port 80 only from the NLB's group</dd><dt>data "aws_ssm_parameter"</dt><dd>reads the current Ubuntu 24.04 AMI ID</dd><dt>aws_instance.web (count = 2)</dt><dd>one t3.micro per subnet, with the <code>web.sh</code> user-data from chapter 4 next to this file</dd><dt>aws_lb_target_group.tcp</dt><dd>TCP:80 instance target group with an HTTP health check and a 60 s deregistration delay</dd><dt>aws_lb_target_group_attachment</dt><dd>registers each instance</dd><dt>aws_lb.nlb</dt><dd><code>load_balancer_type = "network"</code>, internet-facing, in both subnets, with a security group; cross-zone left off (the default, written out so readers see it)</dd><dt>aws_lb_listener.tcp80</dt><dd>TCP:80 forward to the target group</dd><dt>output</dt><dd>prints the DNS name after <code>apply</code></dd></dl>
+    <p class="result"><b>You'll see</b> after <code>terraform init</code> and <code>terraform apply</code>: <code>Apply complete! Resources: 16 added</code> and <code>nlb_dns_name = "demo-<wbr>network-<wbr>lb-<wbr>0123456789abcdef.<wbr>elb.<wbr>eu-<wbr>central-<wbr>1.<wbr>amazonaws.<wbr>com"</code>. Wait two or three minutes for the targets to turn healthy, then <code>curl</code> it. <code>terraform destroy</code> removes everything.</p>
+  </div>
+  <div class="note careful"><span class="k">Cost and cleanup</span><p>Load balancers bill per hour whether or not anyone uses them, and public IPv4 addresses are billed too. Delete the load balancers, target groups, instances, Elastic IPs and the VPC when you finish (or <code>terraform destroy</code>).</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Demo, part 5</div><h2>ALB path rules: the thing an NLB can't do</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Look for URL rules on an NLB listener (there are none)</li><li>Turn one server into a "foo" server and the other into a "bar" server</li><li>Two HTTP target groups and an ALB with path rules and priorities</li><li>Test <code>/foo</code> and <code>/bar</code>, and how path patterns really match</li><li>The same with the AWS CLI</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=1992">Rahul Wagh · 33:12 · the key difference</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=2046">Rahul Wagh · 34:06 · NLB listener: no</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=2150">Rahul Wagh · 35:50 · plan</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=2333">Rahul Wagh · 38:53 · foo and bar servers</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=2520">Rahul Wagh · 42:00 · target groups</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=2603">Rahul Wagh · 43:23 · ALB</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=2706">Rahul Wagh · 45:06 · rules</a></div>
+
+  <p>Through the NLB, <code>/foo</code> and <code>/bar</code> both work, but only because both servers happen to have both pages. The NLB has no idea what a path is. In the video, the NLB's <b>Listeners → Add listener</b> page offers a protocol, a port and a target group, and nothing about URLs: "here you will not find any rules which you can define for your URL pattern". An ALB listener does have rules: "if URL ends with foo… forward that request to the foo target group; if it is coming with a bar then… the bar target group".</p>
+  <div class="story"><p>A hotel switchboard that only sees which line a call comes in on (NLB) can spread calls across receptionists, but it can't send "room service" calls to the kitchen. A receptionist who listens to the first sentence (ALB) can.</p></div>
+
+  <h3><span class="dot"></span>Step 1: make a "foo" server and a "bar" server</h3>
+  <ol class="steps">
+    <li>EC2 → <b>Instances</b>: rename the instances <code>foo</code> and <code>bar</code> (click the name, edit, save).</li>
+    <li>SSH into the foo server and remove the bar page; restart Apache. Check in the browser: <code>http://FOO-IP/foo/</code> works, <code>/bar/</code> gives <b>404 Not Found</b>.</li>
+    <li>SSH into the bar server and remove the foo page; restart Apache. Check: <code>/bar/</code> works, <code>/foo/</code> is 404.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>On the foo server, delete the bar folder; on the bar server, delete the foo folder.</p>
+    <div class="code"><pre><code><span class="c"># foo server</span>
+ssh -i demo-nlb-key.pem ubuntu@FOO-PUBLIC-IP
+cd /var/www/html &amp;&amp; ls
+sudo rm -rf bar
+sudo systemctl restart apache2
+exit
+
+<span class="c"># bar server</span>
+ssh -i demo-nlb-key.pem ubuntu@BAR-PUBLIC-IP
+cd /var/www/html &amp;&amp; ls
+sudo rm -rf foo
+sudo systemctl restart apache2</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>cd /var/www/html &amp;&amp; ls</dt><dd>go to Apache's folder and list it: <code>bar foo index.html</code></dd><dt>sudo rm -rf bar</dt><dd>delete the folder and everything in it, without asking; double-check you're on the right server first (the video checks the IP in the prompt)</dd><dt>restart apache2</dt><dd>as in the video; not required for deleted files, but harmless</dd></dl>
+    <p class="result"><b>So:</b> each server now has only one of the two pages, so a request for <code>/foo/</code> only succeeds if it reaches the foo server. That makes routing visible.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 2: two HTTP target groups</h3>
+  <ol class="steps">
+    <li>EC2 → <b>Target Groups → Create target group</b>: Instances, name <code>foo-tg-alb</code>, protocol <b>HTTP</b> port 80 (an ALB target group), VPC <code>demo-nlb-vpc</code>, default health check → <b>Next</b> → tick the <b>foo</b> instance → <b>Include as pending below</b> → <b>Create</b>.</li>
+    <li>Same again: <code>bar-tg-alb</code>, HTTP:80, register the <b>bar</b> instance.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Step 3: the ALB and its rules</h3>
+  <ol class="steps">
+    <li>EC2 → <b>Load Balancers → Create load balancer → Application Load Balancer → Create</b>. Name <code>foobar-lb</code>, <b>Internet-facing</b>, IPv4, VPC <code>demo-nlb-vpc</code>, both <b>public</b> subnets.</li>
+    <li><b>Security group</b>: the video keeps the default group. It works only because chapter 6 already added "HTTP 80 from anywhere" to that group. Otherwise you'd get the same timeout.</li>
+    <li><b>Listener HTTP:80</b>, default action: the video first tries to leave it empty, but the wizard requires a target group, so it picks <code>bar-tg-alb</code> "randomly". → <b>Create load balancer</b>, wait for <b>Active</b>.</li>
+    <li>Open <code>foobar-lb</code> → <b>Listeners and rules</b> → click the <b>HTTP:80</b> listener → <b>Add rule</b>. Name <code>foo-rule</code> → <b>Next</b>.</li>
+    <li><b>Add condition → Path</b>, value <code>/foo*</code> (the video types "foo"; a path pattern must start with <code>/</code>, and the <code>*</code> makes it match <code>/foo</code>, <code>/foo/</code> and <code>/foo/index.html</code>) → <b>Confirm</b> → <b>Next</b>.</li>
+    <li><b>Action</b>: <b>Forward to target groups</b> → <code>foo-tg-alb</code> → <b>Next</b>. <b>Priority</b>: <code>1</code> → <b>Next</b> → <b>Create</b>.</li>
+    <li><b>Add rule</b> again: <code>bar-rule</code>, condition Path <code>/bar*</code>, forward to <code>bar-tg-alb</code>, priority <code>2</code> → <b>Create</b>.</li>
+    <li>Copy the ALB's DNS name. <code>http://DNS/bar/</code> → the bar page from the bar server; <code>http://DNS/foo/</code> → the foo page from the foo server.</li>
+  </ol>
+  <p>Rules are checked in <b>priority order</b>, lowest number first; the first matching rule wins. The <b>default</b> rule (always last, no conditions) catches everything else: here <code>/</code> goes to <code>bar-tg-alb</code>, so the home page always comes from the bar server. The video's advice on numbering: give the most specific rules the lowest numbers. In practice leave gaps (10, 20, 30) so you can insert rules later without renumbering.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="ALB listener rule evaluation. A request for /foo/ enters the HTTP:80 listener. Rule priority 1 checks path /foo* and matches, forwarding to foo-tg-alb and the foo server. Rule priority 2 checks path /bar* and forwards to bar-tg-alb and the bar server. The default rule forwards anything else to bar-tg-alb.">
+      <defs><marker id="nlb-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="130" width="130" height="70" rx="10" class="d-soft"/>
+      <text x="75" y="156" text-anchor="middle" class="d-tb">GET /foo/</text>
+      <text x="75" y="178" text-anchor="middle" class="d-ts">from browser</text>
+      <rect x="170" y="20" width="250" height="290" rx="12" class="d-box"/>
+      <text x="184" y="44" class="d-th">foobar-lb · listener HTTP:80</text>
+      <rect x="184" y="60" width="222" height="64" rx="10" class="d-soft"/>
+      <text x="196" y="84" class="d-tb">priority 1 · foo-rule</text>
+      <text x="196" y="106" class="d-tm">path is /foo*  → match</text>
+      <rect x="184" y="140" width="222" height="64" rx="10" class="d-box"/>
+      <text x="196" y="164" class="d-tb">priority 2 · bar-rule</text>
+      <text x="196" y="186" class="d-tm">path is /bar*</text>
+      <rect x="184" y="220" width="222" height="64" rx="10" class="d-box"/>
+      <text x="196" y="244" class="d-tb">default (last)</text>
+      <text x="196" y="266" class="d-tm">anything else</text>
+      <line x1="140" y1="160" x2="182" y2="98" class="d-hue" marker-end="url(#nlb-ar4)"/>
+      <rect x="460" y="60" width="100" height="64" rx="10" class="d-soft"/>
+      <text x="510" y="86" text-anchor="middle" class="d-t">foo-tg-alb</text>
+      <text x="510" y="106" text-anchor="middle" class="d-tm">HTTP:80</text>
+      <rect x="460" y="170" width="100" height="64" rx="10" class="d-box"/>
+      <text x="510" y="196" text-anchor="middle" class="d-t">bar-tg-alb</text>
+      <text x="510" y="216" text-anchor="middle" class="d-tm">HTTP:80</text>
+      <rect x="590" y="60" width="100" height="64" rx="10" class="d-soft"/>
+      <text x="640" y="86" text-anchor="middle" class="d-tb">foo</text>
+      <text x="640" y="106" text-anchor="middle" class="d-ts">EC2 #1</text>
+      <rect x="590" y="170" width="100" height="64" rx="10" class="d-box"/>
+      <text x="640" y="196" text-anchor="middle" class="d-tb">bar</text>
+      <text x="640" y="216" text-anchor="middle" class="d-ts">EC2 #2</text>
+      <line x1="406" y1="92" x2="458" y2="92" class="d-hue" marker-end="url(#nlb-ar4)"/>
+      <line x1="406" y1="172" x2="458" y2="196" class="d-line" marker-end="url(#nlb-ar4)"/>
+      <line x1="406" y1="252" x2="458" y2="210" class="d-line d-dash" marker-end="url(#nlb-ar4)"/>
+      <line x1="560" y1="92" x2="588" y2="92" class="d-hue" marker-end="url(#nlb-ar4)"/>
+      <line x1="560" y1="202" x2="588" y2="202" class="d-line" marker-end="url(#nlb-ar4)"/>
+      <text x="460" y="276" class="d-ts">An NLB listener has only the</text>
+      <text x="460" y="294" class="d-ts">default action: no rule boxes.</text>
+    </svg>
+    <figcaption>An ALB listener checks its rules from the lowest priority number up and forwards to the first match; the default rule catches the rest. The NLB has nothing but the default action, because it never reads the path.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the two HTTP target groups, the ALB with an HTTP:80 listener (default → bar), and the two path rules.</p>
+    <div class="code"><pre><code>FOO_TG=$(aws elbv2 create-target-group --name foo-tg-alb --protocol HTTP --port 80 \
+  --vpc-id "$VPC_ID" --target-type instance --health-check-path / \
+  --query 'TargetGroups[0].TargetGroupArn' --output text)
+BAR_TG=$(aws elbv2 create-target-group --name bar-tg-alb --protocol HTTP --port 80 \
+  --vpc-id "$VPC_ID" --target-type instance --health-check-path / \
+  --query 'TargetGroups[0].TargetGroupArn' --output text)
+aws elbv2 register-targets --target-group-arn "$FOO_TG" --targets Id="$I1"
+aws elbv2 register-targets --target-group-arn "$BAR_TG" --targets Id="$I2"
+
+ALB_ARN=$(aws elbv2 create-load-balancer --name foobar-lb --type application \
+  --scheme internet-facing --subnets "$PUB_A" "$PUB_B" --security-groups "$LB_SG" \
+  --query 'LoadBalancers[0].LoadBalancerArn' --output text)
+aws elbv2 wait load-balancer-available --load-balancer-arns "$ALB_ARN"
+
+LISTENER=$(aws elbv2 create-listener --load-balancer-arn "$ALB_ARN" \
+  --protocol HTTP --port 80 \
+  --default-actions Type=forward,TargetGroupArn="$BAR_TG" \
+  --query 'Listeners[0].ListenerArn' --output text)
+
+aws elbv2 create-rule --listener-arn "$LISTENER" --priority 1 \
+  --conditions Field=path-pattern,Values='/foo*' \
+  --actions Type=forward,TargetGroupArn="$FOO_TG"
+aws elbv2 create-rule --listener-arn "$LISTENER" --priority 2 \
+  --conditions Field=path-pattern,Values='/bar*' \
+  --actions Type=forward,TargetGroupArn="$BAR_TG"
+
+ALB_DNS=$(aws elbv2 describe-load-balancers --load-balancer-arns "$ALB_ARN" \
+  --query 'LoadBalancers[0].DNSName' --output text)
+curl -s "http://$ALB_DNS/foo/"; curl -s "http://$ALB_DNS/bar/"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--protocol HTTP</dt><dd>ALB target groups speak HTTP to targets (that's why they can't be used by an NLB)</dd><dt>--type application</dt><dd>an ALB; it needs subnets in at least two zones</dd><dt>--security-groups "$LB_SG"</dt><dd>reuse the load-balancer group (port 80 from anywhere); the web group already allows it</dd><dt>create-listener … default-actions</dt><dd>HTTP:80 with the default rule forwarding to <code>bar-tg-alb</code>, as in the video</dd><dt>create-rule --priority 1</dt><dd>a rule; 1 is checked first (allowed 1–50,000)</dd><dt>Field=path-pattern,Values='/foo*'</dt><dd>match the URL path; <code>*</code> = any characters, <code>?</code> = one character; case-sensitive; the query string is not part of the path</dd><dt>--actions Type=forward</dt><dd>send matches to that target group (other actions: <code>redirect</code>, <code>fixed-response</code>, <code>authenticate-cognito</code>/<code>-oidc</code>)</dd></dl>
+    <div class="code"><pre><code>&lt;h1&gt;This is foo from ip-10-0-1-37.eu-central-1.compute.internal&lt;/h1&gt;
+&lt;h1&gt;This is bar from ip-10-0-2-81.eu-central-1.compute.internal&lt;/h1&gt;</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> each path reaches its own server. <code>/foo*</code> would also match <code>/football</code>; to be strict, use two values: <code>Values='/foo','/foo/*'</code>.</p>
+  </div>
+  <p>In Terraform the rule is an <code>aws_lb_listener_rule</code> with <code>priority = 1</code>, a <code>condition { path_pattern { values = ["/foo*"] } }</code> block and an <code>action { type = "forward" target_group_arn = … }</code> block. The previous lesson, <a href="autoscaling-alb.html">Auto Scaling &amp; the Application Load Balancer</a>, covers ALB rules, HTTPS listeners and host-based routing in full.</p>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Choosing</div><h2>ALB vs NLB: the full comparison, and how to choose</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The video's summary slide: layer 7 vs layer 4, path routing, TLS, WAF, ultra-low latency, static IP</li><li>A complete side-by-side table with today's features</li><li>A decision guide with real examples</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=2861">Rahul Wagh · 47:41 · wrap-up of the demo</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=2915">Rahul Wagh · 48:35 · protocols per layer</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=2942">Rahul Wagh · 49:02 · ALB advantages</a><a class="watch" href="https://youtu.be/_d8xGNKAqeo?t=2967">Rahul Wagh · 49:27 · NLB advantages</a></div>
+
+  <p>The video closes with its comparison: ALB at layer 7 supports HTTP and HTTPS, so it can do path-based routing, TLS, and a <b>Web Application Firewall</b> (AWS WAF, lesson <a href="../aws-networking/waf.html">WAF &amp; Web ACLs</a>); NLB at layer 4 supports TCP and UDP and is an "ultra low latency load balancer" with "a high throughput", and static IPs when you need them. Several of those lines have moved since: NLBs now also terminate TLS and have security groups. Here is the full picture as of late 2026.</p>
+  <div class="tbl"><table>
+    <tr><th>Feature</th><th>Application Load Balancer</th><th>Network Load Balancer</th></tr>
+    <tr><td>OSI layer</td><td>7 (application)</td><td>4 (transport)</td></tr>
+    <tr><td>Listener protocols</td><td>HTTP, HTTPS (HTTP/2, gRPC, WebSocket)</td><td>TCP, UDP, TCP_UDP, TLS</td></tr>
+    <tr><td>Routing decisions on</td><td>Path, host name, headers, method, query string, source IP</td><td>Only listener port; flow hash picks the target</td></tr>
+    <tr><td>Static IP / Elastic IP</td><td>No (use the DNS name, or put an NLB or Global Accelerator in front)</td><td>Yes, one per zone; Elastic IPs for internet-facing</td></tr>
+    <tr><td>Client source IP at the target</td><td>Replaced; original in <code>X-Forwarded-For</code></td><td>Preserved by default (instance targets)</td></tr>
+    <tr><td>TLS termination</td><td>Yes (HTTPS listener, SNI, multiple certificates)</td><td>Yes (TLS listener), or pass-through</td></tr>
+    <tr><td>AWS WAF</td><td>Yes</td><td>No</td></tr>
+    <tr><td>Authentication (Cognito/OIDC)</td><td>Yes, in listener rules</td><td>No</td></tr>
+    <tr><td>Target types</td><td>instance, ip, Lambda</td><td>instance, ip, ALB</td></tr>
+    <tr><td>Security groups</td><td>Yes (required)</td><td>Yes (optional; only if set at creation)</td></tr>
+    <tr><td>Cross-zone default</td><td>On (free)</td><td>Off (inter-AZ data charged when on)</td></tr>
+    <tr><td>PrivateLink endpoint service</td><td>No (put it behind an NLB)</td><td>Yes</td></tr>
+    <tr><td>Latency / scale</td><td>Milliseconds; scales up gradually with traffic</td><td>Very low (microseconds of added latency); millions of requests per second, handles sudden spikes</td></tr>
+    <tr><td>Error pages</td><td>Returns 502/503/504 itself</td><td>Never; resets or timeouts</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>How to choose</h3>
+  <ol class="steps">
+    <li><b>Is it HTTP or HTTPS, and do you want any of path/host rules, WAF, login, redirects, or Lambda targets?</b> → ALB. That's most websites and REST APIs.</li>
+    <li><b>Is it not HTTP?</b> (MQTT, SMTP, game servers on UDP, a database proxy, gRPC with your own TLS, SIP/VoIP, custom TCP) → NLB.</li>
+    <li><b>Do clients need fixed IP addresses</b>, or do you need to publish the service over <b>PrivateLink</b>? → NLB (and if you also need HTTP rules, NLB → ALB target).</li>
+    <li><b>Extreme traffic or sudden spikes</b> (flash sales, live events), or the server must see the real client IP at TCP level? → NLB.</li>
+    <li><b>You need every packet to pass through a firewall or inspection appliance</b>, not a client-facing endpoint at all? → Gateway Load Balancer, the rest of this lesson.</li>
+  </ol>
+  <div class="note interview"><span class="k">Interview angle</span><p>"A customer's firewall only allows outbound traffic to two IP addresses, and your app needs path-based routing." Internet-facing NLB with two Elastic IPs (one per zone) → TCP:443 listener → ALB-type target group → ALB with HTTPS listener and path rules. Alternative: AWS Global Accelerator, which gives two static anycast IPs in front of an ALB.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Gateway Load Balancer</div><h2>Gateway Load Balancer: a ticket checker for every packet</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The problem: inspecting traffic with third-party firewalls, at scale</li><li>The video's amusement-park analogy</li><li>The demo architecture: a workload VPC and a security VPC</li><li>How GWLB works: GWLB endpoints, GENEVE on UDP 6081, flow stickiness, symmetric flows</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=0">Rahul Wagh · 0:00 · intro</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=14">Rahul Wagh · 0:14 · why GWLB</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=142">Rahul Wagh · 2:22 · architecture</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=240">Rahul Wagh · 4:00 · the plan</a></div>
+
+  <p>Many companies must send their traffic through a <b>network appliance</b> before it reaches the internet or comes back in: a <b>next-generation firewall</b> (Palo Alto Networks VM-Series, Fortinet FortiGate, Check Point CloudGuard…), an <b>intrusion detection / prevention system</b> (IDS/IPS, e.g. Suricata), or a deep packet inspection tool. In the cloud, these appliances are just EC2 instances running vendor software. The hard parts are: how do you force traffic through them without every team re-wiring their network, how do you run several of them for capacity and redundancy, and how do you make sure a connection's request and its reply pass through the <i>same</i> appliance (a stateful firewall that only sees half a conversation drops it)?</p>
+  <p>The <b>Gateway Load Balancer</b> (GWLB) solves exactly that. It is "a transparent bump-in-the-wire", in the video's description: it sits in the path of traffic, hands every packet to one of the appliances behind it, takes the packet back after inspection, and sends it on to where it was going. Neither the client nor the server notices it is there.</p>
+
+  <div class="story"><p>The video's example is an amusement park with five entry gates. At each gate a ticket checker verifies tickets before families go in. With only one gate, the weekend queue would be enormous; five gates with five checkers let everyone in quickly, and every visitor is still checked. The GWLB is the system that spreads visitors over the gates; the ticket checkers are the appliances; the park is the network you protect. Our own addition: the checker also stamps your hand, so on the way out you leave through the same gate you came in by. That's the "symmetric flow" a stateful firewall needs.</p></div>
+
+  <h3><span class="dot"></span>The demo's architecture</h3>
+  <p>The video builds two VPCs in Stockholm (<code>eu-north-1</code>):</p>
+  <ul>
+    <li><b>AWS course VPC</b>, the <b>workload VPC</b>: where applications run. One public subnet in 1a with an EC2 "public VM", one private subnet in 1b with a "private VM". In real life it could hold "your Lambda, your Kubernetes cluster, your ECS Fargate, even your EC2 instances"; anything there can be inspected.</li>
+    <li><b>Security VPC</b> (<code>81.0.0.0/16</code>; prefer <code>10.81.0.0/16</code>, see the warning in chapter 3): one private subnet in 1a with one EC2 instance playing the <b>appliance</b>, the GWLB and its target group.</li>
+    <li>Traffic from the private VM goes, by a route-table entry, to a <b>GWLB endpoint</b> in the workload VPC, across to the GWLB in the security VPC, and to the appliance, which "will do the traffic inspection… before that traffic goes out to the internet". Return traffic takes the same path back.</li>
+  </ul>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 360" role="img" aria-label="Gateway Load Balancer demo. In the workload VPC a private VM's route table sends 0.0.0.0/0 to a GWLB endpoint. The endpoint connects through PrivateLink to the endpoint service on the GWLB in the security VPC. The GWLB wraps each packet in GENEVE on UDP port 6081 and sends it to an appliance in its target group. The appliance inspects it and returns it on the same path.">
+      <defs><marker id="nlb-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="10" width="300" height="340" rx="14" class="d-box"/>
+      <text x="24" y="34" class="d-th">WORKLOAD VPC (AWS course)</text>
+      <rect x="24" y="48" width="272" height="120" rx="10" class="d-box"/>
+      <text x="36" y="68" class="d-th">public subnet · 1a</text>
+      <rect x="36" y="80" width="110" height="50" rx="8" class="d-soft"/>
+      <text x="91" y="102" text-anchor="middle" class="d-t">public VM</text>
+      <text x="91" y="120" text-anchor="middle" class="d-ts">has public IP</text>
+      <rect x="166" y="80" width="116" height="50" rx="8" class="d-soft"/>
+      <text x="224" y="102" text-anchor="middle" class="d-tb">GWLB</text>
+      <text x="224" y="120" text-anchor="middle" class="d-tb">endpoint</text>
+      <text x="36" y="154" class="d-tm">rt: 0.0.0.0/0 → igw</text>
+      <rect x="24" y="186" width="272" height="150" rx="10" class="d-box"/>
+      <text x="36" y="206" class="d-th">private subnet · 1b</text>
+      <rect x="36" y="218" width="130" height="54" rx="8" class="d-soft"/>
+      <text x="101" y="240" text-anchor="middle" class="d-t">private VM</text>
+      <text x="101" y="260" text-anchor="middle" class="d-tm">…2.163</text>
+      <text x="36" y="298" class="d-tm">private rt:</text>
+      <text x="36" y="318" class="d-tm">0.0.0.0/0 → vpce-…cc3</text>
+      <path d="M166,236 L224,236 L224,132" class="d-hue" marker-end="url(#nlb-ar5)"/>
+      <text x="232" y="190" class="d-ts">route</text>
+      <rect x="390" y="10" width="300" height="340" rx="14" class="d-box"/>
+      <text x="404" y="34" class="d-th">SECURITY VPC 81.0.0.0/16</text>
+      <rect x="404" y="48" width="272" height="80" rx="10" class="d-soft"/>
+      <text x="540" y="72" text-anchor="middle" class="d-tb">Endpoint service</text>
+      <text x="540" y="92" text-anchor="middle" class="d-ts">type Gateway, on the GWLB</text>
+      <text x="540" y="112" text-anchor="middle" class="d-ts">acceptance not required</text>
+      <rect x="404" y="148" width="272" height="64" rx="10" class="d-soft"/>
+      <text x="540" y="174" text-anchor="middle" class="d-tb">Gateway Load Balancer</text>
+      <text x="540" y="196" text-anchor="middle" class="d-tm">TG: GENEVE 6081</text>
+      <rect x="404" y="232" width="272" height="104" rx="10" class="d-box"/>
+      <text x="416" y="252" class="d-th">private subnet · 1a</text>
+      <rect x="430" y="264" width="220" height="56" rx="8" class="d-soft"/>
+      <text x="540" y="288" text-anchor="middle" class="d-tb">appliance EC2</text>
+      <text x="540" y="308" text-anchor="middle" class="d-tm">81.0.1.251 · tcpdump</text>
+      <line x1="282" y1="98" x2="402" y2="88" class="d-hue" marker-end="url(#nlb-ar5)"/>
+      <text x="300" y="80" class="d-ts">PrivateLink</text>
+      <line x1="540" y1="128" x2="540" y2="146" class="d-line" marker-end="url(#nlb-ar5)"/>
+      <line x1="530" y1="212" x2="530" y2="262" class="d-hue" marker-end="url(#nlb-ar5)"/>
+      <line x1="560" y1="262" x2="560" y2="214" class="d-line d-dash" marker-end="url(#nlb-ar5)"/>
+      <text x="572" y="236" class="d-tm">UDP 6081</text>
+    </svg>
+    <figcaption>The GWLB demo. A route sends the private subnet's traffic to a GWLB endpoint; the endpoint delivers it over PrivateLink to the GWLB's endpoint service in the security VPC; the GWLB wraps each packet in GENEVE and hands it to an appliance. A real appliance sends the packet back (dashed), and it continues to its destination.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>How GWLB works under the hood</h3>
+  <ul>
+    <li><b>GWLB endpoint</b> (GWLBE): a VPC endpoint of type <code>GatewayLoadBalancer</code> that you place in a subnet of the VPC you want to protect. It appears as a target you can put in route tables. It's powered by <b>PrivateLink</b>, so the appliances can sit in a different VPC, or a different AWS account, with no peering.</li>
+    <li><b>Endpoint service</b>: the "shop front" for the GWLB that endpoints connect to, the same mechanism used to publish an NLB over PrivateLink.</li>
+    <li><b>GENEVE</b> (Generic Network Virtualization Encapsulation, RFC 8926): the GWLB wraps the <i>original, unchanged</i> packet inside a UDP packet to <b>port 6081</b> on the appliance, and adds extra fields (TLVs) such as the endpoint ID and a flow cookie. The appliance unwraps it, inspects the real packet (real source and destination IPs, ports, payload), and, if it allows it, sends it back to the GWLB still wrapped. Because of the wrapping, the appliance must support GENEVE; all the big firewall vendors do.</li>
+    <li><b>One listener for everything</b>: a GWLB has no port or protocol on its listener. It takes all IP traffic on all ports and forwards it to one target group with protocol <code>GENEVE</code>, port <code>6081</code>.</li>
+    <li><b>Flow stickiness</b>: by default the GWLB hashes the 5-tuple, so every packet of a flow, in both directions, goes to the same appliance. You can change it to 3-tuple (source IP, destination IP, protocol) or 2-tuple (source and destination IP). This is what keeps stateful firewalls working.</li>
+    <li><b>Health checks and failover</b>: TCP, HTTP or HTTPS checks against each appliance (default port 80). Unhealthy appliances get no new flows; existing flows keep going to them by default, or can be rebalanced with the target-failover attributes.</li>
+    <li><b>MTU</b>: GWLB supports packets up to 8,500 bytes including the GENEVE header, so appliances must accept jumbo frames.</li>
+  </ul>
+  <div class="note key"><span class="k">Remember this</span><p>NLB and ALB are <b>destinations</b>: clients connect to them. A GWLB is a <b>stop on the way</b>: nobody connects to it; route tables send traffic through its endpoint, the packet goes to an appliance wrapped in GENEVE on UDP 6081, comes back, and continues.</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">GWLB demo, part 1</div><h2>Two VPCs, three servers, and an appliance</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The AWS course VPC and the security VPC</li><li>Three subnets, one internet gateway, three route tables and their associations</li><li>The public VM, the private VM and the appliance VM, with ICMP allowed</li><li>Why the demo gives the "private" security subnet an internet gateway</li><li>The same with the AWS CLI</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=303">Rahul Wagh · 5:03 · VPCs</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=456">Rahul Wagh · 7:36 · subnets</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=637">Rahul Wagh · 10:37 · IGW</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=705">Rahul Wagh · 11:45 · route tables</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=841">Rahul Wagh · 14:01 · associations</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=1015">Rahul Wagh · 16:55 · EC2</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=1235">Rahul Wagh · 20:35 · security VPC IGW</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=1414">Rahul Wagh · 23:34 · appliance</a></div>
+  <p>The video skips a short course promotion at 4:13 (promotion, skipped here) and then builds everything "through this diagram… no other component". The network part is the same kind of work as <a href="#ch3">chapter 3</a>, so the click-paths are shorter here.</p>
+
+  <h3><span class="dot"></span>Step 1: two VPCs</h3>
+  <ol class="steps">
+    <li>VPC → <b>Create VPC → VPC only</b>. Name <code>aws-course-eun1-vpc</code> (the video's "AWS course" VPC in Stockholm, <code>eu-north-1</code>), with its own <code>/16</code> range (the transcript doesn't read it out; the CLI below uses <code>10.80.0.0/16</code>).</li>
+    <li><b>Create VPC → VPC only</b> again: <code>security-eun1-vpc</code>, <code>81.0.0.0/16</code>, default tenancy. Both now show in <b>Your VPCs</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Step 2: three subnets</h3>
+  <ol class="steps">
+    <li><b>Subnets → Create subnet</b>, VPC <code>aws-course-eun1-vpc</code>: <code>aws-<wbr>course-<wbr>eun1-<wbr>public-<wbr>subnet-<wbr>1a</code> in <code>eu-north-1a</code>, a <code>…1.0/24</code> range; <b>Add new subnet</b>: <code>aws-<wbr>course-<wbr>eun1-<wbr>private-<wbr>subnet-<wbr>1b</code> in <code>eu-north-1b</code>, <code>…2.0/24</code> → <b>Create subnet</b>.</li>
+    <li><b>Create subnet</b>, VPC <code>security-eun1-vpc</code>: <code>security-<wbr>eun1-<wbr>private-<wbr>subnet</code> in <code>eu-north-1a</code>, <code>81.0.1.0/24</code> → <b>Create</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Step 3: internet gateway and route tables</h3>
+  <ol class="steps">
+    <li><b>Internet gateways → Create</b>: <code>aws-course-eun1-igw</code> → <b>Actions → Attach to VPC</b> → <code>aws-course-eun1-vpc</code>.</li>
+    <li><b>Route tables → Create</b> three tables: <code>aws-<wbr>course-<wbr>eun1-<wbr>public-<wbr>rt</code> and <code>aws-<wbr>course-<wbr>eun1-<wbr>private-<wbr>rt</code> in the AWS course VPC, and <code>security-eun1-rt</code> in the security VPC ("private, because there is no internet gateway attached to this subnet").</li>
+    <li>Associate each table with its subnet: <b>Subnet associations → Edit subnet associations</b> → tick the subnet → <b>Save</b>. Three times.</li>
+    <li>In <code>aws-<wbr>course-<wbr>eun1-<wbr>public-<wbr>rt</code> → <b>Edit routes → Add route</b> <code>0.0.0.0/0</code> → Internet Gateway <code>aws-course-eun1-igw</code> → <b>Save</b>. It's "the only route table or subnet which is public".</li>
+  </ol>
+
+  <h3><span class="dot"></span>Step 4: the two workload servers</h3>
+  <ol class="steps">
+    <li>EC2 → <b>Launch instances</b>: name <code>aws-course-public-vm</code>, Ubuntu, <code>t3.micro</code>, an existing key pair (or <b>Create new key pair</b> and keep the downloaded private key). <b>Network settings → Edit</b>: VPC <code>aws-course-eun1-vpc</code>, the public subnet, <b>Auto-assign public IP: Enable</b>. Security group: <b>SSH</b> plus a rule <b>All ICMP - IPv4</b> from <b>Anywhere</b> "so that we can ping". <b>Launch</b>.</li>
+    <li>Again: <code>aws-course-private-vm</code>, same image, type and key, the <b>private</b> subnet, <b>no public IP</b> ("we cannot assign the public IP because it's a private subnet"), a security group allowing ICMP from anywhere. <b>Launch</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Step 5: an internet gateway for the security VPC (demo only)</h3>
+  <p>To log in to the appliance and watch packets arrive, the video gives the security VPC an internet gateway too, and so the "private" subnet stops being private. The speaker is explicit: this is "just for a demo purpose… otherwise I will not be able to show you how I am going to inspect the traffic".</p>
+  <ol class="steps">
+    <li><b>Internet gateways → Create</b> <code>security-vpc-igw</code> → <b>Attach to VPC</b> → <code>security-eun1-vpc</code>.</li>
+    <li><code>security-eun1-rt</code> → <b>Edit routes → Add route</b> <code>0.0.0.0/0</code> → <code>security-vpc-igw</code> → <b>Save</b>.</li>
+  </ol>
+  <div class="note tip"><span class="k">In production</span><p>Appliances usually have no public IP. You reach them with <b>Session Manager</b> (no SSH, no open ports; the instance needs the <code>AmazonSSMManagedInstanceCore</code> policy and a path to the SSM endpoints) or through a bastion host (lesson <a href="../aws-networking/bastion-full-vpc.html">Bastion hosts</a>). Vendor firewalls also have a separate management interface in a management subnet.</p></div>
+
+  <h3><span class="dot"></span>Step 6: the appliance</h3>
+  <ol class="steps">
+    <li>EC2 → <b>Launch instances</b>: <code>security-eun1-vm</code>, Ubuntu, <code>t3.micro</code>, the same key. VPC <code>security-eun1-vpc</code>, its only subnet, public IP <b>enabled</b> (needed for the SSH login in chapter 12). Security group: SSH and <b>All ICMP - IPv4</b>.</li>
+    <li><b>Launch</b>. You now have three instances: two in the AWS course VPC, one in the security VPC.</li>
+  </ol>
+  <p>The appliance's security group must also allow what the GWLB sends it: <b>UDP 6081</b> (the GENEVE traffic) and the <b>health-check port</b> (TCP 80 by default) from the GWLB's subnet. The video forgets this at first and adds the port-80 rule later when the target shows unhealthy (<a href="#ch12">chapter 12</a>). Add both now.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Build both VPCs, their subnets, gateways and routes, and the three instances, in <code>eu-north-1</code>. Uses private ranges <code>10.80.0.0/16</code> (workload) and <code>10.81.0.0/16</code> (security).</p>
+    <div class="code"><pre><code>export AWS_REGION=eu-north-1
+tagspec() { echo "ResourceType=$1,Tags=[{Key=Name,Value=$2}]"; }
+
+W_VPC=$(aws ec2 create-vpc --cidr-block 10.80.0.0/16 --tag-specifications "$(tagspec vpc aws-course-eun1-vpc)" --query Vpc.VpcId --output text)
+S_VPC=$(aws ec2 create-vpc --cidr-block 10.81.0.0/16 --tag-specifications "$(tagspec vpc security-eun1-vpc)" --query Vpc.VpcId --output text)
+
+W_PUB=$(aws ec2 create-subnet --vpc-id $W_VPC --cidr-block 10.80.1.0/24 --availability-zone eu-north-1a \
+  --tag-specifications "$(tagspec subnet aws-course-eun1-public-subnet-1a)" --query Subnet.SubnetId --output text)
+W_PRV=$(aws ec2 create-subnet --vpc-id $W_VPC --cidr-block 10.80.2.0/24 --availability-zone eu-north-1b \
+  --tag-specifications "$(tagspec subnet aws-course-eun1-private-subnet-1b)" --query Subnet.SubnetId --output text)
+S_SUB=$(aws ec2 create-subnet --vpc-id $S_VPC --cidr-block 10.81.1.0/24 --availability-zone eu-north-1a \
+  --tag-specifications "$(tagspec subnet security-eun1-private-subnet)" --query Subnet.SubnetId --output text)
+
+W_IGW=$(aws ec2 create-internet-gateway --query InternetGateway.InternetGatewayId --output text)
+aws ec2 attach-internet-gateway --internet-gateway-id $W_IGW --vpc-id $W_VPC
+S_IGW=$(aws ec2 create-internet-gateway --query InternetGateway.InternetGatewayId --output text)
+aws ec2 attach-internet-gateway --internet-gateway-id $S_IGW --vpc-id $S_VPC     <span class="c"># demo only</span>
+
+W_PUB_RT=$(aws ec2 create-route-table --vpc-id $W_VPC --query RouteTable.RouteTableId --output text)
+W_PRV_RT=$(aws ec2 create-route-table --vpc-id $W_VPC --query RouteTable.RouteTableId --output text)
+S_RT=$(aws ec2 create-route-table --vpc-id $S_VPC --query RouteTable.RouteTableId --output text)
+aws ec2 associate-route-table --route-table-id $W_PUB_RT --subnet-id $W_PUB
+aws ec2 associate-route-table --route-table-id $W_PRV_RT --subnet-id $W_PRV
+aws ec2 associate-route-table --route-table-id $S_RT --subnet-id $S_SUB
+aws ec2 create-route --route-table-id $W_PUB_RT --destination-cidr-block 0.0.0.0/0 --gateway-id $W_IGW
+aws ec2 create-route --route-table-id $S_RT --destination-cidr-block 0.0.0.0/0 --gateway-id $S_IGW
+
+<span class="c"># security groups</span>
+W_SG=$(aws ec2 create-security-group --group-name gwlb-workload --description "ping+ssh" --vpc-id $W_VPC --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id $W_SG --ip-permissions \
+  'IpProtocol=icmp,FromPort=-1,ToPort=-1,IpRanges=[{CidrIp=0.0.0.0/0}]' \
+  'IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=0.0.0.0/0}]'
+A_SG=$(aws ec2 create-security-group --group-name gwlb-appliance --description "appliance" --vpc-id $S_VPC --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id $A_SG --ip-permissions \
+  'IpProtocol=udp,FromPort=6081,ToPort=6081,IpRanges=[{CidrIp=10.81.1.0/24}]' \
+  'IpProtocol=tcp,FromPort=80,ToPort=80,IpRanges=[{CidrIp=10.81.1.0/24}]' \
+  'IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=0.0.0.0/0}]' \
+  'IpProtocol=icmp,FromPort=-1,ToPort=-1,IpRanges=[{CidrIp=0.0.0.0/0}]'
+
+AMI=resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+run() {  # name subnet sg public(true|false)
+  aws ec2 run-instances --image-id $AMI --instance-type t3.micro --key-name demo-nlb-key \
+    --network-interfaces "DeviceIndex=0,SubnetId=$2,Groups=$3,AssociatePublicIpAddress=$4" \
+    --tag-specifications "$(tagspec instance $1)" --query 'Instances[0].InstanceId' --output text
+}
+PUB_VM=$(run aws-course-public-vm  $W_PUB $W_SG true)
+PRV_VM=$(run aws-course-private-vm $W_PRV $W_SG false)
+APP_VM=$(run security-eun1-vm      $S_SUB $A_SG true)</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>tagspec()</dt><dd>a helper that prints a <code>--tag-specifications</code> value, so each resource gets a Name</dd><dt>two create-vpc</dt><dd>the workload VPC and the security VPC; their ranges must not overlap if you ever want to connect them</dd><dt>three create-subnet</dt><dd>public 1a and private 1b in the workload VPC, one subnet in 1a in the security VPC (that's the zone the GWLB will live in)</dd><dt>two IGWs</dt><dd>the workload one is normal; the security one is only so you can SSH to the appliance in the demo</dd><dt>create-route-table / associate / create-route</dt><dd>the three tables, their associations, and <code>0.0.0.0/0 → IGW</code> in the two public ones; the private table gets its route to the GWLB endpoint in chapter 12</dd><dt>--ip-permissions 'IpProtocol=icmp,FromPort=-1,ToPort=-1…'</dt><dd>allow all ICMP (ping); <code>-1</code> means every ICMP type and code</dd><dt>udp 6081 and tcp 80 from 10.81.1.0/24</dt><dd>GENEVE traffic and health checks come from the GWLB's own IPs, which are in the security subnet</dd><dt>run()</dt><dd>launch one instance; <code>--network-interfaces</code> lets us set subnet, security group and "public IP yes/no" together</dd><dt>--key-name demo-nlb-key</dt><dd>the key pair must exist in this Region (create one in eu-north-1 if you made it in Frankfurt)</dd></dl>
+    <p class="result"><b>You'll see</b> three instance IDs. <code>aws ec2 describe-instances --instance-ids $PRV_VM --query 'Reservations[<wbr>0]<wbr>.<wbr>Instances[<wbr>0]<wbr>.<wbr>PrivateIpAddress'</code> prints the private VM's address (in the video it ends in <code>.163</code>; the appliance ends in <code>.251</code>).</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">GWLB demo, part 2</div><h2>Target group, GWLB, endpoint service, endpoint, route, and proof</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A GENEVE target group on port 6081 and the Gateway Load Balancer</li><li>Health status, and the security-group fix the video needed</li><li>The endpoint service, the GWLB endpoint, and the route that inserts the inspection</li><li>Watching inspected traffic with <code>tcpdump</code></li><li>What the demo leaves out: returning traffic, NAT, symmetric routing per zone</li><li>CLI, Terraform and a troubleshooting table</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=1498">Rahul Wagh · 24:58 · target group</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=1637">Rahul Wagh · 27:17 · create GWLB</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=1717">Rahul Wagh · 28:37 · healthy</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=1765">Rahul Wagh · 29:25 · endpoint service</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=1941">Rahul Wagh · 32:21 · endpoint</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=2058">Rahul Wagh · 34:18 · route</a><a class="watch" href="https://youtu.be/x9kBmD2YVkM?t=2142">Rahul Wagh · 35:42 · tcpdump</a></div>
+
+  <h3><span class="dot"></span>Step 1: the GENEVE target group</h3>
+  <p>As with the NLB, the target group comes first. It "can contain multiple EC2 instances"; the demo uses one appliance, a real setup at least two per zone.</p>
+  <ol class="steps">
+    <li>EC2 → <b>Load Balancing → Target Groups → Create target group</b> → <b>Instances</b>.</li>
+    <li>Name <code>security-gwlb-tg</code>. <b>Protocol : Port</b>: <b>GENEVE : 6081</b>. (The video first reaches for HTTP and corrects itself: "this is going to be a GENEVE protocol because that is used for gateway load balancer… port 6081". GENEVE is the only choice for a GWLB, and 6081 is the only port.)</li>
+    <li>VPC <code>security-eun1-vpc</code>. <b>Health check</b>: protocol <b>TCP</b> (port 80 by default) → <b>Next</b>.</li>
+    <li>Tick <code>security-eun1-vm</code> → <b>Include as pending below</b> → <b>Create target group</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Step 2: the Gateway Load Balancer</h3>
+  <ol class="steps">
+    <li><b>Load Balancers → Create load balancer → Gateway Load Balancer → Create</b>.</li>
+    <li>Name <code>security-gwlb</code>, IP address type IPv4, VPC <code>security-eun1-vpc</code>, zone <code>eu-north-1a</code> with its subnet ("the only subnet we have").</li>
+    <li><b>IP listener routing</b>: default action forward to <code>security-gwlb-tg</code>. There is no port or protocol to choose. → check the summary → <b>Create load balancer</b>.</li>
+    <li>Wait 3–4 minutes for <b>Active</b>. Then open the target group: the appliance should be <b>healthy</b>.</li>
+  </ol>
+  <div class="note careful"><span class="k">Unhealthy appliance?</span><p>The video's appliance only turned healthy after adding an inbound rule for <b>port 80</b> to its security group, because the TCP health check targets port 80. The port must also have something <b>listening</b>: a plain Ubuntu server has nothing on port 80, so either install a tiny web server (<code>sudo apt-get install -y nginx</code>) or set the health check port to 22 (sshd) for the demo. Real appliances expose a health-check port of their own. And remember fail-open: if all targets are unhealthy, the GWLB still sends traffic to all of them, so packets may arrive even while the console says unhealthy.</p></div>
+
+  <h3><span class="dot"></span>Step 3: the endpoint service</h3>
+  <p>Right now the two VPCs can't talk to each other. Instead of peering them, the video connects them the PrivateLink way: an <b>endpoint service</b> on the GWLB (in the security VPC) and an <b>endpoint</b> (in the workload VPC). The endpoint goes into a route table, so "any traffic coming from this EC2 instance will check the route… find this endpoint… this endpoint will redirect to this service, and then it will be able to find the gateway load balancer". For background on endpoints see <a href="../aws-networking/endpoints-privatelink.html">VPC endpoints &amp; PrivateLink</a> (the video also points to its own earlier session on endpoints).</p>
+  <ol class="steps">
+    <li>Go to the <b>VPC</b> console (not EC2) → <b>Endpoint services → Create endpoint service</b>.</li>
+    <li>Name <code>gwlb-endpoint-service</code>. <b>Load balancer type</b>: <b>Gateway</b>. Tick <code>security-gwlb</code>.</li>
+    <li><b>Supported Regions</b> (cross-Region access): leave off, we work in one Region.</li>
+    <li><b>Require acceptance for endpoint</b>: <b>untick</b>. Otherwise every new endpoint waits in <code>pendingAcceptance</code> until you approve it here.</li>
+    <li><b>Create</b>. Copy its <b>Service name</b>, which looks like <code>com.<wbr>amazonaws.<wbr>vpce.<wbr>eu-<wbr>north-<wbr>1.<wbr>vpce-<wbr>svc-<wbr>0a1b2c3d4e5f67890</code>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Step 4: the GWLB endpoint</h3>
+  <ol class="steps">
+    <li>VPC → <b>Endpoints → Create endpoint</b>. Name it, e.g. <code>aws-course-gwlbe</code>.</li>
+    <li><b>Type</b>: <b>Endpoint services that use NLBs and GWLBs</b>. <b>Service name</b>: paste the name → <b>Verify service</b> → "Service name verified".</li>
+    <li><b>VPC</b>: <code>aws-course-eun1-vpc</code>. <b>Subnet</b>: the subnet in <b>eu-north-1a</b>, i.e. the public subnet. An endpoint can only be created in a zone where the GWLB has a node, and our GWLB lives only in 1a (the private subnet is in 1b).</li>
+    <li><b>Create endpoint</b>. After a few minutes its status is <b>Available</b>. Note its ID (the video's ends in <code>cc3</code>).</li>
+  </ol>
+
+  <h3><span class="dot"></span>Step 5: insert the inspection with a route</h3>
+  <ol class="steps">
+    <li>VPC → <b>Route tables</b> → <code>aws-<wbr>course-<wbr>eun1-<wbr>private-<wbr>rt</code> (the private subnet's table) → <b>Edit routes → Add route</b>.</li>
+    <li>Destination <code>0.0.0.0/0</code> ("all the traffic of this private subnet"), Target <b>Gateway Load Balancer Endpoint</b> → <code>vpce-…cc3</code> → <b>Save changes</b>.</li>
+  </ol>
+  <p>That one route is the whole trick. Nothing on the private VM changed; its packets to anywhere outside the VPC now take a detour through the endpoint, the GWLB and the appliance. This is called <b>route-table insertion</b>.</p>
+
+  <h3><span class="dot"></span>Step 6: watch the packets arrive</h3>
+  <ol class="steps">
+    <li>Find the private VM's private IP: EC2 → Instances → <code>aws-course-private-vm</code> → <b>Private IPv4 address</b> (the video's ends in <code>.163</code>).</li>
+    <li>Select <code>security-eun1-vm</code> (private IP <code>…1.251</code>) → <b>Connect → SSH client</b>, copy the command, run it in a terminal from the folder with your key.</li>
+    <li>Run <code>tcpdump</code> and look for the private VM's address.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal · appliance</span>Capture the GENEVE traffic arriving from the GWLB and print the inner packets with numeric addresses.</p>
+    <div class="code"><pre><code>sudo tcpdump -i any -nn udp port 6081</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>sudo tcpdump</dt><dd>capture packets on this machine (needs root)</dd><dt>-i any</dt><dd>on every network interface</dd><dt>-nn</dt><dd>don't turn IPs and ports into names (faster, clearer)</dd><dt>udp port 6081</dt><dd>only GENEVE traffic from the GWLB; tcpdump decodes GENEVE and prints the inner packet after the colon</dd></dl>
+    <div class="code"><pre><code>12:04:11.381 ens5 In  IP 10.81.1.37.61022 &gt; 10.81.1.251.6081: Geneve, Flags [none], vni 0x0, proto TEB (0x6558), options [32 bytes]:
+    IP 10.80.2.163.48122 &gt; 185.125.190.36.80: Flags [S], seq 2471934721, win 62727, length 0
+12:04:12.393 ens5 In  IP 10.81.1.37.61022 &gt; 10.81.1.251.6081: Geneve, Flags [none], vni 0x0, proto TEB (0x6558), options [32 bytes]:
+    IP 10.80.2.163.48122 &gt; 185.125.190.36.80: Flags [S], seq 2471934721, win 62727, length 0</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the outer packet comes from the GWLB's own IP in the security subnet (<code>10.81.1.37</code>) to the appliance on UDP 6081. Inside is the <b>untouched original</b>: the private VM (<code>…2.163</code>) trying to reach a server on the internet (here an Ubuntu update server; Ubuntu's background update checks are enough traffic, you don't need to log in to the private VM). In the video's words, the private VM's traffic "is getting forwarded with the gateway load balancer and it is ready to be inspected".</p>
+  </div>
+  <p>Want to generate traffic on purpose? Jump through the public VM: <code>ssh -J ubuntu@PUBLIC-VM-IP ubuntu@10.80.2.163</code> (both need your key; use <code>ssh-add demo-nlb-key.pem</code> first), then run <code>curl -m 5 http://example.com</code> or <code>ping -c 3 1.1.1.1</code> and watch the lines appear on the appliance.</p>
+
+  <h3><span class="dot"></span>What the demo leaves out</h3>
+  <p>The demo proves that traffic reaches the appliance. It doesn't complete the journey, and you should know why before you build the real thing:</p>
+  <ul>
+    <li><b>The appliance must send packets back.</b> A real firewall unwraps the GENEVE packet, decides, and returns the same GENEVE packet to the GWLB (swapping the outer addresses). A plain Ubuntu server just receives and drops, so the private VM's <code>curl</code> times out. To experiment without a vendor licence, AWS publishes an open-source GENEVE handler (<a href="https://github.com/aws-samples/aws-gateway-load-balancer-tunnel-handler">aws-gateway-load-balancer-tunnel-handler</a>) that turns a Linux instance into a minimal pass-through appliance.</li>
+    <li><b>Traffic needs somewhere to go after inspection.</b> When the GWLB returns a packet, the endpoint forwards it using <i>its own subnet's</i> route table. The private VM has no public IP, so the packet also needs a <b>NAT gateway</b> on its way to the internet gateway.</li>
+    <li><b>Both directions must use the same endpoint.</b> Replies coming back from the internet must be routed through the endpoint too, or the firewall sees only half of each connection and drops it. And because a GWLB endpoint lives in one zone, each zone's subnets should route to the endpoint in their own zone.</li>
+  </ul>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 380" role="img" aria-label="Production ingress and egress inspection in one VPC. Traffic from the internet enters the internet gateway, whose edge route table sends the app subnet range to the GWLB endpoint. The endpoint sends it via the GWLB to an appliance and back, then on to the app server. Outbound, the app subnet route table sends 0.0.0.0/0 to the endpoint, and the endpoint subnet route table sends 0.0.0.0/0 to the internet gateway, so both directions pass the same endpoint and appliance.">
+      <defs><marker id="nlb-ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="170" y="10" width="160" height="40" rx="10" class="d-soft"/>
+      <text x="250" y="35" text-anchor="middle" class="d-tb">Internet</text>
+      <rect x="20" y="66" width="460" height="300" rx="14" class="d-box"/>
+      <text x="34" y="88" class="d-th">APPLICATION VPC 10.0.0.0/16 · one zone shown</text>
+      <rect x="170" y="98" width="160" height="40" rx="10" class="d-soft"/>
+      <text x="250" y="123" text-anchor="middle" class="d-tb">IGW</text>
+      <text x="340" y="114" class="d-tm">edge route table:</text>
+      <text x="340" y="130" class="d-tm">10.0.1.0/24 → vpce</text>
+      <rect x="34" y="156" width="432" height="86" rx="10" class="d-box"/>
+      <text x="46" y="176" class="d-th">GWLBE subnet 10.0.0.0/28</text>
+      <rect x="170" y="186" width="160" height="44" rx="8" class="d-soft"/>
+      <text x="250" y="213" text-anchor="middle" class="d-tb">GWLB endpoint</text>
+      <text x="340" y="206" class="d-tm">rt: 0.0.0.0/0</text>
+      <text x="340" y="222" class="d-tm">    → igw</text>
+      <rect x="34" y="262" width="432" height="92" rx="10" class="d-box"/>
+      <text x="46" y="282" class="d-th">app subnet 10.0.1.0/24</text>
+      <rect x="170" y="294" width="160" height="44" rx="8" class="d-soft"/>
+      <text x="250" y="321" text-anchor="middle" class="d-tb">app servers</text>
+      <text x="340" y="314" class="d-tm">rt: 0.0.0.0/0</text>
+      <text x="340" y="330" class="d-tm">    → vpce</text>
+      <line x1="236" y1="50" x2="236" y2="96" class="d-hue" marker-end="url(#nlb-ar6)"/>
+      <line x1="264" y1="96" x2="264" y2="52" class="d-line d-dash" marker-end="url(#nlb-ar6)"/>
+      <line x1="236" y1="138" x2="236" y2="184" class="d-hue" marker-end="url(#nlb-ar6)"/>
+      <line x1="264" y1="184" x2="264" y2="140" class="d-line d-dash" marker-end="url(#nlb-ar6)"/>
+      <line x1="236" y1="230" x2="236" y2="292" class="d-hue" marker-end="url(#nlb-ar6)"/>
+      <line x1="264" y1="292" x2="264" y2="232" class="d-line d-dash" marker-end="url(#nlb-ar6)"/>
+      <rect x="510" y="140" width="180" height="200" rx="14" class="d-box"/>
+      <text x="522" y="162" class="d-th">SECURITY VPC</text>
+      <rect x="524" y="174" width="152" height="44" rx="8" class="d-soft"/>
+      <text x="600" y="201" text-anchor="middle" class="d-tb">GWLB</text>
+      <rect x="524" y="236" width="152" height="40" rx="8" class="d-box"/>
+      <text x="600" y="261" text-anchor="middle" class="d-t">firewall A</text>
+      <rect x="524" y="286" width="152" height="40" rx="8" class="d-box"/>
+      <text x="600" y="311" text-anchor="middle" class="d-t">firewall B</text>
+      <line x1="330" y1="200" x2="522" y2="192" class="d-hue" marker-end="url(#nlb-ar6)"/>
+      <line x1="522" y1="208" x2="332" y2="216" class="d-line" marker-end="url(#nlb-ar6)"/>
+      <text x="380" y="190" class="d-ts">GENEVE</text>
+      <text x="46" y="206" class="d-ts">solid: inbound</text>
+      <text x="46" y="222" class="d-ts">dashed: outbound</text>
+    </svg>
+    <figcaption>The production pattern for one zone. Inbound, the internet gateway's <b>edge route table</b> (ingress routing) sends traffic for the app subnet to the endpoint; outbound, the app subnet's route table sends <code>0.0.0.0/0</code> to the same endpoint, and the endpoint's own subnet sends it on to the internet gateway. Both directions of every connection meet the same appliance. Private servers that only go <i>out</i> use the same idea with a NAT gateway subnet between the endpoint and the IGW. Repeat per zone.</figcaption>
+  </figure>
+  <p>With many VPCs, the usual design is one central <b>inspection VPC</b> attached to a <b>Transit Gateway</b> (lesson <a href="../aws-networking/connecting-vpcs.html">Connecting VPCs</a>), with <b>appliance mode</b> enabled on that VPC's attachment so that both directions of a flow stay in the same zone and reach the same appliance. AWS Network Firewall is the fully managed alternative when you don't need a third-party product.</p>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>GENEVE target group, Gateway Load Balancer and its listener, endpoint service without acceptance, a GWLB endpoint in the workload VPC's 1a subnet, and the route from the private subnet.</p>
+    <div class="code"><pre><code>GW_TG=$(aws elbv2 create-target-group --name security-gwlb-tg \
+  --protocol GENEVE --port 6081 --vpc-id $S_VPC --target-type instance \
+  --health-check-protocol TCP --health-check-port 80 \
+  --query 'TargetGroups[0].TargetGroupArn' --output text)
+aws elbv2 register-targets --target-group-arn $GW_TG --targets Id=$APP_VM
+
+GWLB_ARN=$(aws elbv2 create-load-balancer --name security-gwlb --type gateway \
+  --subnets $S_SUB --query 'LoadBalancers[0].LoadBalancerArn' --output text)
+aws elbv2 wait load-balancer-available --load-balancer-arns $GWLB_ARN
+aws elbv2 create-listener --load-balancer-arn $GWLB_ARN \
+  --default-actions Type=forward,TargetGroupArn=$GW_TG
+
+SVC_NAME=$(aws ec2 create-vpc-endpoint-service-configuration \
+  --gateway-load-balancer-arns $GWLB_ARN --no-acceptance-required \
+  --query 'ServiceConfiguration.ServiceName' --output text)
+echo $SVC_NAME     <span class="c"># com.amazonaws.vpce.eu-north-1.vpce-svc-…</span>
+
+GWLBE=$(aws ec2 create-vpc-endpoint --vpc-endpoint-type GatewayLoadBalancer \
+  --service-name $SVC_NAME --vpc-id $W_VPC --subnet-ids $W_PUB \
+  --query 'VpcEndpoint.VpcEndpointId' --output text)
+until [ "$(aws ec2 describe-vpc-endpoints --vpc-endpoint-ids $GWLBE \
+  --query 'VpcEndpoints[0].State' --output text)" = "available" ]; do sleep 10; done
+
+aws ec2 create-route --route-table-id $W_PRV_RT \
+  --destination-cidr-block 0.0.0.0/0 --vpc-endpoint-id $GWLBE</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--protocol GENEVE --port 6081</dt><dd>the only valid combination for a GWLB target group</dd><dt>--health-check-protocol TCP --health-check-port 80</dt><dd>the check the video uses; something must listen on that port</dd><dt>--type gateway</dt><dd>a Gateway Load Balancer; no scheme or security groups apply</dd><dt>create-listener without --protocol/--port</dt><dd>a GWLB listener takes all IP traffic; you only give the default forward action</dd><dt>create-vpc-endpoint-service-configuration --gateway-load-balancer-arns</dt><dd>publish the GWLB as an endpoint service</dd><dt>--no-acceptance-required</dt><dd>the console's unticked "Require acceptance"</dd><dt>create-vpc-endpoint --vpc-endpoint-type GatewayLoadBalancer</dt><dd>the GWLBE; exactly one subnet, in a zone where the GWLB exists</dd><dt>until … State = available</dt><dd>poll every 10 s until the endpoint is ready (routes to a pending endpoint are refused)</dd><dt>create-route --vpc-endpoint-id</dt><dd>route-table insertion: everything leaving the private subnet goes to the endpoint</dd></dl>
+    <p class="result"><b>You'll see</b> the service name printed, then nothing until the endpoint is available, then <code>{"Return": true}</code>. <code>aws elbv2 describe-target-health --target-group-arn $GW_TG</code> shows the appliance's state. For consumers in <b>another account</b>, also run <code>aws ec2 modify-<wbr>vpc-<wbr>endpoint-<wbr>service-<wbr>permissions --service-id vpce-svc-… -<wbr>-<wbr>add-<wbr>allowed-<wbr>principals arn:<wbr>aws:<wbr>iam:<wbr>:<wbr>ACCOUNT-<wbr>ID:<wbr>root</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>The GWLB part in Terraform</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform · gwlb.tf</span>The inspection side and the insertion route. Assumes the VPCs, subnets, route table and appliance instance exist as resources with the names used below (or pass their IDs as variables).</p>
+    <div class="code"><pre><code>resource "aws_lb_target_group" "appliances" {
+  name        = "security-gwlb-tg"
+  protocol    = "GENEVE"
+  port        = 6081
+  vpc_id      = aws_vpc.security.id
+  target_type = "instance"
+
+  health_check {
+    protocol = "TCP"
+    port     = "80"
+  }
+}
+
+resource "aws_lb_target_group_attachment" "appliance" {
+  target_group_arn = aws_lb_target_group.appliances.arn
+  target_id        = aws_instance.appliance.id
+}
+
+resource "aws_lb" "gwlb" {
+  name               = "security-gwlb"
+  load_balancer_type = "gateway"
+  subnets            = [aws_subnet.security_1a.id]
+}
+
+resource "aws_lb_listener" "gwlb" {
+  load_balancer_arn = aws_lb.gwlb.arn
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.appliances.arn
+  }
+}
+
+resource "aws_vpc_endpoint_service" "gwlb" {
+  acceptance_required        = false
+  gateway_load_balancer_arns = [aws_lb.gwlb.arn]
+  tags = { Name = "gwlb-endpoint-service" }
+}
+
+resource "aws_vpc_endpoint" "gwlbe" {
+  vpc_id            = aws_vpc.workload.id
+  service_name      = aws_vpc_endpoint_service.gwlb.service_name
+  vpc_endpoint_type = "GatewayLoadBalancer"
+  subnet_ids        = [aws_subnet.workload_public_1a.id]
+  tags = { Name = "aws-course-gwlbe" }
+}
+
+resource "aws_route" "private_via_inspection" {
+  route_table_id         = aws_route_table.workload_private.id
+  destination_cidr_block = "0.0.0.0/0"
+  vpc_endpoint_id        = aws_vpc_endpoint.gwlbe.id
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_lb_target_group … GENEVE / 6081</dt><dd>the appliance target group with a TCP health check on port 80</dd><dt>aws_lb_target_group_attachment</dt><dd>registers the appliance (no port needed: always 6081)</dd><dt>aws_lb … load_balancer_type = "gateway"</dt><dd>the GWLB in the security subnet</dd><dt>aws_lb_listener (no port/protocol)</dt><dd>the GWLB's single listener, forward-only</dd><dt>aws_vpc_endpoint_service</dt><dd>publishes the GWLB; <code>acceptance_required = false</code> as in the video; add <code>allowed_principals</code> for other accounts</dd><dt>aws_vpc_endpoint … "GatewayLoadBalancer"</dt><dd>the GWLBE in the workload VPC's 1a subnet; <code>service_name</code> comes straight from the service resource</dd><dt>aws_route … vpc_endpoint_id</dt><dd>the insertion route; Terraform creates it only after the endpoint exists</dd></dl>
+    <p class="result"><b>You'll see</b> after <code>terraform apply</code>: 7 resources added. Terraform waits for the endpoint to become available before it creates the route.</p>
+  </div>
+
+  <h3><span class="dot"></span>Troubleshooting</h3>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr>
+    <tr><td>Appliance unhealthy in the target group</td><td>Health-check port blocked or nothing listening</td><td>Allow TCP 80 (or your check port) from the GWLB subnet; run a listener or change the port</td></tr>
+    <tr><td>Endpoint stuck in <code>pendingAcceptance</code></td><td>"Require acceptance" left on</td><td>Endpoint service → <b>Endpoint connections</b> → Accept, or turn acceptance off</td></tr>
+    <tr><td>Can't create the endpoint in a subnet</td><td>The GWLB has no node in that zone</td><td>Use a subnet in a GWLB zone, or enable more zones on the GWLB</td></tr>
+    <tr><td>No packets in <code>tcpdump</code></td><td>Route added to the wrong route table; appliance security group lacks UDP 6081</td><td>Check the source subnet's route table; allow UDP 6081 from the GWLB subnet</td></tr>
+    <tr><td>Packets arrive, but connections from the workload fail</td><td>Appliance doesn't return GENEVE packets; no NAT for private sources; asymmetric routing</td><td>Use a GENEVE-capable appliance; add NAT and return routes through the same endpoint (diagram above)</td></tr>
+    <tr><td>Large transfers hang, small ones work</td><td>MTU: appliance or path drops packets larger than its MTU</td><td>Allow up to 8,500-byte packets on the appliance interface</td></tr>
+  </table></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How does GWLB keep a stateful firewall happy?" Flow stickiness (5-tuple by default) sends both directions of a flow to the same appliance, and your routing must send both directions through the same GWLB endpoint (per zone), plus Transit Gateway appliance mode in hub designs. The GENEVE wrapper keeps the original packet unchanged, so the firewall sees real source and destination IPs.</p></div>
+  <div class="note careful"><span class="k">Clean up</span><p>Delete in this order: the route to the endpoint, the GWLB endpoint, the endpoint service, the GWLB, the target group, the three instances, the internet gateways (detach first), subnets, route tables, VPCs. GWLBs and endpoints bill per hour (roughly $0.0125/h for the GWLB and $0.01/h per endpoint in us-east-1, plus data processed).</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of both videos, in order, and where this page explains it. Tap a time to open the video there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>2 videos · 90 min</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Mastering AWS Network Load Balancer | ALB vs NLB | Step by Step Tutorial - Part 18</b><small>Rahul Wagh · 50:19 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>A console-driven build in Frankfurt. It creates a VPC (11.0.0.0/16) with two public and two private subnets, an internet gateway and two route tables; launches two Ubuntu instances with Apache via user data and adds /foo and /bar pages over SSH; creates a TCP target group and an internet-facing NLB, fixing its default security group to allow port 80; then turns the servers into a foo server and a bar server, creates two HTTP target groups and an ALB with path rules to show what an NLB can't do; and ends with the layer 7 vs layer 4 comparison.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>An NLB needs a TCP (or UDP/TLS) target group; HTTP target groups only work with an ALB.</li><li>Through the NLB everything reaches the instances, but there are no URL rules.</li><li>An ALB listener can forward by path to different target groups, with priorities.</li><li>ALB: layer 7, path routing, TLS, WAF. NLB: layer 4, TCP/UDP, ultra-low latency, high throughput, static IP.</li><li>A load balancer's security group must allow the client port, or the DNS name just times out.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=0">0:00</a></td><td>Target layout: VPC, subnet, IGW, route table, EC2, target group, ALB and NLB (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=25">0:25</a></td><td>Why both load balancers: understand the difference (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=51">0:51</a></td><td>Two key components: ALB and NLB; the layout broken into pieces (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=77">1:17</a></td><td>Plan: VPC, subnets, IGW, route table, EC2, target group, then ALB and NLB (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=104">1:44</a></td><td>End users reach each load balancer by URL; start with the network (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=130">2:10</a></td><td>VPC console: Create VPC, VPC only (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=156">2:36</a></td><td>Name demo-nlb-vpc, CIDR 11.0.0.0/16, no IPv6 (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=181">3:01</a></td><td>Verify the VPC; plan two public and two private subnets (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=208">3:28</a></td><td>Ranges: 1.0 and 2.0 public, 3.0 and 4.0 private (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=235">3:55</a></td><td>Subnets: Create subnet, select the VPC (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=263">4:23</a></td><td>Name demo-nlb-public-subnet-1a; the suffix names the zone (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=289">4:49</a></td><td>Zone eu-central-1a; /24 = 256 addresses, enough for a demo (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=316">5:16</a></td><td>Second public subnet in 1b for availability (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=341">5:41</a></td><td>Private subnets: 1a with 3.0 (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=368">6:08</a></td><td>Private subnet 1b with 4.0 (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=394">6:34</a></td><td>Four of four subnets; the diagram shows the ranges (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=420">7:00</a></td><td>Create subnet; filter the list by VPC (tip) (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=445">7:25</a></td><td>Internet gateway: the route to the internet for public subnets (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=499">8:19</a></td><td>Create internet gateway demo-nlb-igw (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=524">8:44</a></td><td>It shows Detached; clear the VPC filter (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=551">9:11</a></td><td>Actions, Attach to VPC (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=576">9:36</a></td><td>Route tables: one public, one private (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=602">10:02</a></td><td>Create demo-nlb-public-rt in the VPC (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=654">10:54</a></td><td>Create demo-nlb-private-rt (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=680">11:20</a></td><td>Associate the public subnets with the public table (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=733">12:13</a></td><td>Associate the private subnets with the private table; verify (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=758">12:38</a></td><td>Missing piece: a route to the internet gateway (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=785">13:05</a></td><td>Edit routes: 0.0.0.0/0 to the internet gateway; save (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=837">13:57</a></td><td>Chapter two: EC2 in the public subnet; Launch instances (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=862">14:22</a></td><td>Name demo-nlb-ec2-1, Ubuntu, t2.micro (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=889">14:49</a></td><td>Create key pair demo-nlb-key; private key downloads (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=943">15:43</a></td><td>Network settings: VPC and public subnet 1a (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=968">16:08</a></td><td>Public IP enabled; security group SSH 22 and HTTP 80 from anywhere (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=995">16:35</a></td><td>Why port 80: Apache with basic HTML pages (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1020">17:00</a></td><td>User data script: update, install Apache, index page, restart (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1073">17:53</a></td><td>Launch; wait for Running (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1099">18:19</a></td><td>Open the public IP: host name and IP page (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1125">18:45</a></td><td>Custom paths foo and bar are needed for the ALB comparison (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1177">19:37</a></td><td>Connect: chmod 400 the key, SSH command (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1230">20:30</a></td><td>SSH in; systemctl status apache2 (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1283">21:23</a></td><td>mkdir /var/www/html/foo and bar; ls -lrt (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1310">21:50</a></td><td>Create index.html in each folder (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1364">22:44</a></td><td>Edit the pages with vi: foo and bar content (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1392">23:12</a></td><td>Restart Apache; check /foo and /bar in the browser (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1444">24:04</a></td><td>Launch a second identical instance (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1470">24:30</a></td><td>Second instance works; pages now include the server name (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1523">25:23</a></td><td>Target group: a logical group of EC2 instances (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1575">26:15</a></td><td>EC2, Load Balancing, Target Groups, Create; type Instances (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1601">26:41</a></td><td>Name nlb-demo-tg; protocol must be TCP, not HTTP, for an NLB (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1626">27:06</a></td><td>IPv4, the demo VPC, HTTP health check, defaults (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1652">27:32</a></td><td>Include both instances; create the target group (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1678">27:58</a></td><td>Next: the Network Load Balancer pointing at the target group (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1730">28:50</a></td><td>Create load balancer: Network Load Balancer, Create (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1757">29:17</a></td><td>Name, internet-facing, IPv4, VPC, public subnets in 1a and 1b (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1783">29:43</a></td><td>Default security group; listener forwards to nlb-demo-tg (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1810">30:10</a></td><td>Skip Global Accelerator; review and create (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1836">30:36</a></td><td>Provisioning (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1862">31:02</a></td><td>Subscribe and membership request (promotion, skipped) (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1914">31:54</a></td><td>Active; copy the DNS name; it is not accessible (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1939">32:19</a></td><td>Security group: add HTTP 80 from 0.0.0.0/0 (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1966">32:46</a></td><td>Works: home page, /foo and /bar through the NLB (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=1992">33:12</a></td><td>Key difference: no URL-based rules on an NLB (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2019">33:39</a></td><td>Next: the ALB; concepts first (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2046">34:06</a></td><td>NLB Add listener page has no rules for URL patterns (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2072">34:32</a></td><td>Diagram: ALB rules for paths ending in foo and bar (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2097">34:57</a></td><td>NLB gives one URL to the instances, no granularity (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2123">35:23</a></td><td>Only an ALB can forward foo and bar to separate target groups (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2150">35:50</a></td><td>Plan the changes on the instances (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2201">36:41</a></td><td>Instance 1 keeps only foo, instance 2 only bar (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2254">37:34</a></td><td>Two target groups and an ALB with rules (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2307">38:27</a></td><td>Other differences exist; this one is the easiest to see (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2333">38:53</a></td><td>Rename instances foo and bar; SSH into foo (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2389">39:49</a></td><td>rm -rf bar; restart Apache (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2415">40:15</a></td><td>Verify: foo works, bar is Not Found (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2440">40:40</a></td><td>SSH into bar; rm -rf foo; restart (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2493">41:33</a></td><td>Verify: bar works, foo is gone (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2520">42:00</a></td><td>Create foo target group (HTTP:80) with the foo instance (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2547">42:27</a></td><td>Create bar target group with the bar instance (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2603">43:23</a></td><td>Create Application Load Balancer foobar-lb (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2629">43:49</a></td><td>Internet-facing, VPC, public subnets, default security group (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2655">44:15</a></td><td>Wizard needs a target group; pick bar (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2706">45:06</a></td><td>Listeners and rules: Add rule foo-rule (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2732">45:32</a></td><td>Condition Path foo, forward to the foo target group (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2758">45:58</a></td><td>Priority 1; create; add bar-rule (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2785">46:25</a></td><td>Path bar, forward to the bar target group (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2810">46:50</a></td><td>Priority 2; the default rule catches the rest (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2835">47:15</a></td><td>Test /bar: bar instance answers (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2861">47:41</a></td><td>/foo goes to the foo instance; summary (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2887">48:07</a></td><td>ALB at layer 7, NLB at layer 4 (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2915">48:35</a></td><td>Layer 7 HTTP/HTTPS vs layer 4 TCP/UDP; why no foo/bar rules (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2942">49:02</a></td><td>ALB: path routing, TLS, WAF (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2967">49:27</a></td><td>NLB: ultra-low latency, high throughput, static IP (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/_d8xGNKAqeo?t=2993">49:53</a></td><td>Wrap-up (<a href="#ch9">ch 9</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Master AWS Gateway Loadbalancer | Demo</b><small>Rahul Wagh · 39:25 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>Explains the Gateway Load Balancer with an amusement-park analogy, then builds a workload VPC (public and private subnet, internet gateway, route tables, a public and a private Ubuntu VM) and a security VPC (81.0.0.0/16, one subnet, an appliance VM, an internet gateway for the demo). It creates a GENEVE:6081 target group, the GWLB, an endpoint service without acceptance and a GWLB endpoint in the workload VPC, adds a 0.0.0.0/0 route from the private subnet to the endpoint, and shows the private VM's packets arriving at the appliance with tcpdump.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>GWLB distributes traffic over inspection appliances, like ticket checkers at many gates.</li><li>GWLB target groups use GENEVE on port 6081.</li><li>The appliance's security group must allow the health-check port (80 in the demo).</li><li>An endpoint service on the GWLB plus a GWLB endpoint in the workload VPC connect the two VPCs.</li><li>A route to the endpoint in the source subnet's route table inserts the inspection.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=0">0:00</a></td><td>Target architecture; why a Gateway Load Balancer (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=27">0:27</a></td><td>Amusement park with five gates (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=53">0:53</a></td><td>One gate would create a long queue (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=80">1:20</a></td><td>A ticket checker at every gate (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=105">1:45</a></td><td>GWLB as the ticket checker distributing traffic (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=132">2:12</a></td><td>The demo: GWLB in the middle, workload VPC on the left (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=158">2:38</a></td><td>Security VPC is the park, GWLB the checker (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=185">3:05</a></td><td>Workload VPC instances send traffic; appliances inspect it before the internet (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=212">3:32</a></td><td>Return traffic is inspected too; any workload (Lambda, EKS, ECS) can be inspected (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=240">4:00</a></td><td>Plan: two VPCs, subnets, EC2, GWLB, appliance (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=266">4:26</a></td><td>Workload EC2 generates traffic, appliance inspects (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=291">4:51</a></td><td>Course promotion (promotion, skipped) (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=344">5:44</a></td><td>Back to the topic: VPC creation (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=370">6:10</a></td><td>Create the AWS course VPC, VPC only, /16 (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=396">6:36</a></td><td>Create the security VPC 81.0.0.0/16 (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=446">7:26</a></td><td>Both VPCs exist; next the subnets (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=474">7:54</a></td><td>Subnets first, then IGW and route tables (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=501">8:21</a></td><td>AWS course public subnet in 1a (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=526">8:46</a></td><td>Its CIDR; add the private subnet (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=552">9:12</a></td><td>Private subnet in 1b, 2.0/24 (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=578">9:38</a></td><td>Security VPC private subnet (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=603">10:03</a></td><td>Security subnet in 1a, 1.0/24 (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=629">10:29</a></td><td>Internet gateway for the public subnet (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=654">10:54</a></td><td>Create the AWS course IGW (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=682">11:22</a></td><td>Attach to the AWS course VPC (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=709">11:49</a></td><td>Three route tables needed; everything comes from the diagram (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=734">12:14</a></td><td>Public route table for AWS course (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=760">12:40</a></td><td>Private route table for AWS course (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=786">13:06</a></td><td>Security route table (private: no IGW) (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=811">13:31</a></td><td>Associations and routes to do (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=838">13:58</a></td><td>Associate the public table with the public subnet (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=865">14:25</a></td><td>Associate the private table (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=893">14:53</a></td><td>Associate the security table (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=920">15:20</a></td><td>Only the public table needs the IGW route (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=945">15:45</a></td><td>Add 0.0.0.0/0 to the internet gateway (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=972">16:12</a></td><td>Network done; EC2 next (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1000">16:40</a></td><td>Three instances: two in the workload VPC, one in the security VPC (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1027">17:07</a></td><td>Launch the public VM (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1052">17:32</a></td><td>Ubuntu, t3.micro, key pair (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1079">17:59</a></td><td>Create a key pair if you need one (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1105">18:25</a></td><td>Workload VPC, public subnet, public IP, SSH and ICMP (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1132">18:52</a></td><td>Launch; next the private VM (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1159">19:19</a></td><td>Private VM in the private subnet (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1185">19:45</a></td><td>No public IP in a private subnet (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1211">20:11</a></td><td>ICMP from anywhere; launch (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1237">20:37</a></td><td>The appliance needs an internet gateway, for the demo only (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1264">21:04</a></td><td>Only so the inspection can be shown (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1290">21:30</a></td><td>The subnet stops being private; demo exception (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1317">21:57</a></td><td>Create and attach the security VPC IGW (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1346">22:26</a></td><td>Route 0.0.0.0/0 in the security route table (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1372">22:52</a></td><td>Subscribe and membership (promotion, skipped) (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1397">23:17</a></td><td>Launch the appliance instance (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1424">23:44</a></td><td>Security VM, Ubuntu, t3.micro, key (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1450">24:10</a></td><td>Security VPC, its subnet, ICMP (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1478">24:38</a></td><td>Three instances running; next the GWLB (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1505">25:05</a></td><td>GWLB needs a target group with the appliance (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1530">25:30</a></td><td>Target group may hold many appliances (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1557">25:57</a></td><td>Create target group; first HTTP, then corrected (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1584">26:24</a></td><td>GENEVE on port 6081, security VPC (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1610">26:50</a></td><td>TCP health check; register the appliance (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1637">27:17</a></td><td>Create the Gateway Load Balancer (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1663">27:43</a></td><td>IPv4, security VPC, zone 1a, target group (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1690">28:10</a></td><td>Provisioning 3–4 minutes (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1717">28:37</a></td><td>Check the target is healthy (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1743">29:03</a></td><td>Security group port 80 needed for healthy status (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1768">29:28</a></td><td>Cross-VPC traffic: endpoint and endpoint service (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1795">29:55</a></td><td>Route table points at the endpoint, endpoint to the service, service to the GWLB (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1821">30:21</a></td><td>Create the endpoint service in the VPC console (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1875">31:15</a></td><td>Name, type Gateway, the GWLB, no cross-Region (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1902">31:42</a></td><td>Untick acceptance; create (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1930">32:10</a></td><td>Create the endpoint in the AWS course VPC (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1956">32:36</a></td><td>Copy the service name (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=1982">33:02</a></td><td>Paste and Verify service (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=2007">33:27</a></td><td>Endpoint uses the service name (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=2032">33:52</a></td><td>Pick the subnet; create; wait (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=2058">34:18</a></td><td>Endpoint ready (ID ends cc3) (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=2083">34:43</a></td><td>Update the private route table (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=2109">35:09</a></td><td>0.0.0.0/0 to the GWLB endpoint; save (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=2135">35:35</a></td><td>Verify with tcpdump on the appliance (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=2161">36:01</a></td><td>Private VM's IP ends in 163 (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=2214">36:54</a></td><td>Appliance IP ends in 251; SSH in (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=2265">37:45</a></td><td>Run tcpdump (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=2293">38:13</a></td><td>Packets from .163 arrive: the GWLB works (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/x9kBmD2YVkM?t=2319">38:39</a></td><td>Traffic forwarded for inspection; summary (<a href="#ch12">ch 12</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>ALB (Application Load Balancer)</dt><dd>Layer 7 load balancer for HTTP/HTTPS with rules on path, host, headers.</dd>
+    <dt>ALB-type target group</dt><dd>An NLB target group whose single target is an ALB.</dd>
+    <dt>Appliance</dt><dd>A firewall, IDS/IPS or inspection server, usually an EC2 instance running vendor software.</dd>
+    <dt>Appliance mode</dt><dd>Transit Gateway attachment setting that keeps both directions of a flow in the same zone.</dd>
+    <dt>Availability Zone (AZ)</dt><dd>One or more data centres in a Region; load balancers put one node in each enabled zone.</dd>
+    <dt>Client IP preservation</dt><dd>NLB feature: the target sees the visitor's real IP as the source address.</dd>
+    <dt>Cross-zone load balancing</dt><dd>Each load balancer node spreads traffic over targets in all zones, not just its own.</dd>
+    <dt>Default action / default rule</dt><dd>What a listener does with traffic no other rule matched.</dd>
+    <dt>Deregistration delay</dt><dd>Time a removed target keeps serving existing connections (300 s default).</dd>
+    <dt>DNS name</dt><dd>The host name AWS gives each load balancer, e.g. <code>name-…<wbr>.elb.<wbr>eu-central-1.<wbr>amazonaws.com</code>.</dd>
+    <dt>Edge route table (ingress routing)</dt><dd>A route table associated with an internet gateway, used to send inbound traffic to an appliance endpoint.</dd>
+    <dt>Elastic IP</dt><dd>A static public IPv4 address you allocate and keep in your account.</dd>
+    <dt>ELB (Elastic Load Balancing)</dt><dd>The AWS service family: ALB, NLB, GWLB, Classic.</dd>
+    <dt>Endpoint service</dt><dd>A PrivateLink "shop front" on an NLB or GWLB that other VPCs connect to with endpoints.</dd>
+    <dt>Flow / 5-tuple</dt><dd>One connection, identified by protocol, source IP and port, destination IP and port.</dd>
+    <dt>GENEVE</dt><dd>Encapsulation protocol (RFC 8926) on UDP 6081; GWLB wraps packets in it for appliances.</dd>
+    <dt>GWLB (Gateway Load Balancer)</dt><dd>Layer 3 gateway plus load balancer that sends packets through appliances transparently.</dd>
+    <dt>GWLB endpoint (GWLBE)</dt><dd>A VPC endpoint of type GatewayLoadBalancer; a route target that leads to the GWLB.</dd>
+    <dt>Health check</dt><dd>Repeated test of each target; failing targets get no new traffic.</dd>
+    <dt>Internet gateway (IGW)</dt><dd>The VPC's door to the internet; a subnet routing 0.0.0.0/0 to it is public.</dd>
+    <dt>Layer 4 / layer 7</dt><dd>Transport layer (TCP/UDP ports) / application layer (HTTP content).</dd>
+    <dt>Listener</dt><dd>A protocol and port the load balancer accepts traffic on, with rules or a default action.</dd>
+    <dt>NLB (Network Load Balancer)</dt><dd>Layer 4 load balancer for TCP, UDP and TLS, with static IPs and very low latency.</dd>
+    <dt>NLCU / LCU / GLCU</dt><dd>Capacity units AWS bills NLB / ALB / GWLB usage in.</dd>
+    <dt>Path pattern</dt><dd>ALB rule condition on the URL path, with <code>*</code> and <code>?</code> wildcards.</dd>
+    <dt>PrivateLink</dt><dd>AWS technology for private connections to services in other VPCs or accounts via endpoints.</dd>
+    <dt>Proxy Protocol v2</dt><dd>Header an NLB can add to pass the original client addresses to targets.</dd>
+    <dt>Route table</dt><dd>List of destination ranges and where to send them; associated with subnets.</dd>
+    <dt>Route-table insertion</dt><dd>Putting an appliance in the path by pointing a route at its endpoint.</dd>
+    <dt>Security group</dt><dd>Stateful firewall on an instance or load balancer.</dd>
+    <dt>Target / target group</dt><dd>A destination (instance, IP, Lambda, ALB) / a list of them with protocol, port and health check.</dd>
+    <dt>TLS listener</dt><dd>NLB listener that decrypts TLS with an ACM certificate.</dd>
+    <dt>tcpdump</dt><dd>Command-line packet capture tool.</dd>
+    <dt>User data</dt><dd>Script an EC2 instance runs once at first boot.</dd>
+    <dt>VPC / subnet</dt><dd>Your private network in AWS / a slice of it in one zone.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>You create a target group with protocol HTTP and try to attach it to a new NLB listener. Why isn't it in the list?</summary><div><p>NLB listeners can only forward to TCP, UDP, TCP_UDP or TLS target groups. HTTP/HTTPS target groups belong to ALBs. Create a TCP:80 target group instead.</p></div></details>
+  <details class="q"><summary>The NLB is Active and the targets are healthy, but the DNS name times out in a browser. What's the first thing to check?</summary><div><p>The NLB's security group: it must allow the client traffic (e.g. TCP 80 from 0.0.0.0/0). With the VPC's default group, only members of that group are allowed in. Then check the targets' security group allows the clients (or the NLB's group).</p></div></details>
+  <details class="q"><summary>Why can an ALB send /foo and /bar to different servers while an NLB can't?</summary><div><p>The ALB works at layer 7 and reads the HTTP request, including the path. The NLB works at layer 4 and only sees IPs, ports and protocol; it picks a target by hashing the connection's 5-tuple.</p></div></details>
+  <details class="q"><summary>What CLI command creates an internet-facing NLB in two subnets with a security group?</summary><div><p><code>aws elbv2 create-load-balancer --name demo-network-lb --type network --scheme internet-facing --subnets subnet-a subnet-b --security-groups sg-…</code>, then <code>aws elbv2 create-listener --protocol TCP --port 80 --default-actions Type=<wbr>forward,<wbr>TargetGroupArn=<wbr>…</code>.</p></div></details>
+  <details class="q"><summary>A partner needs two fixed public IPs to allow-list, and your app needs path-based routing. Design it.</summary><div><p>Internet-facing NLB with an Elastic IP in each of two zones (subnet mappings at creation), a TCP listener forwarding to an ALB-type target group, and an ALB with the path rules behind it. (Global Accelerator in front of the ALB is the alternative.)</p></div></details>
+  <details class="q"><summary>With instance targets, why does the target security group need to allow 0.0.0.0/0 (or the NLB's security group) rather than the NLB's subnet range?</summary><div><p>Client IP preservation: packets arrive with the visitor's IP as source, not the NLB's. Allowing only the NLB's private range would drop them. Referencing the NLB's security group works because AWS tracks traffic through the NLB.</p></div></details>
+  <details class="q"><summary>Zone a has 1 target and zone b has 4. Cross-zone is off. What share of traffic does the zone-a target get, and how do you fix it?</summary><div><p>About 50%, because DNS splits clients evenly across the two zone IPs and each node only uses its own zone's targets. Balance the targets per zone, or enable cross-zone load balancing (and accept inter-AZ data charges).</p></div></details>
+  <details class="q"><summary>What protocol and port does a GWLB target group use, and why can't an ordinary web server be a GWLB target?</summary><div><p>GENEVE on UDP 6081. The GWLB wraps each original packet in GENEVE; the target must unwrap, inspect and return it wrapped. A web server doesn't speak GENEVE.</p></div></details>
+  <details class="q"><summary>Which command shows that inspected traffic is reaching your appliance?</summary><div><p><code>sudo tcpdump -i any -nn udp port 6081</code> on the appliance. Each line shows the outer GENEVE packet from the GWLB and, after the colon, the original packet with the workload's real IP.</p></div></details>
+  <details class="q"><summary>The GWLB endpoint creation fails for the workload's private subnet in eu-north-1b. Why?</summary><div><p>The GWLB only has a node in eu-north-1a, and a GWLB endpoint can only be created in a zone where the GWLB (and its endpoint service) is available. Create the endpoint in a 1a subnet or add 1b to the GWLB.</p></div></details>
+  <details class="q"><summary>Packets reach the appliance but the private VM's curl times out. Name three possible reasons.</summary><div><p>The appliance doesn't send GENEVE packets back (a plain Linux box drops them); after inspection there is no NAT gateway for the private source IP; the return traffic doesn't come back through the same endpoint (asymmetric routing). MTU problems can also break larger packets.</p></div></details>
+  <details class="q"><summary>What single change inserts a GWLB into the outbound path of a subnet?</summary><div><p>A route in that subnet's route table: <code>0.0.0.0/0 → vpce-…</code> (the GWLB endpoint). CLI: <code>aws ec2 create-route --route-table-id rtb-… -<wbr>-<wbr>destination-<wbr>cidr-<wbr>block 0.0.0.0/0 --vpc-endpoint-id vpce-…</code>.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/_d8xGNKAqeo">Mastering AWS Network Load Balancer | ALB vs NLB | Step by Step Tutorial - Part 18</a><small>Rahul Wagh · YouTube · whole video · a source of this page</small></li>
+    <li><a href="https://youtu.be/x9kBmD2YVkM">Master AWS Gateway Loadbalancer | Demo</a><small>Rahul Wagh · YouTube · whole video · a source of this page</small></li>
+    <li><a href="https://github.com/rahulwagh/demo-scripts/blob/main/network-loadbalancer-demo.md">network-loadbalancer-demo.md</a><small>Rahul Wagh · the commands used in the NLB video</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/network/introduction.html">What is a Network Load Balancer?</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/network/load-balancer-target-groups.html">Target groups for your Network Load Balancers</a><small>AWS docs · target types, client IP preservation, attributes</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/network/target-group-health-checks.html">Health checks for Network Load Balancer target groups</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/network/load-balancer-security-groups.html">Security groups for your Network Load Balancer</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/network/load-balancer-listeners.html">Listeners for your Network Load Balancers</a><small>AWS docs · TCP, UDP, TCP_UDP, TLS, idle timeout</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/userguide/how-elastic-load-balancing-works.html">How Elastic Load Balancing works</a><small>AWS docs · cross-zone load balancing, DNS</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-listeners.html">Listeners for your Application Load Balancers</a><small>AWS docs · rules, conditions, priorities</small></li>
+    <li><a href="https://aws.amazon.com/elasticloadbalancing/features/">Elastic Load Balancing features</a><small>AWS · product comparison of ALB, NLB, GWLB</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/gateway/introduction.html">What is a Gateway Load Balancer?</a><small>AWS docs · GENEVE, appliances, endpoints</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/gateway/target-groups.html">Target groups for your Gateway Load Balancers</a><small>AWS docs · GENEVE 6081, health checks, flow stickiness</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/privatelink/gateway-load-balancer-endpoints.html">Access virtual appliances through AWS PrivateLink</a><small>AWS docs · GWLB endpoints, routing</small></li>
+    <li><a href="https://www.rfc-editor.org/rfc/rfc8926">RFC 8926: Geneve</a><small>IETF · the encapsulation format</small></li>
+    <li><a href="https://github.com/aws-samples/aws-gateway-load-balancer-tunnel-handler">aws-gateway-load-balancer-tunnel-handler</a><small>AWS samples · open-source GENEVE handler for Linux</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/elbv2/index.html">aws elbv2</a><small>AWS CLI reference · create-load-balancer, create-target-group, create-listener, create-rule</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/ec2/create-vpc-endpoint.html">aws ec2 create-vpc-endpoint</a><small>AWS CLI reference</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/lb">aws_lb</a><small>Terraform AWS provider · also aws_lb_target_group, aws_lb_listener</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_endpoint_service">aws_vpc_endpoint_service</a><small>Terraform AWS provider</small></li>
+    <li><a href="https://aws.amazon.com/elasticloadbalancing/pricing/">Elastic Load Balancing pricing</a><small>AWS · per-Region prices</small></li>
+    <li><a href="https://datatracker.ietf.org/doc/html/rfc1918">RFC 1918: Address Allocation for Private Internets</a><small>IETF · private IPv4 ranges</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="autoscaling-alb.html"><small>← Previous</small><b>Auto Scaling &amp; the Application Load Balancer</b></a>
+  <a class="next" href="ebs-spot.html"><small>Next →</small><b>EBS volumes &amp; Spot instances</b></a>
+</nav>
+</main>
 </div>
+
+<footer>Notes made from the videos listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all tracks</a>.</footer>
 <script src="../assets/site.js"></script>
 </body>
 </html>

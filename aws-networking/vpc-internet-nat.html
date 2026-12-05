@@ -1,34 +1,1464 @@
 <!doctype html>
-<html lang="en" data-stub="1">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Build a VPC: subnets, Internet &amp; NAT gateways · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Build an AWS VPC from zero: plan the CIDR, create public and private subnets in two Availability Zones, route tables and associations, attach an Internet Gateway, understand what really makes a subnet public, launch and SSH into an instance, then give private subnets outbound internet with a NAT gateway (Elastic IP, cost per hour and per GB, one per AZ, the regional mode), compare NAT instances, place a load balancer, and assemble the full three-tier VPC that survives an AZ failure. Every step as console clicks, AWS CLI and Terraform.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body style="--hue:var(--c10)">
+
 <div class="topbar">
   <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
   <div class="crumbs"><a href="index.html">Topic 9 · AWS Networking</a><span>/</span>Build a VPC: subnets, Internet &amp; NAT gateways</div>
   <button class="theme" type="button">☾ Dark</button>
 </div>
+
 <header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span><span style="background:var(--c10)"></span><span style="background:var(--c11)"></span><span style="background:var(--c12)"></span></div>
   <div class="kicker">Topic 9 · Lesson 3</div>
-  <h1>Build a VPC: subnets, Internet &amp; NAT gateways</h1>
-  <p class="lede">Public and private subnets, route tables, IGW and NAT, hands-on.</p>
-  <div class="meta"><span class="prio core">Core</span></div>
+  <h1>Doors in, doors <em>out</em></h1>
+  <p class="lede">A new VPC is a sealed room: everything inside can talk to everything else, and nothing can reach the internet. This lesson builds the doors. You plan an address range, cut it into public and private subnets in two Availability Zones, attach an Internet Gateway, and learn the fact most beginners get wrong: a subnet is "public" only because of one line in its route table. You launch a server and SSH into it. Then you give the private subnets a one-way door, a NAT gateway, so their servers can download updates while nobody on the internet can start a connection to them, and you see why that door costs money every hour and why you need one per zone. Finally a load balancer goes in front, and everything comes together in the three-tier VPC behind most real AWS applications, including what happens when a whole zone fails. Every step comes as console clicks, AWS CLI commands and Terraform.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">12 chapters</span><span class="chip">~110 min read</span><span class="chip">no experience needed</span><span class="chip">6 diagrams</span><span class="chip">AWS CLI v2 · Terraform 1.x · AWS provider 6.x</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/8-m7hqOqs9Y?t=3289"><img src="https://i.ytimg.com/vi/8-m7hqOqs9Y/hqdefault.jpg" alt="" loading="lazy"><span><b>AWS Networking Full Course in 2 Hours (FREE)</b><small>Cloud X Berry · 1:45:26 · this lesson uses 54:49 → 1:19:16 (Module 4: Internet &amp; NAT Gateways)</small></span></a>
+    <a class="source" href="https://youtu.be/43tIX7901Gs"><img src="https://i.ytimg.com/vi/43tIX7901Gs/hqdefault.jpg" alt="" loading="lazy"><span><b>AWS how to setup VPC, Public, Private Subnet, NAT, Internet Gateway, Route Table? - (Part-5)</b><small>Rahul Wagh · 35:41 · whole video</small></span></a>
+    <a class="source" href="https://youtu.be/ydxEeVAqVdo"><img src="https://i.ytimg.com/vi/ydxEeVAqVdo/hqdefault.jpg" alt="" loading="lazy"><span><b>Mastering AWS: NAT Gateway Setup in Your VPC - A Step-by-Step Tutorial (Part-14)</b><small>Rahul Wagh · 23:38 · whole video</small></span></a>
+  </div>
 </header>
-<div class="shelf">
-  <div class="note careful" style="max-width:760px"><span class="k">This lesson is being written</span><p>The full lesson (plain-words chapters, diagrams, runnable code, timestamp links, quiz) is on its way. Meanwhile, these are the sources it is built from.</p></div>
-  <ol class="refs" style="max-width:760px"><li><a href="https://www.youtube.com/watch?v=8-m7hqOqs9Y">AWS Networking Full Course in 2 Hours (FREE)</a><small>Cloud X Berry · YouTube video</small></li><li><a href="https://www.youtube.com/watch?v=43tIX7901Gs">AWS how to setup VPC, Public, Private Subnet, NAT, Internet Gateway, Route Table? -  (Part-5)</a><small>Rahul Wagh · YouTube video</small></li><li><a href="https://www.youtube.com/watch?v=ydxEeVAqVdo">Mastering AWS: NAT Gateway Setup in Your VPC - A Step-by-Step Tutorial (Part-14)</a><small>Rahul Wagh · YouTube video</small></li></ol>
-  <nav class="pager" aria-label="More lessons">
-    <a class="prev" href="firewalls-flowlogs.html"><small>← Previous</small><b>Previous lesson</b></a>
-    <a class="next" href="bastion-full-vpc.html"><small>Next →</small><b>Next lesson</b></a>
-  </nav>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>From a sealed VPC to the internet</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Plan and create the VPC</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>The Internet Gateway</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>What makes a subnet public</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Hands-on: subnets and route tables</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Reach an instance: four parts, then SSH</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Private subnets and how to get in</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>The NAT gateway: a one-way door</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Hands-on: a NAT gateway for a private subnet</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>NAT instance vs NAT gateway</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>The load balancer: the only public door</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>The full three-tier VPC, in Terraform</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">Start here</div><h2>From a sealed VPC to the internet</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Where this lesson sits: from parts to a complete, real network</li><li>The target picture both demo videos build</li><li>The course's plan for Module 4, in order</li><li>What you need, and what it costs</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3289">Cloud X Berry · 54:49 Module 4</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3337">Cloud X Berry · 55:37 the plan</a><a class="watch" href="https://youtu.be/43tIX7901Gs?t=0">Rahul Wagh · 0:00 Part 5</a></div>
+
+  <p>The first two lessons of this topic gave you the pieces. <a href="networking-foundations.html">Networking foundations</a> answered <b>where the network lives</b> (VPC, subnets, address ranges) and <b>where traffic goes next</b> (route tables). <a href="firewalls-flowlogs.html">Security groups, NACLs &amp; VPC Flow Logs</a> answered <b>whether it is allowed</b>. The course now uses all three to build something real: the layout behind most applications running on AWS today.</p>
+  <p>Inside a VPC the <b>local route</b> lets every resource reach every other resource. Now change the destination. Your EC2 instance needs something from the internet: to download a package, call an outside API, or serve a web application that users open in their browsers. That destination is no longer inside your private VPC, so the VPC needs a way to connect to the internet.</p>
+
+  <div class="story"><p>Think of the VPC as an office building with no doors. People inside can walk between rooms (the local route), but nobody gets in or out. This lesson adds a <b>front door</b> to the lobby (the Internet Gateway, used by the public subnets), a <b>reception desk</b> in the lobby that receives visitors and passes their requests to the back offices (the load balancer), and a <b>staff exit with a one-way turnstile</b> (the NAT gateway): staff in the back offices can go out to fetch supplies and come back, but nobody from the street can walk in through it.</p></div>
+
+  <h3><span class="dot"></span>The target picture</h3>
+  <p>Rahul Wagh's video starts with the diagram it will build. The outer box is your <b>AWS account</b>. Inside it is the <b>VPC</b>, which he asks you to think of as your own <b>virtual data centre</b>: every EC2 instance, Lambda function, ECS service or Kubernetes cluster you create lives inside it. Inside the VPC are two subnets. A <b>public subnet</b> for resources that must be reachable from the internet (the web part of an application), and a <b>private subnet</b> for resources nobody outside should reach (the database, which only the web application talks to). An <b>Internet Gateway</b> gives the public side internet access, and <b>route tables</b> steer the traffic. His follow-up video adds a <b>NAT gateway</b> so the private side can reach out.</p>
+
+  <h3><span class="dot"></span>The course's plan for this module</h3>
+  <ol class="steps">
+    <li><b>The Internet Gateway</b>, and the small but important detail that the <b>route to it</b> is what makes a subnet public, not merely having a public IP address (chapters 3–6).</li>
+    <li><b>Private subnets</b>, where application servers and databases usually live, unreachable from the internet, and how you get to them yourself through a bastion host or Session Manager (chapter 7).</li>
+    <li><b>The NAT gateway</b>, which lets private resources connect out for updates without being reachable, including why you run one per Availability Zone and what it costs (chapters 8–9).</li>
+    <li><b>NAT gateway vs NAT instance</b>: the trade-off between a managed service and one you run yourself (chapter 10).</li>
+    <li><b>Load balancing</b>, the public entry point in front of your application, how it works with security groups and how health checks quietly remove broken servers (chapter 11).</li>
+    <li><b>A complete reference VPC</b>: three tiers, six subnets across two zones, every route table and security group, and what happens when an entire zone fails. The course promises you will be able to draw it from memory (chapter 12).</li>
+  </ol>
+
+  <h3><span class="dot"></span>To try the code</h3>
+  <p>You need an AWS account and the AWS CLI v2 with a profile (<a href="../aws/aws-account-cli.html">Your AWS account: sign-up, MFA, access keys, CLI &amp; profiles</a>), and Terraform 1.x for chapter 12. VPCs, subnets, route tables and Internet Gateways are <b>free</b>. These cost money: a <b>NAT gateway</b> (about $0.045 per hour plus $0.045 per GB in us-east-1, so roughly $33 a month just for existing), every <b>public IPv4 address</b> ($0.005 per hour, including Elastic IPs and instance public IPs), EC2 instances outside the free tier, and load balancers. Chapter 12 ends with the teardown. Commands use <code>us-east-1</code>; Rahul's demos use <code>eu-central-1</code> (Frankfurt).</p>
+  <div class="note key"><span class="k">Remember this</span><p>Public subnets hold what must face the internet (load balancers, NAT gateways, bastions). Private subnets hold everything else. The Internet Gateway is the two-way door for public subnets; the NAT gateway is the outbound-only door for private ones.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Step 1</div><h2>Plan the address space and create the VPC</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Picking a VPC CIDR, and why the demos' 12.0.0.0/16 is a bad habit</li><li>Cutting it into public and private subnets, one of each per Availability Zone</li><li>The default VPC, and why the demos make their own</li><li>Creating the VPC in the console, the CLI and Terraform</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/43tIX7901Gs?t=210">Rahul Wagh · 3:30 IP ranges</a><a class="watch" href="https://youtu.be/43tIX7901Gs?t=371">Rahul Wagh · 6:11 create VPC</a><a class="watch" href="https://youtu.be/43tIX7901Gs?t=424">Rahul Wagh · 7:04 name and CIDR</a></div>
+
+  <p>Every resource in the network needs an address, so the first thing a VPC needs is an <b>IP address range</b>, written in <b>CIDR</b> notation (Classless Inter-Domain Routing; <a href="networking-foundations.html#ch5">CIDR maths</a> explains it with worked examples). Every subnet you create later must fall inside that range, and every instance in a subnet gets an address from the subnet's range.</p>
+  <p>Rahul's video uses <code>12.0.0.0/16</code> for the VPC, <code>12.0.1.0/24</code> for the public subnet and <code>12.0.3.0/24</code> for the private subnet. A <code>/16</code> holds 65,536 addresses; a <code>/24</code> holds 256, of which AWS keeps 5 in every subnet, so 251 are usable.</p>
+  <div class="note careful"><span class="k">Use a private range</span><p>AWS accepts <code>12.0.0.0/16</code>, but those addresses are <b>public internet space</b> owned by someone else. Your instances could never reach the real 12.x hosts, and anyone reading your logs gets confused. Always use the private ranges from RFC 1918: <code>10.0.0.0/8</code>, <code>172.16.0.0/12</code> or <code>192.168.0.0/16</code>. This page uses <code>10.0.0.0/16</code>, as the course does. Also avoid ranges your office network or other VPCs use, or you can't connect them later (<a href="connecting-vpcs.html">Connecting VPCs</a>).</p></div>
+
+  <h3><span class="dot"></span>A layout for two Availability Zones</h3>
+  <p>An <b>Availability Zone</b> (AZ) is one or more separate data centres inside a region. A subnet lives in exactly one AZ. Rahul's demo puts both subnets in <code>eu-central-1a</code> for simplicity and says that for maximum availability you would create another public and private pair in <code>1b</code> (or <code>1c</code>). The course's reference design does exactly that. This page builds it:</p>
+  <div class="tbl"><table>
+    <tr><th>Subnet</th><th>AZ</th><th>CIDR</th><th>Usable</th><th>Holds</th></tr>
+    <tr><td>public-a</td><td>us-east-1a</td><td>10.0.1.0/24</td><td>251</td><td>load balancer, NAT gateway, bastion</td></tr>
+    <tr><td>public-b</td><td>us-east-1b</td><td>10.0.2.0/24</td><td>251</td><td>load balancer, NAT gateway</td></tr>
+    <tr><td>app-a</td><td>us-east-1a</td><td>10.0.11.0/24</td><td>251</td><td>application servers</td></tr>
+    <tr><td>app-b</td><td>us-east-1b</td><td>10.0.12.0/24</td><td>251</td><td>application servers</td></tr>
+    <tr><td>db-a</td><td>us-east-1a</td><td>10.0.21.0/24</td><td>251</td><td>database</td></tr>
+    <tr><td>db-b</td><td>us-east-1b</td><td>10.0.22.0/24</td><td>251</td><td>database standby</td></tr>
+  </table></div>
+  <p>Chapters 3–9 build the first four (public and app subnets); chapter 12 adds the database subnets. The gaps (10.0.3–10, 10.0.13–20…) leave room for a third AZ later.</p>
+
+  <h3><span class="dot"></span>The default VPC</h3>
+  <p>Every region in your account already has a <b>default VPC</b> (<code>172.31.0.0/16</code>) with a public subnet in every AZ and an Internet Gateway attached. It is convenient for quick tests, but every subnet in it is public. Both demos ignore it and build their own, and so should you for anything real.</p>
+
+  <h3><span class="dot"></span>Create the VPC: console</h3>
+  <ol class="steps">
+    <li>Search <b>VPC</b> → open the VPC console → <b>Your VPCs</b> → <b>Create VPC</b> (the orange button).</li>
+    <li><b>Resources to create</b>: <b>VPC only</b>. (The other choice, <b>VPC and more</b>, builds subnets, route tables, gateways and even NAT gateways in one go; it is handy once you understand each piece, which is what this lesson is for.)</li>
+    <li><b>Name tag</b>: <code>demo-vpc</code> (the video: <code>test-vpc</code>). <b>IPv4 CIDR</b>: <code>10.0.0.0/16</code>. <b>IPv6</b>: none for now. <b>Tenancy</b>: Default (dedicated hardware costs much more).</li>
+    <li><b>Create VPC</b>. In the list you now see two VPCs: the default one and yours.</li>
+  </ol>
+  <div class="note tip"><span class="k">Filter by VPC</span><p>The video's navigation tip: in the VPC console's left menu there is a <b>Filter by VPC</b> box at the top. Choose your VPC and every page (subnets, route tables, gateways) shows only its resources.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the VPC, turn on DNS host names, and keep its ID in a variable for the rest of the lesson.</p>
+    <div class="code"><pre><code>export AWS_REGION=us-east-1
+
+VPC_ID=$(aws ec2 create-vpc \
+  --cidr-block 10.0.0.0/16 \
+  --tag-specifications 'ResourceType=vpc,Tags=[{Key=Name,Value=demo-vpc}]' \
+  --query Vpc.VpcId --output text)
+echo "$VPC_ID"
+
+aws ec2 modify-vpc-attribute --vpc-id "$VPC_ID" --enable-dns-hostnames '{"Value":true}'
+aws ec2 describe-vpcs --vpc-ids "$VPC_ID" \
+  --query 'Vpcs[0].[VpcId,CidrBlock,State,IsDefault]' --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>export AWS_REGION</dt><dd>every following command uses this region</dd><dt>create-vpc --cidr-block</dt><dd>the VPC's primary IPv4 range (/16 is the largest allowed, /28 the smallest); you can add up to 4 more ranges later</dd><dt>--tag-specifications</dt><dd>the <code>Name</code> tag the console shows</dd><dt>--query Vpc.VpcId --output text</dt><dd>print only the new ID (<code>vpc-…</code>)</dd><dt>modify-vpc-attribute --enable-dns-hostnames</dt><dd>gives instances with public IPs a public DNS name (<code>ec2-<wbr>…compute-<wbr>1.<wbr>amazonaws.<wbr>com</code>); DNS resolution itself is on by default</dd><dt>describe-vpcs</dt><dd>checks the result</dd></dl>
+    <p class="result"><b>You'll see</b> <code>vpc-0abc1234def567890</code>, then <code>vpc-0abc1234def567890  10.0.0.0/16  available  False</code>.</p>
+  </div>
+  <p>The Terraform version of the whole network comes in chapter 12, so you can build it all at once after understanding each part.</p>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Step 2</div><h2>The Internet Gateway</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What an Internet Gateway is and what it does to addresses</li><li>Why attaching one does not make anything reachable by itself</li><li>Creating and attaching it: console and CLI</li><li>Facts: one per VPC, highly available, no bandwidth limit, free</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3389">Cloud X Berry · 56:29 leaving the VPC</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3415">Cloud X Berry · 56:55 Internet Gateway</a><a class="watch" href="https://youtu.be/43tIX7901Gs?t=265">Rahul Wagh · 4:25 IGW concept</a><a class="watch" href="https://youtu.be/43tIX7901Gs?t=500">Rahul Wagh · 8:20 create and attach</a></div>
+
+  <p>An <b>Internet Gateway</b> (<b>IGW</b>) is the component that connects a VPC to the internet and provides a path between the two. Rahul's one-line definition: as the name says, it is the gateway for accessing the internet.</p>
+  <p>It does two jobs:</p>
+  <ul>
+    <li>It is a <b>target in route tables</b> for traffic going to the internet.</li>
+    <li>For IPv4, it performs <b>address translation</b>: an instance only knows its private address (say <code>10.0.1.10</code>). When its traffic leaves, the IGW swaps that for the instance's public IPv4 address, and swaps it back for replies. (The instance's operating system never sees its own public IPv4 address; <code>ip addr</code> shows only the private one.)</li>
+  </ul>
+  <p>But the course stresses this: <b>attaching an IGW does not suddenly make every resource in the VPC reachable from the internet</b>. Take a VPC with two subnets and attach an IGW. The VPC is now connected to the internet, but the resources in those subnets still don't know how to use it. They need a route (chapter 4) and a public address (chapter 6).</p>
+  <div class="story"><p>Installing a front door in the building doesn't help anyone in a back office if the corridors have no signs pointing to it. The door is the IGW; the signs are route table entries.</p></div>
+
+  <h3><span class="dot"></span>Facts worth knowing</h3>
+  <ul>
+    <li><b>One IGW per VPC</b>, and one VPC per IGW.</li>
+    <li>It is <b>horizontally scaled, redundant and highly available</b> by AWS: not tied to an AZ, no bandwidth limit of its own, nothing to size or patch.</li>
+    <li>It is <b>free</b>. You pay for data transfer out to the internet and for public IPv4 addresses, not for the gateway.</li>
+    <li>It must be <b>detached</b> before it can be deleted, and a VPC can't be deleted while an IGW is attached (Rahul's clean-up in chapter 12).</li>
+  </ul>
+
+  <h3><span class="dot"></span>Create and attach: console</h3>
+  <ol class="steps">
+    <li>VPC console → left menu <b>Internet gateways</b> (just below Route tables) → <b>Create internet gateway</b>.</li>
+    <li><b>Name tag</b>: <code>demo-igw</code> (the video: <code>internet-gateway-test</code>) → <b>Create internet gateway</b>.</li>
+    <li>In the list, its <b>State</b> column says <b>Detached</b>: it exists but belongs to no VPC.</li>
+    <li>Select it → <b>Actions → Attach to VPC</b> → choose <code>demo-vpc</code> → <b>Attach internet gateway</b>. State becomes <b>Attached</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the Internet Gateway and attach it to the VPC.</p>
+    <div class="code"><pre><code>IGW_ID=$(aws ec2 create-internet-gateway \
+  --tag-specifications 'ResourceType=internet-gateway,Tags=[{Key=Name,Value=demo-igw}]' \
+  --query InternetGateway.InternetGatewayId --output text)
+
+aws ec2 attach-internet-gateway --internet-gateway-id "$IGW_ID" --vpc-id "$VPC_ID"
+
+aws ec2 describe-internet-gateways --internet-gateway-ids "$IGW_ID" \
+  --query 'InternetGateways[0].Attachments'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-internet-gateway</dt><dd>makes a detached IGW (<code>igw-…</code>)</dd><dt>attach-internet-gateway</dt><dd>connects it to one VPC; fails if the VPC already has one</dd><dt>Attachments</dt><dd>shows which VPC it's attached to and the state</dd></dl>
+    <p class="result"><b>You'll see</b> <code>[{"State": "available", "VpcId": "vpc-<wbr>0abc1234def567890"}<wbr>]</code>. ("available" is how the API spells "attached".)</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">The key idea</div><h2>What makes a subnet public: one route</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The local route and the default route <code>0.0.0.0/0</code></li><li>The most common misunderstanding in AWS networking</li><li>Public and private route tables side by side</li><li>The main route table and why you shouldn't rely on it</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3442">Cloud X Berry · 57:22 default route</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3467">Cloud X Berry · 57:47 public is a route</a><a class="watch" href="https://youtu.be/43tIX7901Gs?t=318">Rahul Wagh · 5:18 route tables</a></div>
+
+  <p>This brings us back to routing. A <b>route table</b> is a list of rules: "traffic for <i>this</i> range of addresses goes to <i>that</i> target". For traffic that stays inside the VPC there is the <b>local route</b> (destination <code>10.0.0.0/16</code>, target <code>local</code>), present in every route table and impossible to remove. For outside destinations we add the <b>default route</b>: destination <code>0.0.0.0/0</code> ("every IPv4 address"), target the Internet Gateway. When a resource sends traffic to an address that no more specific route matches, the default route sends it to the gateway. (When two routes match, the most specific one wins: <b>longest prefix match</b>, from <a href="networking-foundations.html#ch9">the previous lesson</a>.)</p>
+
+  <h3><span class="dot"></span>The misunderstanding</h3>
+  <p>This is where the idea of a public subnet comes from, and the course explains it precisely because it is the most common misunderstanding in AWS networking. <b>There is no resource called a "public subnet" and no checkbox that creates one.</b> A subnet becomes public because of its routing. If the route table associated with the subnet contains a route to an Internet Gateway, we call it a <b>public subnet</b>. Change that route, and the same subnet is <b>private</b>. "Public" and "private" are descriptions of the routing, not settings.</p>
+  <div class="story"><p>A room is a "street-facing" room because its corridor has a sign to the front door, not because of a label on the room. Take the sign down and the same room becomes a back office.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="A VPC 10.0.0.0/16 with an Internet Gateway. The public subnet 10.0.1.0/24 is associated with the public route table: 10.0.0.0/16 local and 0.0.0.0/0 to igw. The private subnet 10.0.11.0/24 is associated with the private route table containing only 10.0.0.0/16 local. Only the public subnet has a path to the gateway.">
+      <defs><marker id="vn-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="290" y="8" width="120" height="44" rx="10" class="d-fill"/>
+      <text x="350" y="35" text-anchor="middle" class="d-tw">Internet GW</text>
+      <rect x="10" y="64" width="680" height="256" rx="14" class="d-box"/>
+      <text x="26" y="86" class="d-th">VPC 10.0.0.0/16</text>
+      <rect x="30" y="100" width="300" height="80" rx="10" class="d-soft"/>
+      <text x="46" y="124" class="d-tb">public subnet</text>
+      <text x="46" y="144" class="d-tm">10.0.1.0/24 · us-east-1a</text>
+      <text x="46" y="164" class="d-ts">EC2 with public IP</text>
+      <rect x="370" y="100" width="300" height="80" rx="10" class="d-box d-dash"/>
+      <text x="386" y="124" class="d-tb">private subnet</text>
+      <text x="386" y="144" class="d-tm">10.0.11.0/24 · us-east-1a</text>
+      <text x="386" y="164" class="d-ts">app server, private IP only</text>
+      <rect x="30" y="206" width="300" height="100" rx="10" class="d-box"/>
+      <text x="46" y="228" class="d-th">public route table</text>
+      <text x="46" y="254" class="d-tm">10.0.0.0/16  →  local</text>
+      <text x="46" y="278" class="d-tm">0.0.0.0/0    →  igw-0abc…</text>
+      <rect x="370" y="206" width="300" height="100" rx="10" class="d-box"/>
+      <text x="386" y="228" class="d-th">private route table</text>
+      <text x="386" y="254" class="d-tm">10.0.0.0/16  →  local</text>
+      <text x="386" y="278" class="d-ts">(no route to the internet)</text>
+      <line x1="180" y1="180" x2="180" y2="204" class="d-line"/>
+      <line x1="520" y1="180" x2="520" y2="204" class="d-line"/>
+      <path d="M300,100 C300,70 320,60 330,54" class="d-good" fill="none" marker-end="url(#vn-ar1)"/>
+      <text x="196" y="198" class="d-ts">associated</text>
+      <text x="536" y="198" class="d-ts">associated</text>
+    </svg>
+    <figcaption>Two subnets in the same VPC and the same AZ. The only difference is the route table each one is associated with: the left table has <code>0.0.0.0/0 → igw</code>, so its subnet is public.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The main route table</h3>
+  <p>Every VPC is created with a <b>main route table</b> containing only the local route. Any subnet you don't explicitly associate with a table uses the main one. Rahul's video notices it ("you will find one default route table, but we are not going to use it") and creates its own tables. That is the right habit: <b>leave the main table private</b> (local route only) and explicitly associate every subnet. If someone adds an internet route to the main table, every unassociated subnet silently becomes public, including any new subnet created later.</p>
+  <div class="note interview"><span class="k">Interview angle</span><p>"What makes a subnet public in AWS?" Its associated route table has a route to an Internet Gateway (<code>0.0.0.0/0</code> or <code>::/0</code> → <code>igw-…</code>). Nothing else: not the name, not the auto-assign-public-IP setting. Bonus: an instance also needs a public IPv4 address (or Elastic IP) and a security group that allows the traffic to actually be reachable.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Step 3</div><h2>Hands-on: subnets and route tables</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Creating public and private subnets in chosen AZs</li><li>Creating a public route table with the internet route</li><li>Associating each subnet with its table</li><li>A private route table with no internet route</li><li>All of it with the AWS CLI</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/43tIX7901Gs?t=618">Rahul Wagh · 10:18 subnets</a><a class="watch" href="https://youtu.be/43tIX7901Gs?t=707">Rahul Wagh · 11:47 AZ and CIDR</a><a class="watch" href="https://youtu.be/43tIX7901Gs?t=907">Rahul Wagh · 15:07 route tables</a><a class="watch" href="https://youtu.be/43tIX7901Gs?t=1099">Rahul Wagh · 18:19 associations</a><a class="watch" href="https://youtu.be/43tIX7901Gs?t=1151">Rahul Wagh · 19:11 private table</a></div>
+
+  <h3><span class="dot"></span>Subnets: console</h3>
+  <ol class="steps">
+    <li>VPC console → <b>Subnets</b>. You'll see the default VPC's subnets (one per AZ); ignore them. <b>Create subnet</b>.</li>
+    <li><b>VPC ID</b>: <code>demo-vpc</code>. From now on you are working inside its boundary.</li>
+    <li><b>Subnet name</b> <code>public-a</code>, <b>Availability Zone</b> <code>us-east-1a</code>, <b>IPv4 subnet CIDR block</b> <code>10.0.1.0/24</code>. The console shows "256 IPs".</li>
+    <li><b>Add new subnet</b>: <code>app-a</code>, <code>us-east-1a</code>, <code>10.0.11.0/24</code>. Then <code>public-b</code> in <code>us-east-1b</code> with <code>10.0.2.0/24</code>, and <code>app-b</code> in <code>us-east-1b</code> with <code>10.0.12.0/24</code>.</li>
+    <li>Check every row and <b>Create subnet</b>. (The video creates <code>test-public-subnet-1</code> 12.0.1.0/24 and a private subnet 12.0.3.0/24, both in <code>eu-central-1a</code>.)</li>
+  </ol>
+  <p>Why choose AZs at all? Rahul's answer: <b>high availability</b>. If one zone has a problem, resources in another zone keep running, so you get less downtime.</p>
+
+  <h3><span class="dot"></span>Route tables: console</h3>
+  <ol class="steps">
+    <li><b>Route tables → Create route table</b>. Name <code>rt-public</code> (video: <code>rt-test-public</code>), VPC <code>demo-vpc</code>, <b>Create</b>.</li>
+    <li>On its <b>Routes</b> tab you see one route: <code>10.0.0.0/16 → local</code>. That's internal only; there is no internet access yet.</li>
+    <li><b>Edit routes → Add route</b>: Destination <code>0.0.0.0/0</code>, Target <b>Internet Gateway</b> → <code>demo-igw</code>. <b>Save changes</b>. The table now has the internal route and the internet route.</li>
+    <li>The table exists but no subnet uses it. <b>Subnet associations</b> tab → <b>Edit subnet associations</b> → tick <b>only</b> <code>public-a</code> and <code>public-b</code> → <b>Save associations</b>.</li>
+    <li><b>Create route table</b> again: <code>rt-private</code>, VPC <code>demo-vpc</code>. Don't add any route (the private subnet doesn't need internet access yet; chapter 9 adds the NAT route). <b>Subnet associations → Edit</b> → tick <code>app-a</code> and <code>app-b</code> → Save.</li>
+  </ol>
+  <p>The basic network skeleton is ready: a VPC, an Internet Gateway attached to it, public subnets whose table routes to the gateway, and private subnets whose table doesn't.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Four subnets, two route tables, the internet route and the associations.</p>
+    <div class="code"><pre><code>mk_subnet() {   <span class="c"># name az cidr</span>
+  aws ec2 create-subnet --vpc-id "$VPC_ID" --availability-zone "$2" --cidr-block "$3" \
+    --tag-specifications "ResourceType=subnet,Tags=[{Key=Name,Value=$1}]" \
+    --query Subnet.SubnetId --output text
+}
+PUB_A=$(mk_subnet public-a us-east-1a 10.0.1.0/24)
+PUB_B=$(mk_subnet public-b us-east-1b 10.0.2.0/24)
+APP_A=$(mk_subnet app-a    us-east-1a 10.0.11.0/24)
+APP_B=$(mk_subnet app-b    us-east-1b 10.0.12.0/24)
+
+<span class="c"># public route table: local + 0.0.0.0/0 -&gt; IGW</span>
+RT_PUB=$(aws ec2 create-route-table --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=route-table,Tags=[{Key=Name,Value=rt-public}]' \
+  --query RouteTable.RouteTableId --output text)
+aws ec2 create-route --route-table-id "$RT_PUB" \
+  --destination-cidr-block 0.0.0.0/0 --gateway-id "$IGW_ID"
+aws ec2 associate-route-table --route-table-id "$RT_PUB" --subnet-id "$PUB_A"
+aws ec2 associate-route-table --route-table-id "$RT_PUB" --subnet-id "$PUB_B"
+
+<span class="c"># private route table: local only (for now)</span>
+RT_APP=$(aws ec2 create-route-table --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=route-table,Tags=[{Key=Name,Value=rt-private}]' \
+  --query RouteTable.RouteTableId --output text)
+aws ec2 associate-route-table --route-table-id "$RT_APP" --subnet-id "$APP_A"
+aws ec2 associate-route-table --route-table-id "$RT_APP" --subnet-id "$APP_B"
+
+<span class="c"># check</span>
+aws ec2 describe-route-tables --route-table-ids "$RT_PUB" \
+  --query 'RouteTables[0].Routes[].[DestinationCidrBlock,GatewayId,State]' --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mk_subnet() { … }</dt><dd>a small shell function so the four subnets are one line each; <code>$1 $2 $3</code> are its arguments</dd><dt>create-subnet --availability-zone</dt><dd>the AZ; a subnet can never move to another AZ</dd><dt>--cidr-block</dt><dd>must be inside the VPC range and not overlap another subnet</dd><dt>create-route-table</dt><dd>a new table, born with only the local route</dd><dt>create-route --destination-cidr-block 0.0.0.0/0 --gateway-id</dt><dd>the default route to the IGW. This single line is what makes the associated subnets public</dd><dt>associate-route-table</dt><dd>links a subnet to the table (replacing its implicit link to the main table); returns an <code>rtbassoc-…</code> ID you need to undo it</dd><dt>describe-route-tables</dt><dd>lists the routes</dd></dl>
+    <p class="result"><b>You'll see</b> <code>{"Return": true}</code> for the route, <code>{"AssociationId": "rtbassoc-…", "AssociationState": {"State": "associated"}}</code> per association, and a table: <code>10.0.0.0/16 | local | active</code> and <code>0.0.0.0/0 | igw-0abc… | active</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">Blackhole routes</span><p>If a route's target is deleted (an IGW detached, a NAT gateway deleted), the route stays but its <b>State</b> becomes <code>blackhole</code>, and traffic matching it is dropped. When a subnet suddenly loses internet access, look at the route table for <code>blackhole</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Step 4</div><h2>Reach an instance: four parts, then SSH</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The missing piece: a public IPv4 or Elastic IP address</li><li>The four parts of direct reachability, and what fails without each</li><li>The order to debug in</li><li>IPv6: no translation, but still a route (<code>::/0</code>)</li><li>Launching an instance in the public subnet and SSHing in, as in the video</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3493">Cloud X Berry · 58:13 a missing part</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3518">Cloud X Berry · 58:38 four parts</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3569">Cloud X Berry · 59:29 debug order, IPv6</a><a class="watch" href="https://youtu.be/43tIX7901Gs?t=1291">Rahul Wagh · 21:31 launch EC2</a><a class="watch" href="https://youtu.be/43tIX7901Gs?t=1644">Rahul Wagh · 27:24 SSH</a></div>
+
+  <p>Take the course's structure: a VPC, a subnet <code>10.0.1.0/24</code> whose route table has the local route and the default route to the Internet Gateway. Resources in that subnet now have a path to the internet. One part is still missing. An EC2 instance launched there gets a private address, say <code>10.0.1.10</code>, and private addresses can't be routed on the internet. For someone on the internet to reach it over IPv4, it also needs a <b>public IPv4 address</b> or an <b>Elastic IP address</b> (a fixed public address you allocate and keep; see <a href="networking-foundations.html#ch7">EC2 addresses</a>). The Internet Gateway translates between the public address and the private one.</p>
+
+  <h3><span class="dot"></span>The four parts</h3>
+  <p>So for an instance to be directly reachable from the internet over IPv4, the complete path has <b>four parts</b>. If you miss any one, the connection fails:</p>
+  <figure class="figure">
+    <svg viewBox="0 0 700 250" role="img" aria-label="Four parts of reachability in a row: 1, an Internet Gateway attached to the VPC; 2, the subnet's route table sends 0.0.0.0/0 to it; 3, the instance has a public IPv4 or Elastic IP; 4, the security group (and NACL) allow the port, for example 443. Under each, what fails without it: no gateway or no route, packets have nowhere to go; no public IP, nothing on the internet can address it; port blocked, packet arrives and is rejected.">
+      <defs><marker id="vn-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="20" width="155" height="96" rx="10" class="d-soft"/>
+      <text x="87" y="46" text-anchor="middle" class="d-th">1 · GATEWAY</text>
+      <text x="87" y="70" text-anchor="middle" class="d-t">IGW attached</text>
+      <text x="87" y="92" text-anchor="middle" class="d-t">to the VPC</text>
+      <rect x="185" y="20" width="155" height="96" rx="10" class="d-soft"/>
+      <text x="262" y="46" text-anchor="middle" class="d-th">2 · ROUTE</text>
+      <text x="262" y="70" text-anchor="middle" class="d-t">0.0.0.0/0 → igw</text>
+      <text x="262" y="92" text-anchor="middle" class="d-t">in subnet's table</text>
+      <rect x="360" y="20" width="155" height="96" rx="10" class="d-soft"/>
+      <text x="437" y="46" text-anchor="middle" class="d-th">3 · ADDRESS</text>
+      <text x="437" y="70" text-anchor="middle" class="d-t">public IPv4</text>
+      <text x="437" y="92" text-anchor="middle" class="d-t">or Elastic IP</text>
+      <rect x="535" y="20" width="155" height="96" rx="10" class="d-soft"/>
+      <text x="612" y="46" text-anchor="middle" class="d-th">4 · FIREWALL</text>
+      <text x="612" y="70" text-anchor="middle" class="d-t">SG (+ NACL)</text>
+      <text x="612" y="92" text-anchor="middle" class="d-t">allows 443</text>
+      <line x1="165" y1="68" x2="183" y2="68" class="d-line" marker-end="url(#vn-ar2)"/>
+      <line x1="340" y1="68" x2="358" y2="68" class="d-line" marker-end="url(#vn-ar2)"/>
+      <line x1="515" y1="68" x2="533" y2="68" class="d-line" marker-end="url(#vn-ar2)"/>
+      <rect x="10" y="140" width="330" height="90" rx="10" class="d-box d-dash"/>
+      <text x="175" y="166" text-anchor="middle" class="d-ts">missing 1 or 2:</text>
+      <text x="175" y="188" text-anchor="middle" class="d-ts">traffic has nowhere to go</text>
+      <text x="175" y="210" text-anchor="middle" class="d-ts">(no flow log record at all)</text>
+      <rect x="360" y="140" width="155" height="90" rx="10" class="d-box d-dash"/>
+      <text x="437" y="166" text-anchor="middle" class="d-ts">missing 3:</text>
+      <text x="437" y="188" text-anchor="middle" class="d-ts">nothing on the</text>
+      <text x="437" y="210" text-anchor="middle" class="d-ts">internet can address it</text>
+      <rect x="535" y="140" width="155" height="90" rx="10" class="d-box d-dash"/>
+      <text x="612" y="166" text-anchor="middle" class="d-ts">missing 4:</text>
+      <text x="612" y="188" text-anchor="middle" class="d-ts">packet arrives,</text>
+      <text x="612" y="210" text-anchor="middle" class="d-ts">is REJECTed</text>
+    </svg>
+    <figcaption>Direct IPv4 reachability needs all four. The course's examples: a public address but a forgotten route means traffic has nowhere to go; gateway and route configured but port 443 blocked in the security group means the packet arrives and is rejected.</figcaption>
+  </figure>
+  <p>The troubleshooting order follows the packet's path: <b>Is there a path</b> (gateway attached)? <b>Is the route right</b>? <b>Does the resource have a public address</b>? <b>Does the firewall allow it</b>? Add a VPC flow log and you can see which step failed (<a href="firewalls-flowlogs.html#ch8">the diagnosis method</a>).</p>
+
+  <h3><span class="dot"></span>IPv6: simpler in one way, different in another</h3>
+  <p>With IPv6, instances get <b>globally unique</b> addresses, so no translation is needed: the address the instance has is the address the internet sees. But you still need the route, this time the default IPv6 route written <code>::/0</code>, pointing to the Internet Gateway.</p>
+  <p>And the private case: a subnet whose route table has no route to an Internet Gateway can't use the gateway <b>in either direction</b>. That is a <b>private subnet</b>, and again it is a description of its routing, not a setting.</p>
+
+  <h3><span class="dot"></span>Launch an instance in the public subnet</h3>
+  <p>Rahul's video now places a resource in the public subnet and SSHs into it from his laptop.</p>
+  <ol class="steps">
+    <li>EC2 console → <b>Instances</b> (nothing running yet) → <b>Launch instances</b>.</li>
+    <li><b>Name</b> <code>test-<wbr>ec2-<wbr>public-<wbr>subnet-<wbr>instance</code>. <b>AMI</b>: <b>Ubuntu</b>, free-tier eligible, 64-bit. <b>Instance type</b>: <code>t2.micro</code> (or <code>t3.micro</code>), the bare minimum for a demo.</li>
+    <li><b>Key pair</b>: choose an existing one, or <b>Create new key pair</b> (e.g. <code>test-key-pair</code>). AWS keeps the <b>public key</b> and installs it on the instance; your browser downloads the <b>private key</b> <code>test-key-pair.pem</code>, which you must keep safe (<a href="../aws/ec2-launch.html">Launching EC2</a> explains key pairs).</li>
+    <li><b>Network settings → Edit</b>. Pay attention here, because this is where all the networking you built is used. <b>VPC</b>: <code>demo-vpc</code> (not the default). <b>Subnet</b>: <code>public-a</code>. <b>Auto-assign public IP</b>: <b>Enable</b> (part 3 of the four!).</li>
+    <li><b>Create security group</b> <code>test-<wbr>ec2-<wbr>security-<wbr>group</code>: rule type <b>SSH</b>, port 22. The video uses source <b>Anywhere</b>; choose <b>My IP</b> instead, so only your address can try (part 4).</li>
+    <li><b>Storage</b>: the default 8 GiB. <b>Advanced details</b>: nothing (no Spot). <b>Launch instance</b>, then refresh until <b>Running</b>.</li>
+    <li>Click the instance ID. The details page shows the <b>Public IPv4 address</b>, <b>Private IPv4 address</b>, public DNS, and on the <b>Networking</b> tab the subnet and VPC.</li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>The same launch from a terminal: key pair, security group allowing SSH from your IP, instance with a public IP.</p>
+    <div class="code"><pre><code>aws ec2 create-key-pair --key-name test-key-pair \
+  --query KeyMaterial --output text &gt; test-key-pair.pem
+chmod 400 test-key-pair.pem
+
+MY_IP=$(curl -s https://checkip.amazonaws.com)
+SG_SSH=$(aws ec2 create-security-group --group-name test-ec2-security-group \
+  --description "SSH from my IP" --vpc-id "$VPC_ID" --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$SG_SSH" \
+  --protocol tcp --port 22 --cidr "$MY_IP/32"
+
+AMI=$(aws ssm get-parameter \
+  --name /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
+  --query Parameter.Value --output text)
+
+PUB_INSTANCE=$(aws ec2 run-instances --image-id "$AMI" --instance-type t3.micro \
+  --key-name test-key-pair --subnet-id "$PUB_A" --security-group-ids "$SG_SSH" \
+  --associate-public-ip-address \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=test-ec2-public}]' \
+  --query 'Instances[0].InstanceId' --output text)
+aws ec2 wait instance-running --instance-ids "$PUB_INSTANCE"
+
+PUB_IP=$(aws ec2 describe-instances --instance-ids "$PUB_INSTANCE" \
+  --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+ssh -i test-key-pair.pem ubuntu@"$PUB_IP"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-key-pair … &gt; test-key-pair.pem</dt><dd>AWS creates the key pair and returns the private key once; we save it to a file</dd><dt>chmod 400</dt><dd>read-only for you alone. New key files have broad permissions and <code>ssh</code> refuses keys others can read ("UNPROTECTED PRIVATE KEY FILE")</dd><dt>checkip.amazonaws.com</dt><dd>prints your laptop's public address; <code>/32</code> means exactly that one address</dd><dt>aws ssm get-parameter … ubuntu</dt><dd>Canonical publishes the latest Ubuntu AMI ID as a public parameter, so you never hard-code an AMI that changes per region</dd><dt>--subnet-id "$PUB_A"</dt><dd>launch into the public subnet</dd><dt>--associate-public-ip-address</dt><dd>part 3: give it a public IPv4 (the CLI form of "Auto-assign public IP: Enable")</dd><dt>wait instance-running</dt><dd>blocks until the instance is running</dd><dt>ssh -i … ubuntu@IP</dt><dd>log in; Ubuntu AMIs use the user <code>ubuntu</code> (Amazon Linux uses <code>ec2-user</code>). Type <code>yes</code> the first time</dd></dl>
+    <p class="result"><b>You'll see</b> a prompt like <code>ubuntu@ip-10-0-1-27:~$</code>. The host name shows the <b>private</b> address <code>10.0.1.27</code>, inside the public subnet's <code>10.0.1.0/24</code>. (In the video it is <code>12.0.1.27</code>, inside his <code>12.0.1.0/24</code>, on Ubuntu 22.04.) The connection works because all four parts are in place.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">bash</span>Test reachability from inside the instance, both directions.</p>
+    <div class="code"><pre><code>ip -4 addr show | grep inet          <span class="c"># only the private address appears</span>
+curl -s https://checkip.amazonaws.com <span class="c"># the public address the internet sees</span>
+curl -sI https://aws.amazon.com | head -1
+ping -c 3 1.1.1.1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ip -4 addr show</dt><dd>the instance's own IPv4 addresses: <code>10.0.1.27/24</code> on <code>ens5</code>, never the public one (the IGW translates it)</dd><dt>checkip</dt><dd>what the outside world sees: your instance's public IPv4</dd><dt>curl -sI</dt><dd>an HTTPS request; <code>HTTP/2 200</code> means outbound internet works</dd><dt>ping -c 3</dt><dd>three ICMP echoes; outbound pings work because the SG's default outbound rule allows all and replies are tracked</dd></dl>
+    <p class="result"><b>You'll see</b> <code>inet 10.0.1.27/24 …</code>, then e.g. <code>54.210.33.17</code>, then <code>HTTP/2 200</code>, then <code>3 packets transmitted, 3 received</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">The inside rooms</div><h2>Private subnets, and how you get in</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Which parts of an application belong in private subnets</li><li>Two independent walls: no route and no public address</li><li>Getting to a private server: bastion host, Session Manager, EC2 Instance Connect Endpoint</li><li>The problem private subnets create: servers that need to call out</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3606">Cloud X Berry · 1:00:06 private subnets</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3673">Cloud X Berry · 1:01:13 two walls</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3700">Cloud X Berry · 1:01:40 bastion, SSM</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3727">Cloud X Berry · 1:02:07 going out</a><a class="watch" href="https://youtu.be/43tIX7901Gs?t=131">Rahul Wagh · 2:11 why private</a></div>
+
+  <p>Now a very common layout starts to make sense. Picture a real application: a <b>web server</b> receives requests from users, an <b>application server</b> processes them, and a <b>database</b> sits behind the application server. The web server (or, more often, a load balancer in front of it) must be reachable from the internet. The application server probably doesn't need to be, and the database certainly shouldn't be. So:</p>
+  <ul>
+    <li>public-facing components go in <b>public subnets</b>;</li>
+    <li>application servers and databases go in <b>private subnets</b>, and they talk to each other over private addresses.</li>
+  </ul>
+  <p>Rahul gives the same example: the web pages of an application live in the public subnet; its database lives in the private subnet because nobody but the web application needs to access it.</p>
+
+  <h3><span class="dot"></span>Two independent walls</h3>
+  <p>This gives a much better separation. Public-facing resources handle incoming internet traffic; the internal parts of the application stay unreachable directly. Even if someone sets up a database's security group wrongly to allow everyone, the world still has <b>no path</b> to reach it, because its subnet has no route from the Internet Gateway and the database has no public address. That means there are <b>two independent walls</b>. The course calls the private subnet the stronger protection, because it is the <b>absence of a path</b>, not a rule that someone might loosen.</p>
+  <div class="note careful"><span class="k">But not invincible</span><p>"No route" protects against the internet starting connections. It does nothing against a compromised server inside the VPC, which reaches the database over the local route. Security groups (<code>db-sg</code> allowing only <code>app-sg</code>, <a href="firewalls-flowlogs.html#ch3">lesson 9.2</a>) are still essential.</p></div>
+
+  <h3><span class="dot"></span>How do you get to a private server?</h3>
+  <p>The flip side: private subnets usually have no public address for you to SSH to, either. Three ways in:</p>
+  <div class="tbl"><table>
+    <tr><th>Method</th><th>How it works</th><th>Needs</th></tr>
+    <tr><td><b>Bastion host</b> (traditional)</td><td>A small instance in a public subnet, restricted to your office addresses. You SSH to it first, then hop to the private instance.</td><td>Public IP, SSH key management, port 22 open to your office. Covered in <a href="bastion-full-vpc.html">Bastion hosts &amp; a full VPC build</a>.</td></tr>
+    <tr><td><b>Systems Manager Session Manager</b> (modern)</td><td>Opens a shell on a private instance through the AWS API, with <b>no inbound port at all</b>, every session logged and access controlled by IAM.</td><td>The SSM agent (pre-installed on Amazon Linux and Ubuntu AMIs), an instance role with <code>AmazonSSMManagedInstanceCore</code>, and an outbound path to the Systems Manager service: through NAT or through VPC endpoints. The course warns this last part is easy to forget.</td></tr>
+    <tr><td><b>EC2 Instance Connect Endpoint</b> (newer)</td><td>An endpoint in your VPC that tunnels SSH/RDP to private instances; you use your normal SSH client through <code>aws ec2-instance-connect ssh</code>.</td><td>One endpoint per VPC (free), IAM permission, SG allowing 22 from the endpoint.</td></tr>
+  </table></div>
+  <p>In every case the private subnet stays private. You come in through a <b>controlled door</b> instead of opening the wall.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Open a shell on a private instance with Session Manager (needs the Session Manager plugin installed on your laptop).</p>
+    <div class="code"><pre><code>aws ssm describe-instance-information \
+  --query 'InstanceInformationList[].[InstanceId,PingStatus,PlatformName]' --output table
+aws ssm start-session --target i-0app1111aaaa2222b</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>describe-instance-information</dt><dd>lists instances whose SSM agent has checked in; <code>PingStatus: Online</code> means reachable</dd><dt>start-session --target</dt><dd>opens an interactive shell; type <code>exit</code> to leave</dd></dl>
+    <p class="result"><b>You'll see</b> <code>Starting session with SessionId: alice-0a1b…</code> and a <code>$</code> prompt. If the instance isn't listed, it has no outbound path to SSM (no NAT, no endpoints) or no instance role: exactly the "easy to forget" part.</p>
+  </div>
+
+  <h3><span class="dot"></span>The problem private subnets create</h3>
+  <p>Being in a private subnet does not mean a server never needs to talk to the internet. An application server needs to download updates, install packages, call an external API or reach a third-party service. We want that server to <b>start an outbound connection and receive the reply</b>. But we still don't want anyone on the internet to <b>start a connection to it</b>. Those are two different things, and a route table on its own can't express the difference: a route to the Internet Gateway allows both directions, and no route allows neither. That is exactly the problem NAT solves.</p>
+  <div class="note key"><span class="k">Remember this</span><p>Private subnet = no route to an IGW and no public addresses: two walls. Get in through a bastion, Session Manager or an Instance Connect Endpoint. Getting <i>out</i> needs the next chapter.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">The one-way door</div><h2>The NAT gateway: out yes, in no</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>NAT in plain words: your home router does it every day</li><li>Following a packet from a private instance through the NAT gateway and back</li><li>Why the internet can't start a connection in</li><li>Two facts: it lives in a public subnet; it needs an Elastic IP</li><li>Availability: one NAT gateway per AZ, and the newer regional mode</li><li>What it costs per hour and per GB, and how to pay less</li><li>IPv6: the egress-only internet gateway</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3778">Cloud X Berry · 1:02:58 NAT</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3804">Cloud X Berry · 1:03:24 follow the traffic</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3882">Cloud X Berry · 1:04:42 two facts</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3907">Cloud X Berry · 1:05:07 availability</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=3958">Cloud X Berry · 1:05:58 regional NAT, cost</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4008">Cloud X Berry · 1:06:48 IPv6</a></div>
+
+  <p>The <b>NAT gateway</b> lets resources in private subnets reach the internet for outbound connections without becoming reachable from the internet. <b>NAT</b> stands for <b>Network Address Translation</b>.</p>
+  <div class="story"><p>Your home Wi-Fi router is the everyday version. Your phone, laptop and TV each have a private address like <code>192.168.1.23</code>. The router sends everyone's traffic out under <b>one public address</b> and <b>remembers who asked for what</b>, so replies go back to the right device. Anything from outside that nobody inside asked for is dropped. AWS gives you the same thing as a managed component: the NAT gateway. It is how private subnets reach the internet.</p></div>
+
+  <h3><span class="dot"></span>Follow the traffic</h3>
+  <ol class="steps">
+    <li>An application server in a private subnet, address <code>10.0.11.10</code>, wants to reach a server on the internet.</li>
+    <li>The <b>private subnet's route table</b> sends internet-bound traffic to the NAT gateway: destination <code>0.0.0.0/0</code>, target <code>nat-…</code>.</li>
+    <li>The NAT gateway itself sits in a <b>public subnet</b>, whose route table sends internet traffic to the <b>Internet Gateway</b>. So the traffic flows: private instance → NAT gateway → Internet Gateway → internet.</li>
+    <li>When the NAT gateway sends the traffic out, it <b>translates the source address</b>. From the internet's point of view, the traffic comes from the <b>Elastic IP</b> attached to the NAT gateway, not from <code>10.0.11.10</code>.</li>
+    <li>The reply comes back to the NAT gateway, which translates it back and delivers it to the original private instance.</li>
+  </ol>
+  <p>That is the whole idea. The private instance can <b>start</b> a connection out. The internet can't start one in, because nothing on the internet knows the address <code>10.0.11.10</code> and there is no inbound route to it. Compare the two route tables and the design becomes clear: the public subnet's default route goes to the <b>Internet Gateway</b>; the private subnet's default route goes to the <b>NAT gateway</b>.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 352" role="img" aria-label="A private instance 10.0.11.10 sends to 93.184.216.34. The private route table sends 0.0.0.0/0 to the NAT gateway in the public subnet. The NAT gateway rewrites the source to its Elastic IP 3.94.10.20 and sends via the public route table to the Internet Gateway and the internet. The reply returns to 3.94.10.20 and is translated back to 10.0.11.10. A connection started from the internet to 10.0.11.10 has no route and fails.">
+      <defs><marker id="vn-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="10" width="520" height="310" rx="14" class="d-box"/>
+      <text x="26" y="32" class="d-th">VPC 10.0.0.0/16</text>
+      <rect x="30" y="196" width="230" height="110" rx="10" class="d-box d-dash"/>
+      <text x="44" y="218" class="d-th">private subnet 10.0.11.0/24</text>
+      <rect x="44" y="230" width="200" height="40" rx="8" class="d-soft"/>
+      <text x="144" y="255" text-anchor="middle" class="d-t">app 10.0.11.10</text>
+      <text x="44" y="294" class="d-tm">0.0.0.0/0 → nat-…</text>
+      <rect x="290" y="44" width="224" height="120" rx="10" class="d-soft"/>
+      <text x="304" y="66" class="d-th">public subnet 10.0.1.0/24</text>
+      <rect x="304" y="78" width="196" height="44" rx="8" class="d-fill"/>
+      <text x="402" y="98" text-anchor="middle" class="d-tw">NAT gateway</text>
+      <text x="402" y="115" text-anchor="middle" class="d-tw">EIP 3.94.10.20</text>
+      <text x="304" y="150" class="d-tm">0.0.0.0/0 → igw-…</text>
+      <rect x="560" y="80" width="130" height="50" rx="10" class="d-soft"/>
+      <text x="625" y="110" text-anchor="middle" class="d-tb">Internet GW</text>
+      <rect x="560" y="214" width="130" height="64" rx="10" class="d-soft"/>
+      <text x="625" y="240" text-anchor="middle" class="d-tb">Internet</text>
+      <text x="625" y="260" text-anchor="middle" class="d-tm">93.184.216.34</text>
+      <line x1="200" y1="228" x2="320" y2="126" class="d-good" marker-end="url(#vn-ar3)"/>
+      <text x="150" y="160" class="d-tm">src 10.0.11.10</text>
+      <line x1="502" y1="100" x2="558" y2="104" class="d-good" marker-end="url(#vn-ar3)"/>
+      <line x1="625" y1="132" x2="625" y2="212" class="d-good" marker-end="url(#vn-ar3)"/>
+      <text x="520" y="190" text-anchor="end" class="d-tm">src 3.94.10.20</text>
+      <path d="M560,270 C460,300 340,300 262,272" class="d-bad" fill="none" marker-end="url(#vn-ar3)"/>
+      <text x="408" y="342" text-anchor="middle" class="d-ts">new connection to 10.0.11.10: no route in ✗</text>
+    </svg>
+    <figcaption>Outbound: the private route table sends traffic to the NAT gateway, which rewrites the source to its Elastic IP and forwards it through the Internet Gateway. Replies come back the same way. A connection started from outside has nothing to aim at.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Two facts about the design</h3>
+  <ul>
+    <li><b>A NAT gateway must be created in a public subnet</b>, because it needs a route to the Internet Gateway itself. Putting it in a private subnet is the classic mistake: everything looks configured and nothing gets out.</li>
+    <li><b>It needs an Elastic IP address</b>, which becomes the address the outside world sees for everything behind it. That is useful when a third party (a payment provider, a partner's API) must <b>allow-list</b> your traffic by address: you give them one or a few fixed IPs, however many servers you run.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Availability: one per AZ</h3>
+  <p>A standard NAT gateway lives in <b>one Availability Zone</b>. It is redundant inside that zone, but if the zone fails, so does the gateway. The course's example: your application runs across three AZs, and every private subnet routes through one NAT gateway in zone A. If zone A has a problem, outbound internet for zones B and C is cut too. You have quietly built a <b>single point of failure</b> into a design that was supposed to survive losing a zone.</p>
+  <p>The standard design is <b>one NAT gateway per AZ</b>, in that zone's public subnet, with each zone's private subnets routing to their own zone's gateway. That means <b>one private route table per AZ</b>, which is why real VPCs have more route tables than beginners expect. It also avoids cross-AZ data transfer charges for traffic going to a NAT gateway in another zone.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Left: one NAT gateway in AZ a serving private subnets in AZ a and b; if AZ a fails, AZ b loses outbound internet. Right: a NAT gateway in each AZ, each private subnet routing to the NAT gateway in its own AZ through its own route table; losing AZ a leaves AZ b working.">
+      <defs><marker id="vn-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="24" class="d-th">ONE NAT GATEWAY · fragile</text>
+      <rect x="20" y="36" width="150" height="250" rx="12" class="d-box d-dash"/>
+      <text x="34" y="58" class="d-ts">AZ a (failed)</text>
+      <rect x="34" y="72" width="122" height="46" rx="8" class="d-fill"/>
+      <text x="95" y="100" text-anchor="middle" class="d-tw">NAT gw a</text>
+      <rect x="34" y="200" width="122" height="46" rx="8" class="d-soft"/>
+      <text x="95" y="228" text-anchor="middle" class="d-t">private a</text>
+      <rect x="190" y="36" width="150" height="250" rx="12" class="d-box"/>
+      <text x="204" y="58" class="d-ts">AZ b</text>
+      <rect x="204" y="200" width="122" height="46" rx="8" class="d-soft"/>
+      <text x="265" y="228" text-anchor="middle" class="d-t">private b</text>
+      <line x1="95" y1="198" x2="95" y2="120" class="d-line" marker-end="url(#vn-ar4)"/>
+      <line x1="250" y1="198" x2="150" y2="120" class="d-bad" marker-end="url(#vn-ar4)"/>
+      <text x="265" y="150" text-anchor="middle" class="d-ts">cut off when</text>
+      <text x="265" y="168" text-anchor="middle" class="d-ts">AZ a fails ✗</text>
+      <text x="370" y="24" class="d-th">ONE PER AZ · standard</text>
+      <rect x="370" y="36" width="150" height="250" rx="12" class="d-box d-dash"/>
+      <text x="384" y="58" class="d-ts">AZ a (failed)</text>
+      <rect x="384" y="72" width="122" height="46" rx="8" class="d-fill"/>
+      <text x="445" y="100" text-anchor="middle" class="d-tw">NAT gw a</text>
+      <rect x="384" y="200" width="122" height="46" rx="8" class="d-soft"/>
+      <text x="445" y="228" text-anchor="middle" class="d-t">private a</text>
+      <text x="384" y="270" class="d-tm">rt-private-a</text>
+      <rect x="540" y="36" width="150" height="250" rx="12" class="d-box"/>
+      <text x="554" y="58" class="d-ts">AZ b</text>
+      <rect x="554" y="72" width="122" height="46" rx="8" class="d-fill"/>
+      <text x="615" y="100" text-anchor="middle" class="d-tw">NAT gw b</text>
+      <rect x="554" y="200" width="122" height="46" rx="8" class="d-soft"/>
+      <text x="615" y="228" text-anchor="middle" class="d-t">private b</text>
+      <text x="554" y="270" class="d-tm">rt-private-b</text>
+      <line x1="445" y1="198" x2="445" y2="120" class="d-line" marker-end="url(#vn-ar4)"/>
+      <line x1="615" y1="198" x2="615" y2="120" class="d-good" marker-end="url(#vn-ar4)"/>
+      <text x="625" y="166" class="d-ts">still ✓</text>
+    </svg>
+    <figcaption>Left: all private subnets share one zonal NAT gateway, so one zone failure breaks outbound internet everywhere. Right: one NAT gateway and one private route table per zone; each zone fails alone.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The regional NAT gateway</h3>
+  <p>The course adds that AWS has introduced a <b>regional NAT gateway</b> that spans Availability Zones for you, so a single gateway can serve every private subnet, at a different price. Announced in late 2025, it is chosen as an <b>availability mode</b> when you create the gateway (<b>zonal</b>, the classic kind described above, or <b>regional</b>). A regional NAT gateway is not placed in a subnet you pick: AWS runs it across the zones where your workloads are and expands it as you add zones, and you can let AWS manage its public addresses or bring your own Elastic IPs. Your private route tables can then all point to the same gateway ID.</p>
+  <p>The course's advice still holds: learn the <b>zonal, one-per-AZ design</b> first, because it is what the route tables actually show and what you'll find in most existing VPCs and Terraform modules. Check the <a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html">NAT gateway documentation</a> for the regional mode's current pricing and limits before choosing it.</p>
+
+  <h3><span class="dot"></span>What it costs</h3>
+  <p>The NAT gateway surprises people on the bill, so the course gives cost its own section. You pay <b>per hour</b> that each gateway exists and <b>per GB</b> of data it processes. A private subnet that pulls large amounts of data from the internet, or from AWS services over their public endpoints, pays for every byte that passes through NAT.</p>
+  <div class="tbl"><table>
+    <tr><th>Item</th><th>us-east-1 price (end of 2026)</th><th>Example: 2 zonal NAT gateways, 500 GB/month</th></tr>
+    <tr><td>NAT gateway hour</td><td>$0.045 per hour each</td><td>2 × 730 h × $0.045 = $65.70</td></tr>
+    <tr><td>Data processed</td><td>$0.045 per GB</td><td>500 × $0.045 = $22.50</td></tr>
+    <tr><td>Public IPv4 (the Elastic IPs)</td><td>$0.005 per hour each</td><td>2 × 730 × $0.005 = $7.30</td></tr>
+    <tr><td>Data transfer out to the internet</td><td>normal EC2 rates (first 100 GB/month free)</td><td>depends</td></tr>
+    <tr><td colspan="2"><b>Total before data transfer out</b></td><td><b>≈ $95.50 / month</b></td></tr>
+  </table></div>
+  <p>Ways to pay less:</p>
+  <ul>
+    <li><b>Gateway VPC endpoints</b> for <b>S3</b> and <b>DynamoDB</b> are free and take that traffic off the NAT path entirely; <b>interface endpoints</b> do the same for other services (ECR, CloudWatch, SSM) at their own hourly price. See <a href="endpoints-privatelink.html">VPC endpoints &amp; PrivateLink</a>. Pulling container images from ECR through NAT is a classic hidden cost.</li>
+    <li>For dev and test, one NAT gateway (accepting the single point of failure), or a NAT instance (chapter 10), or delete it at night.</li>
+    <li>Watch the gateway's <code>BytesOutToDestination</code> CloudWatch metric and Cost Explorer's "NatGateway-Bytes" usage type.</li>
+  </ul>
+
+  <h3><span class="dot"></span>IPv6: the egress-only internet gateway</h3>
+  <p>IPv6 has a simpler equivalent. Because IPv6 addresses are globally unique, no translation is needed. An <b>egress-only internet gateway</b> lets private subnets go <b>out</b> over IPv6 while blocking connections started from outside: the same promise as NAT, without rewriting addresses. You add a route <code>::/0 → eigw-…</code> to the private route table. It is free (you pay only for data transfer).</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create an egress-only internet gateway and route a private table's IPv6 traffic to it (the VPC and subnet need IPv6 ranges first).</p>
+    <div class="code"><pre><code>EIGW_ID=$(aws ec2 create-egress-only-internet-gateway --vpc-id "$VPC_ID" \
+  --query EgressOnlyInternetGateway.EgressOnlyInternetGatewayId --output text)
+aws ec2 create-route --route-table-id "$RT_APP" \
+  --destination-ipv6-cidr-block ::/0 --egress-only-internet-gateway-id "$EIGW_ID"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-egress-only-internet-gateway</dt><dd>outbound-only IPv6 gateway (<code>eigw-…</code>), attached at creation</dd><dt>--destination-ipv6-cidr-block ::/0</dt><dd>all IPv6 addresses</dd></dl>
+    <p class="result"><b>You'll see</b> <code>eigw-0…</code> and <code>{"Return": true}</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Managed means AWS runs it</h3>
+  <p>The NAT gateway is a <b>managed service</b>: AWS operates it and scales it (from 5 Gbps automatically up to 100 Gbps, and about 55,000 simultaneous connections to each unique destination per address; add secondary IPs for more). Your job is to create it and set the routes correctly. There is another way to get the same result, the NAT instance, compared in chapter 10.</p>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Why does a NAT gateway go in a public subnet, and why one per AZ?" It forwards traffic to the internet, so its own subnet needs a route to the Internet Gateway. A zonal NAT gateway is tied to its AZ; one per AZ, with per-AZ private route tables, means an AZ failure only affects that AZ and you avoid cross-AZ data charges.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Step 5</div><h2>Hands-on: a NAT gateway for a private subnet</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A private test instance that can't reach the internet (yet)</li><li>Allocating an Elastic IP and creating the NAT gateway in the public subnet</li><li>Adding <code>0.0.0.0/0 → nat-…</code> to the private route table</li><li>Proving it works: outbound succeeds, inbound still impossible</li><li>The second NAT gateway for zone b, and the per-AZ route tables</li><li>Troubleshooting a NAT setup</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/ydxEeVAqVdo">Rahul Wagh · Part 14 · NAT gateway</a></div>
+  <div class="note tip"><span class="k">About this chapter's source</span><p>The transcript of Rahul Wagh's NAT gateway video (Part 14) wasn't available when this page was written. This chapter therefore follows the official AWS documentation for the same task (Elastic IP, NAT gateway in a public subnet, private route) on the network built in this lesson, explained step by step. Watch the video for the author's own console walkthrough.</p></div>
+  <p>The network from chapters 2–6 has two public subnets routed to the Internet Gateway and two private app subnets whose route table has only the local route. Now we give the private side its one-way door.</p>
+
+  <h3><span class="dot"></span>Step 1: a private instance to test with</h3>
+  <p>Launch an instance in <code>app-a</code> <b>without</b> a public IP. To log in to it you need one of the doors from chapter 7. The quickest for a test is to SSH to the public instance from chapter 6 and hop from there (a bastion in miniature; <a href="bastion-full-vpc.html">the next lesson</a> does this properly). Copy the key to the public instance, or better, use SSH agent forwarding so the private key never leaves your laptop.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>A private instance whose security group accepts SSH only from the public instance's group, then a hop to it.</p>
+    <div class="code"><pre><code>SG_PRIV=$(aws ec2 create-security-group --group-name private-ec2-sg \
+  --description "SSH from the public instance only" --vpc-id "$VPC_ID" \
+  --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$SG_PRIV" \
+  --protocol tcp --port 22 --source-group "$SG_SSH"
+
+PRIV_INSTANCE=$(aws ec2 run-instances --image-id "$AMI" --instance-type t3.micro \
+  --key-name test-key-pair --subnet-id "$APP_A" --security-group-ids "$SG_PRIV" \
+  --no-associate-public-ip-address \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=test-ec2-private}]' \
+  --query 'Instances[0].InstanceId' --output text)
+aws ec2 wait instance-running --instance-ids "$PRIV_INSTANCE"
+PRIV_IP=$(aws ec2 describe-instances --instance-ids "$PRIV_INSTANCE" \
+  --query 'Reservations[0].Instances[0].PrivateIpAddress' --output text)
+
+<span class="c"># on your laptop: load the key into the agent and jump through the public instance</span>
+ssh-add test-key-pair.pem
+ssh -A -J ubuntu@"$PUB_IP" ubuntu@"$PRIV_IP"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--source-group "$SG_SSH"</dt><dd>only interfaces in the public instance's group may SSH in</dd><dt>--subnet-id "$APP_A"</dt><dd>the private subnet in zone a</dd><dt>--no-associate-public-ip-address</dt><dd>no public address: part 3 of the four is deliberately missing</dd><dt>PrivateIpAddress</dt><dd>its <code>10.0.11.x</code> address, the only one it has</dd><dt>ssh-add</dt><dd>puts the key into your laptop's SSH agent</dd><dt>-J ubuntu@PUB_IP</dt><dd><b>jump host</b>: connect to the public instance first, then on to the private one, in one command</dd><dt>-A</dt><dd>agent forwarding, so the hop can use your laptop's key without copying it</dd></dl>
+    <p class="result"><b>You'll see</b> a prompt <code>ubuntu@ip-<wbr>10-<wbr>0-<wbr>11-<wbr>57:<wbr>~$</code>. Now try <code>curl -s --max-time 10 https:<wbr>/<wbr>/<wbr>checkip.<wbr>amazonaws.<wbr>com</code>: it <b>times out</b>, and <code>sudo apt update</code> hangs on "Connecting to archive.ubuntu.com". The private subnet has no way out. That's the problem the NAT gateway solves.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 2: create the NAT gateway</h3>
+  <ol class="steps">
+    <li>VPC console → <b>Elastic IPs</b> → <b>Allocate Elastic IP address</b> → Amazon's pool of IPv4 addresses → <b>Allocate</b>. Tag it <code>nat-eip-a</code>. (You can also let the next step allocate one for you.)</li>
+    <li><b>NAT gateways</b> → <b>Create NAT gateway</b>. <b>Name</b> <code>nat-a</code>. <b>Availability mode</b>: <b>Zonal</b>. <b>Subnet</b>: <code>public-a</code>, <b>a public subnet</b>, never the private one. <b>Connectivity type</b>: <b>Public</b>. <b>Elastic IP allocation ID</b>: the one you just allocated. <b>Create NAT gateway</b>.</li>
+    <li>Its <b>State</b> shows <b>Pending</b> for a minute or two, then <b>Available</b>. Billing starts now.</li>
+  </ol>
+  <p>(The <b>Private</b> connectivity type is a different tool: a NAT gateway with no internet access, used to translate addresses towards other VPCs or your data centre when ranges overlap. For internet access always choose <b>Public</b>.)</p>
+
+  <h3><span class="dot"></span>Step 3: route the private subnet to it</h3>
+  <ol class="steps">
+    <li><b>Route tables</b> → <code>rt-private</code> → <b>Routes → Edit routes → Add route</b>.</li>
+    <li>Destination <code>0.0.0.0/0</code>, Target <b>NAT Gateway</b> → <code>nat-a</code>. <b>Save changes</b>.</li>
+    <li>Back on the private instance: <code>curl -s https:<wbr>/<wbr>/<wbr>checkip.<wbr>amazonaws.<wbr>com</code> now prints the <b>NAT gateway's Elastic IP</b>, and <code>sudo apt update</code> works.</li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Steps 2 and 3 from a terminal: Elastic IP, NAT gateway in the public subnet, wait, private route.</p>
+    <div class="code"><pre><code>EIP_ALLOC=$(aws ec2 allocate-address --domain vpc \
+  --tag-specifications 'ResourceType=elastic-ip,Tags=[{Key=Name,Value=nat-eip-a}]' \
+  --query AllocationId --output text)
+
+NAT_ID=$(aws ec2 create-nat-gateway \
+  --subnet-id "$PUB_A" \
+  --allocation-id "$EIP_ALLOC" \
+  --connectivity-type public \
+  --tag-specifications 'ResourceType=natgateway,Tags=[{Key=Name,Value=nat-a}]' \
+  --query NatGateway.NatGatewayId --output text)
+
+aws ec2 wait nat-gateway-available --nat-gateway-ids "$NAT_ID"
+
+aws ec2 create-route --route-table-id "$RT_APP" \
+  --destination-cidr-block 0.0.0.0/0 --nat-gateway-id "$NAT_ID"
+
+aws ec2 describe-nat-gateways --nat-gateway-ids "$NAT_ID" \
+  --query 'NatGateways[0].[State,SubnetId,NatGatewayAddresses[0].PublicIp,NatGatewayAddresses[0].PrivateIp]' \
+  --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>allocate-address --domain vpc</dt><dd>reserves an Elastic IP (<code>eipalloc-…</code>); it costs $0.005/hour whether used or not</dd><dt>create-nat-gateway --subnet-id "$PUB_A"</dt><dd>the public subnet in zone a; the gateway gets a private address there too</dd><dt>--allocation-id</dt><dd>the Elastic IP the world will see</dd><dt>--connectivity-type public</dt><dd>internet NAT (the default); <code>private</code> is for VPC-to-VPC/on-premises NAT without an Elastic IP</dd><dt>wait nat-gateway-available</dt><dd>blocks until the state is <code>available</code> (a route to a pending gateway is accepted but traffic won't flow yet)</dd><dt>create-route … --nat-gateway-id</dt><dd>the private table's default route; this one line turns "no way out" into "out only"</dd><dt>describe-nat-gateways</dt><dd>state, subnet, public and private address</dd></dl>
+    <p class="result"><b>You'll see</b> <code>available  subnet-0pub…  3.94.10.20  10.0.1.143</code>. From the private instance, <code>curl -s https:<wbr>/<wbr>/<wbr>checkip.<wbr>amazonaws.<wbr>com</code> → <code>3.94.10.20</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 4: prove the door is one-way</h3>
+  <ul>
+    <li><b>Outbound works</b>: <code>sudo apt update</code>, <code>curl -sI https://github.com</code>, <code>ping -c 3 8.8.8.8</code> from the private instance all succeed. (NAT gateways forward ICMP echo too.)</li>
+    <li><b>Inbound still impossible</b>: from your laptop, there is no address to even try. The instance has no public IP, and sending something to the NAT gateway's Elastic IP that isn't a reply to a connection started inside is simply dropped.</li>
+    <li><b>Flow logs agree</b>: on the NAT gateway's network interface you see the private instance's flows going out with <code>pkt-srcaddr</code> = <code>10.0.11.57</code>, and replies coming back (<a href="firewalls-flowlogs.html#ch10">custom format fields</a>).</li>
+  </ul>
+
+  <h3><span class="dot"></span>Step 5: high availability, a gateway per zone</h3>
+  <p>One gateway in zone a is the single point of failure from chapter 8. For the standard design, repeat Steps 2–3 for zone b, and split the private route table so each zone uses its own gateway:</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>A second NAT gateway in public-b and a separate route table for app-b.</p>
+    <div class="code"><pre><code>EIP_ALLOC_B=$(aws ec2 allocate-address --domain vpc --query AllocationId --output text)
+NAT_ID_B=$(aws ec2 create-nat-gateway --subnet-id "$PUB_B" --allocation-id "$EIP_ALLOC_B" \
+  --tag-specifications 'ResourceType=natgateway,Tags=[{Key=Name,Value=nat-b}]' \
+  --query NatGateway.NatGatewayId --output text)
+aws ec2 wait nat-gateway-available --nat-gateway-ids "$NAT_ID_B"
+
+RT_APP_B=$(aws ec2 create-route-table --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=route-table,Tags=[{Key=Name,Value=rt-app-b}]' \
+  --query RouteTable.RouteTableId --output text)
+aws ec2 create-route --route-table-id "$RT_APP_B" \
+  --destination-cidr-block 0.0.0.0/0 --nat-gateway-id "$NAT_ID_B"
+
+<span class="c"># move app-b from the shared private table to its own</span>
+OLD_ASSOC=$(aws ec2 describe-route-tables --route-table-ids "$RT_APP" \
+  --query "RouteTables[0].Associations[?SubnetId=='$APP_B'].RouteTableAssociationId" --output text)
+aws ec2 replace-route-table-association --association-id "$OLD_ASSOC" --route-table-id "$RT_APP_B"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>NAT_ID_B in public-b</dt><dd>the zone b gateway lives in zone b's public subnet</dd><dt>rt-app-b</dt><dd>zone b's own private table; <code>rt-private</code> now serves only app-a (rename it rt-app-a in the console if you like)</dd><dt>replace-route-table-association</dt><dd>switches a subnet to another table in one step, with no moment without a table</dd></dl>
+    <p class="result"><b>You'll see</b> a new <code>rtbassoc-…</code>. Now <code>app-a → nat-a</code> and <code>app-b → nat-b</code>: losing zone a no longer cuts zone b off. Remember this doubles the hourly cost.</p>
+  </div>
+
+  <h3><span class="dot"></span>Troubleshooting a NAT setup</h3>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Likely cause</th><th>Check</th></tr>
+    <tr><td>Private instance times out on everything external</td><td>No <code>0.0.0.0/0 → nat-…</code> route in <i>its</i> subnet's table, or the subnet uses the main table</td><td><code>aws ec2 describe-route-tables --filters Name=<wbr>association.<wbr>subnet-<wbr>id,<wbr>Values=<wbr>subnet-<wbr>…</code></td></tr>
+    <tr><td>Route exists, still times out</td><td>NAT gateway in a <b>private</b> subnet (its own subnet has no IGW route), or still <code>pending</code>/<code>failed</code></td><td><code>describe-nat-gateways</code>: <code>State</code> and <code>SubnetId</code>; then that subnet's route table</td></tr>
+    <tr><td>Route shows <code>blackhole</code></td><td>The NAT gateway was deleted</td><td>Create a new one and replace the route</td></tr>
+    <tr><td>Only some ports work</td><td>The instance's security group outbound rules, or a NACL missing the ephemeral range inbound</td><td><a href="firewalls-flowlogs.html#ch7">Name the four checks</a></td></tr>
+    <tr><td>Works, but the bill is high</td><td>Heavy traffic to S3/ECR/other AWS services through NAT</td><td>Add gateway/interface endpoints; Cost Explorer "NatGateway-Bytes"</td></tr>
+    <tr><td><code>ErrorPortAllocation</code> metric rising</td><td>Too many simultaneous connections to one destination</td><td>Add secondary Elastic IPs to the gateway</td></tr>
+  </table></div>
+  <div class="note key"><span class="k">Remember this</span><p>Elastic IP → NAT gateway in a <b>public</b> subnet → wait for <b>available</b> → private route table <code>0.0.0.0/0 → nat-…</code>. Test from the private instance with <code>curl checkip.amazonaws.com</code>: it should print the NAT gateway's Elastic IP.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Managed or DIY</div><h2>NAT instance vs NAT gateway</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a NAT instance is, and that AWS no longer ships an image for it</li><li>What you become responsible for: availability, capacity, patching</li><li>The setting everyone forgets: source/destination check</li><li>Why people still use them: control and cost</li><li>Building one with user data, and the route that points to it</li><li>What NAT is <i>not</i> for</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4031">Cloud X Berry · 1:07:11 NAT instance</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4061">Cloud X Berry · 1:07:41 your job</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4086">Cloud X Berry · 1:08:06 source/dest check</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4112">Cloud X Berry · 1:08:32 control and cost</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4163">Cloud X Berry · 1:09:23 same problem</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4189">Cloud X Berry · 1:09:49 what NAT isn't for</a></div>
+
+  <p>There is another way to do NAT that predates the managed gateway: a <b>NAT instance</b>. Instead of AWS's NAT gateway, you run an ordinary EC2 instance in a public subnet and configure it to translate addresses. AWS used to publish a ready-made image (AMI) for this, but no longer does (the old Amazon Linux NAT AMI reached end of support in 2023). So today it means setting up the forwarding rules yourself, or using a community image.</p>
+  <p>The traffic flow is the same. The private instance sends internet-bound traffic to the NAT instance, which forwards it through the Internet Gateway, and replies come back through it. The route table entry looks almost identical: the default route points to the NAT instance's <b>network interface</b> (or instance ID) instead of a <code>nat-…</code> ID. The only real difference is <b>who runs the box</b>.</p>
+
+  <h3><span class="dot"></span>What you take on</h3>
+  <ul>
+    <li><b>Availability.</b> If the instance stops, every private subnet routing through it loses outbound access. You need a plan to replace it or fail over (an Auto Scaling group of one, plus a script that updates the route).</li>
+    <li><b>Capacity.</b> Throughput is whatever the instance size allows. A busy fleet behind a small NAT instance gets choked.</li>
+    <li><b>Operations.</b> It is a server: operating system, patches, security groups, monitoring.</li>
+    <li><b>Source/destination check.</b> One setting is easy to forget. EC2 normally <b>drops traffic that isn't addressed to the instance itself</b> (the <b>source/destination check</b>). A NAT instance's whole job is accepting traffic addressed elsewhere and forwarding it, so you must <b>disable</b> that check on it.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Why people still use them</h3>
+  <ul>
+    <li><b>Control.</b> It's your instance, so you can run extra software on it: a proxy that filters which outside destinations are allowed, extra monitoring, a firewall. In some regulated environments the team wants to own and inspect the box all outbound traffic passes through.</li>
+    <li><b>Cost.</b> For a small environment or a test account, a small NAT instance (a <code>t4g.nano</code> is well under $5 a month) costs less than a NAT gateway's hourly rate alone.</li>
+  </ul>
+  <p>For most production architectures the NAT gateway is the right choice: managed, scales automatically, highly available within its zone, no operational burden. The decision follows the same pattern as every managed-versus-self-managed choice in the cloud: <b>pick the managed service unless you can name a specific reason not to</b>.</p>
+
+  <div class="compare">
+    <div style="--hue:var(--c8)"><h4>NAT gateway</h4><p>Managed by AWS. Scales to 100 Gbps. Redundant inside its AZ (or across AZs in regional mode). No OS to patch. Security groups don't apply to it (use NACLs). About $33/month per gateway plus $0.045/GB. Route target <code>nat-…</code>.</p></div>
+    <div style="--hue:var(--c10)"><h4>NAT instance</h4><p>An EC2 instance you run. Throughput of its instance type. You handle failure, patching and scaling. Security groups apply. Source/destination check must be off. Can be very cheap and can run filtering software. Route target <code>eni-…</code>.</p></div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI + bash</span>A minimal NAT instance on Amazon Linux 2023: user data that turns on forwarding and masquerading, then the two settings that make it work.</p>
+    <div class="code"><pre><code>cat &gt; nat-userdata.sh &lt;&lt;'EOF'
+#!/bin/bash
+dnf install -y iptables-services
+echo 'net.ipv4.ip_forward = 1' &gt; /etc/sysctl.d/90-nat.conf
+sysctl -p /etc/sysctl.d/90-nat.conf
+IFACE=$(ip route show default | awk '{print $5}')
+iptables -t nat -A POSTROUTING -o "$IFACE" -s 10.0.0.0/16 -j MASQUERADE
+iptables -F FORWARD
+service iptables save
+systemctl enable --now iptables
+EOF
+
+AL2023=$(aws ssm get-parameter \
+  --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64 \
+  --query Parameter.Value --output text)
+
+NAT_SG=$(aws ec2 create-security-group --group-name nat-instance-sg \
+  --description "NAT instance: all from VPC" --vpc-id "$VPC_ID" --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$NAT_SG" \
+  --protocol -1 --cidr 10.0.0.0/16
+
+NAT_INSTANCE=$(aws ec2 run-instances --image-id "$AL2023" --instance-type t4g.nano \
+  --subnet-id "$PUB_A" --associate-public-ip-address --security-group-ids "$NAT_SG" \
+  --user-data file://nat-userdata.sh \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=nat-instance}]' \
+  --query 'Instances[0].InstanceId' --output text)
+
+aws ec2 modify-instance-attribute --instance-id "$NAT_INSTANCE" --no-source-dest-check
+
+aws ec2 wait instance-running --instance-ids "$NAT_INSTANCE"
+aws ec2 replace-route --route-table-id "$RT_APP" \
+  --destination-cidr-block 0.0.0.0/0 --instance-id "$NAT_INSTANCE"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>net.ipv4.ip_forward = 1</dt><dd>lets the Linux kernel forward packets between addresses (routers do this; normal servers don't)</dd><dt>ip route show default | awk</dt><dd>finds the outward interface name (<code>ens5</code> on Nitro instances)</dd><dt>iptables -t nat … -j MASQUERADE</dt><dd>rewrite the source address of VPC traffic leaving that interface to the instance's own address: the NAT itself</dd><dt>iptables -F FORWARD</dt><dd>empties the forward chain so forwarded packets aren't blocked by the default rules</dd><dt>service iptables save / enable</dt><dd>keeps the rules after a reboot</dd><dt>al2023 … arm64</dt><dd>latest Amazon Linux 2023 for ARM (Graviton) instances like <code>t4g.nano</code></dd><dt>nat-instance-sg</dt><dd>accepts any traffic from inside the VPC (that's what it forwards); outbound stays allow-all</dd><dt>--associate-public-ip-address</dt><dd>it sends traffic out through the IGW, so it needs a public IP (or Elastic IP for a fixed address)</dd><dt>--no-source-dest-check</dt><dd>the forgotten setting: allow traffic not addressed to the instance itself</dd><dt>replace-route … --instance-id</dt><dd>points the private table's default route at the NAT instance (use <code>create-route</code> if no default route exists yet)</dd></dl>
+    <p class="result"><b>You'll see</b> no output from <code>modify-<wbr>instance-<wbr>attribute</code> and <code>{"Return": true}</code> from the route. From a private instance, <code>curl -s https:<wbr>/<wbr>/<wbr>checkip.<wbr>amazonaws.<wbr>com</code> now prints the NAT instance's public IP. If it hangs, check the source/destination check first.</p>
+  </div>
+
+  <h3><span class="dot"></span>What NAT is not for</h3>
+  <p>One design note applies to both. NAT is for traffic heading to the <b>internet</b>. It is not the way to reach <b>AWS services</b> privately, and not the way to reach <b>another VPC</b>. Those have their own routes and endpoints and private connections (<a href="endpoints-privatelink.html">VPC endpoints &amp; PrivateLink</a>, <a href="connecting-vpcs.html">Connecting VPCs: peering &amp; Transit Gateway</a>). Sending that traffic through NAT costs money and adds a pointless hop.</p>
+  <p>That completes how traffic gets in and out. Public resources receive traffic directly from the internet. Private resources stay hidden but can reach out when needed.</p>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">The front desk</div><h2>The load balancer: the only public door</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Where a load balancer sits in the network: public subnets, one per AZ</li><li>ALB vs NLB, from the network's point of view</li><li>Following a user request to an app server in a private subnet</li><li>Security groups that chain load balancer → app</li><li>Three network facts: subnet space, health checks, internal load balancers</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4215">Cloud X Berry · 1:10:15 a web app</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4240">Cloud X Berry · 1:10:40 ALB and NLB</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4292">Cloud X Berry · 1:11:32 request flow</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4317">Cloud X Berry · 1:11:57 security groups</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4342">Cloud X Berry · 1:12:22 three facts</a></div>
+
+  <p>Say we publish a web application. A user opens a browser and reaches it. The request comes from the internet into our AWS environment through the Internet Gateway attached to the VPC. Inside, we have public subnets across several AZs, each with a route to the Internet Gateway. And in those public subnets sits the one public-facing component most applications need: a <b>load balancer</b>.</p>
+  <ul>
+    <li>The <b>Application Load Balancer</b> (<b>ALB</b>) handles web traffic. It understands HTTP and can route by path (<code>/api/*</code>) and host name (<code>shop.example.com</code>). See <a href="../aws/autoscaling-alb.html">Auto Scaling &amp; the Application Load Balancer</a>.</li>
+    <li>The <b>Network Load Balancer</b> (<b>NLB</b>) handles raw TCP and UDP at very high throughput. See <a href="../aws/nlb-gwlb.html">Network &amp; Gateway Load Balancers</a>.</li>
+  </ul>
+  <p>Their role in the network is the same, and that is what matters here. The load balancer receives requests from users on the internet and spreads them across application servers. The application servers <b>don't need to be in public subnets</b>. In the usual architecture they're in private subnets.</p>
+
+  <h3><span class="dot"></span>Follow the request</h3>
+  <ol class="steps">
+    <li>The user sends the request. It enters the VPC through the Internet Gateway and reaches the load balancer in a public subnet.</li>
+    <li>The load balancer forwards the request to one of the application servers in a private subnet, using the <b>local route</b>, because both are inside the VPC.</li>
+    <li>The application server answers; the reply goes back through the load balancer to the user.</li>
+  </ol>
+  <p>Notice what happened: the application server served the user's request, but the user never had a direct connection to the application server. The <b>only public entry point is the load balancer</b>.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 306" role="img" aria-label="Users on the internet reach an internet gateway, then an Application Load Balancer with nodes in public subnets a and b, protected by alb-sg allowing 443 from anywhere. The ALB forwards over the local route to app servers in private subnets a and b, protected by app-sg allowing only alb-sg on port 8080. Health checks remove a failed server.">
+      <defs><marker id="vn-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="118" width="96" height="60" rx="10" class="d-soft"/>
+      <text x="58" y="144" text-anchor="middle" class="d-tb">Users</text>
+      <text x="58" y="162" text-anchor="middle" class="d-ts">HTTPS</text>
+      <rect x="128" y="124" width="70" height="48" rx="10" class="d-fill"/>
+      <text x="163" y="153" text-anchor="middle" class="d-tw">IGW</text>
+      <line x1="106" y1="148" x2="126" y2="148" class="d-line" marker-end="url(#vn-ar5)"/>
+      <rect x="222" y="20" width="200" height="260" rx="12" class="d-box"/>
+      <text x="236" y="42" class="d-th">public subnets a + b</text>
+      <rect x="240" y="60" width="164" height="72" rx="10" class="d-soft"/>
+      <text x="322" y="88" text-anchor="middle" class="d-tb">ALB node a</text>
+      <text x="322" y="110" text-anchor="middle" class="d-ts">alb-sg: 443 from all</text>
+      <rect x="240" y="168" width="164" height="72" rx="10" class="d-soft"/>
+      <text x="322" y="196" text-anchor="middle" class="d-tb">ALB node b</text>
+      <text x="322" y="218" text-anchor="middle" class="d-ts">alb-sg: 443 from all</text>
+      <line x1="198" y1="140" x2="238" y2="100" class="d-line" marker-end="url(#vn-ar5)"/>
+      <line x1="198" y1="156" x2="238" y2="200" class="d-line" marker-end="url(#vn-ar5)"/>
+      <rect x="470" y="20" width="220" height="260" rx="12" class="d-box d-dash"/>
+      <text x="484" y="42" class="d-th">private app subnets a + b</text>
+      <rect x="488" y="60" width="184" height="60" rx="10" class="d-soft"/>
+      <text x="580" y="86" text-anchor="middle" class="d-tb">app-1 (healthy)</text>
+      <text x="580" y="106" text-anchor="middle" class="d-ts">app-sg: 8080 from alb-sg</text>
+      <rect x="488" y="132" width="184" height="60" rx="10" class="d-soft"/>
+      <text x="580" y="158" text-anchor="middle" class="d-tb">app-2 (healthy)</text>
+      <text x="580" y="178" text-anchor="middle" class="d-ts">app-sg: 8080 from alb-sg</text>
+      <rect x="488" y="204" width="184" height="60" rx="10" class="d-box d-dash"/>
+      <text x="580" y="230" text-anchor="middle" class="d-tb">app-3 (failed)</text>
+      <text x="580" y="250" text-anchor="middle" class="d-ts">health check fails</text>
+      <line x1="406" y1="96" x2="486" y2="90" class="d-good" marker-end="url(#vn-ar5)"/>
+      <line x1="406" y1="204" x2="486" y2="164" class="d-good" marker-end="url(#vn-ar5)"/>
+      <line x1="406" y1="216" x2="486" y2="232" class="d-bad d-dash" marker-end="url(#vn-ar5)"/>
+      <text x="446" y="292" text-anchor="middle" class="d-ts">local route · no traffic to the failed server</text>
+    </svg>
+    <figcaption>The load balancer is the only public entry point. It reaches the app servers over the local route, the app security group trusts only the load balancer's group, and health checks quietly take a failed server out of rotation.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Security groups make it precise</h3>
+  <p>The load balancer's security group (<code>alb-sg</code>) allows inbound HTTPS on 443 from the internet. (ALBs have always had security groups; NLBs gained them in 2023.) The application servers' group (<code>app-sg</code>) allows traffic <b>only from <code>alb-sg</code></b> on the application port. Even though both are in the same VPC, we control exactly who talks to whom, and a new application server put in the right group is allowed automatically. This is the group-reference pattern from <a href="firewalls-flowlogs.html#ch3">lesson 9.2</a>.</p>
+
+  <h3><span class="dot"></span>Three network facts about load balancers</h3>
+  <ol class="steps">
+    <li><b>It lives in the subnets you choose, one per AZ</b>, and it takes IP addresses in those subnets (a node per zone, and more as it scales). Give load-balancer subnets enough room: at least a <code>/27</code> with 8 free addresses, and a <code>/24</code> is comfortable.</li>
+    <li><b>It runs health checks and stops sending traffic to servers that fail them.</b> That is what turns three servers into three servers you can afford to lose one of.</li>
+    <li><b>A load balancer can be internal</b>, with no public address, placed in private subnets in front of an internal tier. That is often how the application tier appears to the services that call it.</li>
+  </ol>
+  <p>The load balancer is the point where the <b>public path ends and the private path begins</b>. Everything behind it (application servers, databases, queues) lives in private subnets and talks over private addresses and security groups.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>An internet-facing ALB in the two public subnets, a target group for the private app servers, and the two security groups.</p>
+    <div class="code"><pre><code>ALB_SG=$(aws ec2 create-security-group --group-name alb-sg \
+  --description "ALB: HTTP/HTTPS from internet" --vpc-id "$VPC_ID" --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$ALB_SG" --protocol tcp --port 80 --cidr 0.0.0.0/0
+
+APP_SG=$(aws ec2 create-security-group --group-name app-sg \
+  --description "App: 8080 from ALB" --vpc-id "$VPC_ID" --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$APP_SG" \
+  --protocol tcp --port 8080 --source-group "$ALB_SG"
+
+ALB_ARN=$(aws elbv2 create-load-balancer --name demo-alb --type application \
+  --scheme internet-facing --subnets "$PUB_A" "$PUB_B" --security-groups "$ALB_SG" \
+  --query 'LoadBalancers[0].LoadBalancerArn' --output text)
+
+TG_ARN=$(aws elbv2 create-target-group --name demo-app-tg --protocol HTTP --port 8080 \
+  --vpc-id "$VPC_ID" --target-type instance --health-check-path /healthz \
+  --query 'TargetGroups[0].TargetGroupArn' --output text)
+
+aws elbv2 create-listener --load-balancer-arn "$ALB_ARN" --protocol HTTP --port 80 \
+  --default-actions Type=forward,TargetGroupArn="$TG_ARN"
+aws elbv2 register-targets --target-group-arn "$TG_ARN" --targets Id=i-0app1111aaaa2222b Id=i-0app3333cccc4444d</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>alb-sg on 80</dt><dd>HTTP for the demo; in production add 443 with an ACM certificate (<a href="acm.html">Certificate Manager</a>) and redirect 80 to 443</dd><dt>--source-group "$ALB_SG"</dt><dd>app-sg trusts only the load balancer's group</dd><dt>--scheme internet-facing</dt><dd>gets public addresses; <code>internal</code> would get private ones only</dd><dt>--subnets "$PUB_A" "$PUB_B"</dt><dd>one public subnet per AZ (at least two AZs are required)</dd><dt>create-target-group … --health-check-path /healthz</dt><dd>servers answering 200 on <code>/healthz</code> get traffic; others are taken out</dd><dt>create-listener</dt><dd>what the ALB listens on, and where it forwards</dd><dt>register-targets</dt><dd>the private app instances</dd></dl>
+    <p class="result"><b>You'll see</b> ARNs, then <code>aws elbv2 describe-target-health --target-group-arn "$TG_ARN"</code> shows each target <code>initial</code> → <code>healthy</code> (or <code>unhealthy</code> with a reason such as <code>Target.Timeout</code>, which usually means app-sg doesn't allow alb-sg).</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">The whole picture</div><h2>The full three-tier VPC, in Terraform</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The reference architecture: six subnets, four route tables, three security groups</li><li>A user request and an outbound call, traced through it</li><li>What happens when a whole AZ fails</li><li>The complete VPC as one Terraform file, line by line</li><li>Tearing down in the right order (console, CLI, Terraform)</li><li>The module recap and what comes next</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4394">Cloud X Berry · 1:13:14 all the parts</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4419">Cloud X Berry · 1:13:39 six subnets</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4446">Cloud X Berry · 1:14:06 route tables, SGs</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4497">Cloud X Berry · 1:14:57 request trace</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4548">Cloud X Berry · 1:15:48 AZ failure</a><a class="watch" href="https://youtu.be/8-m7hqOqs9Y?t=4652">Cloud X Berry · 1:17:32 recap</a><a class="watch" href="https://youtu.be/43tIX7901Gs?t=1881">Rahul Wagh · 31:21 clean-up</a></div>
+
+  <p>We have now learned all the parts: the VPC, subnets, addresses, route tables, security groups, network ACLs, the Internet Gateway, the NAT gateway and the load balancer. The course puts them together into one architecture, the one you'll see, with some variations, behind most applications on AWS.</p>
+
+  <h3><span class="dot"></span>The reference design</h3>
+  <ul>
+    <li>A VPC <code>10.0.0.0/16</code> in one region, spanning <b>two Availability Zones</b>.</li>
+    <li>In each AZ, <b>three subnets</b>: a public subnet for the load balancer and NAT gateway, a private subnet for application servers, and a private subnet for the database. <b>Six subnets</b> in total.</li>
+    <li><b>Four route tables</b>:
+      <ul>
+        <li>the two public subnets share <b>one</b> table: local route + <code>0.0.0.0/0 → IGW</code>;</li>
+        <li>each private app subnet has <b>its own</b> table: local route + <code>0.0.0.0/0 → the NAT gateway in the same AZ</code> (two tables);</li>
+        <li>the database subnets share a table with <b>only the local route</b>. The database never needs the internet, so it gets no route to reach it.</li>
+      </ul>
+    </li>
+    <li><b>Three security groups</b>:
+      <ul>
+        <li><code>alb-sg</code>: inbound 443 from anywhere; outbound to <code>app-sg</code> on the app port.</li>
+        <li><code>app-sg</code>: inbound from <code>alb-sg</code> on the app port; outbound to <code>db-sg</code> on the database port, and 443 to the internet through NAT for updates and external APIs.</li>
+        <li><code>db-sg</code>: inbound from <code>app-sg</code> on the database port. Nothing else.</li>
+      </ul>
+    </li>
+  </ul>
+  <p>Each tier allows only the connections it needs, and the rules are written in terms of groups, so replacing a server changes nothing.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 720 420" role="img" aria-label="Reference three-tier VPC 10.0.0.0/16 across AZ a and AZ b. Each AZ has a public subnet with an ALB node and a NAT gateway, an app subnet, and a DB subnet. The public route table sends 0.0.0.0/0 to the internet gateway; app route table a sends 0.0.0.0/0 to NAT a and app route table b to NAT b; the DB route table has only the local route. The database primary is in AZ a with a standby in AZ b.">
+      <defs><marker id="vn-ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="300" y="6" width="120" height="36" rx="10" class="d-fill"/>
+      <text x="360" y="29" text-anchor="middle" class="d-tw">Internet GW</text>
+      <rect x="10" y="52" width="700" height="360" rx="14" class="d-box"/>
+      <text x="24" y="72" class="d-th">VPC 10.0.0.0/16</text>
+      <text x="24" y="98" class="d-ts">AZ a</text>
+      <text x="390" y="98" class="d-ts">AZ b</text>
+      <rect x="24" y="106" width="320" height="86" rx="10" class="d-soft"/>
+      <text x="36" y="126" class="d-tm">public-a 10.0.1.0/24</text>
+      <rect x="36" y="138" width="130" height="40" rx="8" class="d-box"/>
+      <text x="101" y="163" text-anchor="middle" class="d-t">ALB node</text>
+      <rect x="196" y="138" width="134" height="40" rx="8" class="d-fill"/>
+      <text x="263" y="163" text-anchor="middle" class="d-tw">NAT gw a</text>
+      <rect x="376" y="106" width="320" height="86" rx="10" class="d-soft"/>
+      <text x="388" y="126" class="d-tm">public-b 10.0.2.0/24</text>
+      <rect x="388" y="138" width="130" height="40" rx="8" class="d-box"/>
+      <text x="453" y="163" text-anchor="middle" class="d-t">ALB node</text>
+      <rect x="548" y="138" width="134" height="40" rx="8" class="d-fill"/>
+      <text x="615" y="163" text-anchor="middle" class="d-tw">NAT gw b</text>
+      <rect x="24" y="206" width="320" height="78" rx="10" class="d-box d-dash"/>
+      <text x="36" y="226" class="d-tm">app-a 10.0.11.0/24</text>
+      <text x="36" y="248" class="d-t">app servers (app-sg)</text>
+      <text x="36" y="270" class="d-ts">rt-app-a: 0.0.0.0/0 → NAT gw a</text>
+      <rect x="376" y="206" width="320" height="78" rx="10" class="d-box d-dash"/>
+      <text x="388" y="226" class="d-tm">app-b 10.0.12.0/24</text>
+      <text x="388" y="248" class="d-t">app servers (app-sg)</text>
+      <text x="388" y="270" class="d-ts">rt-app-b: 0.0.0.0/0 → NAT gw b</text>
+      <rect x="24" y="298" width="320" height="78" rx="10" class="d-box d-dash"/>
+      <text x="36" y="318" class="d-tm">db-a 10.0.21.0/24</text>
+      <text x="36" y="340" class="d-t">database primary (db-sg)</text>
+      <text x="36" y="362" class="d-ts">rt-db: local only</text>
+      <rect x="376" y="298" width="320" height="78" rx="10" class="d-box d-dash"/>
+      <text x="388" y="318" class="d-tm">db-b 10.0.22.0/24</text>
+      <text x="388" y="340" class="d-t">database standby (db-sg)</text>
+      <text x="388" y="362" class="d-ts">rt-db: local only</text>
+      <line x1="360" y1="44" x2="360" y2="104" class="d-line" marker-end="url(#vn-ar6)"/>
+      <text x="24" y="398" class="d-ts">rt-public (both public subnets): 10.0.0.0/16 → local · 0.0.0.0/0 → igw</text>
+    </svg>
+    <figcaption>Six subnets, four route tables, three security groups. Every tier exists in both zones, and each zone's app subnet leaves through its own zone's NAT gateway.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Trace a user request</h3>
+  <ol class="steps">
+    <li>The request reaches the <b>Internet Gateway</b>, then the <b>load balancer</b> in a public subnet, passing <code>alb-sg</code> on 443.</li>
+    <li>The load balancer forwards it over the <b>local route</b> to an application server in a private subnet, passing <code>app-sg</code>'s rule for <code>alb-sg</code>.</li>
+    <li>The application server queries the database over the local route to the database subnet, passing <code>db-sg</code>'s rule for <code>app-sg</code>.</li>
+    <li>The response follows the same path back. At no point did the user have a route to the application server or the database.</li>
+  </ol>
+  <h3><span class="dot"></span>Trace an outbound call</h3>
+  <p>An application server calls an external API. Its subnet's route table sends the traffic to the NAT gateway in the <b>same zone's</b> public subnet. The NAT gateway translates the source address and sends it out through the Internet Gateway. The reply comes back the same way. The server started the connection; the internet could never start one to it.</p>
+
+  <h3><span class="dot"></span>When a whole AZ fails</h3>
+  <p>Zone A goes down. The load balancer keeps receiving traffic in zone B, because it spans both zones, and its health checks remove zone A's servers. Zone B's application servers reach the database copy in zone B, because the database was deployed across both zones (for RDS: <b>Multi-AZ</b>, which promotes the standby automatically). Zone B's private subnets route outbound traffic through the NAT gateway in zone B, so outbound access continues. Users notice nothing, because every tier existed in both zones and every route stayed within its own zone.</p>
+  <div class="note careful"><span class="k">Capacity, too</span><p>Surviving means zone B must carry all the traffic alone. Run enough capacity (or let Auto Scaling add it fast) that one zone can absorb the other's load; many teams use three AZs so each zone only has to absorb half of a lost zone's share.</p></div>
+  <p>Your application may look different: containers instead of instances, serverless functions, several VPCs, other AWS services. The network principles don't change. Whenever you look at an AWS architecture, <b>follow the packet</b>: where does the traffic come from? Which subnet does it enter? What does the route table say? Where does it go next? Which security rules allow it to continue? If you can trace that path, even large architectures become understandable.</p>
+
+  <h3><span class="dot"></span>The whole VPC in Terraform</h3>
+  <p>Here is the reference design as one file. It is long because it is complete: run it and you have the network from the diagram (without servers, load balancer or database, which belong to other lessons).</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terraform</span><code>main.tf</code>: VPC, IGW, six subnets in two AZs, two NAT gateways with Elastic IPs, four route tables and their associations, three security groups.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.5"
+  required_providers {
+    aws = { source = "hashicorp/aws", version = "~&gt; 6.0" }
+  }
+}
+
+provider "aws" {
+  region = var.region
+}
+
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+
+variable "app_port" {
+  type    = number
+  default = 8080
+}
+
+data "aws_availability_zones" "az" {
+  state = "available"
+}
+
+locals {
+  azs = slice(data.aws_availability_zones.az.names, 0, 2)
+  # cidrsubnet(10.0.0.0/16, 8, n) = 10.0.n.0/24
+  public = { for i, az in local.azs : az =&gt; cidrsubnet("10.0.0.0/16", 8, 1 + i) }
+  app    = { for i, az in local.azs : az =&gt; cidrsubnet("10.0.0.0/16", 8, 11 + i) }
+  db     = { for i, az in local.azs : az =&gt; cidrsubnet("10.0.0.0/16", 8, 21 + i) }
+}
+
+resource "aws_vpc" "main" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+  tags                 = { Name = "demo-vpc" }
+}
+
+resource "aws_internet_gateway" "igw" {
+  vpc_id = aws_vpc.main.id
+  tags   = { Name = "demo-igw" }
+}
+
+resource "aws_subnet" "public" {
+  for_each                = local.public
+  vpc_id                  = aws_vpc.main.id
+  availability_zone       = each.key
+  cidr_block              = each.value
+  map_public_ip_on_launch = false
+  tags                    = { Name = "public-${each.key}", Tier = "public" }
+}
+
+resource "aws_subnet" "app" {
+  for_each          = local.app
+  vpc_id            = aws_vpc.main.id
+  availability_zone = each.key
+  cidr_block        = each.value
+  tags              = { Name = "app-${each.key}", Tier = "app" }
+}
+
+resource "aws_subnet" "db" {
+  for_each          = local.db
+  vpc_id            = aws_vpc.main.id
+  availability_zone = each.key
+  cidr_block        = each.value
+  tags              = { Name = "db-${each.key}", Tier = "db" }
+}
+
+# ---- one NAT gateway per AZ, each with an Elastic IP ----
+resource "aws_eip" "nat" {
+  for_each = local.public
+  domain   = "vpc"
+  tags     = { Name = "nat-eip-${each.key}" }
+}
+
+resource "aws_nat_gateway" "nat" {
+  for_each      = local.public
+  allocation_id = aws_eip.nat[each.key].id
+  subnet_id     = aws_subnet.public[each.key].id
+  tags          = { Name = "nat-${each.key}" }
+  depends_on    = [aws_internet_gateway.igw]
+}
+
+# ---- route tables ----
+resource "aws_route_table" "public" {
+  vpc_id = aws_vpc.main.id
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.igw.id
+  }
+  tags = { Name = "rt-public" }
+}
+
+resource "aws_route_table_association" "public" {
+  for_each       = aws_subnet.public
+  subnet_id      = each.value.id
+  route_table_id = aws_route_table.public.id
+}
+
+resource "aws_route_table" "app" {
+  for_each = local.app
+  vpc_id   = aws_vpc.main.id
+  route {
+    cidr_block     = "0.0.0.0/0"
+    nat_gateway_id = aws_nat_gateway.nat[each.key].id
+  }
+  tags = { Name = "rt-app-${each.key}" }
+}
+
+resource "aws_route_table_association" "app" {
+  for_each       = aws_subnet.app
+  subnet_id      = each.value.id
+  route_table_id = aws_route_table.app[each.key].id
+}
+
+resource "aws_route_table" "db" {
+  vpc_id = aws_vpc.main.id
+  tags   = { Name = "rt-db" }
+}
+
+resource "aws_route_table_association" "db" {
+  for_each       = aws_subnet.db
+  subnet_id      = each.value.id
+  route_table_id = aws_route_table.db.id
+}
+
+# ---- security groups ----
+resource "aws_security_group" "alb" {
+  name        = "alb-sg"
+  description = "ALB: 443 from the internet"
+  vpc_id      = aws_vpc.main.id
+}
+
+resource "aws_security_group" "app" {
+  name        = "app-sg"
+  description = "App: from ALB only"
+  vpc_id      = aws_vpc.main.id
+}
+
+resource "aws_security_group" "db" {
+  name        = "db-sg"
+  description = "DB: from app only"
+  vpc_id      = aws_vpc.main.id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "alb_https" {
+  security_group_id = aws_security_group.alb.id
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+resource "aws_vpc_security_group_egress_rule" "alb_to_app" {
+  security_group_id            = aws_security_group.alb.id
+  referenced_security_group_id = aws_security_group.app.id
+  ip_protocol                  = "tcp"
+  from_port                    = var.app_port
+  to_port                      = var.app_port
+}
+
+resource "aws_vpc_security_group_ingress_rule" "app_from_alb" {
+  security_group_id            = aws_security_group.app.id
+  referenced_security_group_id = aws_security_group.alb.id
+  ip_protocol                  = "tcp"
+  from_port                    = var.app_port
+  to_port                      = var.app_port
+}
+
+resource "aws_vpc_security_group_egress_rule" "app_to_db" {
+  security_group_id            = aws_security_group.app.id
+  referenced_security_group_id = aws_security_group.db.id
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+}
+
+resource "aws_vpc_security_group_egress_rule" "app_https_out" {
+  security_group_id = aws_security_group.app.id
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "db_from_app" {
+  security_group_id            = aws_security_group.db.id
+  referenced_security_group_id = aws_security_group.app.id
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+}
+
+output "vpc_id" {
+  value = aws_vpc.main.id
+}
+
+output "nat_public_ips" {
+  value = { for az, e in aws_eip.nat : az =&gt; e.public_ip }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>~&gt; 6.0</dt><dd>AWS provider 6.x</dd><dt>slice(…names, 0, 2)</dt><dd>the first two available AZs in the region</dd><dt>cidrsubnet("10.0.0.0/16", 8, n)</dt><dd>adds 8 bits to the prefix (/16 → /24) and picks block number n: 1 → <code>10.0.1.0/24</code>, 11 → <code>10.0.11.0/24</code>, 21 → <code>10.0.21.0/24</code></dd><dt>{ for i, az in … : az =&gt; … }</dt><dd>a map from AZ name to CIDR, so every per-AZ resource uses <code>for_each</code> with the AZ as key</dd><dt>enable_dns_hostnames</dt><dd>public DNS names for instances with public IPs</dd><dt>aws_internet_gateway</dt><dd>created and attached in one resource (<code>vpc_id</code>)</dd><dt>map_public_ip_on_launch = false</dt><dd>even public subnets don't hand out public IPs automatically; only things that need one (NAT, ALB) get one. Each public IPv4 costs money</dd><dt>aws_eip … domain = "vpc"</dt><dd>an Elastic IP for a VPC resource (the old <code>vpc = true</code> argument is gone in 6.x)</dd><dt>aws_nat_gateway</dt><dd>zonal NAT gateway in each public subnet with its EIP; <code>depends_on</code> the IGW because a NAT gateway is useless (and AWS warns) before the VPC has one</dd><dt>aws_route_table "public" / route { gateway_id }</dt><dd>the one public table; the route block is what makes its subnets public</dd><dt>aws_route_table "app" / nat_gateway_id = …[each.key]</dt><dd>one table per AZ pointing to that AZ's NAT gateway</dd><dt>aws_route_table "db"</dt><dd>no route block: local route only</dd><dt>aws_route_table_association</dt><dd>links each subnet to its table; <code>for_each = aws_subnet.app</code> reuses the same AZ keys</dd><dt>security group rules</dt><dd>exactly the course's three groups; each rule is its own resource and references groups, not addresses</dd><dt>output "nat_public_ips"</dt><dd>the addresses partners would allow-list</dd></dl>
+    <p class="result"><b>Run</b> <code>terraform init</code>, <code>terraform validate</code> (<code>Success! The configuration is valid.</code>), <code>terraform plan</code> (<code>Plan: 31 to add, 0 to change, 0 to destroy.</code>), <code>terraform apply</code>. About 2 minutes, most of it the NAT gateways becoming <code>available</code>. Outputs: <code>vpc_id = "vpc-…"</code> and <code>nat_public_ips = { "us-east-1a" = "3.94.10.20", "us-east-1b" = "52.1.2.3" }</code>. <b>This costs about $3 a day</b> while the NAT gateways exist.</p>
+  </div>
+  <div class="note tip"><span class="k">The community module</span><p>Most teams use the <code>terraform-<wbr>aws-<wbr>modules/<wbr>vpc/<wbr>aws</code> module, which builds this layout from a dozen inputs (<code>single_nat_gateway</code>, <code>one_nat_gateway_per_az</code>, <code>database_subnets</code>…). Write it by hand once, as above, so you know what the module does for you. See <a href="../terraform/modules.html">Terraform modules</a>.</p></div>
+
+  <h3><span class="dot"></span>Tear it down</h3>
+  <p>Rahul ends his video by cleaning up, because the instance (and, in the NAT video, the NAT gateway) keep costing money. The console order he follows, and the errors you meet if you skip a step:</p>
+  <ol class="steps">
+    <li><b>EC2 → Instances</b> → select → <b>Instance state → Terminate instance</b>. Wait for <b>Terminated</b>.</li>
+    <li><b>NAT gateways</b> (if any) → <b>Actions → Delete NAT gateway</b>, then <b>Elastic IPs → Release Elastic IP addresses</b> (an unattached EIP still costs money).</li>
+    <li><b>Route tables</b>: select the private table → <b>Actions → Delete</b>. Error: "route table is still associated and cannot be deleted". So first <b>Subnet associations → Edit subnet associations</b>, untick, <b>Save</b>, then delete (type <code>delete</code> to confirm). Same for the public table.</li>
+    <li><b>Subnets</b>: select each → <b>Actions → Delete subnet</b> → type <code>delete</code>.</li>
+    <li><b>Internet gateways</b>: it's still attached, so <b>Actions → Detach from VPC</b> first, then <b>Actions → Delete internet gateway</b>. (Your default VPC's gateway stays.)</li>
+    <li><b>Your VPCs</b> → select <code>demo-vpc</code> → <b>Actions → Delete VPC</b> → type <code>delete</code>.</li>
+  </ol>
+  <p>His tip: if anything refuses to delete, look for an <b>association</b> or attachment between route tables, subnets, the gateway and the VPC, and remove it first. (Deleting the VPC itself from the console also offers to delete its subnets, route tables and gateways in one go, once no instances or NAT gateways remain.)</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>The same teardown for everything this lesson created with the CLI.</p>
+    <div class="code"><pre><code>aws ec2 terminate-instances --instance-ids "$PUB_INSTANCE" "$PRIV_INSTANCE" "$NAT_INSTANCE"
+aws ec2 wait instance-terminated --instance-ids "$PUB_INSTANCE" "$PRIV_INSTANCE" "$NAT_INSTANCE"
+aws elbv2 delete-load-balancer --load-balancer-arn "$ALB_ARN"
+aws elbv2 delete-target-group --target-group-arn "$TG_ARN"
+aws ec2 delete-nat-gateway --nat-gateway-id "$NAT_ID"
+aws ec2 delete-nat-gateway --nat-gateway-id "$NAT_ID_B"
+aws ec2 wait nat-gateway-deleted --nat-gateway-ids "$NAT_ID" "$NAT_ID_B"
+aws ec2 release-address --allocation-id "$EIP_ALLOC"
+aws ec2 release-address --allocation-id "$EIP_ALLOC_B"
+
+for RT in "$RT_PUB" "$RT_APP" "$RT_APP_B"; do
+  for A in $(aws ec2 describe-route-tables --route-table-ids "$RT" \
+      --query 'RouteTables[0].Associations[].RouteTableAssociationId' --output text); do
+    aws ec2 disassociate-route-table --association-id "$A"
+  done
+  aws ec2 delete-route-table --route-table-id "$RT"
+done
+for S in "$PUB_A" "$PUB_B" "$APP_A" "$APP_B"; do aws ec2 delete-subnet --subnet-id "$S"; done
+aws ec2 detach-internet-gateway --internet-gateway-id "$IGW_ID" --vpc-id "$VPC_ID"
+aws ec2 delete-internet-gateway --internet-gateway-id "$IGW_ID"
+for G in "$APP_SG" "$ALB_SG" "$SG_PRIV" "$SG_SSH" "$NAT_SG"; do aws ec2 delete-security-group --group-id "$G"; done
+aws ec2 delete-vpc --vpc-id "$VPC_ID"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terminate + wait</dt><dd>instances hold network interfaces in the subnets; subnets can't be deleted until they're gone</dd><dt>delete-nat-gateway + wait</dt><dd>deletion takes a minute or two; the EIP can only be released afterwards</dd><dt>release-address</dt><dd>gives the Elastic IP back (stops its hourly charge)</dd><dt>disassociate-route-table</dt><dd>the CLI version of "edit subnet associations, untick"</dd><dt>detach then delete IGW</dt><dd>the same order as the console</dd><dt>delete-security-group order</dt><dd>app-sg before alb-sg, and private-ec2-sg before test-ec2-security-group, because each first group references the second</dd><dt>delete-vpc</dt><dd>succeeds only when nothing is left inside (except the main route table, default NACL and default SG, which go with it)</dd></dl>
+    <p class="result"><b>Terraform</b>: <code>terraform destroy</code>, type <code>yes</code>: <code>Destroy complete! Resources: 31 destroyed.</code></p>
+  </div>
+
+  <h3><span class="dot"></span>Module recap</h3>
+  <div class="lstack">
+    <a class="layer" href="#ch4" style="--hue:var(--c4)"><span class="ln">1</span><span class="lt"><b>Public is a route</b><span>A subnet is public because its route table points at an Internet Gateway, not because something has a public IP.</span></span><em>ch 3–6</em></a>
+    <a class="layer" href="#ch7" style="--hue:var(--c7)"><span class="ln">2</span><span class="lt"><b>Private by default</b><span>App servers and databases live in private subnets; you reach them through a controlled door.</span></span><em>ch 7</em></a>
+    <a class="layer" href="#ch8" style="--hue:var(--c8)"><span class="ln">3</span><span class="lt"><b>NAT: one way out</b><span>Outbound only, in a public subnet, with an Elastic IP, usually one per AZ; it costs per hour and per GB.</span></span><em>ch 8–10</em></a>
+    <a class="layer" href="#ch11" style="--hue:var(--c11)"><span class="ln">4</span><span class="lt"><b>Load balancer in front</b><span>The only public entry point; where the public path ends and the private one begins.</span></span><em>ch 11</em></a>
+    <a class="layer" href="#ch12" style="--hue:var(--c12)"><span class="ln">5</span><span class="lt"><b>The reference VPC</b><span>Six subnets, four route tables, three security groups, and a zone that can fail without anyone noticing.</span></span><em>ch 12</em></a>
+  </div>
+  <p>The course calls this architecture the centrepiece of the curriculum: everything before it was a part of it. Real systems rarely stop at one VPC, though. You may need to connect a VPC to another, reach AWS services privately without internet traffic, connect your office, or let remote staff in securely. Module 5 covers peering, Transit Gateway, PrivateLink endpoints, VPN and Direct Connect, all organised around one question: <i>what exactly am I connecting?</i> That continues in <a href="connecting-vpcs.html">Connecting VPCs: peering &amp; Transit Gateway</a>. The next lesson in this topic, <a href="bastion-full-vpc.html">Bastion hosts &amp; a full VPC build</a>, picks up where Rahul's video ends: getting into the private subnet with a bastion host.</p>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the three sources this page uses, in order, and where this page explains it. Tap a time to open the video there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>3 videos · 24 min range + 36 min + 24 min</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>AWS Networking Full Course in 2 Hours (FREE)</b><small>Cloud X Berry · 1:45:26 · range used 54:49 → 1:19:16 · Module 4: Internet &amp; NAT Gateways</small></span></summary>
+    <div class="vbody">
+      <p>A narrated module without a console demo. It explains the Internet Gateway and why a route (not a public IP) makes a subnet public, the four parts of direct reachability and the IPv6 differences, private subnets and how to reach them, the NAT gateway (translation, placement in a public subnet, Elastic IP, one per AZ, the regional mode, cost, egress-only gateway for IPv6), NAT instances versus the managed gateway, the load balancer as the only public entry point, and the complete three-tier reference VPC including an AZ failure. Earlier and later parts of the video are covered in <a href="networking-foundations.html">lesson 9.1</a>, <a href="firewalls-flowlogs.html">lesson 9.2</a> and <a href="connecting-vpcs.html">Connecting VPCs</a>.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>A subnet is public only because its route table sends traffic to an Internet Gateway.</li><li>Direct IPv4 reachability needs IGW, route, public address and an allowing firewall.</li><li>Private subnets are protected by the absence of a path, a stronger wall than a rule.</li><li>NAT gateway: public subnet, Elastic IP, one per AZ with per-AZ route tables; billed per hour and per GB.</li><li>Prefer the managed NAT gateway unless you can name a reason for a NAT instance.</li><li>The load balancer is where the public path ends; everything behind it is private.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3289">54:49</a></td><td>Module 4 opens: build the architecture behind most AWS apps; the route to the IGW is what makes a subnet public (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3312">55:12</a></td><td>Private subnets for app servers and databases; reach them via bastion or Session Manager; NAT gateway for updates (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3337">55:37</a></td><td>Plan: one NAT per AZ and its cost, NAT gateway vs NAT instance, load balancers and health checks (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3363">56:03</a></td><td>Final part: a complete three-tier reference VPC, six subnets across two AZs, AZ failure (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3389">56:29</a></td><td>Local route inside the VPC; an instance needs the internet: packages, APIs, serving users (<a href="#ch1">ch 1</a>, <a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3415">56:55</a></td><td>Internet Gateway connects the VPC to the internet; attaching it doesn't make resources reachable (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3442">57:22</a></td><td>Back to routing: local route plus 0.0.0.0/0 → IGW as the default route (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3467">57:47</a></td><td>No 'public subnet' resource or checkbox: public = its route table has a route to an IGW (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3493">58:13</a></td><td>Example: subnet 10.0.1.0/24 with local + default route; one part still missing (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3518">58:38</a></td><td>Private 10.0.1.10 isn't routable; needs a public IPv4 or Elastic IP; the IGW translates (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3543">59:03</a></td><td>The four parts: IGW attached, route, public address, security group allowing 443 (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3569">59:29</a></td><td>Debug in packet order; flow logs show which step failed; IPv6 has globally unique addresses (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3596">59:56</a></td><td>IPv6 still needs ::/0 → IGW; a subnet without an IGW route is private, by routing (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3622">1:00:22</a></td><td>A real app: web server or load balancer public, app server and database not (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3647">1:00:47</a></td><td>Public components in public subnets, app and DB in private subnets on private addresses (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3673">1:01:13</a></td><td>Two independent walls: no route and no public address, even if a DB security group is wrong (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3700">1:01:40</a></td><td>Getting in: bastion host restricted to your office, or Session Manager with no open port (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3727">1:02:07</a></td><td>Session Manager still needs an outbound path (NAT or endpoints); the outbound problem (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3752">1:02:32</a></td><td>Servers must start outbound calls but not accept inbound ones; route tables can't express that (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3778">1:02:58</a></td><td>NAT = network address translation; the home router analogy (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3804">1:03:24</a></td><td>AWS's managed version is the NAT gateway; app server 10.0.2.10 wants the internet (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3830">1:03:50</a></td><td>Private route 0.0.0.0/0 → NAT gateway, which sits in a public subnet routed to the IGW (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3856">1:04:16</a></td><td>Source translated to the NAT gateway's Elastic IP; reply translated back (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3882">1:04:42</a></td><td>Internet can't start a connection; compare the two route tables; NAT must be in a public subnet (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3907">1:05:07</a></td><td>Needs an Elastic IP (useful for allow-lists); one AZ: a single point of failure across three AZs (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3932">1:05:32</a></td><td>Standard design: one NAT gateway per AZ and one private route table per AZ (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3958">1:05:58</a></td><td>AWS's regional NAT gateway spans AZs; cost per hour and per GB (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=3983">1:06:23</a></td><td>Private subnets pulling lots of data pay per byte; VPC endpoints move traffic off NAT; IPv6 (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4008">1:06:48</a></td><td>Egress-only internet gateway for IPv6; the NAT gateway is managed by AWS (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4034">1:07:14</a></td><td>NAT instance: an EC2 instance in a public subnet; AWS no longer publishes the AMI (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4061">1:07:41</a></td><td>Same flow; you own its availability and need a replacement plan (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4086">1:08:06</a></td><td>Capacity limited by instance size; patching; disable source/destination check (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4112">1:08:32</a></td><td>Why people still use them: control (proxy, monitoring, firewall) and cost for small environments (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4137">1:08:57</a></td><td>Regulated teams inspecting outbound; for production the NAT gateway is right (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4163">1:09:23</a></td><td>Pick managed unless you have a reason; same problem, near-identical route entries (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4189">1:09:49</a></td><td>NAT is for internet traffic only, not AWS services or other VPCs; in and out complete (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4215">1:10:15</a></td><td>Publishing a web app: request enters via the IGW into public subnets across AZs (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4240">1:10:40</a></td><td>The load balancer: ALB routes by path and host; NLB for raw TCP/UDP (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4266">1:11:06</a></td><td>Same network role; app servers don't need public subnets (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4292">1:11:32</a></td><td>Request flow: IGW → load balancer → app server in a private subnet over the local route (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4317">1:11:57</a></td><td>The only public entry point; alb-sg allows 443, app-sg allows only alb-sg (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4342">1:12:22</a></td><td>Three facts: one subnet per AZ and IP space, health checks (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4368">1:12:48</a></td><td>Internal load balancers; where the public path ends and the private path begins (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4394">1:13:14</a></td><td>All the parts together into one architecture (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4419">1:13:39</a></td><td>10.0.0.0/16 across two AZs, three subnets per AZ, six subnets (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4446">1:14:06</a></td><td>Route tables: shared public, per-AZ app to its NAT, DB local only; three security groups (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4472">1:14:32</a></td><td>alb-sg, app-sg (to DB and 443 via NAT), db-sg (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4497">1:14:57</a></td><td>Group-based rules; trace a user request through ALB, app and DB (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4523">1:15:23</a></td><td>The response returns; the user never has a route to app or DB; app calls an external API (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4548">1:15:48</a></td><td>Outbound via the same-AZ NAT gateway; AZ a fails (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4574">1:16:14</a></td><td>ALB health checks, Multi-AZ database, AZ b's NAT keeps outbound working; nobody notices (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4600">1:16:40</a></td><td>Variations (containers, serverless, many VPCs): follow the packet (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4625">1:17:05</a></td><td>Beyond one VPC: other VPCs, AWS services, offices, remote users (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4652">1:17:32</a></td><td>Module 4 recap: public subnets, private subnets, NAT per AZ, NAT instance, load balancers (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4678">1:17:58</a></td><td>Six subnets, four route tables, three security groups; the centrepiece of the course (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4703">1:18:23</a></td><td>Module 5 preview: peering, Transit Gateway, PrivateLink, VPN, Direct Connect (<a href="connecting-vpcs.html">Connecting VPCs</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/8-m7hqOqs9Y?t=4729">1:18:49</a></td><td>'What exactly am I connecting?'; Module 5 begins at 1:19:16 (next lesson range) (<a href="connecting-vpcs.html">Connecting VPCs</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>AWS how to setup VPC, Public, Private Subnet, NAT, Internet Gateway, Route Table? - (Part-5)</b><small>Rahul Wagh · 35:41 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>A console walkthrough in eu-central-1. After a diagram of the target (account, VPC as a virtual data centre, public and private subnets, Internet Gateway, route tables) it creates test-vpc (12.0.0.0/16), an Internet Gateway attached to it, a public (12.0.1.0/24) and a private (12.0.3.0/24) subnet in eu-central-1a, a public route table with 0.0.0.0/0 to the gateway and a private one without, associates them, launches an Ubuntu instance with a public IP and SSH, connects from a Mac terminal, and deletes everything in dependency order. Despite the title, NAT is not configured in this video; it is the subject of video 3.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Create your own VPC instead of using the default one.</li><li>An Internet Gateway starts Detached; attach it to the VPC.</li><li>A route table does nothing until a subnet is associated with it.</li><li>Only the public route table gets <code>0.0.0.0/0 → igw</code>.</li><li><code>chmod 400</code> the private key before SSH.</li><li>Clean up: instance, route-table associations and tables, subnets, detach and delete the gateway, VPC.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=0">0:00</a></td><td>Intro: VPC, public and private subnets, internet gateway, route tables, resources in them (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=25">0:25</a></td><td>The target diagram: AWS account boundary (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=51">0:51</a></td><td>VPC as your own virtual data centre; everything (EC2, Lambda, ECS, Kubernetes) lives inside (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=104">1:44</a></td><td>Public subnet for internet-facing resources (<a href="#ch1">ch 1</a>, <a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=131">2:11</a></td><td>Private subnet for resources you don't expose; web front end public (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=159">2:39</a></td><td>Database in the private subnet, accessed only by the web application (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=210">3:30</a></td><td>IP ranges: VPC 12.0.0.0/16, public 12.0.1.0/24, private subnet range; read about CIDR (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=265">4:25</a></td><td>Internet gateway concept: resources in the public subnet get internet access (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=318">5:18</a></td><td>Route tables for the public and private subnets (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=371">6:11</a></td><td>Demo: AWS account, VPC console (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=397">6:37</a></td><td>The default VPC exists; we create our own (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=424">7:04</a></td><td>Create VPC: name test-vpc, CIDR, default tenancy, tags (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=475">7:55</a></td><td>Two VPCs now listed; next, the internet gateway (<a href="#ch2">ch 2</a>, <a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=500">8:20</a></td><td>Internet gateways → create internet-gateway-test (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=552">9:12</a></td><td>State Detached: not attached to any VPC (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=579">9:39</a></td><td>Actions → Attach to VPC → test-vpc (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=604">10:04</a></td><td>Attached; next the subnets (<a href="#ch3">ch 3</a>, <a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=629">10:29</a></td><td>Subnets page; default subnets ignored; Create subnet (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=681">11:21</a></td><td>Working inside the VPC boundary; select test-vpc (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=707">11:47</a></td><td>test-public-subnet-1 in eu-central-1a; AZs for high availability (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=761">12:41</a></td><td>Public subnet CIDR 12.0.1.0/24 (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=786">13:06</a></td><td>Add a private subnet, also in 1a; a second pair in 1b would add availability (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=839">13:59</a></td><td>Private subnet range 12.0.3.0/24; create (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=891">14:51</a></td><td>Tip: filter the console by VPC (<a href="#ch2">ch 2</a>, <a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=917">15:17</a></td><td>Route tables: one default (main) table; create our own (<a href="#ch4">ch 4</a>, <a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=944">15:44</a></td><td>Create rt-test-public in test-vpc (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=995">16:35</a></td><td>Edit routes: only the local route; add 0.0.0.0/0 (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1022">17:02</a></td><td>Target: internet gateway test; save (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1073">17:53</a></td><td>Diagram check: the table isn't associated with the public subnet yet (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1099">18:19</a></td><td>Subnet associations → edit → public subnet only → save (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1151">19:11</a></td><td>Second route table for the private subnet (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1203">20:03</a></td><td>No internet route for the private table; associate the private subnet (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1256">20:56</a></td><td>Skeleton ready; next an EC2 instance in the public subnet and SSH (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1307">21:47</a></td><td>Launch instance: name, Ubuntu, free tier, t2.micro (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1358">22:38</a></td><td>Key pairs: create new to download the private .pem; public key stays in AWS (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1436">23:56</a></td><td>Network settings: test-vpc, public subnet (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1490">24:50</a></td><td>Auto-assign public IP enabled (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1515">25:15</a></td><td>Security group test-ec2-security-group: SSH 22 from anywhere (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1566">26:06</a></td><td>8 GB storage, no Spot; launch; pending → running (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1618">26:58</a></td><td>Instance details: public IP, private IP, DNS, networking tab (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1671">27:51</a></td><td>SSH from the laptop terminal (PuTTY on Windows); the private key file (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1748">29:08</a></td><td>Connect → SSH client; chmod 400 the key (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1801">30:01</a></td><td>Adjust the ssh command for the key name; connect (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1827">30:27</a></td><td>Inside: IP 12.0.1.27, in the public subnet's range; Ubuntu 22.04 (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1881">31:21</a></td><td>Clean up to avoid cost: terminate the instance (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=1933">32:13</a></td><td>Delete route tables: 'still associated' error; disassociate first (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=2011">33:31</a></td><td>Delete the subnets (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=2036">33:56</a></td><td>Detach the internet gateway, then delete it (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=2063">34:23</a></td><td>Delete the VPC; check associations if anything fails (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/43tIX7901Gs?t=2116">35:16</a></td><td>Next session: the bastion host (<a href="bastion-full-vpc.html">next lesson</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c3)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>Mastering AWS: NAT Gateway Setup in Your VPC - A Step-by-Step Tutorial (Part-14)</b><small>Rahul Wagh · 23:38 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>A console tutorial that adds a NAT gateway to a VPC so instances in a private subnet can reach the internet. Its transcript could not be downloaded for this page, so <a href="#ch9">chapter 9</a> covers the same task from the AWS documentation (Elastic IP, NAT gateway in a public subnet, <code>0.0.0.0/0 → nat</code> in the private route table, testing from a private instance through a jump host) and <a href="#ch8">chapter 8</a> explains the concepts.</p>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/ydxEeVAqVdo">0:00</a></td><td>Whole video: NAT gateway setup for a private subnet (<a href="#ch8">ch 8</a>, <a href="#ch9">ch 9</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Availability Zone (AZ)</dt><dd>One or more data centres in a region; each subnet lives in exactly one.</dd>
+    <dt>Bastion host</dt><dd>A small, locked-down instance in a public subnet used as a stepping stone to private instances.</dd>
+    <dt>Blackhole route</dt><dd>A route whose target no longer exists; matching traffic is dropped.</dd>
+    <dt>CIDR</dt><dd>Notation for an address range, e.g. <code>10.0.0.0/16</code> (65,536 addresses).</dd>
+    <dt>Default route</dt><dd><code>0.0.0.0/0</code> (IPv4) or <code>::/0</code> (IPv6): matches any destination no more specific route covers.</dd>
+    <dt>Default VPC</dt><dd>The VPC AWS creates in every region (<code>172.31.0.0/16</code>), with only public subnets.</dd>
+    <dt>Egress-only internet gateway</dt><dd>IPv6 gateway that allows outbound connections and blocks inbound ones.</dd>
+    <dt>Elastic IP (EIP)</dt><dd>A static public IPv4 address you allocate and attach; a NAT gateway needs one.</dd>
+    <dt>Health check</dt><dd>The load balancer's regular test of each target; failing targets get no traffic.</dd>
+    <dt>Internet Gateway (IGW)</dt><dd>The VPC's two-way door to the internet; translates public and private IPv4 addresses.</dd>
+    <dt>Local route</dt><dd>The route for the VPC's own range, target <code>local</code>; in every route table, can't be removed.</dd>
+    <dt>Main route table</dt><dd>The table every subnet uses unless explicitly associated with another.</dd>
+    <dt>NAT</dt><dd>Network Address Translation: rewriting addresses so many private hosts share a public one.</dd>
+    <dt>NAT gateway</dt><dd>AWS-managed NAT for private subnets; zonal (one AZ) or regional mode.</dd>
+    <dt>NAT instance</dt><dd>An EC2 instance you configure to do NAT; needs source/destination check off.</dd>
+    <dt>Private subnet</dt><dd>A subnet whose route table has no route to an Internet Gateway.</dd>
+    <dt>Public subnet</dt><dd>A subnet whose route table routes to an Internet Gateway.</dd>
+    <dt>Route table</dt><dd>A list of destination → target rules associated with subnets.</dd>
+    <dt>Route table association</dt><dd>The link between a subnet and its route table.</dd>
+    <dt>Session Manager</dt><dd>Systems Manager feature that opens a shell on an instance through the AWS API, no inbound port needed.</dd>
+    <dt>Source/destination check</dt><dd>EC2 setting that drops traffic not addressed to the instance; must be off for NAT instances.</dd>
+    <dt>Subnet</dt><dd>A slice of the VPC's range in one AZ.</dd>
+    <dt>VPC</dt><dd>Virtual Private Cloud: your isolated network in a region, your "virtual data centre".</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>You attached an Internet Gateway to the VPC and gave an instance a public IP, but you can't reach it. Name two likely causes.</summary><div><p>The subnet's route table has no <code>0.0.0.0/0 → igw</code> route (the subnet is still private, perhaps using the main table), or the security group / NACL doesn't allow the port. All four parts are needed: gateway, route, public address, firewall.</p></div></details>
+  <details class="q"><summary>What exactly makes a subnet "public"?</summary><div><p>Its associated route table contains a route to an Internet Gateway. There is no setting called public; change the route and the same subnet is private.</p></div></details>
+  <details class="q"><summary>What commands create a route table with an internet route and attach it to a subnet?</summary><div><p><code>aws ec2 create-route-table --vpc-id vpc-…</code>, <code>aws ec2 create-route --route-table-id rtb-… -<wbr>-<wbr>destination-<wbr>cidr-<wbr>block 0.0.0.0/0 --gateway-id igw-…</code>, <code>aws ec2 associate-route-table --route-table-id rtb-… --subnet-id subnet-…</code>.</p></div></details>
+  <details class="q"><summary>Your NAT gateway is in a private subnet. Private instances still can't reach the internet. Why?</summary><div><p>The NAT gateway itself needs a route to the Internet Gateway, which only a public subnet's route table provides. Recreate it in a public subnet and point the private route table's <code>0.0.0.0/0</code> at the new <code>nat-…</code> ID.</p></div></details>
+  <details class="q"><summary>Your app runs in three AZs, all private subnets route to one NAT gateway in AZ a. What's the risk and the fix?</summary><div><p>If AZ a fails, all three AZs lose outbound internet: a single point of failure (and cross-AZ data charges meanwhile). Put a NAT gateway in each AZ's public subnet and give each AZ's private subnets their own route table pointing to their local NAT gateway, or use the regional NAT gateway mode.</p></div></details>
+  <details class="q"><summary>Roughly what does one zonal NAT gateway cost per month in us-east-1 before data, and what reduces the per-GB part?</summary><div><p>About $0.045 × 730 ≈ $33 plus its Elastic IP (~$3.65). Gateway endpoints for S3 and DynamoDB (free) and interface endpoints for services like ECR keep that traffic off the NAT gateway.</p></div></details>
+  <details class="q"><summary>A partner wants to allow-list the addresses your private servers call them from. What do you give them?</summary><div><p>The Elastic IP address(es) of your NAT gateway(s): from the outside, all outbound traffic from the private subnets comes from those.</p></div></details>
+  <details class="q"><summary>You built a NAT instance but private instances' traffic hangs. Which setting did you probably forget, and what command fixes it?</summary><div><p>The source/destination check: <code>aws ec2 modify-<wbr>instance-<wbr>attribute --instance-id i-… --no-source-dest-check</code>. Also check IP forwarding and the MASQUERADE rule inside the instance.</p></div></details>
+  <details class="q"><summary>Why can't someone on the internet open a connection to an instance behind a NAT gateway?</summary><div><p>The instance has only a private address the internet can't route to, and its subnet has no route from the Internet Gateway. The NAT gateway only translates replies to connections started from inside.</p></div></details>
+  <details class="q"><summary>How would you get a shell on a private instance without opening any inbound port?</summary><div><p>Systems Manager Session Manager: <code>aws ssm start-session --target i-…</code>. The instance needs the SSM agent, an instance role with <code>AmazonSSMManagedInstanceCore</code>, and an outbound path to SSM (NAT or VPC endpoints).</p></div></details>
+  <details class="q"><summary>In the reference design, how many route tables are there and what does each contain?</summary><div><p>Four: one public table shared by both public subnets (local + <code>0.0.0.0/0 → IGW</code>), one app table per AZ (local + <code>0.0.0.0/0 → that AZ's NAT gateway</code>), and one database table (local only).</p></div></details>
+  <details class="q"><summary>Deleting a route table fails with "still associated". What's the order to tear down a VPC?</summary><div><p>Terminate instances; delete NAT gateways and release Elastic IPs; disassociate and delete route tables; delete subnets; detach and delete the Internet Gateway; delete security groups; delete the VPC.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/8-m7hqOqs9Y">AWS Networking Full Course in 2 Hours (FREE)</a><small>Cloud X Berry · YouTube · 54:49 → 1:19:16 · a source of this page</small></li>
+    <li><a href="https://youtu.be/43tIX7901Gs">AWS how to setup VPC, Public, Private Subnet, NAT, Internet Gateway, Route Table? - (Part-5)</a><small>Rahul Wagh · YouTube · whole video · a source of this page</small></li>
+    <li><a href="https://youtu.be/ydxEeVAqVdo">Mastering AWS: NAT Gateway Setup in Your VPC - A Step-by-Step Tutorial (Part-14)</a><small>Rahul Wagh · YouTube · whole video · a source of this page</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/how-it-works.html">How Amazon VPC works</a><small>AWS docs · VPCs, subnets, route tables, gateways</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/configure-subnets.html">Subnets for your VPC</a><small>AWS docs · public, private, reserved addresses</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Route_Tables.html">Configure route tables</a><small>AWS docs · main table, associations, blackhole routes</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Internet_Gateway.html">Enable internet access using an internet gateway</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html">NAT gateways</a><small>AWS docs · zonal and regional modes, limits</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_NAT_Instance.html">NAT instances</a><small>AWS docs · source/destination check, comparison</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/egress-only-internet-gateway.html">Enable outbound IPv6 traffic using an egress-only internet gateway</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-example-private-subnets-nat.html">Example: VPC with servers in private subnets and NAT</a><small>AWS docs · the reference design</small></li>
+    <li><a href="https://aws.amazon.com/vpc/pricing/">Amazon VPC pricing</a><small>AWS · NAT gateway, public IPv4, Reachability Analyzer prices</small></li>
+    <li><a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html">AWS Systems Manager Session Manager</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connect-using-eice.html">Connect using EC2 Instance Connect Endpoint</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/application-load-balancers.html">Application Load Balancers</a><small>AWS docs · subnets, security groups</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/ec2/create-nat-gateway.html">aws ec2 create-nat-gateway</a><small>AWS CLI reference (create-vpc, create-subnet, create-route on the same site)</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/nat_gateway">aws_nat_gateway</a><small>Terraform AWS provider docs (aws_vpc, aws_subnet, aws_route_table alongside)</small></li>
+    <li><a href="https://registry.terraform.io/modules/terraform-aws-modules/vpc/aws/latest">terraform-aws-modules/vpc/aws</a><small>Terraform Registry · community VPC module</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/functions/cidrsubnet">cidrsubnet function</a><small>Terraform docs</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="firewalls-flowlogs.html"><small>← Previous</small><b>Security groups, NACLs &amp; VPC Flow Logs</b></a>
+  <a class="next" href="bastion-full-vpc.html"><small>Next →</small><b>Bastion hosts &amp; a full VPC build</b></a>
+</nav>
+</main>
 </div>
+
+<footer>Notes made from the videos listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all tracks</a>.</footer>
 <script src="../assets/site.js"></script>
 </body>
 </html>
