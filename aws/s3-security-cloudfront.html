@@ -1,0 +1,1581 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Securing S3, CloudFront &amp; static websites · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Lock down Amazon S3 with SSE-S3 and SSE-KMS encryption, HTTPS-only bucket policies, versioning and replication with Batch Operations; serve a private bucket through CloudFront with Origin Access Control; and host a static website on your own domain with an ACM certificate and Route 53 alias records, explained for complete beginners with console click-paths and AWS CLI commands.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c9)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 8 · AWS Core Services</a><span>/</span>Securing S3, CloudFront &amp; static websites</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 8 · Lesson 12</div>
+  <h1>Private bucket, <em>public</em> website</h1>
+  <p class="lede">In the last lesson you made buckets, uploaded files and gave out permissions. Now you protect them and put them in front of the world the right way. You will encrypt data at rest with S3-managed keys and with your own KMS key, refuse every plain-HTTP request, keep old versions of files, and copy a bucket to another bucket automatically. Then you put Amazon CloudFront, a worldwide cache, in front of a bucket that stays completely private (Origin Access Control), and finish with the real project from the video: a static website on your own domain, with a free TLS certificate from ACM and DNS records in Route 53. Every console click-path has the matching CLI command, and every JSON policy is explained line by line.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">15 chapters</span><span class="chip">~100 min read</span><span class="chip">no experience needed</span><span class="chip">5 diagrams</span><span class="chip">AWS CLI v2</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/A2N9OIun9dU?t=3912"><img src="https://i.ytimg.com/vi/A2N9OIun9dU/hqdefault.jpg" alt="" loading="lazy"><span><b>AWS S3 Full Course | From Beginner to Expert | Deploy Real-Time Projects on AWS - Part 22</b><small>Rahul Wagh · 2:01:22 · this page uses 1:05:12–2:01:22 (sections 10–12); the first part is in the previous lesson</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>The S3 security checklist</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Encryption at rest with SSE-S3</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>SSE-KMS: your own encryption key</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Encryption in transit: HTTPS only</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Versioning: keep every version</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Replication and Batch Operations</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>CloudFront: edge locations and caching</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>A distribution with Origin Access Control</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>The OAC bucket policy, testing, the CLI</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Static website: the request path and DNS</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Build it: bucket, page, distribution</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>A free TLS certificate from ACM</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>Finish: policy, test, Route 53 alias</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch14"><span class="n">14</span>The other way: S3 website endpoints</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch15"><span class="n">15</span>Pitfalls, costs, teardown, interviews</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The plan</div><h2>The S3 security checklist</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The five protections the video walks through, in order</li><li>Where each one fits: data at rest, data in transit, data history, data copies</li><li>What you need from the previous lesson</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=3912">Rahul Wagh · 1:05:12</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=3931">Rahul Wagh · 1:05:31</a></div>
+
+  <p>This lesson picks up the video at section 10, "How to secure your S3 buckets". You need what the previous lesson (<a href="s3.html">S3 storage</a>) built: an AWS account, the AWS CLI configured with <code>aws configure</code>, a bucket with a couple of objects (<code>object1.png</code>), and the publicly readable test bucket <code>test-demo-jhooq-public-bucket-1</code>. Use your own unique names wherever you see these.</p>
+  <p>The presenter lists five points to cover:</p>
+  <div class="lstack">
+    <a class="layer" href="#ch2" style="--hue:var(--c2)"><span class="ln">1</span><span class="lt"><b>SSE-S3 encryption</b><span>Every object encrypted on disk with keys S3 manages for you. Protects data <i>at rest</i>.</span></span><em>ch 2</em></a>
+    <a class="layer" href="#ch3" style="--hue:var(--c3)"><span class="ln">2</span><span class="lt"><b>SSE-KMS encryption</b><span>The same, with a key you create and control in AWS KMS, so you decide who may decrypt.</span></span><em>ch 3</em></a>
+    <a class="layer" href="#ch4" style="--hue:var(--c4)"><span class="ln">3</span><span class="lt"><b>Encryption in transit</b><span>Refuse plain HTTP so data is always encrypted on the network (HTTPS/TLS).</span></span><em>ch 4</em></a>
+    <a class="layer" href="#ch5" style="--hue:var(--c5)"><span class="ln">4</span><span class="lt"><b>Bucket versioning</b><span>Keep every older version of an object, so overwrites and deletes can be undone.</span></span><em>ch 5</em></a>
+    <a class="layer" href="#ch6" style="--hue:var(--c6)"><span class="ln">5</span><span class="lt"><b>Replication (with a batch job)</b><span>Copy objects automatically to a second bucket, including the ones already there.</span></span><em>ch 6</em></a>
+  </div>
+  <div class="story"><p>Think of a bank vault. Encryption at rest is the locked safe-deposit box: even if a thief carries the box out, it won't open. Encryption in transit is the armoured van between branches. Versioning is the photocopy of every document you ever stored. Replication is a second vault in another town.</p></div>
+  <div class="note key"><span class="k">Remember this</span><p>Access control (IAM policies, bucket policies, Block Public Access) from the previous lesson decides <b>who</b> can reach data. This lesson adds protection for <b>the data itself</b>: unreadable without keys, unreadable on the wire, recoverable after mistakes, and stored twice. Then chapters 7–13 show how to publish content without making the bucket public at all.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">At rest, part 1</div><h2>Encryption at rest with SSE-S3</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What "server-side encryption" means</li><li>Turning SSE-S3 on for an existing bucket and for a new one</li><li>Checking an object is encrypted</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=3983">Rahul Wagh · 1:06:23</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4034">Rahul Wagh · 1:07:14</a></div>
+
+  <p><b>Encryption</b> scrambles data with a <b>key</b> so that only someone with the key can turn it back into the original. <b>Server-side encryption (SSE)</b> means S3 does it for you: you send a normal file over HTTPS, S3 encrypts it before writing it to disk, and decrypts it when an authorised person reads it. You never see the scrambled bytes. With <b>SSE-S3</b> the keys are created, stored and rotated entirely by S3, using AES-256 (a standard, very strong cipher).</p>
+  <div class="story"><p>SSE-S3 is a hotel that locks your luggage in its own safe with its own keys. You don't have to carry a key, and a burglar who steals the safe's contents gets nothing useful. The catch: anyone the hotel lets into your room can open it, so who-may-enter (IAM) still matters.</p></div>
+  <p>Since January 2023 SSE-S3 is applied to every new object automatically. The video shows where to check and how to set it, in two ways.</p>
+
+  <h3><span class="dot"></span>Way 1: an existing bucket</h3>
+  <ol class="steps">
+    <li>S3 console → click your bucket → <b>Properties</b> tab.</li>
+    <li>Scroll to <b>Default encryption</b> and click <b>Edit</b>.</li>
+    <li><b>Encryption type</b>: choose <b>Server-side encryption with Amazon S3 managed keys (SSE-S3)</b>. It is normally already selected; if not, select it.</li>
+    <li><b>Bucket Key</b>: leave as is (it only matters for KMS). Click <b>Save changes</b>.</li>
+  </ol>
+  <h3><span class="dot"></span>Way 2: a new bucket</h3>
+  <ol class="steps">
+    <li>S3 → <b>Create bucket</b>, fill in the name and other options as in the previous lesson.</li>
+    <li>Near the bottom, under <b>Default encryption</b>, select the radio button <b>Server-side encryption with Amazon S3 managed keys (SSE-S3)</b>.</li>
+    <li>Click <b>Create bucket</b>. Everything uploaded to it is encrypted.</li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Set SSE-S3 as the bucket default, read it back, and check one object.</p>
+    <div class="code"><pre><code>aws s3api put-bucket-encryption --bucket test-bucket-demo-jhooq-30aug \
+  --server-side-encryption-configuration \
+  '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+
+aws s3api get-bucket-encryption --bucket test-bucket-demo-jhooq-30aug
+aws s3api head-object --bucket test-bucket-demo-jhooq-30aug --key object1.png \
+  --query ServerSideEncryption</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>put-bucket-encryption</dt><dd>sets the bucket's <b>default encryption</b>: what S3 applies when an upload doesn't ask for something else</dd>
+      <dt>"SSEAlgorithm":"AES256"</dt><dd>SSE-S3. (<code>aws:kms</code> = SSE-KMS, <code>aws:kms:dsse</code> = dual-layer DSSE-KMS)</dd>
+      <dt>get-bucket-encryption</dt><dd>prints the current default</dd>
+      <dt>head-object … --query ServerSideEncryption</dt><dd>shows how this particular object is encrypted</dd>
+    </dl>
+    <p class="result"><b>You see:</b> <code>"AES256"</code> for the object. Changing the default affects only <i>new</i> uploads; existing objects keep their encryption until rewritten (for example with <code>aws s3 cp s3://b/k s3://b/k</code>).</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">At rest, part 2</div><h2>SSE-KMS: encrypting with your own key</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What AWS KMS is and what a KMS key is</li><li>How envelope encryption works (and why it is fast)</li><li>Creating a symmetric key and selecting it for a bucket, console and CLI</li><li>Bucket Keys, costs, and the permission trap (<code>kms:Decrypt</code>)</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4084">Rahul Wagh · 1:08:04</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4136">Rahul Wagh · 1:08:56</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4190">Rahul Wagh · 1:09:50</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4242">Rahul Wagh · 1:10:42</a></div>
+
+  <p><b>AWS KMS</b> (Key Management Service) is a service that creates and guards <b>cryptographic keys</b>. A <b>KMS key</b> never leaves KMS's hardware unencrypted; you can only ask KMS to use it. With <b>SSE-KMS</b>, S3 asks KMS to encrypt the data keys for your objects with <i>your</i> KMS key. That gives you three things SSE-S3 can't: a <b>key policy</b> that decides exactly who may decrypt, an <b>audit trail</b> in CloudTrail of every use of the key, and the power to <b>disable</b> the key and make all the data unreadable at once.</p>
+  <div class="story"><p>With SSE-S3 the hotel keeps the master key. With SSE-KMS you keep the master key in your own key safe (KMS); the hotel must phone you, and you log every call, each time it wants to open a box. If you stop answering the phone, nobody opens anything.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 320" role="img" aria-label="Envelope encryption with SSE-KMS. On upload, S3 asks KMS for a data key. KMS returns a plaintext data key and the same key encrypted under your KMS key. S3 encrypts the object with the plaintext data key, stores the encrypted object and the encrypted data key together, and throws the plaintext key away. On download, S3 sends the encrypted data key to KMS for decryption, if the caller is allowed kms:Decrypt.">
+      <defs><marker id="s3s-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="40" width="150" height="60" rx="10" class="d-box"/>
+      <text x="95" y="66" text-anchor="middle" class="d-tb">you: PUT</text>
+      <text x="95" y="86" text-anchor="middle" class="d-tm">object1.png</text>
+      <line x1="170" y1="70" x2="236" y2="70" class="d-line" marker-end="url(#s3s-ar1)"/>
+      <rect x="240" y="30" width="200" height="190" rx="12" class="d-soft"/>
+      <text x="340" y="54" text-anchor="middle" class="d-th">S3</text>
+      <text x="256" y="80" class="d-t">1. ask KMS for a data key</text>
+      <text x="256" y="104" class="d-t">3. encrypt object with</text>
+      <text x="270" y="122" class="d-t">plaintext data key</text>
+      <text x="256" y="146" class="d-t">4. store encrypted object</text>
+      <text x="270" y="164" class="d-t">+ encrypted data key</text>
+      <text x="256" y="188" class="d-t">5. forget plaintext key</text>
+      <line x1="440" y1="76" x2="506" y2="76" class="d-line" marker-end="url(#s3s-ar1)"/>
+      <text x="473" y="22" text-anchor="middle" class="d-tm">GenerateDataKey</text>
+      <rect x="510" y="30" width="170" height="120" rx="12" class="d-box"/>
+      <text x="595" y="54" text-anchor="middle" class="d-th">KMS</text>
+      <text x="595" y="78" text-anchor="middle" class="d-t">your KMS key</text>
+      <text x="595" y="96" text-anchor="middle" class="d-tm">alias/s3-demo</text>
+      <text x="595" y="118" text-anchor="middle" class="d-ts">2. returns data key,</text>
+      <text x="595" y="134" text-anchor="middle" class="d-ts">plain + encrypted</text>
+      <line x1="510" y1="128" x2="444" y2="128" class="d-line" marker-end="url(#s3s-ar1)"/>
+      <rect x="240" y="240" width="440" height="60" rx="12" class="d-box"/>
+      <text x="256" y="264" class="d-tb">On GET:</text>
+      <text x="320" y="264" class="d-t">S3 sends the encrypted data key to KMS (Decrypt).</text>
+      <text x="256" y="286" class="d-t">KMS checks key policy + caller's kms:Decrypt.</text>
+      <text x="20" y="150" class="d-ts">Bucket Key: S3 gets one</text>
+      <text x="20" y="168" class="d-ts">bucket-level key from KMS</text>
+      <text x="20" y="186" class="d-ts">and makes data keys from</text>
+      <text x="20" y="204" class="d-ts">it, cutting KMS calls ~99%.</text>
+    </svg>
+    <figcaption>Envelope encryption. The big object is encrypted locally with a small data key; only the small key travels to KMS. Each read needs KMS's permission, which is why SSE-KMS gives you control and an audit log.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Select SSE-KMS on an existing bucket</h3>
+  <ol class="steps">
+    <li>S3 → your bucket → <b>Properties</b> → <b>Default encryption</b> → <b>Edit</b>.</li>
+    <li>Choose the second radio button, <b>Server-side encryption with AWS Key Management Service keys (SSE-KMS)</b>.</li>
+    <li>Under <b>AWS KMS key</b> you get two options: <b>Choose from your AWS KMS keys</b> (a drop-down of keys you already made; the presenter has a couple) or <b>Enter AWS KMS key ARN</b>.</li>
+    <li>No key yet? Click <b>Create a KMS key</b>. It opens the KMS console in a new tab (next list).</li>
+    <li>Back here, pick the new key from the drop-down, or copy its <b>ARN</b> from KMS and paste it into <b>Enter AWS KMS key ARN</b>.</li>
+    <li><b>Bucket Key</b>: <b>Enable</b>. Click <b>Save changes</b>. The same options appear on the Create bucket page for new buckets.</li>
+  </ol>
+  <h3><span class="dot"></span>Create the KMS key</h3>
+  <ol class="steps">
+    <li>KMS console → <b>Customer managed keys</b> → <b>Create key</b>.</li>
+    <li><b>Key type</b>: <b>Symmetric</b> (one key that both encrypts and decrypts; S3 requires symmetric). <b>Key usage</b>: <b>Encrypt and decrypt</b>. (Asymmetric keys, HMAC keys and sign/verify usages exist for other jobs.) Click <b>Next</b>.</li>
+    <li><b>Alias</b>: <code>s3-demo</code>. Click <b>Next</b>.</li>
+    <li><b>Key administrators</b>: tick your admin user/role (who may manage the key). <b>Next</b>.</li>
+    <li><b>Key users</b>: tick the users/roles that may encrypt and decrypt with it. <b>Next</b>, review the generated key policy, <b>Finish</b>.</li>
+    <li>Click the key and copy its <b>ARN</b> (<code>arn:aws:kms:eu-central-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab</code>).</li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Create a symmetric KMS key with an alias, make it the bucket default with a Bucket Key, and upload one file with it explicitly.</p>
+    <div class="code"><pre><code>KEY_ID=$(aws kms create-key --description "S3 demo key" \
+  --key-spec SYMMETRIC_DEFAULT --key-usage ENCRYPT_DECRYPT \
+  --query KeyMetadata.KeyId --output text)
+aws kms create-alias --alias-name alias/s3-demo --target-key-id "$KEY_ID"
+aws kms enable-key-rotation --key-id "$KEY_ID"
+
+aws s3api put-bucket-encryption --bucket test-bucket-demo-jhooq-30aug \
+  --server-side-encryption-configuration '{
+    "Rules": [{
+      "ApplyServerSideEncryptionByDefault": {
+        "SSEAlgorithm": "aws:kms",
+        "KMSMasterKeyID": "alias/s3-demo"
+      },
+      "BucketKeyEnabled": true
+    }]
+  }'
+
+aws s3 cp secret.csv s3://test-bucket-demo-jhooq-30aug/ --sse aws:kms --sse-kms-key-id alias/s3-demo
+aws s3api head-object --bucket test-bucket-demo-jhooq-30aug --key secret.csv</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>KEY_ID=$( … --query KeyMetadata.KeyId --output text)</dt><dd>create the key and keep only its ID in a shell variable</dd>
+      <dt>--key-spec SYMMETRIC_DEFAULT</dt><dd>an AES-256 symmetric key (the console's "Symmetric")</dd>
+      <dt>--key-usage ENCRYPT_DECRYPT</dt><dd>the console's "Encrypt and decrypt"</dd>
+      <dt>create-alias alias/s3-demo</dt><dd>a friendly name; aliases always start with <code>alias/</code></dd>
+      <dt>enable-key-rotation</dt><dd>KMS makes new key material every year automatically; old data stays readable</dd>
+      <dt>"SSEAlgorithm": "aws:kms"</dt><dd>SSE-KMS as default</dd>
+      <dt>"KMSMasterKeyID"</dt><dd>key ID, key ARN or alias. Prefer the full ARN in production (aliases are resolved in the caller's account)</dd>
+      <dt>"BucketKeyEnabled": true</dt><dd>use an S3 Bucket Key to cut KMS requests</dd>
+      <dt>--sse aws:kms --sse-kms-key-id …</dt><dd>ask for SSE-KMS on this one upload, whatever the default</dd>
+    </dl>
+    <p class="result"><b>You see:</b> <code>head-object</code> shows <code>"ServerSideEncryption": "aws:kms"</code>, <code>"SSEKMSKeyId": "arn:aws:kms:eu-central-1:123456789012:key/…"</code> and <code>"BucketKeyEnabled": true</code>.</p>
+  </div>
+
+  <div class="tbl"><table>
+    <tr><th>Option</th><th>Who holds the key</th><th>Control and audit</th><th>Extra cost</th></tr>
+    <tr><td>SSE-S3</td><td>S3</td><td>none beyond IAM</td><td>free</td></tr>
+    <tr><td>SSE-KMS, AWS managed key <code>aws/s3</code></td><td>KMS, policy fixed by AWS</td><td>CloudTrail log; can't share cross-account</td><td>KMS requests only</td></tr>
+    <tr><td>SSE-KMS, customer managed key</td><td>KMS, your key policy</td><td>full: who may decrypt, disable, rotate, audit</td><td>$1 per key per month + $0.03 per 10,000 requests (20,000 requests/month free)</td></tr>
+    <tr><td>DSSE-KMS</td><td>KMS, two layers of encryption</td><td>as above, for strict compliance rules</td><td>higher</td></tr>
+    <tr><td>SSE-C</td><td>you send the key with every request</td><td>S3 never stores it; lose it, lose the data</td><td>free, rarely used</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">Maths</span>Why the Bucket Key matters: an app reads 10 million KMS-encrypted objects a month.</p>
+    <div class="code"><pre><code>Without Bucket Key: ~1 KMS Decrypt per GET
+  10,000,000 / 10,000 × $0.03              = $30.00 a month
+With Bucket Key: KMS is called about 99% less often
+  ≈ 100,000 / 10,000 × $0.03               ≈ $0.30 a month</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result">The "up to 99%" reduction is AWS's published figure; your real number depends on access patterns (assumed, not measured).</p>
+  </div>
+  <div class="note careful"><span class="k">The KMS trap</span><p>With SSE-KMS, reading an object needs <b>two</b> permissions: <code>s3:GetObject</code> <i>and</i> <code>kms:Decrypt</code> on the key (writing needs <code>kms:GenerateDataKey</code>). People who could read before suddenly get <code>AccessDenied</code>. Anonymous users can never read KMS-encrypted objects, and CloudFront with OAC needs an extra key-policy statement (chapter 9). Replication of KMS objects also needs extra settings (chapter 6).</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">In transit</div><h2>Encryption in transit: refuse plain HTTP</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>HTTP versus HTTPS for the same object URL</li><li>The <code>aws:SecureTransport</code> condition key</li><li>The video's Allow-style policy, what it really does, and the safer Deny-style policy</li><li>Testing with a browser, <code>curl</code> and the CLI; requiring TLS 1.2</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4268">Rahul Wagh · 1:11:08</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4348">Rahul Wagh · 1:12:28</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4400">Rahul Wagh · 1:13:20</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4452">Rahul Wagh · 1:14:12</a></div>
+
+  <p>Every object has a URL, and the console shows it as <code>https://…</code>. But the same URL also works as <code>http://…</code> without the "s". <b>HTTP</b> sends bytes across the internet in the clear: anyone on the path (public Wi-Fi, a compromised router) can read or change them. <b>HTTPS</b> wraps the same request in <b>TLS</b> (Transport Layer Security), which encrypts it and proves the server is really S3. <b>Encryption in transit</b> here means: make S3 refuse every request that didn't come over HTTPS.</p>
+  <div class="story"><p>HTTP is a postcard: the postman and everyone sorting the mail can read it. HTTPS is a sealed, tamper-evident envelope. The policy in this chapter is a sign on your mailbox: "postcards will be returned unread".</p></div>
+
+  <h3><span class="dot"></span>The video's policy, click by click</h3>
+  <ol class="steps">
+    <li>S3 → the public test bucket (<code>test-demo-jhooq-public-bucket-1</code>) → <b>Permissions</b> tab.</li>
+    <li><b>Bucket policy</b> → <b>Edit</b>. Paste the policy below (the presenter copies his from a notepad) and walk through it.</li>
+    <li>Click <b>Save changes</b>.</li>
+    <li><b>Objects</b> → click <code>object1.png</code> → copy the <b>Object URL</b> → open it in a new tab: the image loads over <code>https://</code>.</li>
+    <li>Edit the address to start with <code>http://</code> and press Enter: <b>Access Denied</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">bucket policy JSON</span>The presenter's version: allow anyone to download objects, but only over HTTPS.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Id": "EnforceHttpsPolicy",
+  "Statement": [
+    {
+      "Sid": "AllowGetObjectOverHttpsOnly",
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::test-demo-jhooq-public-bucket-1/*",
+      "Condition": {
+        "Bool": { "aws:SecureTransport": "true" }
+      }
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>"Id"</dt><dd>any name you like for the policy</dd>
+      <dt>"Effect": "Allow", "Principal": "*"</dt><dd>grant to everyone (any AWS resource or anonymous visitor)</dd>
+      <dt>"Action": "s3:GetObject"</dt><dd>download objects</dd>
+      <dt>"Resource": ".../*"</dt><dd>every object in this bucket</dd>
+      <dt>"Condition"</dt><dd>the grant applies only when the condition is true</dd>
+      <dt>"Bool": {"aws:SecureTransport": "true"}</dt><dd><code>aws:SecureTransport</code> is a global condition key that is <code>true</code> when the request arrived over TLS (HTTPS)</dd>
+    </dl>
+    <p class="result"><b>Why HTTP fails:</b> an HTTP request doesn't match the condition, so this Allow doesn't apply; nothing else allows it, so it is <b>implicitly denied</b>. Two corrections to the video: this policy also makes every object <b>publicly readable over HTTPS</b> (fine for this public demo bucket, wrong for a private one), and changing <code>"true"</code> to <code>"false"</code> does not "switch enforcement off": it would allow anonymous reads <i>only</i> over HTTP.</p>
+  </div>
+
+  <h3><span class="dot"></span>The production version: an explicit Deny</h3>
+  <p>For any bucket, public or private, the AWS-recommended pattern is a <b>Deny</b> for insecure requests. A Deny beats every Allow (previous lesson, chapter 14), and it grants nothing to anybody, so it is safe to add to every bucket you own.</p>
+  <div class="term">
+    <p class="does"><span class="tag">bucket policy JSON</span>Refuse any request made over plain HTTP, or over TLS older than 1.2, for the bucket and all its objects.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyInsecureTransport",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::test-bucket-demo-jhooq-30aug",
+        "arn:aws:s3:::test-bucket-demo-jhooq-30aug/*"
+      ],
+      "Condition": { "Bool": { "aws:SecureTransport": "false" } }
+    },
+    {
+      "Sid": "DenyOldTls",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::test-bucket-demo-jhooq-30aug",
+        "arn:aws:s3:::test-bucket-demo-jhooq-30aug/*"
+      ],
+      "Condition": { "NumericLessThan": { "s3:TlsVersion": "1.2" } }
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>"Effect": "Deny"</dt><dd>refuse, no matter what any other policy allows</dd>
+      <dt>"Action": "s3:*"</dt><dd>every S3 action: reads, writes, deletes, listing</dd>
+      <dt>Resource: bucket ARN and bucket/*</dt><dd>both bucket-level and object-level actions</dd>
+      <dt>"aws:SecureTransport": "false"</dt><dd>matches requests that did <i>not</i> use TLS</dd>
+      <dt>"NumericLessThan": {"s3:TlsVersion": "1.2"}</dt><dd>matches TLS 1.0 and 1.1 connections</dd>
+    </dl>
+    <div class="code"><pre><code>aws s3api put-bucket-policy --bucket test-bucket-demo-jhooq-30aug --policy file://deny-http.json
+
+aws s3 ls s3://test-bucket-demo-jhooq-30aug --endpoint-url http://s3.eu-central-1.amazonaws.com
+aws s3 ls s3://test-bucket-demo-jhooq-30aug
+curl -sI http://test-demo-jhooq-public-bucket-1.s3.eu-central-1.amazonaws.com/object1.png | head -1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>--endpoint-url http://…</dt><dd>forces the CLI to talk plain HTTP (normally it always uses HTTPS)</dd>
+      <dt>curl -sI http://…</dt><dd>an anonymous HTTP request; shows only the status line</dd>
+    </dl>
+    <p class="result"><b>You see:</b> the HTTP <code>ls</code> fails with <code>An error occurred (AccessDenied) when calling the ListObjectsV2 operation: Access Denied</code>; the normal <code>ls</code> works; <code>curl</code> prints <code>HTTP/1.1 403 Forbidden</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p><code>put-bucket-policy</code> <b>replaces</b> the whole policy. If the bucket already has statements (Requester Pays partner, CloudFront OAC…), merge this Deny into the same JSON's <code>Statement</code> list instead of overwriting them.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">History</div><h2>Versioning: keep every version of every object</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What versioning does to overwrites and deletes</li><li>Enabling it and uploading a second version, as in the video</li><li>The "null" version, delete markers, restoring an old version</li><li>Lifecycle rules that stop old versions eating your money</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4479">Rahul Wagh · 1:14:39</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4531">Rahul Wagh · 1:15:31</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4582">Rahul Wagh · 1:16:22</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4634">Rahul Wagh · 1:17:14</a></div>
+
+  <p>Without versioning, uploading a file with an existing key <b>overwrites</b> it: the old bytes are gone. With <b>versioning</b> on, S3 keeps the old object as a <b>noncurrent version</b> and the new upload becomes the <b>current version</b>. Each version gets its own <b>version ID</b>. You can always fetch, restore or delete a specific version. It is the simplest protection against "someone overwrote the file" and "a script deleted everything".</p>
+  <div class="story"><p>Versioning is the "version history" in Google Docs: every save is kept, and you can roll back to Tuesday's text. Deleting the document only moves it to the bin.</p></div>
+
+  <ol class="steps">
+    <li>S3 → your bucket → <b>Properties</b> → <b>Bucket Versioning</b> shows <b>Disabled</b> (you could have enabled it when creating the bucket). Click <b>Edit</b>.</li>
+    <li>Choose <b>Enable</b>. A note says you might need to update your lifecycle rules (old versions are kept, and billed, until a rule removes them). Click <b>Save changes</b>.</li>
+    <li>Open <code>object1.png</code> and look at it via its URL: the presenter's old photo.</li>
+    <li>Back in the bucket: <b>Upload</b> → <b>Add files</b> → pick a new image <i>with the same name</i> (his has a date written on it) → <b>Upload</b> → <b>Close</b>.</li>
+    <li>Refresh, click <code>object1.png</code>, open the <b>Versions</b> tab: two versions. The older one has version ID <b>null</b>; the newer has a long ID and the timestamp of a minute ago (22:59 in the video).</li>
+    <li>Open the current URL: the image with the date. The old version is still there and can be opened from the Versions tab.</li>
+  </ol>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Version stack for key object1.png. Bottom: version null uploaded before versioning was enabled. Middle: version 3HL4kqtJ uploaded with a date on the image. Top: a delete marker created by a plain delete. A GET without version ID returns 404 because the current version is a delete marker. Deleting the delete marker brings back version 3HL4kqtJ as current.">
+      <defs><marker id="s3s-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="40" y="28" class="d-th">KEY object1.png · newest on top</text>
+      <rect x="40" y="44" width="300" height="56" rx="10" class="d-soft"/>
+      <text x="56" y="68" class="d-tb">delete marker</text>
+      <text x="56" y="88" class="d-tm">id: Vx8u2mQ0 · current</text>
+      <rect x="40" y="112" width="300" height="56" rx="10" class="d-box"/>
+      <text x="56" y="136" class="d-tb">image with date</text>
+      <text x="56" y="156" class="d-tm">id: 3HL4kqtJ · noncurrent</text>
+      <rect x="40" y="180" width="300" height="56" rx="10" class="d-box"/>
+      <text x="56" y="204" class="d-tb">original image</text>
+      <text x="56" y="224" class="d-tm">id: null (before versioning)</text>
+      <line x1="360" y1="72" x2="420" y2="72" class="d-line" marker-end="url(#s3s-ar2)"/>
+      <text x="430" y="68" class="d-t">GET object1.png → 404</text>
+      <text x="430" y="86" class="d-ts">"deleted", but nothing is lost</text>
+      <line x1="360" y1="140" x2="420" y2="140" class="d-line" marker-end="url(#s3s-ar2)"/>
+      <text x="430" y="136" class="d-t">GET ?versionId=3HL4kqtJ → 200</text>
+      <text x="430" y="154" class="d-ts">any version can be read by ID</text>
+      <rect x="420" y="190" width="260" height="66" rx="10" class="d-box"/>
+      <text x="434" y="214" class="d-t">Undo the delete: delete the</text>
+      <text x="434" y="234" class="d-t">marker (by its version ID)</text>
+      <text x="434" y="250" class="d-ts">→ 3HL4kqtJ is current again</text>
+      <text x="40" y="280" class="d-ts">Every version is billed at full size until a lifecycle rule or a versioned delete removes it.</text>
+    </svg>
+    <figcaption>How versions stack up. A plain delete on a versioned bucket adds a <b>delete marker</b> on top instead of erasing data; only deleting a specific version ID removes bytes for good.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Enable versioning, upload twice, list versions, read an old one, "delete", and undo the delete.</p>
+    <div class="code"><pre><code>B=test-bucket-demo-jhooq-30aug
+aws s3api put-bucket-versioning --bucket $B --versioning-configuration Status=Enabled
+aws s3 cp object1-with-date.png s3://$B/object1.png
+
+aws s3api list-object-versions --bucket $B --prefix object1.png \
+  --query '{Versions: Versions[].[VersionId,IsLatest,LastModified], Markers: DeleteMarkers[].[VersionId,IsLatest]}'
+
+aws s3api get-object --bucket $B --key object1.png --version-id null old.png
+
+aws s3 rm s3://$B/object1.png
+aws s3api delete-object --bucket $B --key object1.png --version-id Vx8u2mQ0EXAMPLE
+
+aws s3api copy-object --bucket $B --key object1.png \
+  --copy-source "$B/object1.png?versionId=null"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>put-bucket-versioning Status=Enabled</dt><dd>turn versioning on (<code>Suspended</code> pauses it; a bucket can never go back to "never versioned")</dd>
+      <dt>list-object-versions --prefix</dt><dd>all versions and delete markers of matching keys</dd>
+      <dt>--query '{…}'</dt><dd>show just ID, "is latest" and date</dd>
+      <dt>get-object … --version-id null old.png</dt><dd>download a specific version to <code>old.png</code></dd>
+      <dt>aws s3 rm (no version)</dt><dd>creates a delete marker; the object "disappears" from normal listings</dd>
+      <dt>delete-object --version-id &lt;marker id&gt;</dt><dd>removes the marker, so the previous version is current again. Using a real version's ID instead deletes that version <b>permanently</b></dd>
+      <dt>copy-object --copy-source "…?versionId=null"</dt><dd>roll back: copy an old version on top, making it the newest version</dd>
+    </dl>
+    <p class="result"><b>You see</b> (list-object-versions): <code>"Versions": [["3HL4kqtJEXAMPLE", true, "2026-08-31T22:59:10+00:00"], ["null", false, "2026-08-30T11:02:11+00:00"]]</code>. After <code>rm</code> a <code>DeleteMarkers</code> entry appears with <code>IsLatest: true</code>, and <code>aws s3 ls</code> no longer shows the object.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">lifecycle JSON</span>The lifecycle rule the console warned about: keep only the 3 newest old versions, delete older ones after 30 days, and clean up leftover delete markers.</p>
+    <div class="code"><pre><code>{
+  "Rules": [
+    {
+      "ID": "trim-noncurrent-versions",
+      "Status": "Enabled",
+      "Filter": {},
+      "NoncurrentVersionTransitions": [
+        { "NoncurrentDays": 7, "StorageClass": "STANDARD_IA" }
+      ],
+      "NoncurrentVersionExpiration": { "NoncurrentDays": 30, "NewerNoncurrentVersions": 3 },
+      "Expiration": { "ExpiredObjectDeleteMarker": true },
+      "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 7 }
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>"NoncurrentDays"</dt><dd>days since the version <i>stopped</i> being current (not since it was created)</dd>
+      <dt>NoncurrentVersionTransitions</dt><dd>move old versions to a cheaper class after 7 days (the 30-day IA minimum still bills)</dd>
+      <dt>"NewerNoncurrentVersions": 3</dt><dd>always keep the 3 most recent old versions, whatever their age</dd>
+      <dt>"ExpiredObjectDeleteMarker": true</dt><dd>remove a delete marker once no versions remain behind it</dd>
+    </dl>
+    <p class="result">Apply with <code>aws s3api put-bucket-lifecycle-configuration --bucket $B --lifecycle-configuration file://versions.json</code>. Cost reason: a 100 MB file overwritten every day for 30 days stores 30 × 100 MB = 3 GB, not 100 MB.</p>
+  </div>
+  <div class="note tip"><span class="k">Extra protection</span><p><b>MFA Delete</b> (set by the root user, CLI only) requires a one-time code to permanently delete versions or suspend versioning. <b>Object Lock</b> (easiest to turn on at bucket creation; can be enabled later) makes versions undeletable for a retention period: the strongest defence against ransomware.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Copies</div><h2>Replication and S3 Batch Operations</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a replication rule does, and what it doesn't (existing objects)</li><li>The video's source and destination buckets, click by click</li><li>The one-time Batch Operations job that copies objects already in the bucket, and its report</li><li>The IAM role, the replication configuration and the batch job as JSON and CLI</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4686">Rahul Wagh · 1:18:06</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4738">Rahul Wagh · 1:18:58</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4815">Rahul Wagh · 1:20:15</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=4920">Rahul Wagh · 1:22:00</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5000">Rahul Wagh · 1:23:20</a></div>
+
+  <p><b>Replication</b> copies objects from a <b>source bucket</b> to a <b>destination bucket</b> automatically, a few seconds after each upload. The destination can be in the same region (<b>Same-Region Replication, SRR</b>) or another region (<b>Cross-Region Replication, CRR</b>), and even in another account. Uses: a disaster-recovery copy far away, a copy owned by a separate "backup" account that attackers can't delete, or a copy near users in another continent.</p>
+  <div class="story"><p>A replication rule is a standing order at the post office: "every letter that arrives at box A, photocopy and forward to box B". Letters that were already in box A before the order aren't covered; for those you hire a one-time courier: the Batch Operations job.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Replication. New uploads to the versioned source bucket are copied by S3 replication, using an IAM role, to the versioned destination bucket. Existing objects are copied once by an S3 Batch Operations job, which writes a completion report and manifest to the destination bucket.">
+      <defs><marker id="s3s-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="40" width="210" height="150" rx="12" class="d-soft"/>
+      <text x="36" y="64" class="d-th">SOURCE (versioned)</text>
+      <text x="36" y="90" class="d-tm">test-bucket-demo-jhooq…</text>
+      <text x="36" y="114" class="d-t">object1.png, test.json,</text>
+      <text x="36" y="134" class="d-t">temp.md, test.yml</text>
+      <text x="36" y="164" class="d-ts">existing + new objects</text>
+      <rect x="470" y="40" width="210" height="150" rx="12" class="d-soft"/>
+      <text x="486" y="64" class="d-th">DESTINATION (versioned)</text>
+      <text x="486" y="90" class="d-tm">destination-test-demo…</text>
+      <text x="486" y="114" class="d-t">replicas of every object</text>
+      <text x="486" y="134" class="d-t">(status REPLICA)</text>
+      <text x="486" y="164" class="d-ts">+ job report, manifest.json</text>
+      <line x1="230" y1="80" x2="466" y2="80" class="d-good" marker-end="url(#s3s-ar3)"/>
+      <rect x="270" y="56" width="160" height="34" rx="8" class="d-box"/>
+      <text x="350" y="78" text-anchor="middle" class="d-t">replication rule</text>
+      <text x="350" y="112" text-anchor="middle" class="d-ts">new uploads, seconds later</text>
+      <line x1="230" y1="160" x2="466" y2="160" class="d-hue" marker-end="url(#s3s-ar3)"/>
+      <rect x="270" y="136" width="160" height="34" rx="8" class="d-box"/>
+      <text x="350" y="158" text-anchor="middle" class="d-t">Batch Operations job</text>
+      <text x="350" y="190" text-anchor="middle" class="d-ts">objects already there, once</text>
+      <rect x="230" y="222" width="240" height="60" rx="12" class="d-box"/>
+      <text x="350" y="246" text-anchor="middle" class="d-tb">IAM role</text>
+      <text x="350" y="266" text-anchor="middle" class="d-tm">assumed by the S3 service</text>
+      <line x1="350" y1="222" x2="350" y2="196" class="d-line d-dash"/>
+    </svg>
+    <figcaption>Two paths to the destination: the rule handles everything uploaded from now on; a one-time Batch Operations job ("Batch Replication") handles what was already in the bucket. Both act through an IAM role that S3 assumes.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Prepare: more files and a destination bucket</h3>
+  <ol class="steps">
+    <li>In the source bucket (the versioned bucket from chapter 5) click <b>Upload</b> → <b>Add files</b> and add a few test files (the video uses <code>test.json</code>, <code>temp.md</code> and <code>test.yml</code>) → <b>Upload</b>. The bucket now holds four objects.</li>
+    <li><b>Create bucket</b> → name it like the source with a "destination" word, e.g. <code>destination-test-demo-jhooq-30aug</code>. Keep ACLs disabled and Block Public Access on.</li>
+    <li><b>Bucket Versioning</b>: <b>Enable</b>. Replication requires versioning on <i>both</i> buckets.</li>
+    <li><b>Default encryption</b>: the same as the source. If the source uses a KMS key, use a KMS key here too (and tell the rule about it).</li>
+    <li>Keep the Bucket Key default and click <b>Create bucket</b>.</li>
+  </ol>
+  <h3><span class="dot"></span>Create the replication rule</h3>
+  <ol class="steps">
+    <li>Open the <b>source</b> bucket → <b>Management</b> tab → <b>Replication rules</b> → <b>Create replication rule</b>.</li>
+    <li><b>Replication rule name</b>: e.g. <code>replication-for-test-demo-bucket</code>. <b>Status</b>: <b>Enabled</b>.</li>
+    <li><b>Source bucket</b> is already filled in. <b>Choose a rule scope</b>: <b>Apply to all objects in the bucket</b> (or limit by prefix/tag).</li>
+    <li><b>Destination</b>: <b>Choose a bucket in this account</b> → <b>Browse S3</b> → select <code>destination-test-demo-jhooq-30aug</code> → <b>Choose path</b>. (Another account or region is also possible.)</li>
+    <li><b>IAM role</b>: <b>Create new role</b>. S3 makes a role with exactly the permissions to read the source and write the destination.</li>
+    <li><b>Encryption</b>: leave <b>Replicate objects encrypted with AWS KMS</b> unticked, since the video uses SSE-S3. (Tick it and pick the destination key when the source uses SSE-KMS.)</li>
+    <li><b>Destination storage class</b>: leave unchanged, or pick a cheaper class for a backup copy.</li>
+    <li><b>Additional replication options</b> (leave off for now): <b>Replication Time Control</b> (an SLA: 99.99% of objects replicated within 15 minutes, extra cost), <b>Replication metrics</b> (CloudWatch metrics of pending bytes and latency), <b>Delete marker replication</b> (copy "deletes" too), <b>Replica modification sync</b> (copy metadata changes made on replicas back). Click <b>Save</b>.</li>
+  </ol>
+  <h3><span class="dot"></span>Copy the existing objects: a one-time Batch Operations job</h3>
+  <ol class="steps">
+    <li>After saving, S3 asks <b>Replicate existing objects?</b>: you can run a one-time Batch Operations job for objects already in the bucket. Choose <b>Yes, replicate existing objects</b> and click <b>Submit</b>.</li>
+    <li>On the <b>Create Batch Operations job</b> page: <b>Job run options</b>: <b>Automatically run the job when it's ready</b>.</li>
+    <li><b>Completion report</b>: generate one for <b>All tasks</b> (the presenter first skips it; the console insists on a destination, so he picks the destination bucket). <b>Completion report destination</b>: browse to <code>destination-test-demo-jhooq-30aug</code>.</li>
+    <li><b>Permissions</b>: <b>Create new IAM role</b> (or choose an existing one). Click <b>Save</b>.</li>
+    <li>After a minute you land on <b>Batch Operations</b>. Click the <b>Job ID</b>: status <b>Preparing</b>, then <b>Active</b> (running; "time in active state 0.6 seconds"), then <b>Completed</b>.</li>
+    <li>Open the destination bucket: all four objects are there, plus a folder named after the job with logs and a <code>manifest.json</code> (the list of objects the job processed) and the CSV report.</li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">IAM JSON</span>The role S3 needs, in two parts: the <b>trust policy</b> (who may use the role) and the <b>permissions policy</b> (what the role may do). This is what "Create new role" builds.</p>
+    <div class="code"><pre><code>// trust.json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "Service": ["s3.amazonaws.com", "batchoperations.s3.amazonaws.com"] },
+      "Action": "sts:AssumeRole"
+    }
+  ]
+}
+
+// replication-permissions.json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetReplicationConfiguration", "s3:ListBucket", "s3:PutInventoryConfiguration"],
+      "Resource": "arn:aws:s3:::test-bucket-demo-jhooq-30aug"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObjectVersionForReplication",
+        "s3:GetObjectVersionAcl",
+        "s3:GetObjectVersionTagging",
+        "s3:InitiateReplication"
+      ],
+      "Resource": "arn:aws:s3:::test-bucket-demo-jhooq-30aug/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:ReplicateObject", "s3:ReplicateDelete", "s3:ReplicateTags"],
+      "Resource": "arn:aws:s3:::destination-test-demo-jhooq-30aug/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"],
+      "Resource": "arn:aws:s3:::destination-test-demo-jhooq-30aug/*"
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>// trust.json</dt><dd>a label for you; delete the <code>//</code> lines before saving (JSON has no comments)</dd>
+      <dt>"Principal": {"Service": …}</dt><dd>the S3 service (for the rule) and S3 Batch Operations (for the job) may assume this role</dd>
+      <dt>"sts:AssumeRole"</dt><dd>"take on this role and get temporary credentials"</dd>
+      <dt>GetReplicationConfiguration, ListBucket</dt><dd>read the rule and list the source</dd>
+      <dt>PutInventoryConfiguration</dt><dd>lets the batch job build its manifest</dd>
+      <dt>GetObjectVersionForReplication, …Acl, …Tagging</dt><dd>read each source version with its ACL and tags</dd>
+      <dt>InitiateReplication</dt><dd>lets Batch Operations trigger replication of existing objects</dd>
+      <dt>ReplicateObject, ReplicateDelete, ReplicateTags</dt><dd>write replicas, delete markers and tags in the destination</dd>
+      <dt>PutObject, GetObject on destination</dt><dd>lets the job write its completion report and manifest there</dd>
+    </dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Create the role, the replication rule, and the one-time Batch Replication job; then check one object's replication status.</p>
+    <div class="code"><pre><code>SRC=test-bucket-demo-jhooq-30aug
+DST=destination-test-demo-jhooq-30aug
+ACCT=123456789012
+
+aws s3api put-bucket-versioning --bucket $DST --versioning-configuration Status=Enabled
+aws iam create-role --role-name s3-replication-demo --assume-role-policy-document file://trust.json
+aws iam put-role-policy --role-name s3-replication-demo --policy-name replicate \
+  --policy-document file://replication-permissions.json
+
+cat &gt; replication.json &lt;&lt;EOF
+{
+  "Role": "arn:aws:iam::$ACCT:role/s3-replication-demo",
+  "Rules": [
+    {
+      "ID": "replication-for-test-demo-bucket",
+      "Priority": 1,
+      "Status": "Enabled",
+      "Filter": {},
+      "DeleteMarkerReplication": { "Status": "Disabled" },
+      "Destination": { "Bucket": "arn:aws:s3:::$DST" }
+    }
+  ]
+}
+EOF
+aws s3api put-bucket-replication --bucket $SRC --replication-configuration file://replication.json
+
+aws s3control create-job --account-id $ACCT --region eu-central-1 \
+  --operation '{"S3ReplicateObject":{}}' \
+  --manifest-generator "{\"S3JobManifestGenerator\":{\"SourceBucket\":\"arn:aws:s3:::$SRC\",\"EnableManifestOutput\":false,\"Filter\":{\"EligibleForReplication\":true,\"ObjectReplicationStatuses\":[\"NONE\",\"FAILED\"]}}}" \
+  --report "{\"Bucket\":\"arn:aws:s3:::$DST\",\"Prefix\":\"batch-reports\",\"Format\":\"Report_CSV_20180820\",\"Enabled\":true,\"ReportScope\":\"AllTasks\"}" \
+  --priority 1 --role-arn arn:aws:iam::$ACCT:role/s3-replication-demo --no-confirmation-required
+
+aws s3control describe-job --account-id $ACCT --region eu-central-1 --job-id &lt;JobId&gt; --query Job.Status
+aws s3api head-object --bucket $SRC --key test.json --query ReplicationStatus</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>create-role / put-role-policy</dt><dd>the role from the JSON above, with an inline permissions policy</dd>
+      <dt>&lt;&lt;EOF (no quotes)</dt><dd>a heredoc that <i>does</i> expand <code>$ACCT</code> and <code>$DST</code></dd>
+      <dt>"Priority": 1</dt><dd>which rule wins if several match the same object</dd>
+      <dt>"Filter": {}</dt><dd>all objects (the console's "Apply to all objects")</dd>
+      <dt>"DeleteMarkerReplication": Disabled</dt><dd>deletes in the source don't hide objects in the destination (safer for backups)</dd>
+      <dt>put-bucket-replication</dt><dd>attach the rule to the source bucket</dd>
+      <dt>s3control create-job</dt><dd>an S3 Batch Operations job (account-level API, hence <code>s3control</code> and <code>--account-id</code>)</dd>
+      <dt>"S3ReplicateObject":{}</dt><dd>the job's operation: replicate each listed object using the bucket's rule</dd>
+      <dt>S3JobManifestGenerator … EligibleForReplication</dt><dd>let S3 build the object list itself: objects never replicated (<code>NONE</code>) or <code>FAILED</code></dd>
+      <dt>--report …</dt><dd>write a CSV completion report for all tasks under <code>batch-reports/</code> in the destination</dd>
+      <dt>--no-confirmation-required</dt><dd>run as soon as ready (the console's "Automatically run")</dd>
+      <dt>describe-job … Job.Status</dt><dd><code>New</code> → <code>Preparing</code> → <code>Active</code> → <code>Complete</code> (or <code>Failed</code>)</dd>
+      <dt>head-object … ReplicationStatus</dt><dd><code>PENDING</code>, <code>COMPLETED</code> or <code>FAILED</code> on the source; <code>REPLICA</code> on the copy</dd>
+    </dl>
+    <p class="result"><b>You see:</b> <code>create-job</code> returns <code>{"JobId": "a1b2c3d4-…"}</code>; a few minutes later <code>"Complete"</code>; <code>aws s3 ls s3://$DST --recursive</code> lists the four objects plus <code>batch-reports/job-a1b2c3d4-…/manifest.json</code> and <code>results/….csv</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">What replication does not do</span><ul><li>It doesn't copy objects that existed before the rule (that's why the batch job exists).</li><li>It doesn't chain: A→B→C does not copy A's objects to C.</li><li>Deleting a specific version in the source is never replicated (protects the copy from malicious deletes).</li><li>Lifecycle actions aren't replicated; set lifecycle rules on each bucket.</li><li>You pay for the second copy's storage, the replication requests, and (for CRR) inter-region data transfer, about $0.02/GB.</li></ul></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Speed</div><h2>CloudFront: edge locations and caching</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The latency problem: a user in Asia, a bucket in the US</li><li>CDNs, edge locations, cache hits and misses</li><li>Why the first request is slower and the next ones fast</li><li>What else CloudFront gives you: HTTPS, a firewall, lower transfer cost</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5104">Rahul Wagh · 1:25:04</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5155">Rahul Wagh · 1:25:55</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5207">Rahul Wagh · 1:26:47</a></div>
+
+  <p>The video's example: the bucket is in a US region, and a user sits in the Asia-Pacific region. Every request travels across the Pacific to the US data centre and back. That round trip adds delay (<b>latency</b>) to every image and page.</p>
+  <p><b>Amazon CloudFront</b> is AWS's <b>CDN</b> (content delivery network): hundreds of <b>edge locations</b> (small data centres in cities around the world) that keep copies of your files close to users. The user's request goes to the nearest edge, not to your bucket. If the edge already has the file (a <b>cache hit</b>), it answers immediately. If not (a <b>cache miss</b>), the edge fetches it once from your bucket, the <b>origin</b>, keeps a copy, and serves every later request from that copy until it expires (the <b>TTL</b>, time to live; one day by default with the managed CachingOptimized policy).</p>
+  <div class="story"><p>Your bucket is the central bakery in one city. CloudFront is a chain of corner shops. The first customer in Sydney who asks for a loaf waits while the shop orders it from the bakery; after that, the shop has loaves on the shelf and every Sydney customer gets one at once.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="CloudFront request path. A viewer in Sydney asks the nearest edge location. On the first request (miss) the edge asks a regional edge cache, which asks the S3 origin in eu-central-1; the request to S3 is signed by Origin Access Control and checked by the bucket policy. The object is cached at the edge. Later requests (hits) are answered by the edge directly.">
+      <defs><marker id="s3s-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="60" width="130" height="70" rx="10" class="d-box"/>
+      <text x="85" y="88" text-anchor="middle" class="d-tb">viewer</text>
+      <text x="85" y="108" text-anchor="middle" class="d-tm">Sydney</text>
+      <line x1="150" y1="95" x2="206" y2="95" class="d-line" marker-end="url(#s3s-ar4)"/>
+      <text x="178" y="84" text-anchor="middle" class="d-tm">HTTPS</text>
+      <rect x="210" y="50" width="150" height="90" rx="10" class="d-soft"/>
+      <text x="285" y="76" text-anchor="middle" class="d-tb">edge location</text>
+      <text x="285" y="96" text-anchor="middle" class="d-tm">Sydney POP</text>
+      <text x="285" y="118" text-anchor="middle" class="d-ts">cache: hit or miss?</text>
+      <line x1="360" y1="95" x2="416" y2="95" class="d-line d-dash" marker-end="url(#s3s-ar4)"/>
+      <text x="388" y="84" text-anchor="middle" class="d-tm">miss</text>
+      <rect x="420" y="50" width="120" height="90" rx="10" class="d-box"/>
+      <text x="480" y="80" text-anchor="middle" class="d-tb">regional</text>
+      <text x="480" y="98" text-anchor="middle" class="d-tb">edge cache</text>
+      <text x="480" y="120" text-anchor="middle" class="d-ts">bigger, fewer</text>
+      <line x1="540" y1="95" x2="566" y2="95" class="d-line d-dash" marker-end="url(#s3s-ar4)"/>
+      <rect x="570" y="40" width="110" height="110" rx="10" class="d-soft"/>
+      <text x="625" y="66" text-anchor="middle" class="d-tb">S3 origin</text>
+      <text x="625" y="86" text-anchor="middle" class="d-tm">eu-central-1</text>
+      <text x="625" y="108" text-anchor="middle" class="d-ts">private bucket</text>
+      <text x="625" y="126" text-anchor="middle" class="d-ts">policy checks</text>
+      <text x="625" y="142" text-anchor="middle" class="d-ts">the OAC signature</text>
+      <rect x="210" y="180" width="470" height="56" rx="10" class="d-box"/>
+      <text x="226" y="204" class="d-t">Origin Access Control: every origin request is signed (SigV4)</text>
+      <text x="226" y="224" class="d-t">as cloudfront.amazonaws.com, for one distribution ID.</text>
+      <line x1="285" y1="140" x2="285" y2="176" class="d-line d-dash"/>
+      <rect x="20" y="260" width="660" height="56" rx="10" class="d-box"/>
+      <text x="36" y="284" class="d-t">1st request: viewer → edge → regional cache → S3 → back (slower, then cached)</text>
+      <text x="36" y="304" class="d-t">2nd request onward (until the TTL): viewer → edge → back (fast; S3 not touched)</text>
+    </svg>
+    <figcaption>CloudFront's two-level cache. Misses travel to the origin once; hits never leave the edge. With Origin Access Control the bucket stays private and accepts only CloudFront's signed requests.</figcaption>
+  </figure>
+  <p>What else CloudFront adds, beyond the video's latency point:</p>
+  <ul>
+    <li><b>HTTPS everywhere</b>, including on your own domain with a free certificate (chapter 12), and automatic HTTP→HTTPS redirects.</li>
+    <li><b>A private origin</b>: with Origin Access Control the bucket needs no public access at all.</li>
+    <li><b>Protection</b>: AWS Shield Standard against network floods is included; AWS WAF rules can block bots.</li>
+    <li><b>Lower cost</b>: transfer from S3 to CloudFront is free, CloudFront's own transfer price is lower than S3's, and the always-free tier includes 1 TB of data out and 10 million requests per month.</li>
+  </ul>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Hands-on</div><h2>A CloudFront distribution with Origin Access Control</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Every field of the Create distribution page the video uses, and why</li><li>Origin Access Control (OAC) versus a public origin (and the legacy OAI)</li><li>Viewer protocol policy, allowed methods, cache policy, WAF, price class, HTTP versions</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5259">Rahul Wagh · 1:27:39</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5364">Rahul Wagh · 1:29:24</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5470">Rahul Wagh · 1:31:10</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5574">Rahul Wagh · 1:32:54</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5625">Rahul Wagh · 1:33:45</a></div>
+
+  <p>A <b>distribution</b> is one CloudFront configuration: which origin to fetch from, how to cache, which domain names and certificate to use. It gets its own address like <code>d111111abcdef8.cloudfront.net</code>. The presenter reuses the bucket from earlier chapters with <code>object1.png</code> in it and doesn't change the bucket yet; the bucket policy is updated after the distribution exists.</p>
+  <div class="note tip"><span class="k">Console versions</span><p>The video uses the single-page Create distribution form. Since late 2025 the CloudFront console may first ask you to pick a pricing plan (pay-as-you-go or a flat-rate plan) and then show the same settings as wizard steps. The field names below are the same either way.</p></div>
+
+  <ol class="steps">
+    <li>Type <b>CloudFront</b> in the console search box and open it (the presenter opens it in a new tab). The list is empty. Click <b>Create distribution</b> (or <b>Create a CloudFront distribution</b>).</li>
+    <li><b>Origin domain</b>: click the box; it lists your S3 buckets. Pick the bucket, e.g. <code>test-bucket-demo-jhooq-30aug.s3.eu-central-1.amazonaws.com</code>.</li>
+    <li><b>Origin path</b>: leave empty (it would serve only one "folder" of the bucket). Be careful with it.</li>
+    <li><b>Name</b>: give the origin a meaningful name, e.g. <code>test-demo-s3-bucket</code>.</li>
+    <li><b>Origin access</b>: choose <b>Origin access control settings (recommended)</b>. The alternatives are <b>Public</b> (the bucket must be publicly readable, which the presenter advises against unless you truly need it) and <b>Legacy access identities</b> (OAI, the older mechanism).</li>
+    <li>Next to the OAC drop-down click <b>Create new OAC</b>. <b>Name</b>: the default (bucket domain) is fine. <b>Signing behavior</b>: <b>Sign requests (recommended)</b>. Click <b>Create</b>. (If the name already exists, as in the video, add a suffix like <code>-2</code>; better, name OACs after the project.)</li>
+    <li><b>Enable Origin Shield</b>: <b>No</b> (an extra caching layer in one region, paid; useful for very busy origins).</li>
+    <li><b>Default cache behavior → Viewer protocol policy</b>: <b>Redirect HTTP to HTTPS</b>, so traffic to viewers is always encrypted.</li>
+    <li><b>Allowed HTTP methods</b>: <b>GET, HEAD</b> is enough for read-only content. <b>GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE</b> is needed only if clients upload or change content through CloudFront. <b>Cache HTTP methods</b>: GET and HEAD are always cached; you may tick OPTIONS too.</li>
+    <li><b>Cache key and origin requests</b>: <b>Cache policy and origin request policy (recommended)</b>. <b>Cache policy</b>: <b>CachingOptimized</b> (marked "Recommended for S3"). <b>Origin request policy</b>: none (optional).</li>
+    <li><b>Function associations</b>: none (optional; small CloudFront Functions or Lambda@Edge code that runs at the edge).</li>
+    <li><b>Web Application Firewall (WAF)</b>: <b>Enable security protections</b>. The presenter always recommends it: it filters bot traffic that would otherwise hit your content and add data-transfer cost. (WAF itself is billed; see chapter 15.)</li>
+    <li><b>Settings → Price class</b>: <b>Use all edge locations (best performance)</b>, so content is cached worldwide.</li>
+    <li><b>Alternate domain name (CNAME)</b> and <b>Custom SSL certificate</b>: skip for now; chapters 11–13 use them for the website.</li>
+    <li><b>Supported HTTP versions</b>: <b>HTTP/2</b> (tick HTTP/3 too if you like).</li>
+    <li>Click <b>Create distribution</b>. Status shows <b>Deploying</b>, and a yellow banner says the S3 bucket policy must be updated, with a <b>Copy policy</b> button. Chapter 9 continues from that banner.</li>
+  </ol>
+  <div class="tbl"><table>
+    <tr><th>Way CloudFront reaches S3</th><th>Bucket public?</th><th>Works with SSE-KMS</th><th>Status</th></tr>
+    <tr><td>Public origin</td><td>yes, readable by anyone, bypassing CloudFront</td><td>no</td><td>avoid</td></tr>
+    <tr><td>Origin Access Identity (OAI)</td><td>no</td><td>no</td><td>legacy; no new regions after Dec 2022</td></tr>
+    <tr><td>Origin Access Control (OAC)</td><td>no</td><td>yes (with a key policy)</td><td>recommended</td></tr>
+  </table></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Hands-on</div><h2>The OAC bucket policy, testing, and the same thing in the CLI</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Pasting and reading the bucket policy CloudFront generates</li><li>Testing: Access Denied on the root, the object over HTTPS, the HTTP redirect</li><li>Creating the OAC and distribution from the CLI; waiting, invalidating</li><li>The extra KMS key-policy statement for encrypted buckets</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5677">Rahul Wagh · 1:34:37</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5702">Rahul Wagh · 1:35:02</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5806">Rahul Wagh · 1:36:46</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5833">Rahul Wagh · 1:37:13</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5859">Rahul Wagh · 1:37:39</a></div>
+
+  <ol class="steps">
+    <li>In the yellow banner click <b>Copy policy</b>.</li>
+    <li>Go to S3 → the bucket → <b>Permissions</b> → <b>Bucket policy</b> → <b>Edit</b>. Remove any previous policy (for example the public one from the previous lesson), paste, and click <b>Save changes</b>. "Successfully edited bucket policy" appears. From now on the bucket is reachable only through this distribution.</li>
+    <li>Back in CloudFront, refresh: still <b>Deploying</b>. Wait a few minutes until <b>Last modified</b> shows a date (not "Deploying") and the distribution is <b>Enabled</b>.</li>
+    <li>Copy the <b>Distribution domain name</b> (e.g. <code>d111111abcdef8.cloudfront.net</code>) and open it in a browser: <b>Access Denied</b>. There is no default page for the root URL.</li>
+    <li>Add the object's key: <code>https://d111111abcdef8.cloudfront.net/object1.png</code>. The image loads, served through CloudFront from the private bucket.</li>
+    <li>Change the address to <code>http://…</code> and press Enter: the browser is redirected to <code>https://</code>. Requests are now served from the nearest edge, over HTTPS, with WAF in front.</li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">bucket policy JSON</span>The policy CloudFront generates: the CloudFront service may read objects, but only on behalf of this one distribution.</p>
+    <div class="code"><pre><code>{
+  "Version": "2008-10-17",
+  "Id": "PolicyForCloudFrontPrivateContent",
+  "Statement": [
+    {
+      "Sid": "AllowCloudFrontServicePrincipal",
+      "Effect": "Allow",
+      "Principal": { "Service": "cloudfront.amazonaws.com" },
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::test-bucket-demo-jhooq-30aug/*",
+      "Condition": {
+        "StringEquals": {
+          "AWS:SourceArn": "arn:aws:cloudfront::123456789012:distribution/E2QWRUHEXAMPLE"
+        }
+      }
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>"Version": "2008-10-17"</dt><dd>the older policy-language date CloudFront still emits; <code>2012-10-17</code> works the same here and is preferred for new policies</dd>
+      <dt>"Sid": "AllowCloudFrontServicePrincipal"</dt><dd>a readable name: "allow the CloudFront service"</dd>
+      <dt>"Principal": {"Service": "cloudfront.amazonaws.com"}</dt><dd>the CloudFront service itself, not a user</dd>
+      <dt>"Action": "s3:GetObject"</dt><dd>read only: no list, no write, no delete</dd>
+      <dt>"Resource": ".../*"</dt><dd>all objects in this bucket</dd>
+      <dt>"AWS:SourceArn" condition</dt><dd>only when the request comes from <i>this</i> distribution. Without it, any CloudFront distribution in any account could read your bucket (the "confused deputy" problem)</dd>
+    </dl>
+    <p class="result"><b>Why the root URL said Access Denied:</b> CloudFront asked S3 for the key "" (nothing), which doesn't exist; and because the policy doesn't grant <code>s3:ListBucket</code>, S3 answers 403 instead of 404. Fix it with a <b>Default root object</b> (<code>index.html</code>) in the distribution settings, as in chapter 13.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>The same distribution from the terminal: create an OAC, create the distribution, wait, attach the bucket policy, test, and clear the cache after changing a file.</p>
+    <div class="code"><pre><code>OAC_ID=$(aws cloudfront create-origin-access-control \
+  --origin-access-control-config Name=test-demo-oac,Description="OAC for demo bucket",SigningProtocol=sigv4,SigningBehavior=always,OriginAccessControlOriginType=s3 \
+  --query OriginAccessControl.Id --output text)
+
+<span class="c"># dist.json: like the website version in chapter 13, but without Aliases and</span>
+<span class="c"># with "ViewerCertificate": {"CloudFrontDefaultCertificate": true}</span>
+DIST_ID=$(aws cloudfront create-distribution --distribution-config file://dist.json \
+  --query Distribution.Id --output text)
+aws cloudfront wait distribution-deployed --id "$DIST_ID"
+aws cloudfront get-distribution --id "$DIST_ID" --query Distribution.DomainName --output text
+
+aws s3api put-bucket-policy --bucket test-bucket-demo-jhooq-30aug --policy file://oac-policy.json
+
+curl -sI https://d111111abcdef8.cloudfront.net/object1.png | grep -iE "^HTTP|x-cache"
+curl -sI http://d111111abcdef8.cloudfront.net/object1.png  | grep -iE "^HTTP|location"
+curl -sI https://test-bucket-demo-jhooq-30aug.s3.eu-central-1.amazonaws.com/object1.png | head -1
+
+aws cloudfront create-invalidation --distribution-id "$DIST_ID" --paths "/object1.png"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>create-origin-access-control</dt><dd>the console's "Create new OAC"</dd>
+      <dt>SigningProtocol=sigv4, SigningBehavior=always</dt><dd>sign every origin request with AWS Signature Version 4 ("Sign requests (recommended)")</dd>
+      <dt>OriginAccessControlOriginType=s3</dt><dd>this OAC is for S3 origins (others: MediaStore, Lambda function URLs…)</dd>
+      <dt>create-distribution --distribution-config file://…</dt><dd>creates the distribution from a JSON config (full file in chapter 13)</dd>
+      <dt>wait distribution-deployed</dt><dd>blocks until status is <code>Deployed</code> (typically 3–5 minutes)</dd>
+      <dt>curl … | grep x-cache</dt><dd>CloudFront adds <code>X-Cache: Miss from cloudfront</code> or <code>Hit from cloudfront</code></dd>
+      <dt>second curl (http)</dt><dd>should show <code>301</code> with a <code>Location: https://…</code> header</dd>
+      <dt>third curl (direct to S3)</dt><dd>proves the bucket itself is private</dd>
+      <dt>create-invalidation --paths</dt><dd>throw cached copies away at every edge so the next request fetches the new file. First 1,000 paths a month free; <code>"/*"</code> counts as one path</dd>
+    </dl>
+    <p class="result"><b>You see:</b> <code>HTTP/2 200</code> and <code>x-cache: Miss from cloudfront</code> the first time, <code>Hit from cloudfront</code> the second; <code>HTTP/1.1 301 Moved Permanently</code> with <code>Location: https://d111111abcdef8.cloudfront.net/object1.png</code>; and <code>HTTP/1.1 403 Forbidden</code> straight from S3.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">KMS key policy</span>Only if the bucket uses SSE-KMS with your own key: add this statement to the key policy, or CloudFront gets 403 from S3.</p>
+    <div class="code"><pre><code>{
+  "Sid": "AllowCloudFrontServicePrincipalSSE-KMS",
+  "Effect": "Allow",
+  "Principal": { "Service": "cloudfront.amazonaws.com" },
+  "Action": ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey*"],
+  "Resource": "*",
+  "Condition": {
+    "StringEquals": {
+      "AWS:SourceArn": "arn:aws:cloudfront::123456789012:distribution/E2QWRUHEXAMPLE"
+    }
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>kms:Decrypt</dt><dd>needed to read objects; Encrypt/GenerateDataKey only if CloudFront also uploads</dd>
+      <dt>"Resource": "*"</dt><dd>in a key policy, "*" means "this key"</dd>
+      <dt>AWS:SourceArn</dt><dd>again limited to your distribution</dd>
+    </dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">The project</div><h2>Static website: the request path, the registrar and Route 53</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What you'll build: <code>https://demo1.example.org</code> served from S3 through CloudFront</li><li>The full request path, from typing the name to the bucket</li><li>Domain registrars, name servers and Route 53 hosted zones</li><li>Pointing a domain bought elsewhere (Squarespace, GoDaddy…) at Route 53</li><li>The build order</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5962">Rahul Wagh · 1:39:22</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=6016">Rahul Wagh · 1:40:16</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=6118">Rahul Wagh · 1:41:58</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=6223">Rahul Wagh · 1:43:43</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=6303">Rahul Wagh · 1:45:03</a></div>
+
+  <p>The final project of the video: a <b>static website</b> (plain HTML, CSS, images; no server code) stored in S3, served worldwide by CloudFront, over HTTPS with a certificate from <b>AWS Certificate Manager (ACM)</b>, on your own domain managed in <b>Route 53</b> (AWS's DNS service). The presenter uses his own domain bought from Squarespace and a subdomain <code>demo1.&lt;his-domain&gt;</code>; this page uses <code>example.org</code> and <code>demo1.example.org</code>. Replace them with a domain you own.</p>
+  <div class="story"><p><b>DNS</b> is the internet's phone book: it turns a name like <code>demo1.example.org</code> into the address of a server. The <b>registrar</b> is the shop where you bought the name. The <b>name servers</b> are the phone-book pages for your name. Telling the registrar "my pages are kept by Route 53" is like filing a change-of-address card.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 360" role="img" aria-label="Static website request path. The browser asks DNS for demo1.example.org. The registrar (Squarespace) delegates example.org to Route 53 name servers via NS records. The Route 53 public hosted zone example.org has an alias A record demo1 pointing at the CloudFront distribution. ACM in us-east-1 provides the TLS certificate, validated with a CNAME record in the same zone. CloudFront fetches from the private S3 bucket demo1.example.org using Origin Access Control.">
+      <defs><marker id="s3s-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="140" height="64" rx="10" class="d-box"/>
+      <text x="90" y="56" text-anchor="middle" class="d-tb">browser</text>
+      <text x="90" y="76" text-anchor="middle" class="d-tm">demo1.example.org</text>
+      <line x1="160" y1="62" x2="206" y2="62" class="d-line" marker-end="url(#s3s-ar5)"/>
+      <text x="183" y="52" text-anchor="middle" class="d-tm">1</text>
+      <rect x="210" y="30" width="200" height="64" rx="10" class="d-box"/>
+      <text x="310" y="54" text-anchor="middle" class="d-tb">registrar (Squarespace)</text>
+      <text x="310" y="76" text-anchor="middle" class="d-tm">NS → ns-1238.awsdns-26.org</text>
+      <line x1="410" y1="62" x2="456" y2="62" class="d-line" marker-end="url(#s3s-ar5)"/>
+      <text x="433" y="52" text-anchor="middle" class="d-tm">2</text>
+      <rect x="460" y="20" width="220" height="140" rx="12" class="d-soft"/>
+      <text x="476" y="44" class="d-th">ROUTE 53 PUBLIC HOSTED ZONE</text>
+      <text x="476" y="64" class="d-tm">example.org</text>
+      <text x="476" y="88" class="d-t">NS, SOA (created for you)</text>
+      <text x="476" y="110" class="d-t">demo1  A  alias → CloudFront</text>
+      <text x="476" y="132" class="d-t">_x1.demo1  CNAME → ACM</text>
+      <text x="476" y="150" class="d-ts">(certificate validation)</text>
+      <line x1="570" y1="160" x2="570" y2="206" class="d-line" marker-end="url(#s3s-ar5)"/>
+      <text x="580" y="188" class="d-tm">3</text>
+      <rect x="440" y="210" width="240" height="70" rx="12" class="d-soft"/>
+      <text x="560" y="234" text-anchor="middle" class="d-tb">CloudFront distribution</text>
+      <text x="560" y="254" text-anchor="middle" class="d-tm">alias demo1.example.org</text>
+      <text x="560" y="270" text-anchor="middle" class="d-tm">nearest edge serves it</text>
+      <rect x="210" y="130" width="200" height="60" rx="10" class="d-box"/>
+      <text x="310" y="154" text-anchor="middle" class="d-tb">ACM (us-east-1)</text>
+      <text x="310" y="174" text-anchor="middle" class="d-tm">cert demo1.example.org</text>
+      <line x1="410" y1="176" x2="452" y2="222" class="d-line d-dash" marker-end="url(#s3s-ar5)"/>
+      <text x="420" y="214" text-anchor="end" class="d-tm">TLS</text>
+      <line x1="440" y1="250" x2="374" y2="250" class="d-line" marker-end="url(#s3s-ar5)"/>
+      <text x="407" y="242" text-anchor="middle" class="d-tm">4</text>
+      <rect x="170" y="220" width="200" height="60" rx="10" class="d-box"/>
+      <text x="270" y="244" text-anchor="middle" class="d-tb">S3 bucket (private)</text>
+      <text x="270" y="264" text-anchor="middle" class="d-tm">demo1.example.org</text>
+      <text x="20" y="314" class="d-t">1 the name is looked up · 2 the registrar's NS records send DNS to Route 53 ·</text>
+      <text x="20" y="336" class="d-t">3 the alias A record returns CloudFront's addresses · 4 CloudFront fetches index.html via OAC</text>
+    </svg>
+    <figcaption>The whole website in one picture. Three AWS services cooperate: Route 53 answers DNS, ACM provides the certificate (it must be in us-east-1 for CloudFront), and CloudFront serves the private bucket's files.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The request flow, as the presenter explains it</h3>
+  <ol class="steps">
+    <li>The user types the domain into the browser.</li>
+    <li>The request first meets the <b>registrar</b> where the domain was bought (Squarespace). Its <b>name server</b> settings point to Route 53.</li>
+    <li>Route 53 looks up the <b>hosted zone</b> for the domain: the AWS-side container of DNS records.</li>
+    <li>In the zone it finds an <b>A record</b> for <code>demo1</code> that points at the CloudFront distribution.</li>
+    <li>CloudFront answers from the edge nearest the user (the presenter's map: bucket in Europe, user in Australia, served from an Australian edge), fetching from the S3 bucket when needed.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Hosted zone and name servers</h3>
+  <ol class="steps">
+    <li>Route 53 console → <b>Hosted zones</b> → <b>Create hosted zone</b>.</li>
+    <li><b>Domain name</b>: <code>example.org</code>. <b>Type</b>: <b>Public hosted zone</b>. Click <b>Create hosted zone</b>. (The video calls it a "private hosted zone", but a website must use a <b>public</b> one; private zones answer only inside your VPCs.)</li>
+    <li>Open the zone. AWS has already created an <b>NS</b> record with four name servers (e.g. <code>ns-1238.awsdns-26.org</code>, <code>ns-421.awsdns-52.com</code>, <code>ns-1960.awsdns-53.co.uk</code>, <code>ns-563.awsdns-05.net</code>) and an <b>SOA</b> record. You don't create these.</li>
+    <li>At your registrar (Squarespace: <b>Domains</b> → your domain → <b>DNS</b> → <b>Domain nameservers</b>; GoDaddy, SiteGround, Azure, Google Cloud have the same setting under similar names) switch to <b>custom name servers</b> and enter the four Route 53 values exactly. The presenter shows that his registrar's four entries match the hosted zone's four NS values.</li>
+    <li>Wait for the change to spread (minutes to 48 hours; the old NS records are cached for their TTL).</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2 · dig</span>Create the public hosted zone, print its name servers, and check the delegation from the internet.</p>
+    <div class="code"><pre><code>aws route53 create-hosted-zone --name example.org --caller-reference "zone-$(date +%s)" \
+  --query DelegationSet.NameServers
+
+aws route53 list-hosted-zones-by-name --dns-name example.org --query "HostedZones[0].Id" --output text
+
+dig NS example.org +short
+dig NS example.org @8.8.8.8 +short</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>create-hosted-zone --name</dt><dd>a public zone (add <code>--vpc</code> and <code>--hosted-zone-config PrivateZone=true</code> only for private ones)</dd>
+      <dt>--caller-reference</dt><dd>any unique string so a retried command doesn't create two zones; <code>$(date +%s)</code> = seconds since 1970</dd>
+      <dt>--query DelegationSet.NameServers</dt><dd>print just the four name servers to copy to the registrar</dd>
+      <dt>list-hosted-zones-by-name</dt><dd>find the zone ID (like <code>/hostedzone/Z0123456789ABCDEFGHIJ</code>) needed for record changes</dd>
+      <dt>dig NS example.org +short</dt><dd>ask DNS which name servers the world currently sees for the domain; <code>@8.8.8.8</code> asks Google's public resolver</dd>
+    </dl>
+    <p class="result"><b>You see:</b> the four <code>ns-….awsdns-….</code> names. If <code>dig</code> still shows the registrar's own name servers, the delegation hasn't propagated yet.</p>
+  </div>
+  <p>The build order the presenter follows (he says "create our Route 53 bucket first" but means the S3 bucket): <b>1.</b> S3 bucket and page, <b>2.</b> CloudFront distribution (with the certificate), <b>3.</b> Route 53 record.</p>
+  <div class="note tip"><span class="k">Cost</span><p>A hosted zone costs $0.50 per month (not covered by free tiers); standard queries $0.40 per million; queries to alias records that point at CloudFront are free. Registering a domain through Route 53 is possible too (from about $13/year for <code>.com</code>), which skips the registrar step.</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Build, part 1</div><h2>Build it: bucket, home page, distribution</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A bucket named after the website's domain</li><li>A complete <code>index.html</code> and uploading it with the right content type</li><li>The distribution settings for a website (they differ slightly from chapter 8)</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=6408">Rahul Wagh · 1:46:48</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=6460">Rahul Wagh · 1:47:40</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=6512">Rahul Wagh · 1:48:32</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=6642">Rahul Wagh · 1:50:42</a></div>
+
+  <h3><span class="dot"></span>The bucket and the page</h3>
+  <ol class="steps">
+    <li>S3 → <b>Create bucket</b>. Name it after the site: <code>demo1.example.org</code>. (The presenter couldn't reuse <code>demo.&lt;his-domain&gt;</code> because he had taken it earlier; names are unique.) With CloudFront in front, the name doesn't <i>have</i> to match the domain, but matching keeps things obvious.</li>
+    <li>Keep all defaults (Block Public Access on, ACLs disabled, SSE-S3) and click <b>Create bucket</b>. Open it: empty.</li>
+    <li><b>Upload</b> → <b>Add files</b> → pick your <code>index.html</code> (the home page of your site or blog) → <b>Upload</b> → <b>Close</b>. <code>index.html</code> is listed.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">index.html</span>A complete minimal home page to upload.</p>
+    <div class="code"><pre><code>&lt;!doctype html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;demo1 · static site on S3&lt;/title&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;h1&gt;Hello from S3 and CloudFront&lt;/h1&gt;
+  &lt;p&gt;This page lives in a private S3 bucket and is served over HTTPS by CloudFront.&lt;/p&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>&lt;!doctype html&gt;</dt><dd>tells the browser this is modern HTML</dd>
+      <dt>&lt;meta charset="utf-8"&gt;</dt><dd>text encoding, so any characters display correctly</dd>
+      <dt>&lt;meta name="viewport" …&gt;</dt><dd>render at phone width on phones</dd>
+      <dt>&lt;title&gt;</dt><dd>the text in the browser tab</dd>
+      <dt>&lt;h1&gt;, &lt;p&gt;</dt><dd>a heading and a paragraph: the visible content</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Create the bucket and upload the page with an explicit content type and a short browser cache.</p>
+    <div class="code"><pre><code>SITE=demo1.example.org
+aws s3api create-bucket --bucket $SITE --region eu-central-1 \
+  --create-bucket-configuration LocationConstraint=eu-central-1
+aws s3 cp index.html s3://$SITE/index.html \
+  --content-type "text/html; charset=utf-8" --cache-control "max-age=300"
+aws s3 sync ./site s3://$SITE/ --delete     <span class="c"># for a whole site folder later</span></code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>--content-type</dt><dd>the header browsers use to decide how to show the file; the CLI guesses from the extension, setting it is safer</dd>
+      <dt>--cache-control "max-age=300"</dt><dd>browsers and CloudFront may keep this copy for 5 minutes, so edits show up quickly</dd>
+      <dt>sync … --delete</dt><dd>mirror a local folder to the bucket (previous lesson, chapter 7)</dd>
+    </dl>
+    <p class="result"><b>You see:</b> <code>upload: ./index.html to s3://demo1.example.org/index.html</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>The distribution for the website</h3>
+  <ol class="steps">
+    <li>CloudFront → <b>Create distribution</b>.</li>
+    <li><b>Origin domain</b>: choose <code>demo1.example.org.s3.eu-central-1.amazonaws.com</code>. <b>Origin path</b>: leave empty (optional).</li>
+    <li><b>Origin access</b>: <b>Origin access control settings (recommended)</b>, not Public, so only CloudFront can read the bucket.</li>
+    <li><b>Create new OAC</b>: the suggested name equals the bucket name; <b>Sign requests (recommended)</b>; <b>Create</b>. A notice says you must update the S3 bucket policy after creating the distribution. Fine.</li>
+    <li>Keep most settings default; when you start out, the defaults are sensible and you can learn the rest later.</li>
+    <li><b>Viewer protocol policy</b>: <b>Redirect HTTP to HTTPS</b>.</li>
+    <li><b>Allowed HTTP methods</b>: <b>GET, HEAD</b> only. A static site never needs PUT, PATCH or DELETE through CloudFront.</li>
+    <li><b>Cache key and origin requests</b>: the recommended settings (CachingOptimized). <b>Function associations</b>: none.</li>
+    <li><b>Web Application Firewall</b>: <b>Enable security protections</b>.</li>
+    <li><b>Price class</b>: <b>Use all edge locations (best performance)</b> instead of "Use only North America and Europe".</li>
+    <li><b>Custom SSL certificate</b>: this new subdomain needs its own certificate. Click <b>Request certificate</b> below the drop-down; it opens ACM. Chapter 12 follows that link; keep this tab open.</li>
+  </ol>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Build, part 2</div><h2>A free TLS certificate from ACM, validated by DNS</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a TLS certificate proves and why CloudFront needs one for your name</li><li>Requesting a public certificate and DNS validation, click by click</li><li>The validation CNAME in Route 53, and the us-east-1 rule</li><li>The whole thing from the CLI</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=6721">Rahul Wagh · 1:52:01</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=6774">Rahul Wagh · 1:52:54</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=6801">Rahul Wagh · 1:53:21</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=6853">Rahul Wagh · 1:54:13</a></div>
+
+  <p>For <code>https://demo1.example.org</code> to work without a browser warning, CloudFront must present a <b>TLS certificate</b> (often still called an "SSL certificate") for exactly that name, signed by an authority browsers trust. <b>ACM</b> issues public certificates <b>for free</b> and renews them automatically. Before issuing, ACM must check that you control the domain. With <b>DNS validation</b> it asks you to create a special <b>CNAME record</b>; whoever can create records in the domain's zone controls the domain. Because the parent zone <code>example.org</code> is already in Route 53, ACM can create that record for you.</p>
+  <div class="story"><p>Getting a certificate is like getting an ID card. The office (ACM) won't take your word that you own the house; it gives you a secret code and says "paint it on your front door". When its inspector sees the code on the door (the CNAME in your DNS), you get the card.</p></div>
+
+  <ol class="steps">
+    <li>In ACM (opened from CloudFront, so it is already in <b>US East (N. Virginia) us-east-1</b>): <b>Request a certificate</b> → <b>Request a public certificate</b> → <b>Next</b>.</li>
+    <li><b>Fully qualified domain name</b>: <code>demo1.example.org</code>. (Add <code>example.org</code> or <code>*.example.org</code> with <b>Add another name</b> if needed.)</li>
+    <li><b>Validation method</b>: <b>DNS validation (recommended)</b>; the parent domain's zone is in Route 53. Keep the default key algorithm (RSA 2048). Click <b>Request</b>.</li>
+    <li>Close the banner and refresh: the certificate's <b>Status</b> is <b>Pending validation</b>. Open it.</li>
+    <li>Under <b>Domains</b> click <b>Create records in Route 53</b>, make sure <code>demo1.example.org</code> is selected, click <b>Create records</b>. A confirmation says the request was made.</li>
+    <li>In Route 53 → <b>Hosted zones</b> → <code>example.org</code>: a new <b>CNAME</b> record like <code>_3f9a1c2b7d.demo1.example.org</code> now sits next to any older validation CNAMEs (the presenter had two; now three).</li>
+    <li>After a few minutes the certificate's status turns <b>Issued</b>. The certificate is validated and its record lives in Route 53, which also lets ACM renew it automatically.</li>
+  </ol>
+  <div class="note careful"><span class="k">The us-east-1 rule</span><p>CloudFront only uses ACM certificates from <b>us-east-1</b>, whatever region your bucket is in. A certificate requested in Frankfurt won't appear in CloudFront's drop-down. (For load balancers it's the opposite: the certificate must be in the load balancer's own region.)</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Request the certificate, read the validation record ACM wants, create it in Route 53, wait for "ISSUED".</p>
+    <div class="code"><pre><code>ZONE_ID=Z0123456789ABCDEFGHIJ       <span class="c"># from list-hosted-zones-by-name, without /hostedzone/</span>
+CERT_ARN=$(aws acm request-certificate --region us-east-1 \
+  --domain-name demo1.example.org --validation-method DNS \
+  --query CertificateArn --output text)
+
+aws acm describe-certificate --region us-east-1 --certificate-arn "$CERT_ARN" \
+  --query "Certificate.DomainValidationOptions[0].ResourceRecord"
+
+cat &gt; validation.json &lt;&lt;'EOF'
+{
+  "Comment": "ACM DNS validation for demo1.example.org",
+  "Changes": [
+    {
+      "Action": "UPSERT",
+      "ResourceRecordSet": {
+        "Name": "_3f9a1c2b7d.demo1.example.org.",
+        "Type": "CNAME",
+        "TTL": 300,
+        "ResourceRecords": [ { "Value": "_8e2d4a6f1b.xlfgrmvvlj.acm-validations.aws." } ]
+      }
+    }
+  ]
+}
+EOF
+aws route53 change-resource-record-sets --hosted-zone-id $ZONE_ID --change-batch file://validation.json
+aws acm wait certificate-validated --region us-east-1 --certificate-arn "$CERT_ARN"
+aws acm describe-certificate --region us-east-1 --certificate-arn "$CERT_ARN" --query Certificate.Status</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>--region us-east-1</dt><dd>mandatory for CloudFront certificates</dd>
+      <dt>request-certificate --validation-method DNS</dt><dd>the console's "public certificate, DNS validation"</dd>
+      <dt>describe-certificate … ResourceRecord</dt><dd>prints the CNAME's <code>Name</code> and <code>Value</code> that ACM wants (it can take a few seconds to appear)</dd>
+      <dt>"Action": "UPSERT"</dt><dd>create the record, or update it if it exists</dd>
+      <dt>"Name" / "Value"</dt><dd>paste the two values from the previous command (trailing dots included)</dd>
+      <dt>"TTL": 300</dt><dd>resolvers may cache this answer for 300 seconds</dd>
+      <dt>change-resource-record-sets</dt><dd>the console's "Create records in Route 53"</dd>
+      <dt>acm wait certificate-validated</dt><dd>blocks until ACM sees the record and issues the certificate</dd>
+    </dl>
+    <p class="result"><b>You see:</b> <code>{"Name": "_3f9a1c2b7d.demo1.example.org.", "Type": "CNAME", "Value": "_8e2d4a6f1b.xlfgrmvvlj.acm-validations.aws."}</code>, then <code>{"ChangeInfo": {"Status": "PENDING", …}}</code>, and finally <code>"ISSUED"</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">Build, part 3</div><h2>Finish: certificate, bucket policy, test, Route 53 alias record</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Selecting the certificate, TLS policy, alternate domain name and default root object</li><li>Pasting the OAC bucket policy and testing the CloudFront address</li><li>The Route 53 alias A record that "bridges" the name to CloudFront</li><li>DNS propagation, and checking it with DNS Checker and <code>dig</code></li><li>The complete distribution config and record JSON for the CLI</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=6880">Rahul Wagh · 1:54:40</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=6935">Rahul Wagh · 1:55:35</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=7014">Rahul Wagh · 1:56:54</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=7092">Rahul Wagh · 1:58:12</a><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=7196">Rahul Wagh · 1:59:56</a></div>
+
+  <h3><span class="dot"></span>Complete and create the distribution</h3>
+  <ol class="steps">
+    <li>Back on the CloudFront tab, click the refresh icon next to <b>Custom SSL certificate</b>, open the drop-down and select the new <code>demo1.example.org</code> certificate.</li>
+    <li><b>Alternate domain name (CNAME)</b>: <b>Add item</b> → <code>demo1.example.org</code>. CloudFront only answers for names listed here, and Route 53 only offers the distribution as an alias target when the name matches. (This field is easy to miss in the video, but required.)</li>
+    <li><b>Security policy</b>: <b>TLSv1.2_2021 (recommended)</b>: viewers must use TLS 1.2 or newer with modern ciphers.</li>
+    <li><b>Supported HTTP versions</b>: <b>HTTP/2</b>.</li>
+    <li><b>Default root object</b>: <code>index.html</code>, so <code>https://demo1.example.org/</code> works without typing the file name. (Optional but recommended; it fixes the root "Access Denied" from chapter 9.)</li>
+    <li>Click <b>Create distribution</b>. Status: <b>Deploying</b>, typically 3–5 minutes.</li>
+    <li>Click <b>Copy policy</b> in the banner now; you won't easily find the button later.</li>
+  </ol>
+  <h3><span class="dot"></span>Update the bucket policy and test</h3>
+  <ol class="steps">
+    <li>S3 → <code>demo1.example.org</code> → <b>Permissions</b> → <b>Bucket policy</b> → <b>Edit</b> → paste → <b>Save changes</b>. This is the same policy shape as chapter 9 with this bucket's ARN and this distribution's ARN: only this distribution may read, and only <code>s3:GetObject</code> (no modify, delete or update). Any other request is rejected.</li>
+    <li>When the distribution's status is no longer "Deploying", copy its <b>Distribution domain name</b>.</li>
+    <li>In a browser open <code>https://d2222222abcdef.cloudfront.net/index.html</code>: your home page appears. CloudFront and the bucket work together.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Bridge the domain to CloudFront with an alias record</h3>
+  <p>An ordinary <b>A record</b> maps a name to an IPv4 address. CloudFront has many changing addresses, so Route 53 offers an <b>alias record</b>: an A record whose value is "whatever addresses this AWS resource has right now". Aliases also work at the zone apex (<code>example.org</code> itself), where a CNAME isn't allowed, and queries to them are free.</p>
+  <ol class="steps">
+    <li>Route 53 → <b>Hosted zones</b> → click <code>example.org</code> → <b>Create record</b>.</li>
+    <li>If the wizard asks for a routing policy, choose <b>Simple routing</b> → <b>Next</b> → <b>Define simple record</b>. (In the "Quick create" view, the fields are on one form.)</li>
+    <li><b>Record name</b>: <code>demo1</code> (the full name becomes <code>demo1.example.org</code>). <b>Record type</b>: <b>A – Routes traffic to an IPv4 address and some AWS resources</b>.</li>
+    <li><b>Value / Route traffic to</b>: <b>Alias to CloudFront distribution</b>, then choose the distribution (it is listed by its alternate domain name).</li>
+    <li><b>Define simple record</b> → <b>Create records</b>. The record appears in the zone. Optionally add the same as <b>AAAA</b> for IPv6.</li>
+    <li>Open <code>https://demo1.example.org/index.html</code> (or just <code>/</code> with a default root object): the home page, over HTTPS, on your own domain.</li>
+  </ol>
+  <div class="note careful"><span class="k">Be patient with DNS</span><p>In the video the page appears immediately in the edit, but the presenter says it really took 15–20 minutes before the name resolved, because DNS answers are cached and spread gradually. Check progress on a DNS propagation site such as <b>dnschecker.org</b>: enter your domain and see what resolvers around the world return. If it fails after an hour, re-check the name servers at the registrar (chapter 10).</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">dist.json</span>The complete distribution configuration for the website, for <code>aws cloudfront create-distribution</code>. Replace the OAC ID and certificate ARN with yours.</p>
+    <div class="code"><pre><code>{
+  "CallerReference": "demo1-site-2026-08-31",
+  "Comment": "demo1.example.org static site",
+  "Enabled": true,
+  "Aliases": { "Quantity": 1, "Items": ["demo1.example.org"] },
+  "DefaultRootObject": "index.html",
+  "Origins": {
+    "Quantity": 1,
+    "Items": [
+      {
+        "Id": "s3-demo1",
+        "DomainName": "demo1.example.org.s3.eu-central-1.amazonaws.com",
+        "S3OriginConfig": { "OriginAccessIdentity": "" },
+        "OriginAccessControlId": "E1ABCDEF2GHIJK"
+      }
+    ]
+  },
+  "DefaultCacheBehavior": {
+    "TargetOriginId": "s3-demo1",
+    "ViewerProtocolPolicy": "redirect-to-https",
+    "AllowedMethods": {
+      "Quantity": 2, "Items": ["GET", "HEAD"],
+      "CachedMethods": { "Quantity": 2, "Items": ["GET", "HEAD"] }
+    },
+    "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+    "Compress": true
+  },
+  "PriceClass": "PriceClass_All",
+  "HttpVersion": "http2",
+  "IsIPV6Enabled": true,
+  "ViewerCertificate": {
+    "ACMCertificateArn": "arn:aws:acm:us-east-1:123456789012:certificate/1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
+    "SSLSupportMethod": "sni-only",
+    "MinimumProtocolVersion": "TLSv1.2_2021"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>"CallerReference"</dt><dd>any unique string; protects against creating two distributions on a retry</dd>
+      <dt>"Comment", "Enabled"</dt><dd>a description, and whether the distribution serves traffic</dd>
+      <dt>"Aliases"</dt><dd>the Alternate domain names; every list in CloudFront's API carries a <code>Quantity</code></dd>
+      <dt>"DefaultRootObject"</dt><dd>file served for <code>/</code></dd>
+      <dt>"Origins" … "Id"</dt><dd>your name for this origin, referenced by cache behaviours</dd>
+      <dt>"DomainName"</dt><dd>the bucket's <b>REST</b> endpoint (not the website endpoint of chapter 14)</dd>
+      <dt>"S3OriginConfig": {"OriginAccessIdentity": ""}</dt><dd>an S3 origin with no legacy OAI (required, empty)</dd>
+      <dt>"OriginAccessControlId"</dt><dd>the OAC from chapter 9's <code>create-origin-access-control</code></dd>
+      <dt>"ViewerProtocolPolicy": "redirect-to-https"</dt><dd>"Redirect HTTP to HTTPS"</dd>
+      <dt>"AllowedMethods" / "CachedMethods"</dt><dd>GET and HEAD only, both cached</dd>
+      <dt>"CachePolicyId": "658327ea-…"</dt><dd>the fixed ID of the AWS-managed <b>CachingOptimized</b> policy</dd>
+      <dt>"Compress": true</dt><dd>gzip/Brotli-compress text files at the edge</dd>
+      <dt>"PriceClass_All"</dt><dd>"Use all edge locations" (<code>PriceClass_100</code> = North America and Europe only)</dd>
+      <dt>"HttpVersion": "http2"</dt><dd>serve HTTP/2 (<code>http2and3</code> adds HTTP/3)</dd>
+      <dt>"IsIPV6Enabled": true</dt><dd>answer over IPv6 too (pair with an AAAA alias record)</dd>
+      <dt>"ACMCertificateArn"</dt><dd>the us-east-1 certificate from chapter 12</dd>
+      <dt>"SSLSupportMethod": "sni-only"</dt><dd>use SNI (free); the alternative dedicated-IP option costs $600/month</dd>
+      <dt>"MinimumProtocolVersion": "TLSv1.2_2021"</dt><dd>the recommended security policy</dd>
+    </dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Create the distribution, set the bucket policy, create the alias records, and test from the terminal.</p>
+    <div class="code"><pre><code>DIST_ID=$(aws cloudfront create-distribution --distribution-config file://dist.json \
+  --query Distribution.Id --output text)
+aws cloudfront wait distribution-deployed --id $DIST_ID
+CF_DOMAIN=$(aws cloudfront get-distribution --id $DIST_ID --query Distribution.DomainName --output text)
+
+aws s3api put-bucket-policy --bucket demo1.example.org --policy file://oac-policy.json
+
+cat &gt; alias.json &lt;&lt;EOF
+{
+  "Comment": "demo1 -&gt; CloudFront",
+  "Changes": [
+    { "Action": "UPSERT", "ResourceRecordSet": { "Name": "demo1.example.org", "Type": "A",
+      "AliasTarget": { "HostedZoneId": "Z2FDTNDATAQYW2", "DNSName": "$CF_DOMAIN", "EvaluateTargetHealth": false } } },
+    { "Action": "UPSERT", "ResourceRecordSet": { "Name": "demo1.example.org", "Type": "AAAA",
+      "AliasTarget": { "HostedZoneId": "Z2FDTNDATAQYW2", "DNSName": "$CF_DOMAIN", "EvaluateTargetHealth": false } } }
+  ]
+}
+EOF
+aws route53 change-resource-record-sets --hosted-zone-id $ZONE_ID --change-batch file://alias.json
+
+dig demo1.example.org +short
+curl -sI https://demo1.example.org/ | grep -iE "^HTTP|x-cache|content-type"
+curl -sI http://demo1.example.org/  | grep -iE "^HTTP|location"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>oac-policy.json</dt><dd>chapter 9's bucket policy with <code>demo1.example.org</code> and this <code>$DIST_ID</code></dd>
+      <dt>"Type": "A" / "AAAA"</dt><dd>IPv4 and IPv6 alias records</dd>
+      <dt>"HostedZoneId": "Z2FDTNDATAQYW2"</dt><dd>a fixed value: the hosted zone ID AWS uses for <i>every</i> CloudFront distribution (not your zone's ID)</dd>
+      <dt>"DNSName": "$CF_DOMAIN"</dt><dd>the distribution's <code>d….cloudfront.net</code> name</dd>
+      <dt>"EvaluateTargetHealth": false</dt><dd>must be false for CloudFront targets</dd>
+      <dt>dig … +short</dt><dd>the IP addresses the name resolves to (several CloudFront edge IPs)</dd>
+      <dt>curl -sI https://…/</dt><dd>should be 200 with <code>content-type: text/html</code>, thanks to the default root object</dd>
+    </dl>
+    <p class="result"><b>You see:</b> four IPs such as <code>18.66.97.12</code>; <code>HTTP/2 200</code>, <code>content-type: text/html; charset=utf-8</code>, <code>x-cache: Miss from cloudfront</code>; and <code>HTTP/1.1 301 Moved Permanently</code> with <code>location: https://demo1.example.org/</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 14 ============ -->
+<section class="chapter" id="ch14" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">14</div><div class="ch-label">Beyond the video</div><h2>The other way: S3 static website endpoints</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>S3's built-in "Static website hosting" feature and its endpoint</li><li>Index and error documents, redirects</li><li>Why it needs a public bucket and only speaks HTTP</li><li>When to use it versus CloudFront with OAC</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=5625">Rahul Wagh · 1:33:45</a></div>
+
+  <p>The video builds the site the modern way (private bucket + CloudFront + OAC). You will also meet the older, simpler way in tutorials and interviews: S3's own <b>static website hosting</b>. It gives the bucket a <b>website endpoint</b> (<code>http://BUCKET.s3-website.eu-central-1.amazonaws.com</code>) that serves <code>index.html</code> for folder paths and a custom error page, and can redirect.</p>
+  <ol class="steps">
+    <li>Create a bucket named exactly like the site, e.g. <code>demo2.example.org</code> (with Route 53 alias records to a website endpoint, the bucket name <i>must</i> equal the record name).</li>
+    <li><b>Properties</b> → <b>Static website hosting</b> → <b>Edit</b> → <b>Enable</b> → <b>Hosting type</b>: <b>Host a static website</b>.</li>
+    <li><b>Index document</b>: <code>index.html</code>. <b>Error document</b>: <code>error.html</code>. <b>Save changes</b>. The section now shows the <b>Bucket website endpoint</b>.</li>
+    <li><b>Permissions</b>: turn off Block Public Access and add the public-read <code>s3:GetObject</code> policy from the previous lesson, chapter 15. Without them the endpoint returns 403.</li>
+    <li>Route 53 → <b>Create record</b> → name <code>demo2</code>, type <b>A</b>, <b>Alias to S3 website endpoint</b>, region Europe (Frankfurt), choose the endpoint → <b>Create records</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Turn on website hosting, make a redirect-only bucket for <code>www</code>, and point DNS at the website endpoint.</p>
+    <div class="code"><pre><code>aws s3 website s3://demo2.example.org/ --index-document index.html --error-document error.html
+
+aws s3api put-bucket-website --bucket www.example.org \
+  --website-configuration '{"RedirectAllRequestsTo":{"HostName":"example.org","Protocol":"https"}}'
+
+cat &gt; website-alias.json &lt;&lt;'EOF'
+{
+  "Changes": [
+    { "Action": "UPSERT", "ResourceRecordSet": { "Name": "demo2.example.org", "Type": "A",
+      "AliasTarget": { "HostedZoneId": "Z21DNDUVLTQW6Q",
+                       "DNSName": "s3-website.eu-central-1.amazonaws.com",
+                       "EvaluateTargetHealth": false } } }
+  ]
+}
+EOF
+aws route53 change-resource-record-sets --hosted-zone-id $ZONE_ID --change-batch file://website-alias.json
+curl -sI http://demo2.example.org.s3-website.eu-central-1.amazonaws.com/ | head -1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>aws s3 website</dt><dd>enable website hosting with index and error documents</dd>
+      <dt>RedirectAllRequestsTo</dt><dd>a bucket that only redirects every request to another host (classic <code>www</code> → apex trick)</dd>
+      <dt>"HostedZoneId": "Z21DNDUVLTQW6Q"</dt><dd>the fixed zone ID of the S3 <i>website</i> endpoint in eu-central-1 (each region has its own; see the S3 endpoints table)</dd>
+      <dt>"DNSName": "s3-website.eu-central-1.amazonaws.com"</dt><dd>the region's website endpoint; S3 picks the bucket from the requested host name</dd>
+    </dl>
+    <p class="result"><b>You see:</b> <code>HTTP/1.1 200 OK</code> once the bucket is public. <code>https://</code> on the website endpoint does not work at all.</p>
+  </div>
+  <div class="compare">
+    <div style="--hue:var(--c2)"><h4>S3 website endpoint</h4><ul><li>bucket must be public</li><li>HTTP only, no TLS on your domain</li><li>index.html in every folder, error page, redirect rules built in</li><li>one region, no cache</li><li>good for: quick demos, redirect buckets</li></ul></div>
+    <div style="--hue:var(--c9)"><h4>CloudFront + OAC (the video)</h4><ul><li>bucket stays private</li><li>HTTPS with a free ACM certificate</li><li>default root object only at <code>/</code> (use a CloudFront Function for subfolders)</li><li>global edge cache, WAF, cheaper transfer</li><li>good for: anything real</li></ul></div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 15 ============ -->
+<section class="chapter" id="ch15" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">15</div><div class="ch-label">Going pro</div><h2>Pitfalls, costs, teardown and interview questions</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The errors you'll actually hit, with causes and fixes</li><li>What everything in this lesson costs</li><li>A complete teardown, in the right order</li><li>Interview angles</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/A2N9OIun9dU?t=7223">Rahul Wagh · 2:00:23</a></div>
+
+  <h3><span class="dot"></span>How it fails, and how to debug it</h3>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+    <tr><td><code>AccessDenied</code> XML at <code>https://d….cloudfront.net/</code></td><td>no default root object; S3 says 403 for a missing key</td><td>set Default root object <code>index.html</code></td></tr>
+    <tr><td>403 for <code>/about/</code> but <code>/</code> works</td><td>default root object applies only to the root</td><td>CloudFront Function that appends <code>index.html</code>; for single-page apps, a custom error response 403/404 → <code>/index.html</code> with 200</td></tr>
+    <tr><td>403 for everything through CloudFront</td><td>bucket policy missing or overwritten; wrong distribution ARN in the condition; SSE-KMS without key-policy statement</td><td>re-copy the OAC policy; merge statements; add the KMS statement (chapter 9)</td></tr>
+    <tr><td>Old page still shown after upload</td><td>edge and browser caches until TTL</td><td><code>create-invalidation --paths "/*"</code>; or versioned file names (<code>app.3f9a.js</code>) and long cache only for those</td></tr>
+    <tr><td>Certificate missing from the drop-down</td><td>requested outside us-east-1, or still Pending validation</td><td>request in us-east-1; finish DNS validation</td></tr>
+    <tr><td><code>CNAMEAlreadyExists</code> on create</td><td>the alternate name is used by another distribution</td><td>remove it there first</td></tr>
+    <tr><td>Route 53 doesn't list the distribution as alias target</td><td>alternate domain name not set, or typed differently</td><td>add the exact name to the distribution</td></tr>
+    <tr><td><code>NXDOMAIN</code> / name doesn't resolve</td><td>registrar NS don't match the hosted zone; propagation</td><td><code>dig NS example.org +short</code> vs the zone's NS record; wait</td></tr>
+    <tr><td>Browser TLS warning on <code>bucket.with.dots.s3…amazonaws.com</code></td><td>wildcard cert covers one label only</td><td>access through CloudFront (or path-style URL)</td></tr>
+    <tr><td>Replication "doesn't work"</td><td>versioning off on one side; objects existed before the rule; KMS objects without the KMS option</td><td>check <code>ReplicationStatus</code>; run Batch Replication; configure KMS keys in the rule</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>What it costs</h3>
+  <div class="tbl"><table>
+    <tr><th>Item</th><th>Price (published list prices, assumed not measured)</th></tr>
+    <tr><td>CloudFront</td><td>always free each month: 1 TB data out, 10,000,000 HTTP(S) requests, 2,000,000 CloudFront Function calls; then from $0.085/GB (North America/Europe) and about $0.01 per 10,000 HTTPS requests</td></tr>
+    <tr><td>S3 → CloudFront transfer</td><td>free</td></tr>
+    <tr><td>Invalidations</td><td>first 1,000 paths per month free, then $0.005 per path</td></tr>
+    <tr><td>Route 53</td><td>$0.50 per hosted zone per month; $0.40 per million standard queries; alias queries to CloudFront free</td></tr>
+    <tr><td>ACM public certificates</td><td>free (used with CloudFront)</td></tr>
+    <tr><td>AWS WAF</td><td>$5 per web ACL per month + $1 per rule per month + $0.60 per million requests (the console's one-click protections create a web ACL with several managed rules)</td></tr>
+    <tr><td>KMS customer managed key</td><td>$1 per month + $0.03 per 10,000 requests</td></tr>
+    <tr><td>Replication</td><td>second copy's storage + PUT requests; CRR adds about $0.02/GB inter-region transfer; RTC $0.015/GB</td></tr>
+    <tr><td>S3 Batch Operations</td><td>$0.25 per job + $1.00 per million objects processed</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">Maths</span>A small personal site for a month: 2 GB of pages and images, 50,000 visits with 20 requests each, 1 MB per visit.</p>
+    <div class="code"><pre><code>S3 storage           2 GB × $0.023                    = $0.05
+Requests to edge     50,000 × 20 = 1,000,000          → inside the 10 M free
+Data out             50,000 × 1 MB ≈ 49 GB             → inside the 1 TB free
+S3 GETs (misses)     say 5% of 1 M = 50,000 / 1,000 × $0.0004 = $0.02
+Route 53 zone                                         = $0.50
+WAF (if enabled)     $5 + 3 rules × $1 + 1 M × $0.60/M = $8.60
+Total                ≈ $0.57 without WAF, ≈ $9.17 with it</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result">The cache-hit ratio (95%) and rule count are assumptions. For a hobby site, WAF is the biggest line; for a busy site it pays for itself by blocking bots.</p>
+  </div>
+
+  <h3><span class="dot"></span>Teardown, in order</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI v2</span>Remove everything this lesson created. Order matters: DNS first, then CloudFront (disable, wait, delete), then certificates, zones, buckets, keys and roles.</p>
+    <div class="code"><pre><code><span class="c"># 1. DNS records: same JSON files with "Action": "DELETE"</span>
+sed 's/"UPSERT"/"DELETE"/' alias.json &gt; alias-del.json
+aws route53 change-resource-record-sets --hosted-zone-id $ZONE_ID --change-batch file://alias-del.json
+
+<span class="c"># 2. CloudFront: disable, wait, delete (every change needs the current ETag)</span>
+aws cloudfront get-distribution-config --id $DIST_ID &gt; cfg.json
+ETAG=$(jq -r .ETag cfg.json)
+jq '.DistributionConfig.Enabled=false | .DistributionConfig' cfg.json &gt; cfg-off.json
+aws cloudfront update-distribution --id $DIST_ID --if-match $ETAG --distribution-config file://cfg-off.json
+aws cloudfront wait distribution-deployed --id $DIST_ID
+aws cloudfront delete-distribution --id $DIST_ID \
+  --if-match $(aws cloudfront get-distribution --id $DIST_ID --query ETag --output text)
+aws cloudfront delete-origin-access-control --id $OAC_ID \
+  --if-match $(aws cloudfront get-origin-access-control --id $OAC_ID --query ETag --output text)
+<span class="c">#    delete the WAF web ACL in the WAF console (CloudFront scope, us-east-1)</span>
+
+<span class="c"># 3. Certificate, validation record, hosted zone (only NS and SOA may remain)</span>
+aws acm delete-certificate --region us-east-1 --certificate-arn $CERT_ARN
+sed 's/"UPSERT"/"DELETE"/' validation.json &gt; validation-del.json
+aws route53 change-resource-record-sets --hosted-zone-id $ZONE_ID --change-batch file://validation-del.json
+aws route53 delete-hosted-zone --id $ZONE_ID
+
+<span class="c"># 4. Buckets, including every version and delete marker</span>
+for B in demo1.example.org test-bucket-demo-jhooq-30aug destination-test-demo-jhooq-30aug; do
+  aws s3api delete-bucket-replication --bucket $B 2&gt;/dev/null || true
+  aws s3api list-object-versions --bucket $B --output json \
+    --query '{Objects: [Versions, DeleteMarkers][][].{Key: Key, VersionId: VersionId}}' &gt; del.json
+  [ "$(jq '.Objects | length' del.json)" -gt 0 ] &amp;&amp; aws s3api delete-objects --bucket $B --delete file://del.json
+  aws s3 rb s3://$B --force
+done
+
+<span class="c"># 5. KMS key (7-day waiting period) and the replication role</span>
+aws kms delete-alias --alias-name alias/s3-demo
+aws kms schedule-key-deletion --key-id $KEY_ID --pending-window-in-days 7
+aws iam delete-role-policy --role-name s3-replication-demo --policy-name replicate
+aws iam delete-role --role-name s3-replication-demo</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>sed 's/"UPSERT"/"DELETE"/'</dt><dd>reuse the record JSON; a DELETE must match the record exactly</dd>
+      <dt>--if-match $ETAG</dt><dd>CloudFront's optimistic locking: proves you edited the latest version</dd>
+      <dt>jq '.DistributionConfig.Enabled=false | .DistributionConfig'</dt><dd>flip <code>Enabled</code> and keep only the config part (<code>jq</code> is a JSON tool: <code>brew install jq</code> / <code>apt install jq</code>)</dd>
+      <dt>delete-distribution</dt><dd>only works once the disabled distribution has finished deploying</dd>
+      <dt>delete-hosted-zone</dt><dd>fails while records other than NS and SOA exist. Also set your registrar's name servers back if you're done with the domain</dd>
+      <dt>[Versions, DeleteMarkers][][]</dt><dd>JMESPath: join both lists so one <code>delete-objects</code> call removes versions and markers (max 1,000 per call; rerun for bigger buckets)</dd>
+      <dt>schedule-key-deletion</dt><dd>KMS keys can't be deleted instantly; 7–30 days, cancellable. Data encrypted with it becomes unreadable afterwards</dd>
+    </dl>
+    <p class="result"><b>Check:</b> <code>aws s3 ls</code>, <code>aws cloudfront list-distributions --query "DistributionList.Quantity"</code> and <code>aws route53 list-hosted-zones</code> no longer show the lesson's resources. Batch Operations jobs disappear on their own after 90 days.</p>
+  </div>
+
+  <div class="note tip"><span class="k">Best practices in one list</span><ul><li>Private buckets only; publish through CloudFront with OAC; account-level Block Public Access on.</li><li>Add the Deny-insecure-transport statement to every bucket policy.</li><li>SSE-KMS with a customer managed key and Bucket Key for sensitive data; SSE-S3 is fine for the rest.</li><li>Versioning plus noncurrent-version lifecycle rules; replication to a separate account for critical data.</li><li>Infrastructure as code (Terraform, Topic 6) for distributions, records and policies, so teardown and rebuilds are one command.</li></ul></div>
+  <div class="note interview"><span class="k">Interview angles</span><ul><li><b>"SSE-S3 vs SSE-KMS?"</b> Both encrypt at rest server-side with AES-256. KMS adds a key policy (who may decrypt), CloudTrail audit of each use, disable/rotate control and cross-account sharing, at a request cost; Bucket Keys reduce that cost.</li><li><b>"How do you force HTTPS on S3?"</b> A bucket-policy Deny on <code>aws:SecureTransport = false</code> (plus <code>s3:TlsVersion</code> &lt; 1.2). Not an Allow with true.</li><li><b>"Someone deleted production files; how do you prevent and recover?"</b> Versioning (restore by removing the delete marker), MFA Delete or Object Lock, replication to another account, least-privilege IAM.</li><li><b>"Replication: what's copied?"</b> New objects after the rule, with versioning on both sides; existing objects need Batch Replication; version deletes aren't replicated.</li><li><b>"OAC vs OAI vs public bucket?"</b> OAC signs origin requests with SigV4 as the CloudFront service, supports SSE-KMS and all regions; OAI is legacy; public origins expose the bucket.</li><li><b>"Why us-east-1 for the certificate?"</b> CloudFront is global and reads certificates from us-east-1.</li><li><b>"Alias vs CNAME?"</b> Alias is Route 53-specific, works at the zone apex, resolves to the AWS resource's current IPs, free queries; CNAME can't be at the apex.</li><li><b>"Walk me through a request to your static site."</b> Browser → resolver → registrar's NS → Route 53 alias A → nearest CloudFront edge (TLS with ACM cert) → cache hit, or miss → OAC-signed GET to the private S3 bucket → bucket policy checks the distribution ARN → response cached and returned.</li></ul></div>
+  <p>That completes the video. The next lesson is <a href="cloudformation.html">CloudFormation</a>, AWS's own infrastructure-as-code service, which can create all of these resources from a template.</p>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the video range this page uses (1:05:12 to the end, 2:01:22), in order, and the chapter that explains it. Tap a time to open the video there. The first part (0:00 to 1:05:12) is covered in <a href="s3.html">the previous lesson</a>.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>1 video · range 1:05:12–2:01:22 of 2:01:22</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c9)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>AWS S3 Full Course | From Beginner to Expert | Deploy Real-Time Projects on AWS - Part 22</b><small>Rahul Wagh · 2:01:22 · English · sections 10–12 (1:05:12–2:01:22)</small></span></summary>
+    <div class="vbody">
+      <p>Section 10 secures a bucket: default SSE-S3 encryption on existing and new buckets, SSE-KMS with a key created in KMS, an HTTPS-only bucket policy using <code>aws:SecureTransport</code> (tested by removing the "s" from the URL), versioning with a second upload of the same image, and a replication rule to a new versioned destination bucket plus a one-time Batch Operations job for existing objects with a report and <code>manifest.json</code>. Section 11 explains edge caching and creates a CloudFront distribution with Origin Access Control, HTTPS redirect, recommended cache policy, WAF and all edge locations, then pastes the generated bucket policy and tests access. Section 12 builds a static website: domain at Squarespace delegated to a Route 53 hosted zone via NS records, a bucket with <code>index.html</code>, a CloudFront distribution with OAC, an ACM certificate validated with a Route 53 CNAME, the bucket policy, and a Route 53 alias A record to the distribution, with a note on 15–20 minutes of DNS propagation and the DNS Checker site. Pointers to the presenter's separate WAF and Route 53 videos are promotions and are skipped.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>SSE-S3 is the default; SSE-KMS adds your own key and its policy.</li><li><code>aws:SecureTransport</code> in a bucket policy blocks plain HTTP (use a Deny in production).</li><li>Versioning keeps old versions (the pre-versioning one is "null").</li><li>Replication needs versioning on both buckets and an IAM role; existing objects need a batch job.</li><li>CloudFront caches at the edge; OAC keeps the bucket private, with a policy scoped to the distribution ARN.</li><li>Website = S3 + CloudFront + ACM (DNS validation) + Route 53 alias record; registrar NS must point to Route 53.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=3912">1:05:12</a></td><td>Section 10 begins: how to secure S3; points 1–2: SSE-S3 and KMS encryption (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=3931">1:05:31</a></td><td>Points 3–5: in-transit encryption (HTTP vs HTTPS), versioning, replication job (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=3983">1:06:23</a></td><td>SSE-S3 on an existing bucket: bucket → Properties (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4008">1:06:48</a></td><td>Default encryption → Edit → SSE-S3 (enabled by default; check it) (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4034">1:07:14</a></td><td>Way 2: when creating a fresh bucket (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4059">1:07:39</a></td><td>SSE-S3 radio button at the bottom of Create bucket; all content encrypted (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4084">1:08:04</a></td><td>SSE-KMS: create your own cryptographic key in KMS (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4111">1:08:31</a></td><td>Enable SSE-KMS on the existing bucket (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4136">1:08:56</a></td><td>Properties → Default encryption → Edit → second radio button (SSE-KMS) (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4165">1:09:25</a></td><td>Choose an existing key from the drop-down, or enter a key ARN (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4190">1:09:50</a></td><td>"Create a KMS key" opens the KMS service (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4216">1:10:16</a></td><td>Key type symmetric/asymmetric, usage encrypt/decrypt → Next → key generated (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4242">1:10:42</a></td><td>Copy the key ARN, paste it; the same option exists for new buckets (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4268">1:11:08</a></td><td>In-transit encryption: every object has a URL (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4295">1:11:35</a></td><td>The object URL is https, but http also works (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4322">1:12:02</a></td><td>Recommendation: HTTPS only; disable HTTP (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4348">1:12:28</a></td><td>Permissions → Bucket policy → Edit; policy pasted from a notepad (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4374">1:12:54</a></td><td>Walk-through: Id, Effect Allow, any principal (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4400">1:13:20</a></td><td>Action GetObject on the public bucket; condition aws:SecureTransport (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4426">1:13:46</a></td><td>Only HTTPS answered ("false" to not enforce, corrected in ch 4); save; HTTPS URL works (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4452">1:14:12</a></td><td>Remove the "s": Access Denied (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4479">1:14:39</a></td><td>Object versioning: keep previous versions to recover them (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4506">1:15:06</a></td><td>Properties → Bucket Versioning, disabled by default (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4531">1:15:31</a></td><td>Edit → Enable; note about lifecycle rules; save (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4557">1:15:57</a></td><td>Open object1: the original image (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4582">1:16:22</a></td><td>Upload a new image (with a date) under the same name (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4609">1:16:49</a></td><td>Object → Versions tab: "null" version and the new one (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4634">1:17:14</a></td><td>Timestamps (22:59); open the new version (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4660">1:17:40</a></td><td>Old version kept; retrieve versions whenever needed (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4686">1:18:06</a></td><td>Batch replication: source and destination buckets (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4711">1:18:31</a></td><td>Upload test.json, temp.md, test.yml to the source (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4738">1:18:58</a></td><td>Create the destination bucket with a similar name (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4764">1:19:24</a></td><td>Versioning enabled; same encryption (same KMS key if used) (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4790">1:19:50</a></td><td>Create; source bucket → Management (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4815">1:20:15</a></td><td>Replication rules → Create replication rule; rule ID (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4842">1:20:42</a></td><td>Status enabled; scope: all objects in the bucket (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4868">1:21:08</a></td><td>Destination in this account: Browse → choose; IAM role: create new (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4893">1:21:33</a></td><td>Encryption: no KMS; additional options (RTC, metrics, delete markers, replica sync) (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4920">1:22:00</a></td><td>Save; prompt to run a one-time batch job for existing objects (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4946">1:22:26</a></td><td>Yes → Submit (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=4974">1:22:54</a></td><td>Completion report, permissions (create new role) → Save (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5000">1:23:20</a></td><td>Batch Operations page; job ID; status Preparing (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5026">1:23:46</a></td><td>Status Active; waiting for completion (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5051">1:24:11</a></td><td>Finished: objects in destination plus job logs and manifest.json (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5077">1:24:37</a></td><td>Logs saved in the destination; replication wrap-up (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5104">1:25:04</a></td><td>Section 11: CloudFront; bucket in the US, user in Asia-Pacific (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5129">1:25:29</a></td><td>Latency of crossing regions (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5155">1:25:55</a></td><td>Edge locations as temporary storage for static content (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5182">1:26:22</a></td><td>Requests go to the nearest edge location (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5207">1:26:47</a></td><td>First request fetched and cached; later requests served from the edge (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5259">1:27:39</a></td><td>Demo: reuse the existing bucket; policy updated after the distribution (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5284">1:28:04</a></td><td>Open CloudFront in a new tab; no distributions yet (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5311">1:28:31</a></td><td>Create distribution; origin domain = the bucket (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5338">1:28:58</a></td><td>Origin path optional; meaningful origin name (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5364">1:29:24</a></td><td>Origin access: Origin access control settings (recommended) (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5390">1:29:50</a></td><td>Public only if you really need it (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5418">1:30:18</a></td><td>Create new OAC; signing behavior: sign requests (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5445">1:30:45</a></td><td>Name already exists → suffix "2"; name OACs per project (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5470">1:31:10</a></td><td>Origin Shield default; default cache behavior (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5496">1:31:36</a></td><td>Redirect HTTP to HTTPS; allowed HTTP methods (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5522">1:32:02</a></td><td>GET and HEAD cached by default (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5547">1:32:27</a></td><td>Cache policy recommended for S3; origin request policy optional (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5574">1:32:54</a></td><td>Function associations optional; enable WAF (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5600">1:33:20</a></td><td>WAF filters bot traffic and cost; use all edge locations (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5625">1:33:45</a></td><td>CNAME skipped until the website section (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5651">1:34:11</a></td><td>SSL certificate skipped; HTTP/2 (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5677">1:34:37</a></td><td>Create distribution; yellow banner with the bucket policy (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5702">1:35:02</a></td><td>Paste into the bucket policy, removing the previous one (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5728">1:35:28</a></td><td>Policy: CloudFront service principal, the bucket, condition on the distribution (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5754">1:35:54</a></td><td>Save; distribution still deploying (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5779">1:36:19</a></td><td>After a few minutes: deployed, ID and last-modified shown (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5806">1:36:46</a></td><td>Enabled; copy the distribution domain name (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5833">1:37:13</a></td><td>Root URL: Access Denied (no default page); add the object key (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5859">1:37:39</a></td><td>Object loads via CloudFront; http redirects to https (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5886">1:38:06</a></td><td>Served from the nearest edge, over HTTPS, behind WAF (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5912">1:38:32</a></td><td>Wrap-up; pointer to a separate WAF video (promotion, skipped) (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5940">1:39:00</a></td><td>Section 12: static website with S3, CloudFront, ACM and Route 53 (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5966">1:39:26</a></td><td>The purchased domain is configured in Route 53 (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=5991">1:39:51</a></td><td>Everything from scratch; flow diagram (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6016">1:40:16</a></td><td>Sample domain and demo subdomain (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6041">1:40:41</a></td><td>Route 53 → CloudFront; bucket in a European region (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6067">1:41:07</a></td><td>Content cached at the edge nearest the user (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6093">1:41:33</a></td><td>Example: user in Australia served from an Australian edge (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6118">1:41:58</a></td><td>Request flow: domain bought from Squarespace (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6143">1:42:23</a></td><td>Name servers forward to the Route 53 hosted zone (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6169">1:42:49</a></td><td>A record points to the CloudFront distribution, then S3 (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6197">1:43:17</a></td><td>The domain in Squarespace (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6223">1:43:43</a></td><td>DNS settings vs domain name servers (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6250">1:44:10</a></td><td>Route 53 → hosted zone; how to create one (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6277">1:44:37</a></td><td>NS records created by AWS (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6303">1:45:03</a></td><td>Four NS values copied to Squarespace; they match (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6329">1:45:29</a></td><td>Other registrars (GoDaddy, SiteGround, Azure, GCP) have the same settings (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6383">1:46:23</a></td><td>Build order: bucket, CloudFront, Route 53 record (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6408">1:46:48</a></td><td>Create bucket demo1.&lt;domain&gt; (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6434">1:47:14</a></td><td>Defaults; bucket created (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6460">1:47:40</a></td><td>Upload index.html (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6485">1:48:05</a></td><td>Uploaded; next, CloudFront (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6512">1:48:32</a></td><td>Create a fresh distribution (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6538">1:48:58</a></td><td>Origin domain: the demo1 bucket; origin path optional (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6564">1:49:24</a></td><td>Origin access control rather than public (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6590">1:49:50</a></td><td>Create new OAC named like the bucket; sign requests (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6615">1:50:15</a></td><td>Bucket policy must be updated later; keep defaults (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6642">1:50:42</a></td><td>Redirect HTTP to HTTPS; GET and HEAD only (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6669">1:51:09</a></td><td>Recommended cache settings; no functions; enable WAF (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6695">1:51:35</a></td><td>All edge locations; a certificate is needed for the subdomain (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6721">1:52:01</a></td><td>Request certificate: public, FQDN demo1.&lt;domain&gt;, DNS validation (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6748">1:52:28</a></td><td>Parent domain's hosted zone already in Route 53 (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6774">1:52:54</a></td><td>Request; status pending validation (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6801">1:53:21</a></td><td>Create records in Route 53 (CNAME) (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6828">1:53:48</a></td><td>Third CNAME record visible in the zone (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6853">1:54:13</a></td><td>Status: Issued (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6880">1:54:40</a></td><td>Back in CloudFront: refresh, select the certificate (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6908">1:55:08</a></td><td>TLS 1.2, HTTP/2; create distribution; 3–5 minutes to deploy (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6935">1:55:35</a></td><td>Copy the policy; S3 → Permissions → edit bucket policy (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6961">1:56:01</a></td><td>Paste: only this distribution, only GetObject (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=6987">1:56:27</a></td><td>Saved; distribution deployed (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=7014">1:56:54</a></td><td>Copy the domain name, add /index.html (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=7040">1:57:20</a></td><td>Home page loads: CloudFront and S3 work (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=7066">1:57:46</a></td><td>Remaining: bridge the subdomain to CloudFront (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=7092">1:58:12</a></td><td>Route 53 → hosted zone → Create record → Simple routing (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=7119">1:58:39</a></td><td>Define simple record (pointer to a Route 53 video: promotion, skipped) (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=7145">1:59:05</a></td><td>demo1 A record, alias to the CloudFront distribution (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=7171">1:59:31</a></td><td>Record created; https://demo1.&lt;domain&gt;/index.html works (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=7196">1:59:56</a></td><td>DNS propagation actually took 15–20 minutes (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=7223">2:00:23</a></td><td>Be patient; the DNS Checker website (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=7249">2:00:49</a></td><td>Check propagation; summary of the project (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/A2N9OIun9dU?t=7275">2:01:15</a></td><td>Questions in the comments; end (<a href="#ch15">ch 15</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>ACM</dt><dd>AWS Certificate Manager: issues and renews TLS certificates; public ones are free.</dd>
+    <dt>Alias record</dt><dd>A Route 53 record that points a name at an AWS resource (CloudFront, S3 website, load balancer) and follows its changing IPs.</dd>
+    <dt>Alternate domain name (CNAME)</dt><dd>Your own domain name listed on a CloudFront distribution.</dd>
+    <dt>aws:SecureTransport</dt><dd>A policy condition key: true when the request came over HTTPS/TLS.</dd>
+    <dt>Batch Operations</dt><dd>An S3 feature that runs one action (copy, replicate, tag…) over a list of objects as a job, with a report.</dd>
+    <dt>Bucket Key</dt><dd>A bucket-level key that lets S3 call KMS far less often for SSE-KMS objects.</dd>
+    <dt>Cache hit / miss</dt><dd>Whether the edge already had the file (hit) or had to fetch it from the origin (miss).</dd>
+    <dt>CDN</dt><dd>Content delivery network: servers worldwide that cache content near users.</dd>
+    <dt>CloudFront</dt><dd>AWS's CDN.</dd>
+    <dt>Cross-Region Replication (CRR)</dt><dd>Automatic copying of new objects to a bucket in another region.</dd>
+    <dt>Default root object</dt><dd>The file CloudFront serves for the root URL <code>/</code>, usually <code>index.html</code>.</dd>
+    <dt>Delete marker</dt><dd>A placeholder that a plain delete adds on top of a versioned object; removing it restores the object.</dd>
+    <dt>Distribution</dt><dd>One CloudFront configuration with its own <code>d….cloudfront.net</code> name.</dd>
+    <dt>DNS</dt><dd>The system that turns names into IP addresses.</dd>
+    <dt>DNS validation</dt><dd>Proving domain control to ACM by creating a CNAME record it specifies.</dd>
+    <dt>Edge location</dt><dd>A CloudFront data centre in a city, close to users.</dd>
+    <dt>Encryption at rest / in transit</dt><dd>Data scrambled on disk / on the network.</dd>
+    <dt>Envelope encryption</dt><dd>Encrypting data with a data key, and the data key with a master (KMS) key.</dd>
+    <dt>Hosted zone</dt><dd>A Route 53 container for one domain's DNS records (public or private).</dd>
+    <dt>Invalidation</dt><dd>A request telling CloudFront to drop cached copies of paths.</dd>
+    <dt>KMS key</dt><dd>A key kept inside AWS KMS, used to encrypt data keys; governed by a key policy.</dd>
+    <dt>Name server (NS)</dt><dd>A DNS server that holds a domain's records; the registrar's NS setting says which ones.</dd>
+    <dt>Noncurrent version</dt><dd>An older version of an object after a newer one is uploaded.</dd>
+    <dt>Origin</dt><dd>Where CloudFront fetches content from (here, an S3 bucket).</dd>
+    <dt>Origin Access Control (OAC)</dt><dd>CloudFront's way to sign requests to a private S3 bucket; replaces OAI.</dd>
+    <dt>Registrar</dt><dd>The company where a domain name is bought (Squarespace, GoDaddy, Route 53…).</dd>
+    <dt>Replication rule</dt><dd>A bucket setting that copies new objects to another bucket automatically.</dd>
+    <dt>Route 53</dt><dd>AWS's DNS service: hosted zones, records, domain registration.</dd>
+    <dt>SNI</dt><dd>Server Name Indication: lets one IP serve many TLS certificates; CloudFront's default.</dd>
+    <dt>SSE-KMS</dt><dd>Server-side encryption with keys from AWS KMS.</dd>
+    <dt>SSE-S3</dt><dd>Server-side encryption with keys managed by S3 (AES-256); the default.</dd>
+    <dt>Static website</dt><dd>A site of fixed files (HTML, CSS, images, JS) with no server code.</dd>
+    <dt>TLS</dt><dd>Transport Layer Security: the encryption behind HTTPS (successor of SSL).</dd>
+    <dt>TTL</dt><dd>Time to live: how long a cache (CloudFront or DNS) may keep an answer.</dd>
+    <dt>Version ID</dt><dd>The unique ID of one version of an object; "null" for objects stored before versioning.</dd>
+    <dt>WAF</dt><dd>Web Application Firewall: rules that block unwanted HTTP requests at CloudFront.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>What does SSE-KMS give you that SSE-S3 doesn't, and what extra permission does a reader need?</summary><div><p>A key you control with a key policy, a CloudTrail record of each use, the ability to disable or rotate the key and share it across accounts. Readers need <code>kms:Decrypt</code> on the key as well as <code>s3:GetObject</code> (writers need <code>kms:GenerateDataKey</code>).</p></div></details>
+  <details class="q"><summary>What command makes an existing bucket default to SSE-KMS with key alias <code>alias/s3-demo</code> and a Bucket Key?</summary><div><p><code>aws s3api put-bucket-encryption --bucket B --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"aws:kms","KMSMasterKeyID":"alias/s3-demo"},"BucketKeyEnabled":true}]}'</code></p></div></details>
+  <details class="q"><summary>The video enforces HTTPS with an Allow + <code>aws:SecureTransport: true</code>. Why is a Deny with <code>false</code> better?</summary><div><p>The Allow version also grants public read over HTTPS, and only works because nothing else allows HTTP. A Deny on <code>aws:SecureTransport = false</code> grants nothing, overrides every Allow (IAM or bucket policy), and can be added safely to any bucket. Add <code>s3:TlsVersion &lt; 1.2</code> to block old TLS too.</p></div></details>
+  <details class="q"><summary>On a versioned bucket you run <code>aws s3 rm s3://B/report.pdf</code>. Is the file gone? How do you get it back?</summary><div><p>No. S3 adds a delete marker as the current version. List versions with <code>aws s3api list-object-versions --bucket B --prefix report.pdf</code>, then delete the marker: <code>aws s3api delete-object --bucket B --key report.pdf --version-id &lt;marker-id&gt;</code>.</p></div></details>
+  <details class="q"><summary>You created a replication rule but the 4 files already in the source aren't in the destination. Why, and what do you run?</summary><div><p>Rules only replicate objects written after the rule exists. Run S3 Batch Replication: answer "Yes, replicate existing objects" in the console, or <code>aws s3control create-job</code> with operation <code>S3ReplicateObject</code> and a manifest generator filtered on <code>EligibleForReplication</code>. Check <code>ReplicationStatus</code> with <code>head-object</code>.</p></div></details>
+  <details class="q"><summary>Why does <code>https://d111111abcdef8.cloudfront.net/</code> return AccessDenied while <code>/object1.png</code> works?</summary><div><p>The root URL asks S3 for an empty key. There is no such object, and since the OAC policy only grants <code>s3:GetObject</code> (no ListBucket), S3 answers 403. Set the distribution's Default root object to <code>index.html</code>.</p></div></details>
+  <details class="q"><summary>What does the <code>AWS:SourceArn</code> condition in the OAC bucket policy protect against?</summary><div><p>Without it, the policy would let the CloudFront service read the bucket on behalf of <i>any</i> distribution, including one in an attacker's account (the confused-deputy problem). The condition limits access to your own distribution's ARN.</p></div></details>
+  <details class="q"><summary>Your ACM certificate is Issued but doesn't appear in CloudFront's drop-down. Most likely reason?</summary><div><p>It was requested in a region other than us-east-1 (N. Virginia). CloudFront only uses certificates from us-east-1. Request it again there.</p></div></details>
+  <details class="q"><summary>Which records exist in the <code>example.org</code> hosted zone at the end of the project, and what does each do?</summary><div><p>NS (the four Route 53 name servers, copied to the registrar) and SOA (zone metadata), created by AWS; a CNAME <code>_….demo1</code> that proves domain control to ACM; and an alias A (and optionally AAAA) record <code>demo1</code> pointing at the CloudFront distribution.</p></div></details>
+  <details class="q"><summary>You uploaded a new <code>index.html</code>, but visitors still see the old page. What command fixes it now, and what prevents it next time?</summary><div><p><code>aws cloudfront create-invalidation --distribution-id E… --paths "/index.html"</code> (or <code>"/*"</code>). Next time: short <code>Cache-Control</code> on HTML (e.g. <code>max-age=300</code>) and versioned file names with long cache for CSS/JS.</p></div></details>
+  <details class="q"><summary>Name three differences between an S3 website endpoint and CloudFront + OAC.</summary><div><p>The website endpoint needs a public bucket, serves only HTTP (no TLS on your domain), and has no edge cache; CloudFront + OAC keeps the bucket private, serves HTTPS with an ACM certificate, caches globally and adds WAF. The website endpoint does have built-in index documents in every folder and redirect rules.</p></div></details>
+  <details class="q"><summary>The site doesn't resolve an hour after you created the alias record. What do you check first?</summary><div><p><code>dig NS example.org +short</code>: the name servers the world sees must be the four in the hosted zone's NS record. If they're still the registrar's, fix the registrar's name-server setting and wait. Then <code>dig demo1.example.org +short</code> and dnschecker.org.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/A2N9OIun9dU?t=3912">AWS S3 Full Course | From Beginner to Expert | Deploy Real-Time Projects on AWS - Part 22</a><small>Rahul Wagh · YouTube · video · source of this page (1:05:12–2:01:22)</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/serv-side-encryption.html">Protecting data with server-side encryption</a><small>Amazon S3 User Guide · SSE-S3, SSE-KMS, DSSE-KMS, SSE-C</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-key.html">Reducing the cost of SSE-KMS with Amazon S3 Bucket Keys</a><small>Amazon S3 User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/kms/latest/developerguide/create-keys.html">Create a KMS key</a><small>AWS KMS Developer Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/security-best-practices.html">Security best practices for Amazon S3</a><small>Amazon S3 User Guide · includes the aws:SecureTransport Deny</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html">Retaining multiple versions of objects with S3 Versioning</a><small>Amazon S3 User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/replication.html">Replicating objects within and across Regions</a><small>Amazon S3 User Guide · replication rules and IAM role</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-batch-replication-batch.html">Replicating existing objects with Batch Replication</a><small>Amazon S3 User Guide · the one-time batch job</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html">Restrict access to an Amazon S3 origin</a><small>Amazon CloudFront Developer Guide · OAC, bucket policy, KMS key policy</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-cache-policies.html">Use managed cache policies</a><small>Amazon CloudFront Developer Guide · CachingOptimized ID</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/DefaultRootObject.html">Specify a default root object</a><small>Amazon CloudFront Developer Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cnames-and-https-requirements.html">Requirements for using SSL/TLS certificates with CloudFront</a><small>Amazon CloudFront Developer Guide · us-east-1 rule</small></li>
+    <li><a href="https://docs.aws.amazon.com/acm/latest/userguide/dns-validation.html">AWS Certificate Manager DNS validation</a><small>ACM User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/routing-to-cloudfront-distribution.html">Routing traffic to an Amazon CloudFront distribution by using your domain name</a><small>Amazon Route 53 Developer Guide · alias records</small></li>
+    <li><a href="https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/migrate-dns-domain-in-use.html">Making Route 53 the DNS service for a domain that's in use</a><small>Amazon Route 53 Developer Guide · NS at the registrar</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/WebsiteHosting.html">Hosting a static website using Amazon S3</a><small>Amazon S3 User Guide · website endpoints (chapter 14)</small></li>
+    <li><a href="https://docs.aws.amazon.com/general/latest/gr/s3.html">Amazon S3 endpoints and quotas</a><small>AWS General Reference · website endpoint hosted zone IDs</small></li>
+    <li><a href="https://aws.amazon.com/cloudfront/pricing/">Amazon CloudFront pricing</a><small>AWS · free tier and per-GB prices</small></li>
+    <li><a href="https://aws.amazon.com/route53/pricing/">Amazon Route 53 pricing</a><small>AWS · hosted zones and queries</small></li>
+    <li><a href="https://aws.amazon.com/waf/pricing/">AWS WAF pricing</a><small>AWS · web ACLs, rules, requests</small></li>
+    <li><a href="https://aws.amazon.com/kms/pricing/">AWS KMS pricing</a><small>AWS · keys and requests</small></li>
+    <li><a href="https://dnschecker.org/">DNS Checker</a><small>the DNS propagation site shown in the video</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="s3.html"><small>← Previous</small><b>S3 storage</b></a>
+  <a class="next" href="cloudformation.html"><small>Next →</small><b>CloudFormation</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the video listed under References, written for complete beginners. All credit for the original teaching goes to the creator. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,1589 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Project: DevOps mega project on EKS · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Build an Amazon EKS cluster step by step with eksctl (or Terraform): IAM user and AWS CLI, cluster without node group, IAM OIDC provider, managed node group, kubeconfig contexts; then ECR, the EBS CSI driver, the AWS Load Balancer Controller, a full Jenkins + Argo CD pipeline modelled on the Wanderlust mega project, monitoring, cost and complete teardown.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c5)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 3 · Kubernetes Advanced &amp; Operations</a><span>/</span>Project: DevOps mega project on EKS</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 3 · Lesson 12</div>
+  <h1>Take the app to <em>Amazon</em> EKS</h1>
+  <p class="lede">Local clusters are free and forgiving. A cloud cluster has real machines, real networks, real permissions and a real bill. This lesson builds an <b>Amazon EKS</b> cluster exactly the way the video does: an IAM user and the AWS CLI, <code>eksctl</code> to create the control plane, an <b>OIDC provider</b> so Pods can get AWS permissions, and a managed <b>node group</b>. It then finishes the job the video hands off to a separate course: images in <b>ECR</b>, disks from the <b>EBS CSI driver</b>, an internet-facing load balancer from the <b>AWS Load Balancer Controller</b>, the chat app from the previous lesson deployed behind it, and the <b>DevSecOps + GitOps pipeline</b> of the "Wanderlust" mega project (Jenkins, Trivy, OWASP, SonarQube, Argo CD). It ends with a cost table and a teardown you must not skip.</p>
+  <div class="meta"><span class="prio rec">Recommended</span><span class="chip">16 chapters</span><span class="chip">~110 min read</span><span class="chip">no experience needed</span><span class="chip">5 diagrams</span><span class="chip">EKS 1.37 · eksctl 0.233 · Terraform EKS module v21</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/W04brGNgxN4?t=40780"><img src="https://i.ytimg.com/vi/W04brGNgxN4/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 11:42:52 · Hindi/Hinglish (translated) · this lesson uses 11:19:40 → 11:41:16: the EKS mega project section (the outro and course announcement after it are left out)</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>EKS and the mega project</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Cost, plan and prerequisites</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Install AWS CLI, kubectl, eksctl, Helm</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>IAM user, access keys, aws configure</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Create the cluster with eksctl</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>OIDC provider and the node group</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>kubeconfig and switching clusters</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>The same cluster with Terraform</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>ECR: a private image registry</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Disks: the EBS CSI driver</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>AWS Load Balancer Controller</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Deploy the chat app on EKS</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>The pipeline: Jenkins + Argo CD</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch14"><span class="n">14</span>Monitoring the EKS cluster</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch15"><span class="n">15</span>Troubleshooting and interviews</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch16"><span class="n">16</span>Teardown and the bill</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The big picture</div><h2>What EKS is, and what the "mega project" builds</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What "managed Kubernetes" means and which half of the cluster AWS runs for you</li><li>The mega project's stack: EKS, Jenkins, OWASP, Trivy, SonarQube, Docker, email, Argo CD, Helm, Prometheus, Grafana</li><li>What the video section actually shows, and what this page adds so you can finish</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=40783">TrainWithShubham · 11:19:43</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=40811">TrainWithShubham · 11:20:11</a></div>
+
+  <p>In the previous lesson you built clusters yourself, on your laptop or on one EC2 server. <b>EKS</b> (<b>Elastic Kubernetes Service</b>) is Amazon's <b>managed Kubernetes</b>. "Managed" means AWS runs the <b>control plane</b> for you: the API server, etcd, the controller manager and the scheduler, spread over several data centres, patched and backed up. "You don't need to take that load; you just set up the cluster and deploy your application." You still own the <b>worker nodes</b> (EC2 machines in your account), the network they live in, and everything you deploy.</p>
+  <div class="story"><p>Running your own cluster is like owning a house: you fix the boiler and the roof. EKS is like renting a flat in a managed building: the landlord keeps the lifts, the wiring and the front desk working (the control plane). You still furnish your flat, lock your door and pay rent every month (your nodes, your apps, the hourly bill).</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Shared responsibility in EKS: the control plane with API server, etcd, scheduler and controller manager runs in an AWS-owned account across availability zones; your AWS account contains a VPC with subnets in two availability zones where your managed node group EC2 instances run kubelet and your Pods; kubectl on your machine talks to the public API endpoint">
+      <defs><marker id="pe-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="20" width="300" height="140" rx="14" class="d-soft"/>
+      <text x="36" y="44" class="d-th">AWS-MANAGED (you never see these)</text>
+      <rect x="36" y="58" width="128" height="40" rx="8" class="d-box"/><text x="100" y="83" text-anchor="middle" class="d-t">API server</text>
+      <rect x="176" y="58" width="128" height="40" rx="8" class="d-box"/><text x="240" y="83" text-anchor="middle" class="d-t">etcd</text>
+      <rect x="36" y="106" width="128" height="40" rx="8" class="d-box"/><text x="100" y="131" text-anchor="middle" class="d-t">scheduler</text>
+      <rect x="176" y="106" width="128" height="40" rx="8" class="d-box"/><text x="240" y="131" text-anchor="middle" class="d-t">controller mgr</text>
+      <rect x="380" y="20" width="300" height="290" rx="14" class="d-box d-dash"/>
+      <text x="396" y="44" class="d-th">YOUR ACCOUNT · VPC 192.168.0.0/16</text>
+      <rect x="396" y="60" width="130" height="236" rx="10" class="d-box"/><text x="461" y="82" text-anchor="middle" class="d-tb">AZ ap-south-1a</text>
+      <rect x="534" y="60" width="130" height="236" rx="10" class="d-box"/><text x="599" y="82" text-anchor="middle" class="d-tb">AZ ap-south-1b</text>
+      <rect x="408" y="96" width="106" height="84" rx="8" class="d-soft"/><text x="461" y="120" text-anchor="middle" class="d-tb">node 1</text><text x="461" y="140" text-anchor="middle" class="d-ts">EC2 t3.medium</text><text x="461" y="160" text-anchor="middle" class="d-tm">kubelet</text>
+      <rect x="546" y="96" width="106" height="84" rx="8" class="d-soft"/><text x="599" y="120" text-anchor="middle" class="d-tb">node 2</text><text x="599" y="140" text-anchor="middle" class="d-ts">EC2 t3.medium</text><text x="599" y="160" text-anchor="middle" class="d-tm">kubelet</text>
+      <rect x="408" y="196" width="106" height="40" rx="8" class="d-box"/><text x="461" y="221" text-anchor="middle" class="d-ts">your Pods</text>
+      <rect x="546" y="196" width="106" height="40" rx="8" class="d-box"/><text x="599" y="221" text-anchor="middle" class="d-ts">your Pods</text>
+      <text x="461" y="270" text-anchor="middle" class="d-ts">subnets, NAT,</text><text x="599" y="270" text-anchor="middle" class="d-ts">route tables</text>
+      <path d="M320,100 C350,100 360,138 406,138" class="d-hue" marker-end="url(#pe-ar1)"/><text x="324" y="180" class="d-tm">ENIs into</text><text x="324" y="196" class="d-tm">your VPC</text>
+      <rect x="20" y="230" width="200" height="66" rx="10" class="d-box"/><text x="120" y="256" text-anchor="middle" class="d-tb">your machine</text><text x="120" y="276" text-anchor="middle" class="d-tm">kubectl, eksctl, aws</text>
+      <path d="M120,230 L110,162" class="d-line" marker-end="url(#pe-ar1)"/><text x="126" y="206" class="d-tm">HTTPS :443</text>
+    </svg>
+    <figcaption>Who runs what. That's why <code>kubectl get nodes</code> on EKS shows only your worker nodes, never a control-plane node (chapter 6). AWS charges a flat hourly fee for the control plane; you pay separately for each node, disk, NAT gateway and load balancer.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The mega project</h3>
+  <p>The speaker describes the end-to-end project the video builds towards: a three-tier application on EKS with</p>
+  <div class="lstack">
+    <div class="layer" style="--hue:var(--c1)"><span class="ln">1</span><span class="lt"><b>CI with DevSecOps</b><span>Jenkins runs the pipeline: OWASP Dependency-Check (vulnerable libraries), Trivy (vulnerable files and images), SonarQube (code quality), Docker build and push, email notifications.</span></span><em>Jenkins</em></div>
+    <div class="layer" style="--hue:var(--c2)"><span class="ln">2</span><span class="lt"><b>CD with GitOps</b><span>Argo CD watches the Git repository and makes the cluster match the manifests in it.</span></span><em>Argo CD</em></div>
+    <div class="layer" style="--hue:var(--c3)"><span class="ln">3</span><span class="lt"><b>Monitoring</b><span>Prometheus and Grafana installed with Helm, as in the previous lesson.</span></span><em>Helm</em></div>
+    <div class="layer" style="--hue:var(--c4)"><span class="ln">4</span><span class="lt"><b>The cluster</b><span>EKS. "Its small requirement: you should know how to create an EKS cluster." That's what the video section teaches.</span></span><em>eksctl</em></div>
+  </div>
+  <p>The project's repository is <a href="https://github.com/LondheShubham153/Wanderlust-Mega-Project">github.com/LondheShubham153/Wanderlust-Mega-Project</a>: "Wanderlust", a MERN-stack travel blog (MongoDB, Express, React, Node.js, plus Redis), whose README holds "every command from A to Z".</p>
+
+  <h3><span class="dot"></span>What the video shows, and what this page adds</h3>
+  <p>The video stops after the cluster is built: YouTube caps uploads at 12 hours and this live stream had already run past that, so the speaker moved the rest of the project (about four hours) to a separate free course. To make this page a complete build guide, the later chapters fill that gap from the project's public repository and from AWS's official documentation. Each chapter says which is which.</p>
+  <div class="tbl"><table>
+    <tr><th>Step</th><th>In the video</th><th>On this page</th></tr>
+    <tr><td>AWS CLI, IAM user, access keys, <code>aws configure</code></td><td>yes</td><td>ch 3–4, plus safer options</td></tr>
+    <tr><td><code>eksctl create cluster --without-nodegroup</code>, CloudFormation</td><td>yes</td><td>ch 5</td></tr>
+    <tr><td>IAM OIDC provider, <code>eksctl create nodegroup</code>, SSH key</td><td>yes</td><td>ch 6</td></tr>
+    <tr><td><code>update-kubeconfig</code>, switching between KIND and EKS</td><td>yes</td><td>ch 7</td></tr>
+    <tr><td>Terraform version of the cluster</td><td>no</td><td>ch 8 (validated)</td></tr>
+    <tr><td>ECR, EBS CSI driver, Load Balancer Controller, app deploy</td><td>no</td><td>ch 9–12 (AWS docs)</td></tr>
+    <tr><td>Jenkins + Trivy + OWASP + SonarQube + Argo CD pipeline</td><td>named only</td><td>ch 13 (from the Wanderlust repo)</td></tr>
+    <tr><td>Prometheus/Grafana on EKS</td><td>named only</td><td>ch 14</td></tr>
+    <tr><td>Cost and teardown</td><td>no</td><td>ch 2 and 16</td></tr>
+  </table></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Before you start</div><h2>Cost, plan and prerequisites</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What an EKS cluster costs per hour, line by line</li><li>Where to run the commands from</li><li>The order of everything you'll build</li></ul></div>
+
+  <div class="note careful"><span class="k">Cost warning: read before running anything</span><p><b>EKS is not in the AWS free tier.</b> As the speaker says: "Forget the free tier, EKS is a paid service." From the moment <code>eksctl create cluster</code> finishes until you run the teardown in chapter 16, you pay every hour, even if nothing runs on it. Set an <b>AWS Budget</b> with an email alert (Billing console → Budgets → Create budget → a monthly cost budget of, say, $20) before you begin, and do the whole lesson in one sitting.</p></div>
+  <div class="tbl"><table>
+    <tr><th>Item</th><th>Rough price (on-demand, approximate; check the pricing pages for your Region)</th></tr>
+    <tr><td>EKS control plane</td><td><b>$0.10 per hour</b> per cluster in standard support (about $73/month). A version in extended support costs $0.60/hour.</td></tr>
+    <tr><td>2 × t3.medium nodes</td><td>about $0.04–0.05 per hour each</td></tr>
+    <tr><td>NAT gateway (eksctl creates one by default)</td><td>about $0.05 per hour plus data processed</td></tr>
+    <tr><td>Application Load Balancer (chapter 11–12)</td><td>about $0.02–0.03 per hour plus usage units</td></tr>
+    <tr><td>EBS volumes (node disks + MongoDB)</td><td>a few cents per GB-month</td></tr>
+    <tr><td>Jenkins/admin EC2 instance (if you use one)</td><td>t3.large about $0.09 per hour</td></tr>
+    <tr><td><b>Total while it all runs</b></td><td><b>roughly $0.30–0.45 per hour, i.e. $7–11 per day</b></td></tr>
+  </table></div>
+  <p>Figures are estimates for orientation, not quotes; the only exact one is the EKS control-plane fee from the <a href="https://aws.amazon.com/eks/pricing/">EKS pricing page</a>.</p>
+
+  <h3><span class="dot"></span>Where to run the commands</h3>
+  <p>The speaker runs everything from an <b>Ubuntu EC2 server</b> (the same one that hosted his KIND cluster), which is also how the Wanderlust README works: one "master machine" (t2.large, 29 GB disk) hosts Jenkins, SonarQube, eksctl and kubectl. You can just as well use your laptop for chapters 3–12; you only need a server for Jenkins in chapter 13.</p>
+  <h3><span class="dot"></span>The build order</h3>
+  <ol class="steps">
+    <li><b>Tools</b>: AWS CLI, kubectl, eksctl, Helm (ch 3).</li>
+    <li><b>Identity</b>: an IAM user with access keys, <code>aws configure</code> (ch 4).</li>
+    <li><b>Control plane</b>: <code>eksctl create cluster --without-nodegroup</code>, 10–20 minutes (ch 5).</li>
+    <li><b>OIDC provider + node group</b>: two worker nodes join (ch 6).</li>
+    <li><b>kubectl access</b> and contexts (ch 7). Or steps 3–5 in Terraform (ch 8).</li>
+    <li><b>Platform add-ons</b>: ECR, EBS CSI driver, Load Balancer Controller (ch 9–11).</li>
+    <li><b>App</b>: the chat app behind an ALB (ch 12).</li>
+    <li><b>Pipeline</b>: Jenkins CI + Argo CD (ch 13), <b>monitoring</b> (ch 14).</li>
+    <li><b>Teardown</b> (ch 16). Don't skip it.</li>
+  </ol>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Tools</div><h2>Install the AWS CLI, kubectl, eksctl and Helm</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What each tool does</li><li>Install commands for Ubuntu (x86-64) and macOS</li><li>How to check each one</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=40862">TrainWithShubham · 11:21:02</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=40888">TrainWithShubham · 11:21:28</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41207">TrainWithShubham · 11:26:47</a></div>
+
+  <p>The speaker opens the AWS console, searches "EKS", and shows the <b>Clusters</b> page with its <b>Create cluster</b> button: "You can create a cluster from the UI too, but it's not the best approach." Clicking through a console can't be repeated exactly, reviewed or versioned. Command-line tools can. He uses the <b>AWS CLI</b> ("a command-line interface from which you can create clusters, ECS containers, EC2 instances, S3 buckets, anything") and <b>eksctl</b>, the official CLI for EKS ("Elastic Kubernetes Service has its own controller too"). You already have <b>kubectl</b>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Install</span>AWS CLI version 2 on Ubuntu x86-64 (the commands from AWS's install page, which the speaker copies).</p>
+    <div class="code"><pre><code>sudo apt-get update &amp;&amp; sudo apt-get install -y unzip
+curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+unzip awscliv2.zip
+sudo ./aws/install
+aws --version
+
+<span class="c"># macOS: download and run the official .pkg, or</span>
+brew install awscli</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>unzip</dt><dd>the installer is a zip file; the speaker notes you must install <code>unzip</code> first (<code>sudo apt install unzip</code>)</dd><dt>curl … -o awscliv2.zip</dt><dd>download the official bundle</dd><dt>sudo ./aws/install</dt><dd>installs to <code>/usr/local/aws-cli</code> and links <code>/usr/local/bin/aws</code></dd></dl>
+    <p class="result"><b>You'll see:</b> <code>aws-cli/2.x.x Python/3.x Linux/… exe/x86_64.ubuntu…</code></p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Install</span>eksctl (latest release) and Helm.</p>
+    <div class="code"><pre><code><span class="c"># eksctl, Linux x86-64</span>
+ARCH=amd64; PLATFORM=$(uname -s)_$ARCH
+curl -sLO "https://github.com/eksctl-io/eksctl/releases/latest/download/eksctl_$PLATFORM.tar.gz"
+tar -xzf eksctl_$PLATFORM.tar.gz -C /tmp &amp;&amp; rm eksctl_$PLATFORM.tar.gz
+sudo install -m 0755 /tmp/eksctl /usr/local/bin/eksctl
+eksctl version
+
+<span class="c"># macOS</span>
+brew install eksctl
+
+<span class="c"># Helm 4 (any OS with bash)</span>
+curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 | bash
+helm version --short</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>uname -s</dt><dd>prints <code>Linux</code>, so the file is <code>eksctl_Linux_amd64.tar.gz</code></dd><dt>releases/latest/download</dt><dd>GitHub's link to the newest release (eksctl moved from <code>weaveworks/</code> to <code>eksctl-io/</code>; old links redirect)</dd><dt>tar -xzf … -C /tmp</dt><dd>unpack the archive into <code>/tmp</code></dd><dt>| bash</dt><dd>run the Helm installer directly (same script as the previous lesson)</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>0.233.0</code> for eksctl (December 2026; the video had an older 0.19x release) and <code>v4.3.2+g…</code> for Helm. Check kubectl with <code>kubectl version --client</code>; keep it within one minor version of the cluster (1.36–1.38 for an EKS 1.37 cluster).</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Identity</div><h2>An IAM user, access keys, and <code>aws configure</code></h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What IAM is and why the CLI needs a user</li><li>The console click-path the speaker follows</li><li><code>aws configure</code>, the Mumbai Region, and proving it works</li><li>Safer alternatives for real accounts</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=40940">TrainWithShubham · 11:22:20</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41020">TrainWithShubham · 11:23:40</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41099">TrainWithShubham · 11:24:59</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41154">TrainWithShubham · 11:25:54</a></div>
+
+  <p>The CLI must prove to AWS who it is. AWS's service for identities and permissions is <b>IAM</b> (<b>Identity and Access Management</b>). The speaker creates an IAM <b>user</b> in his account, gives it permissions, and hands that user's <b>access keys</b> (a key ID and a secret, like a user name and password for programs) to his server. "Why am I doing this? So the server can act on my AWS account."</p>
+  <ol class="steps">
+    <li>AWS console → search <b>IAM</b> → <b>Users</b> → <b>Create user</b>. User name: <code>eks-tws-user</code>. <b>Next</b>.</li>
+    <li><b>Permissions options: Attach policies directly</b> → tick <b>AdministratorAccess</b>. "Either search for the EKS permissions and give all of them, or give administrator access, which covers every service": EKS also needs a VPC, EC2 instances, CloudFormation and IAM roles. <b>Next</b> → <b>Create user</b>.</li>
+    <li>Open the user → <b>Security credentials</b> tab → <b>Create access key</b>.</li>
+    <li>Use case: <b>Command Line Interface (CLI)</b> → tick "I understand the above recommendation and want to proceed to create an access key" → <b>Next</b> → no description tag needed → <b>Create access key</b>.</li>
+    <li>You now see two values: the <b>Access key</b> (starts with <code>AKIA</code>) and the <b>Secret access key</b>. Copy both now; the secret is never shown again.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Store the keys and default settings for the CLI, then test them.</p>
+    <div class="code"><pre><code>aws configure
+<span class="c"># AWS Access Key ID [None]: AKIA................</span>
+<span class="c"># AWS Secret Access Key [None]: ****************************************</span>
+<span class="c"># Default region name [None]: ap-south-1</span>
+<span class="c"># Default output format [None]:            (Enter = none)</span>
+
+aws sts get-caller-identity
+aws s3 ls</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws configure</dt><dd>asks four questions and writes <code>~/.aws/credentials</code> (keys) and <code>~/.aws/config</code> (Region, output)</dd><dt>ap-south-1</dt><dd>the <b>Mumbai</b> Region, where the speaker creates all his course resources. Choose the Region nearest you; it's optional here because eksctl takes <code>--region</code> anyway</dd><dt>output format</dt><dd><code>json</code>, <code>table</code>, <code>text</code> or empty (json)</dd><dt>sts get-caller-identity</dt><dd>"who am I?": prints your account ID and user ARN. Works even with zero permissions, so it's the cleanest test</dd><dt>aws s3 ls</dt><dd>the speaker's test: lists your S3 buckets. If it prints them, "my EC2 instance is configured with my AWS account"</dd></dl>
+    <p class="result"><b>You'll see:</b></p>
+    <div class="code"><pre><code>{
+    "UserId": "AIDA...............",
+    "Account": "111122223333",
+    "Arn": "arn:aws:iam::111122223333:user/eks-tws-user"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="note careful"><span class="k">Careful: long-lived admin keys</span><ul><li>An <code>AdministratorAccess</code> key on a server is the keys to your whole account. If the server or the key leaks (a screenshot, a Git commit), anyone can run up a huge bill. Fine for a short lab; delete the key in chapter 16.</li><li>Better for real use: sign in with <b>IAM Identity Center</b> and <code>aws configure sso</code> (short-lived credentials), or give an EC2 admin box an <b>IAM role</b> (instance profile) instead of keys. The Wanderlust README does the latter for its Jenkins worker: "Create an IAM role with administrator access, attach it to the Jenkins worker: Actions → Security → Modify IAM role."</li><li>Never commit <code>~/.aws/credentials</code>; enable MFA on the account's root user.</li></ul></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Control plane</div><h2>Create the cluster with eksctl</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>eksctl create cluster</code> with a name, Region, version and <code>--without-nodegroup</code></li><li>Which Kubernetes versions EKS offers, and what extended support costs</li><li>What eksctl builds through CloudFormation (VPC, subnets, gateways, 32 resources)</li><li>The same cluster as a reviewable config file</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41235">TrainWithShubham · 11:27:15</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41288">TrainWithShubham · 11:28:08</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41444">TrainWithShubham · 11:30:44</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41809">TrainWithShubham · 11:36:49</a></div>
+
+  <p>"Just like <code>kind create cluster</code>, it's <code>eksctl create cluster</code>." The speaker names the cluster <code>tws-cluster</code> ("calling it eks-tws would be silly, it's obviously an EKS cluster"), puts it in Mumbai, and creates it <b>without a node group</b>: only the control plane first, nodes in the next chapter.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create an EKS control plane (and its network) in Mumbai, with no worker nodes yet.</p>
+    <div class="code"><pre><code>eksctl create cluster \
+  --name=tws-cluster \
+  --region=ap-south-1 \
+  --version=1.37 \
+  --without-nodegroup</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--name</dt><dd>cluster name; also used to name the CloudFormation stacks (<code>eksctl-tws-cluster-cluster</code>)</dd><dt>--region</dt><dd>where to build it</dd><dt>--version</dt><dd>Kubernetes minor version. The video used <b>1.31</b>, then EKS's newest while upstream had 1.32. In December 2026 EKS standard support covers <b>1.35, 1.36 and 1.37</b>; 1.32–1.34 are in paid extended support. Pick the newest</dd><dt>--without-nodegroup</dt><dd>"creates only the cluster, its control plane; no nodes attached initially"</dd></dl>
+    <p class="result"><b>You'll see</b> (10–20 minutes, "depending on the machine types"):</p>
+    <div class="code"><pre><code>[ℹ]  eksctl version 0.233.0
+[ℹ]  using region ap-south-1
+[ℹ]  setting availability zones to [ap-south-1a ap-south-1c ap-south-1b]
+[ℹ]  subnets for ap-south-1a - public:192.168.0.0/19 private:192.168.96.0/19
+...
+[ℹ]  building cluster stack "eksctl-tws-cluster-cluster"
+[ℹ]  deploying stack "eksctl-tws-cluster-cluster"
+[ℹ]  waiting for CloudFormation stack "eksctl-tws-cluster-cluster"
+[ℹ]  recommended policies were found for "vpc-cni" addon, but since OIDC is disabled on the cluster, eksctl cannot configure the requested permissions
+[ℹ]  creating addon
+[ℹ]  successfully created addon
+[✔]  saved kubeconfig as "/home/ubuntu/.kube/config"
+[✔]  EKS cluster "tws-cluster" in "ap-south-1" region is ready</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>The speaker sees the "recommended policies were found for vpc-cni addon" note and says "no problem". It means: the VPC CNI (the plugin that gives Pods real VPC IP addresses) would prefer its own IAM role, which needs OIDC, which we turn on in the next chapter. He adds that you can attach more <b>add-ons</b> to a cluster (EKS offers many, including observability agents) and enable <b>OIDC</b>, "OpenID Connect".</p>
+
+  <h3><span class="dot"></span>What eksctl actually built</h3>
+  <p>"By the way, how does eksctl build a cluster? With <b>CloudFormation</b>." CloudFormation is AWS's own infrastructure-as-code service: a template lists resources, and AWS creates them as one <b>stack</b>. In the console, <b>CloudFormation → Stacks → eksctl-tws-cluster-cluster → Resources</b> shows "total 32 things": the control plane, its security group, ingress rules, an internet gateway, the VPC, route tables, subnets, a NAT gateway and more. <b>Stack actions → View in Application Composer</b> draws them as a diagram.</p>
+  <figure class="figure">
+    <svg viewBox="0 0 700 340" role="img" aria-label="What eksctl creates: a VPC 192.168.0.0/16 across three availability zones, each with a public subnet routed to an internet gateway and a private subnet routed to a single NAT gateway; the EKS control plane attaches network interfaces; node groups go in the subnets; load balancers go in the public subnets">
+      <defs><marker id="pe-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="250" y="12" width="200" height="40" rx="8" class="d-soft"/><text x="350" y="37" text-anchor="middle" class="d-tb">Internet gateway</text>
+      <rect x="20" y="66" width="660" height="260" rx="14" class="d-box d-dash"/>
+      <text x="36" y="88" class="d-th">VPC 192.168.0.0/16 (stack eksctl-tws-cluster-cluster)</text>
+      <rect x="36" y="100" width="200" height="94" rx="10" class="d-soft"/><text x="136" y="122" text-anchor="middle" class="d-tb">public subnet · AZ a</text><text x="136" y="142" text-anchor="middle" class="d-tm">192.168.0.0/19</text><text x="136" y="162" text-anchor="middle" class="d-ts">route 0.0.0.0/0 → IGW</text><text x="136" y="180" text-anchor="middle" class="d-ts">NAT gateway lives here</text>
+      <rect x="250" y="100" width="200" height="94" rx="10" class="d-soft"/><text x="350" y="122" text-anchor="middle" class="d-tb">public subnet · AZ b</text><text x="350" y="142" text-anchor="middle" class="d-tm">192.168.32.0/19</text><text x="350" y="162" text-anchor="middle" class="d-ts">ALBs go here</text>
+      <rect x="464" y="100" width="200" height="94" rx="10" class="d-soft"/><text x="564" y="122" text-anchor="middle" class="d-tb">public subnet · AZ c</text><text x="564" y="142" text-anchor="middle" class="d-tm">192.168.64.0/19</text><text x="564" y="162" text-anchor="middle" class="d-ts">tag kubernetes.io/role/elb</text>
+      <rect x="36" y="210" width="200" height="100" rx="10" class="d-box"/><text x="136" y="232" text-anchor="middle" class="d-tb">private subnet · AZ a</text><text x="136" y="252" text-anchor="middle" class="d-tm">192.168.96.0/19</text><text x="136" y="272" text-anchor="middle" class="d-ts">route 0.0.0.0/0 → NAT</text><text x="136" y="292" text-anchor="middle" class="d-ts">control-plane ENIs</text>
+      <rect x="250" y="210" width="200" height="100" rx="10" class="d-box"/><text x="350" y="232" text-anchor="middle" class="d-tb">private subnet · AZ b</text><text x="350" y="252" text-anchor="middle" class="d-tm">192.168.128.0/19</text><text x="350" y="272" text-anchor="middle" class="d-ts">private node groups</text>
+      <rect x="464" y="210" width="200" height="100" rx="10" class="d-box"/><text x="564" y="232" text-anchor="middle" class="d-tb">private subnet · AZ c</text><text x="564" y="252" text-anchor="middle" class="d-tm">192.168.160.0/19</text><text x="564" y="272" text-anchor="middle" class="d-ts">internal LBs</text>
+      <line x1="350" y1="52" x2="350" y2="98" class="d-hue" marker-end="url(#pe-ar2)"/>
+      <path d="M136,208 L136,196" class="d-line d-dash" marker-end="url(#pe-ar2)"/>
+    </svg>
+    <figcaption>The default network eksctl builds (one subnet pair per Availability Zone; the exact AZs and ranges vary). Public subnets route to the internet gateway; private subnets reach out through a single NAT gateway. eksctl tags the subnets so the Load Balancer Controller (chapter 11) knows where to put load balancers. eksctl's default node groups use the public subnets; add <code>--node-private-networking</code> to put nodes in the private ones.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Better: the same cluster as a file</h3>
+  <p>Flags are easy to mistype and hard to review. eksctl also reads a <code>ClusterConfig</code> file that you can keep in Git. This one creates the cluster, OIDC and the node group of chapter 6 in one go:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>cluster.yaml</code>: control plane, OIDC provider, core add-ons and a two-node managed node group.</p>
+    <div class="code"><pre><code>apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: tws-cluster
+  region: ap-south-1
+  version: "1.37"
+
+iam:
+  withOIDC: true
+
+addons:
+  - name: vpc-cni
+  - name: coredns
+  - name: kube-proxy
+  - name: eks-pod-identity-agent
+
+managedNodeGroups:
+  - name: tws-cluster-ng
+    instanceType: t3.medium
+    desiredCapacity: 2
+    minSize: 2
+    maxSize: 3
+    volumeSize: 20
+    privateNetworking: true
+    ssh:
+      allow: true
+      publicKeyName: tws-eks-key</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>eksctl.io/v1alpha5, ClusterConfig</dt><dd>eksctl's config format (not a Kubernetes object)</dd><dt>version: "1.37"</dt><dd>quoted, so YAML doesn't read it as the number 1.37</dd><dt>iam.withOIDC</dt><dd>same as chapter 6's <code>associate-iam-oidc-provider</code></dd><dt>addons</dt><dd>EKS-managed add-ons, upgraded by AWS on request; the Pod Identity agent is used in chapter 10</dd><dt>managedNodeGroups</dt><dd>EKS-managed EC2 nodes (chapter 6 explains each field)</dd><dt>privateNetworking</dt><dd>nodes get no public IPs; they reach the internet via the NAT gateway</dd><dt>ssh.publicKeyName</dt><dd>an existing EC2 key pair (chapter 6)</dd></dl>
+    <p class="result"><b>Use it:</b> <code>eksctl create cluster -f cluster.yaml</code>; preview with <code>--dry-run</code>; delete with <code>eksctl delete cluster -f cluster.yaml</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Nodes</div><h2>The IAM OIDC provider and the managed node group</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What an <b>OIDC provider</b> does for an EKS cluster (IAM roles for service accounts)</li><li>Node groups: minimum, maximum, desired; instance types; disk size</li><li>SSH key pairs, and the full <code>eksctl create nodegroup</code> command</li><li>Why <code>kubectl get nodes</code> shows no control plane</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41474">TrainWithShubham · 11:31:14</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41526">TrainWithShubham · 11:32:06</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41630">TrainWithShubham · 11:33:50</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41681">TrainWithShubham · 11:34:41</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41890">TrainWithShubham · 11:38:10</a></div>
+
+  <h3><span class="dot"></span>Step 1: associate the IAM OIDC provider</h3>
+  <p>The speaker's words: "this connects the other machines to the master; you need it for the connection". Precisely: every EKS cluster has an <b>OpenID Connect (OIDC) issuer</b>, a URL that signs tokens for the cluster's service accounts. Registering that issuer in IAM as an <b>identity provider</b> lets IAM trust those tokens. Then a Kubernetes <b>service account</b> can be linked to an <b>IAM role</b>, and Pods using that service account get that role's AWS permissions, with no access keys. This is called <b>IRSA</b> (<b>IAM Roles for Service Accounts</b>). The Load Balancer Controller (chapter 11) needs it to create load balancers.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Register the cluster's OIDC issuer with IAM.</p>
+    <div class="code"><pre><code>eksctl utils associate-iam-oidc-provider \
+  --region ap-south-1 \
+  --cluster tws-cluster \
+  --approve</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>utils associate-iam-oidc-provider</dt><dd>creates an IAM OIDC identity provider for the cluster's issuer URL</dd><dt>--region</dt><dd>"the same Region where your cluster is"</dd><dt>--cluster</dt><dd>the cluster's name</dd><dt>--approve</dt><dd>actually make the change (without it eksctl only prints the plan)</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>[✔] created IAM Open ID Connect provider for cluster "tws-cluster" in "ap-south-1"</code>. Check: <code>aws iam list-open-id-connect-providers</code>.</p>
+  </div>
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="IRSA flow: a Pod using service account aws-load-balancer-controller gets a projected token signed by the cluster OIDC issuer; it calls AWS STS AssumeRoleWithWebIdentity; IAM trusts the issuer because of the OIDC provider and checks the role trust policy condition on the service account name; STS returns temporary credentials; the Pod calls the Elastic Load Balancing API">
+      <defs><marker id="pe-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="200" height="100" rx="10" class="d-soft"/><text x="120" y="56" text-anchor="middle" class="d-tb">Pod</text><text x="120" y="76" text-anchor="middle" class="d-ts">service account:</text><text x="120" y="94" text-anchor="middle" class="d-tm">aws-load-balancer-</text><text x="120" y="110" text-anchor="middle" class="d-tm">controller</text>
+      <rect x="20" y="180" width="200" height="80" rx="10" class="d-box"/><text x="120" y="206" text-anchor="middle" class="d-tb">cluster OIDC issuer</text><text x="120" y="226" text-anchor="middle" class="d-ts">signs the Pod's token</text><text x="120" y="244" text-anchor="middle" class="d-tm">oidc.eks…/id/ABC…</text>
+      <line x1="120" y1="178" x2="120" y2="132" class="d-line d-dash" marker-end="url(#pe-ar3)"/><text x="128" y="160" class="d-ts">1 token</text>
+      <rect x="290" y="30" width="180" height="100" rx="10" class="d-box"/><text x="380" y="56" text-anchor="middle" class="d-tb">AWS STS</text><text x="380" y="78" text-anchor="middle" class="d-ts">AssumeRoleWith</text><text x="380" y="96" text-anchor="middle" class="d-ts">WebIdentity</text>
+      <line x1="220" y1="70" x2="288" y2="70" class="d-hue" marker-end="url(#pe-ar3)"/><text x="254" y="62" text-anchor="middle" class="d-th">2</text>
+      <rect x="290" y="180" width="180" height="96" rx="10" class="d-soft"/><text x="380" y="204" text-anchor="middle" class="d-tb">IAM</text><text x="380" y="224" text-anchor="middle" class="d-ts">OIDC provider (trust)</text><text x="380" y="242" text-anchor="middle" class="d-ts">role trust policy:</text><text x="380" y="260" text-anchor="middle" class="d-tm">sub = sa name</text>
+      <line x1="380" y1="132" x2="380" y2="178" class="d-line" marker-end="url(#pe-ar3)"/><text x="388" y="160" class="d-ts">3 check</text>
+      <path d="M290,110 C250,140 250,140 222,110" class="d-good" marker-end="url(#pe-ar3)"/><text x="232" y="150" class="d-ts">4 temp keys</text>
+      <rect x="520" y="30" width="160" height="100" rx="10" class="d-box"/><text x="600" y="62" text-anchor="middle" class="d-tb">ELB API</text><text x="600" y="84" text-anchor="middle" class="d-ts">create ALB,</text><text x="600" y="102" text-anchor="middle" class="d-ts">target groups</text>
+      <path d="M220,46 C300,6 460,6 518,50" class="d-line" marker-end="url(#pe-ar3)"/><text x="470" y="20" class="d-ts">5 call AWS</text>
+    </svg>
+    <figcaption>IRSA in five steps. The OIDC provider you just created is the "IAM trusts this cluster" part (step 3). Without it, chapter 11's <code>eksctl create iamserviceaccount</code> fails. The newer <b>EKS Pod Identity</b> does the same job through an agent add-on instead of OIDC; both are shown later.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Step 2: the node group</h3>
+  <p>"A node group is something that has one or more nodes inside it." You choose how many and what kind:</p>
+  <ul>
+    <li><b>Minimum / maximum / desired</b>: "If you write minimum 2 and maximum 5, two nodes must always run, but in case of scaling it can grow to five." The speaker uses 2/2/2 (exactly two). Note: the node group only <i>allows</i> growth; something must ask for it (the Cluster Autoscaler or Karpenter).</li>
+    <li><b>Instance type</b>: "t2.large if you run something big, t2.medium for something small. At least keep t2.medium; don't use t2.micro, it fills up fast." Each node also runs system Pods, and on EKS each instance type allows only a limited number of Pod IPs (a t3.micro allows 4 Pods; a t3.medium allows 17). The newer <b>t3.medium</b> (2 vCPU, 4 GiB) is cheaper than t2.medium; this page uses it.</li>
+    <li><b>Node volume size</b>: the disk per node. "Keep what you like; the free tier limit is 30 GB, but there's no free tier left with EKS, it's paid." The speaker picks 20 GB.</li>
+    <li><b>SSH access</b> needs a <b>public key</b>: the name of an EC2 <b>key pair</b>. Find yours under <b>EC2 → Network &amp; Security → Key pairs</b> (his is <code>k8s-in-one-shot</code>, the key of his EC2 server) or create one.</li>
+  </ul>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create an EC2 key pair for node SSH (only if you don't have one), saving the private half locally.</p>
+    <div class="code"><pre><code>aws ec2 create-key-pair --region ap-south-1 --key-name tws-eks-key \
+  --query KeyMaterial --output text &gt; tws-eks-key.pem
+chmod 400 tws-eks-key.pem</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-key-pair</dt><dd>AWS keeps the public key under this name; you get the private key once</dd><dt>--query KeyMaterial --output text</dt><dd>print only the private key text</dd><dt>chmod 400</dt><dd>readable only by you; SSH refuses keys that others can read</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Add a managed node group of two t3.medium nodes to the cluster.</p>
+    <div class="code"><pre><code>eksctl create nodegroup \
+  --cluster=tws-cluster \
+  --region=ap-south-1 \
+  --name=tws-cluster-ng \
+  --node-type=t3.medium \
+  --nodes=2 \
+  --nodes-min=2 \
+  --nodes-max=2 \
+  --node-volume-size=20 \
+  --ssh-access \
+  --ssh-public-key=tws-eks-key</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--cluster / --region</dt><dd>which cluster to add nodes to</dd><dt>--name</dt><dd>the node group's own name ("this isn't the cluster name"); <code>ng</code> = node group</dd><dt>--node-type</dt><dd>EC2 instance type (the video: <code>t2.medium</code>; the Wanderlust README: <code>t2.large</code>)</dd><dt>--nodes</dt><dd>desired count to start with</dd><dt>--nodes-min / --nodes-max</dt><dd>the Auto Scaling group's limits</dd><dt>--node-volume-size=20</dt><dd>20 GiB root disk per node</dd><dt>--ssh-access</dt><dd>open port 22 on the nodes' security group and install the key. The speaker first types <code>=</code> by mistake: it's a flag with no value</dd><dt>--ssh-public-key</dt><dd>the EC2 key pair name</dd></dl>
+    <p class="result"><b>You'll see</b> after a few minutes: <code>[ℹ] nodegroup "tws-cluster-ng" has 2 node(s)</code>, <code>[✔] created 1 managed nodegroup(s) in cluster "tws-cluster"</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p><code>--ssh-access</code> opens SSH from the whole internet by default. For a real cluster, skip it and use <b>SSM Session Manager</b>, or restrict it with <code>--ssh-access</code> plus a security group that allows only your IP.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>List the nodes.</p>
+    <div class="code"><pre><code>kubectl get nodes -o wide</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>You'll see:</b></p>
+    <div class="code"><pre><code>NAME                                            STATUS   ROLES    AGE   VERSION               INTERNAL-IP
+ip-192-168-21-100.ap-south-1.compute.internal   Ready    &lt;none&gt;   2m    v1.37.x-eks-…         192.168.21.100
+ip-192-168-63-45.ap-south-1.compute.internal    Ready    &lt;none&gt;   2m    v1.37.x-eks-…         192.168.63.45</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>"Why doesn't it show a control plane? Because your control plane is managed on the AWS side." On KIND you saw a <code>control-plane</code> node; here there is none to see. "Within about 20 minutes you can build an EKS cluster."</p>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Access</div><h2>kubeconfig, contexts and switching between clusters</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a kubeconfig <b>context</b> is</li><li>Switch from EKS to KIND and back with <code>use-context</code> and <code>aws eks update-kubeconfig</code></li><li>How EKS decides who may use kubectl: <b>access entries</b></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41952">TrainWithShubham · 11:39:12</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=42006">TrainWithShubham · 11:40:06</a></div>
+
+  <p>kubectl reads <code>~/.kube/config</code>. That file can hold many clusters, users and <b>contexts</b>; a context is a named pair "this cluster + these credentials (+ a default namespace)". One is current. eksctl added an EKS context and made it current; the speaker's KIND cluster from the previous lesson is still listed too.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>List contexts, switch to KIND, then point kubectl back at EKS.</p>
+    <div class="code"><pre><code>kubectl config get-contexts
+kubectl config use-context kind-tws-cluster
+kubectl get nodes                      <span class="c"># KIND's four nodes</span>
+
+aws eks update-kubeconfig --region ap-south-1 --name tws-cluster
+kubectl get nodes                      <span class="c"># EKS's two nodes</span>
+kubectl config current-context</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get-contexts</dt><dd>lists every context; <code>*</code> marks the current one</dd><dt>use-context NAME</dt><dd>make that context current. KIND names its context <code>kind-&lt;cluster&gt;</code></dd><dt>aws eks update-kubeconfig</dt><dd>from AWS's EKS documentation: writes (or refreshes) the EKS cluster's entry and makes it current. Useful on any new machine</dd><dt>current-context</dt><dd>prints which cluster your next command will hit</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Updated context arn:<wbr>aws:<wbr>eks:<wbr>ap-south-1:<wbr>111122223333:<wbr>cluster/<wbr>tws-cluster in /home/ubuntu/.kube/config</code>. "How sorted is that: from one system you manage EKS, KIND, minikube, even kubeadm." (He keeps every command of the course in his <a href="https://github.com/LondheShubham153/kubernetes-in-one-shot">kubernetes-in-one-shot</a> repository.)</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>With several clusters in one file, it's easy to run <code>kubectl delete</code> against the wrong one. Check <code>kubectl config current-context</code> before destructive commands, or show the context in your shell prompt (tools like <code>kubectx</code> and <code>kube-ps1</code>).</p></div>
+
+  <h3><span class="dot"></span>Who is allowed in? Access entries</h3>
+  <p>The EKS kubeconfig entry doesn't store a password. It runs <code>aws eks get-token</code> each time, which signs a token with your AWS identity. EKS then maps that IAM identity to Kubernetes permissions through <b>access entries</b>. The identity that created the cluster gets admin automatically; teammates need an entry:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Give another IAM user cluster-admin rights on this cluster.</p>
+    <div class="code"><pre><code>aws eks create-access-entry --region ap-south-1 --cluster-name tws-cluster \
+  --principal-arn arn:aws:iam::111122223333:user/teammate
+
+aws eks associate-access-policy --region ap-south-1 --cluster-name tws-cluster \
+  --principal-arn arn:aws:iam::111122223333:user/teammate \
+  --policy-arn arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy \
+  --access-scope type=cluster</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-access-entry</dt><dd>lets this IAM principal authenticate to the cluster</dd><dt>associate-access-policy</dt><dd>grants Kubernetes permissions from an AWS-managed access policy</dd><dt>AmazonEKSClusterAdminPolicy</dt><dd>full admin; there are also <code>AmazonEKSEditPolicy</code>, <code>AmazonEKSViewPolicy</code></dd><dt>--access-scope type=cluster</dt><dd>all namespaces (use <code>type=namespace,namespaces=chat-app</code> to limit)</dd></dl>
+    <p class="result"><b>Without this</b>, the teammate's kubectl gets <code>error: You must be logged in to the server (Unauthorized)</code>. (Older clusters used the <code>aws-auth</code> ConfigMap for the same purpose.)</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Infrastructure as code</div><h2>The same cluster with Terraform</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>When to pick Terraform over eksctl</li><li>A complete, validated configuration: VPC, EKS 1.37, a managed node group, add-ons, Pod Identity roles, ECR repositories</li><li><code>init</code>, <code>plan</code>, <code>apply</code>, outputs and <code>destroy</code></li></ul></div>
+
+  <p>eksctl is quick and EKS-specific. Many teams instead manage the whole account with <b>Terraform</b> (see <a href="../terraform/what-is-terraform.html">What is Terraform</a>), so the cluster, its network, databases and DNS live in one reviewed codebase with one state file. This configuration is not from the video; it uses the community modules <code>terraform-aws-modules/vpc</code> (v6), <code>terraform-aws-modules/eks</code> (v21) and <code>terraform-aws-modules/<wbr>eks-pod-identity</code> (v2). <b>Tested:</b> <code>terraform fmt -check</code>, <code>terraform init</code> and <code>terraform validate</code> pass with Terraform 1.17 (validate checks syntax and module inputs; it doesn't create anything).</p>
+  <div class="code"><pre><code>eks-terraform/
+├── versions.tf     <span class="c"># Terraform and AWS provider versions, provider "aws"</span>
+├── variables.tf    <span class="c"># region, cluster_name, kubernetes_version</span>
+├── main.tf         <span class="c"># VPC, EKS, Pod Identity roles, ECR</span>
+└── outputs.tf      <span class="c"># cluster name, kubeconfig command, ECR URLs</span></code></pre><button class="copy" type="button">Copy</button></div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>versions.tf</code> and <code>variables.tf</code></p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.5.7"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "&gt;= 6.59"
+    }
+  }
+}
+
+provider "aws" {
+  region = var.region
+}
+
+variable "region" {
+  description = "AWS Region for every resource"
+  type        = string
+  default     = "ap-south-1"
+}
+
+variable "cluster_name" {
+  description = "Name of the EKS cluster"
+  type        = string
+  default     = "tws-cluster"
+}
+
+variable "kubernetes_version" {
+  description = "EKS Kubernetes minor version"
+  type        = string
+  default     = "1.37"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>required_version</dt><dd>the EKS module v21 needs Terraform 1.5.7 or newer</dd><dt>aws &gt;= 6.59</dt><dd>the AWS provider version the module requires</dd><dt>provider "aws"</dt><dd>uses your <code>aws configure</code> credentials and the chosen Region</dd><dt>variables</dt><dd>defaults match the eksctl cluster; override with <code>-var cluster_name=…</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>main.tf</code>: network, cluster, node group, add-ons, IAM for the two controllers, and two ECR repositories.</p>
+    <div class="code"><pre><code>data "aws_availability_zones" "available" {
+  state = "available"
+}
+
+locals {
+  azs = slice(data.aws_availability_zones.available.names, 0, 2)
+  tags = {
+    Project   = "chat-app"
+    ManagedBy = "terraform"
+  }
+}
+
+module "vpc" {
+  source  = "terraform-aws-modules/vpc/aws"
+  version = "~&gt; 6.0"
+
+  name = "${var.cluster_name}-vpc"
+  cidr = "10.0.0.0/16"
+
+  azs             = local.azs
+  public_subnets  = ["10.0.101.0/24", "10.0.102.0/24"]
+  private_subnets = ["10.0.1.0/24", "10.0.2.0/24"]
+
+  enable_nat_gateway = true
+  single_nat_gateway = true
+
+  public_subnet_tags = {
+    "kubernetes.io/role/elb" = 1
+  }
+  private_subnet_tags = {
+    "kubernetes.io/role/internal-elb" = 1
+  }
+
+  tags = local.tags
+}
+
+module "eks" {
+  source  = "terraform-aws-modules/eks/aws"
+  version = "~&gt; 21.0"
+
+  name               = var.cluster_name
+  kubernetes_version = var.kubernetes_version
+
+  endpoint_public_access                   = true
+  enable_cluster_creator_admin_permissions = true
+
+  addons = {
+    coredns = {}
+    eks-pod-identity-agent = {
+      before_compute = true
+    }
+    kube-proxy = {}
+    vpc-cni = {
+      before_compute = true
+    }
+    aws-ebs-csi-driver = {}
+  }
+
+  vpc_id     = module.vpc.vpc_id
+  subnet_ids = module.vpc.private_subnets
+
+  eks_managed_node_groups = {
+    default = {
+      ami_type       = "AL2023_x86_64_STANDARD"
+      instance_types = ["t3.medium"]
+      min_size       = 2
+      max_size       = 3
+      desired_size   = 2
+      disk_size      = 20
+    }
+  }
+
+  tags = local.tags
+}
+
+module "ebs_csi_pod_identity" {
+  source  = "terraform-aws-modules/eks-pod-identity/aws"
+  version = "~&gt; 2.0"
+
+  name                      = "aws-ebs-csi"
+  attach_aws_ebs_csi_policy = true
+
+  associations = {
+    this = {
+      cluster_name    = module.eks.cluster_name
+      namespace       = "kube-system"
+      service_account = "ebs-csi-controller-sa"
+    }
+  }
+
+  tags = local.tags
+}
+
+module "lb_controller_pod_identity" {
+  source  = "terraform-aws-modules/eks-pod-identity/aws"
+  version = "~&gt; 2.0"
+
+  name                            = "aws-lbc"
+  attach_aws_lb_controller_policy = true
+
+  associations = {
+    this = {
+      cluster_name    = module.eks.cluster_name
+      namespace       = "kube-system"
+      service_account = "aws-load-balancer-controller"
+    }
+  }
+
+  tags = local.tags
+}
+
+resource "aws_ecr_repository" "app" {
+  for_each = toset(["chatapp-backend", "chatapp-frontend"])
+
+  name                 = each.key
+  image_tag_mutability = "IMMUTABLE"
+  force_delete         = true
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+
+  tags = local.tags
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_availability_zones + slice</dt><dd>pick the first two AZs in the Region; EKS needs subnets in at least two</dd><dt>module "vpc"</dt><dd>a VPC with two public and two private subnets</dd><dt>single_nat_gateway</dt><dd>one NAT gateway for both private subnets: cheaper, but a single point of failure (production uses one per AZ)</dd><dt>subnet tags</dt><dd><code>kubernetes.io/role/elb</code> marks public subnets for internet-facing load balancers; <code>internal-elb</code> marks private ones for internal ones</dd><dt>name / kubernetes_version</dt><dd>the module's v21 input names (older v20 used <code>cluster_name</code> / <code>cluster_version</code>)</dd><dt>endpoint_public_access</dt><dd>the API server is reachable from the internet (still needs valid IAM credentials)</dd><dt>enable_cluster_creator_admin_permissions</dt><dd>give whoever runs Terraform an admin access entry (chapter 7)</dd><dt>addons</dt><dd>EKS-managed add-ons; <code>before_compute</code> installs networking and Pod Identity before nodes start; the EBS CSI driver is chapter 10</dd><dt>subnet_ids = private_subnets</dt><dd>nodes and control-plane interfaces go into private subnets</dd><dt>eks_managed_node_groups</dt><dd>the Terraform version of chapter 6's node group, on the Amazon Linux 2023 AMI</dd><dt>eks-pod-identity modules</dt><dd>create IAM roles with the right AWS-managed policies and link them to the controllers' service accounts via <b>EKS Pod Identity</b> (no OIDC needed)</dd><dt>aws_ecr_repository + for_each</dt><dd>one private registry per image (chapter 9). <code>IMMUTABLE</code> forbids overwriting a tag; <code>force_delete</code> lets <code>destroy</code> remove repositories that still hold images</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>outputs.tf</code></p>
+    <div class="code"><pre><code>output "cluster_name" {
+  value = module.eks.cluster_name
+}
+
+output "configure_kubectl" {
+  value = "aws eks update-kubeconfig --region ${var.region} --name ${module.eks.cluster_name}"
+}
+
+output "vpc_id" {
+  value = module.vpc.vpc_id
+}
+
+output "ecr_repository_urls" {
+  value = { for k, r in aws_ecr_repository.app : k =&gt; r.repository_url }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>configure_kubectl</dt><dd>prints the exact command to point kubectl at the new cluster</dd><dt>for k, r in …</dt><dd>a map like <code>chatapp-backend =&gt; 111122223333.<wbr>dkr.<wbr>ecr.<wbr>ap-south-1.<wbr>amazonaws.<wbr>com/<wbr>chatapp-backend</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Download modules and providers, preview, create (about 15 minutes), connect.</p>
+    <div class="code"><pre><code>cd eks-terraform
+terraform init
+terraform plan -out tfplan
+terraform apply tfplan
+$(terraform output -raw configure_kubectl)
+kubectl get nodes</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>init</dt><dd>downloads the three modules and the AWS provider</dd><dt>plan -out</dt><dd>shows every resource to be created (around 60–70) and saves the plan</dd><dt>apply tfplan</dt><dd>creates exactly what the plan showed</dd><dt>$(terraform output -raw …)</dt><dd>runs the printed <code>aws eks update-kubeconfig</code> command</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Apply complete! Resources: NN added, 0 changed, 0 destroyed.</code> (NN around 60–70), then two <code>Ready</code> nodes. Store the state remotely (S3 backend with locking) for team use; see <a href="../terraform/state.html">Terraform state</a>. Tear down with <code>terraform destroy</code> (chapter 16).</p>
+  </div>
+  <div class="note tip"><span class="k">Tip</span><p>Pick <b>one</b> tool per cluster. Don't create the cluster with eksctl and then manage it with Terraform (or the reverse): each believes it owns the resources and they fight.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Images</div><h2>ECR: a private image registry next to the cluster</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why teams move from Docker Hub to <b>Amazon ECR</b></li><li>Create repositories, log Docker in, build for the nodes' CPU and push</li><li>How nodes get permission to pull, and a lifecycle policy to keep the bill small</li></ul></div>
+
+  <p>In the previous lesson images went to Docker Hub. The Wanderlust pipeline also pushes to Docker Hub. On AWS the usual choice is <b>ECR</b> (<b>Elastic Container Registry</b>): private by default, in the same Region as your nodes (fast, no Docker Hub pull limits), permissions through IAM, and built-in vulnerability scanning. If you created the repositories with Terraform (chapter 8), skip the first command.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create two private repositories, log Docker in to ECR, build both images for x86-64 nodes and push them.</p>
+    <div class="code"><pre><code>REGION=ap-south-1
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+REGISTRY=$ACCOUNT_ID.dkr.ecr.$REGION.amazonaws.com
+
+for repo in chatapp-backend chatapp-frontend; do
+  aws ecr create-repository --region $REGION --repository-name $repo \
+    --image-scanning-configuration scanOnPush=true \
+    --image-tag-mutability IMMUTABLE
+done
+
+aws ecr get-login-password --region $REGION \
+  | docker login --username AWS --password-stdin $REGISTRY
+
+cd full-stack_chatApp
+docker buildx build --platform linux/amd64 -t $REGISTRY/chatapp-backend:1.0.0 --push backend
+docker buildx build --platform linux/amd64 -t $REGISTRY/chatapp-frontend:1.0.0 --push frontend</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--query Account --output text</dt><dd>pull just your 12-digit account ID out of the JSON</dd><dt>REGISTRY</dt><dd>every account has one registry per Region at <code>ACCOUNT.<wbr>dkr.<wbr>ecr.<wbr>REGION.<wbr>amazonaws.<wbr>com</code></dd><dt>scanOnPush=true</dt><dd>ECR scans each pushed image for known vulnerabilities (CVEs)</dd><dt>IMMUTABLE</dt><dd>a tag can't be overwritten, so <code>1.0.0</code> always means the same image</dd><dt>get-login-password | docker login</dt><dd>a 12-hour token piped into Docker; the user name is literally <code>AWS</code></dd><dt>--platform linux/amd64</dt><dd>build for the nodes' x86-64 CPUs even on an Apple-chip laptop (otherwise: <code>exec format error</code>)</dd><dt>--push</dt><dd>push straight after building</dd><dt>backend / frontend</dt><dd>the build context folders (each has its Dockerfile)</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Login Succeeded</code>, then for each image a build log ending with <code>pushing manifest for …/chatapp-backend:1.0.0 … done</code>. <code>aws ecr describe-images --repository-name chatapp-backend</code> lists it, with scan results under <code>aws ecr describe-image-scan-findings</code>.</p>
+  </div>
+  <p><b>How do nodes pull?</b> eksctl and the Terraform module give the node IAM role the AWS-managed policy for reading ECR (<code>AmazonEC2ContainerRegistryReadOnly</code>, or the newer <code>AmazonEC2ContainerRegistryPullOnly</code>). The kubelet uses it automatically, so no <code>imagePullSecret</code> is needed for ECR in the same account.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>lifecycle.json</code>: keep only the newest 10 images per repository.</p>
+    <div class="code"><pre><code>{
+  "rules": [
+    {
+      "rulePriority": 1,
+      "description": "keep the last 10 images",
+      "selection": {
+        "tagStatus": "any",
+        "countType": "imageCountMoreThan",
+        "countNumber": 10
+      },
+      "action": { "type": "expire" }
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>tagStatus any</dt><dd>tagged and untagged images</dd><dt>imageCountMoreThan 10</dt><dd>once there are more than 10, the oldest expire</dd><dt>expire</dt><dd>delete them (storage costs per GB-month)</dd></dl>
+    <p class="result"><b>Apply:</b> <code>aws ecr put-lifecycle-policy --repository-name chatapp-backend --lifecycle-policy-text file://lifecycle.json</code></p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Storage</div><h2>Disks for MongoDB: the EBS CSI driver and a gp3 StorageClass</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why <code>hostPath</code> from the minikube project is wrong on EKS</li><li>Install the <b>EBS CSI driver</b> add-on with an IAM role</li><li>A default <b>gp3</b> StorageClass, so claims get real EBS volumes automatically</li></ul></div>
+
+  <p>On minikube you made a PV from a folder on the only node. On EKS that's a trap: Pods move between nodes, and a folder on node 1 isn't on node 2; when the node is replaced, the data is gone. Instead, a claim should create an <b>EBS volume</b> (a network disk) that follows the Pod. EKS needs the <b>Amazon EBS CSI driver</b> for that: CSI (Container Storage Interface) is the plug-in standard for storage in Kubernetes. The driver needs AWS permissions to create and attach volumes, so it gets an IAM role through the OIDC provider from chapter 6. (The Terraform path already installed it with Pod Identity.)</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create an IAM role for the driver's service account, then install the add-on with it.</p>
+    <div class="code"><pre><code>ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+
+eksctl create iamserviceaccount \
+  --cluster tws-cluster --region ap-south-1 \
+  --namespace kube-system --name ebs-csi-controller-sa \
+  --role-name AmazonEKS_EBS_CSI_DriverRole --role-only \
+  --attach-policy-arn arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy \
+  --approve
+
+eksctl create addon --cluster tws-cluster --region ap-south-1 \
+  --name aws-ebs-csi-driver \
+  --service-account-role-arn arn:aws:iam::$ACCOUNT_ID:role/AmazonEKS_EBS_CSI_DriverRole \
+  --force
+
+kubectl get pods -n kube-system -l app.kubernetes.io/name=aws-ebs-csi-driver</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>iamserviceaccount</dt><dd>creates an IAM role whose trust policy accepts tokens for <code>kube-system/<wbr>ebs-csi-controller-sa</code> (IRSA)</dd><dt>--role-only</dt><dd>create just the IAM role; the add-on creates the Kubernetes service account itself</dd><dt>AmazonEBSCSIDriverPolicy</dt><dd>AWS-managed policy: create, attach, detach, snapshot, delete EBS volumes</dd><dt>create addon</dt><dd>installs the driver as an EKS-managed add-on</dd><dt>--service-account-role-arn</dt><dd>the role the controller Pods will assume</dd><dt>--force</dt><dd>overwrite any self-managed copy of the driver</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>ebs-csi-controller-…</code> Pods (2) and one <code>ebs-csi-node-…</code> Pod per node, all <code>Running</code>.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>storageclass-gp3.yml</code>: encrypted gp3 volumes, created when a Pod first needs them, made the default class.</p>
+    <div class="code"><pre><code>apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: ebs.csi.aws.com
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+allowVolumeExpansion: true
+parameters:
+  type: gp3
+  encrypted: "true"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>is-default-class</dt><dd>claims that don't name a class get this one. New EKS clusters (1.30 and later) ship a <code>gp2</code> class that is <b>not</b> marked default, so without this a class-less PVC stays <code>Pending</code></dd><dt>provisioner ebs.csi.aws.com</dt><dd>the EBS CSI driver creates the volumes</dd><dt>WaitForFirstConsumer</dt><dd>create the disk only when a Pod is scheduled, in that Pod's Availability Zone (EBS volumes can't cross AZs)</dd><dt>reclaimPolicy Delete</dt><dd>deleting the PVC deletes the EBS volume (good for labs; <code>Retain</code> for precious data)</dd><dt>allowVolumeExpansion</dt><dd>you can grow a PVC later by editing its size</dd><dt>gp3, encrypted</dt><dd>current general-purpose SSD type, encrypted with the default AWS key</dd></dl>
+    <p class="result"><b>Apply and check:</b> <code>kubectl apply -f storageclass-gp3.yml &amp;&amp; kubectl get storageclass</code> shows <code>gp3 (default)   ebs.csi.aws.com   Delete   WaitForFirstConsumer   true</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Traffic in</div><h2>The AWS Load Balancer Controller</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What the controller does: Ingress → Application Load Balancer</li><li>Its IAM policy and role (IRSA via the OIDC provider)</li><li>Install with Helm and verify</li></ul></div>
+
+  <p>On minikube, the ingress-nginx add-on read your Ingress. On EKS the standard choice is the <b>AWS Load Balancer Controller</b>: when you create an Ingress with class <code>alb</code>, it creates an <b>Application Load Balancer (ALB)</b> in your public subnets, with listeners and target groups that send traffic straight to your Pod IPs. For a Service of type <code>LoadBalancer</code> it creates a <b>Network Load Balancer</b>. These commands follow AWS's "Install AWS Load Balancer Controller with Helm" page (controller v3.6.3 at the time of writing; v3.7.x also exists).</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create the IAM policy, an IAM role bound to the controller's service account, then install the chart.</p>
+    <div class="code"><pre><code>ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+
+curl -o iam_policy.json \
+  https://raw.githubusercontent.com/kubernetes-sigs/aws-load-balancer-controller/v3.6.3/docs/install/iam_policy.json
+
+aws iam create-policy \
+  --policy-name AWSLoadBalancerControllerIAMPolicy \
+  --policy-document file://iam_policy.json
+
+eksctl create iamserviceaccount \
+  --cluster tws-cluster --region ap-south-1 \
+  --namespace kube-system \
+  --name aws-load-balancer-controller \
+  --role-name AmazonEKSLoadBalancerControllerRole \
+  --attach-policy-arn arn:aws:iam::$ACCOUNT_ID:policy/AWSLoadBalancerControllerIAMPolicy \
+  --override-existing-serviceaccounts \
+  --approve
+
+helm repo add eks https://aws.github.io/eks-charts
+helm repo update eks
+helm install aws-load-balancer-controller eks/aws-load-balancer-controller \
+  -n kube-system \
+  --set clusterName=tws-cluster \
+  --set serviceAccount.create=false \
+  --set serviceAccount.name=aws-load-balancer-controller \
+  --version 3.6.3
+
+kubectl get deployment -n kube-system aws-load-balancer-controller</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>iam_policy.json</dt><dd>the exact permissions the controller needs (EC2 describe, ELB create/modify/delete, WAF, Shield…), pinned to the release</dd><dt>create-policy</dt><dd>stores it as a customer-managed IAM policy</dd><dt>create iamserviceaccount</dt><dd>creates the IAM role <i>and</i> the service account <code>kube-system/<wbr>aws-load-balancer-controller</code> annotated with the role ARN. Requires chapter 6's OIDC provider</dd><dt>--override-existing-serviceaccounts</dt><dd>update the service account if one exists</dd><dt>helm repo add eks</dt><dd>AWS's official chart repository</dd><dt>clusterName</dt><dd>required: the controller tags and finds resources by cluster name</dd><dt>serviceAccount.create=false</dt><dd>use the one eksctl made (it carries the role)</dd><dt>--version 3.6.3</dt><dd>since v3.0.0 the chart version equals the controller version</dd></dl>
+    <p class="result"><b>You'll see:</b></p>
+    <div class="code"><pre><code>NAME                           READY   UP-TO-DATE   AVAILABLE   AGE
+aws-load-balancer-controller   2/2     2            2           84s</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="note tip"><span class="k">Pod Identity alternative</span><p>AWS now documents <b>EKS Pod Identity</b> as the first option: <code>eksctl create podidentityassociation --cluster tws-cluster --namespace kube-system --service-account-name aws-load-balancer-controller --permission-policy-arns arn:<wbr>aws:<wbr>iam::<wbr>$ACCOUNT_ID:<wbr>policy/<wbr>AWSLoadBalancerControllerIAMPolicy --role-name AmazonEKSLoadBalancerControllerRole --create-service-account --region ap-south-1</code>. It needs the <code>eks-pod-identity-agent</code> add-on but no OIDC provider, and one role can be reused across clusters. The Terraform version in chapter 8 uses it.</p></div>
+  <p>The controller picks subnets by their tags: <code>kubernetes.io/role/elb=1</code> for internet-facing ALBs (public subnets) and <code>kubernetes.<wbr>io/<wbr>role/<wbr>internal-elb=1</code> for internal ones. eksctl and the Terraform VPC above set them. In a hand-made VPC, missing tags are the number-one reason an Ingress never gets an address.</p>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">The app</div><h2>Deploy the chat app on EKS behind an ALB</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What changes from the minikube manifests, and why</li><li>Secrets created by command, MongoDB as a <b>StatefulSet</b> with a gp3 volume, probes and resources</li><li>An ALB Ingress with health checks, and the HTTPS requirement for the login cookie</li><li>Verifying end to end</li></ul></div>
+
+  <p>The video's mega project deploys Wanderlust (its manifests expose the frontend and backend as NodePorts 31000 and 31100 and you open those ports on the node's security group). Here we deploy the chat app you already know, the production way: private Services, one ALB in front. Put these files in a new folder <code>k8s-eks/</code> of your fork, so the minikube versions stay untouched.</p>
+  <div class="tbl"><table>
+    <tr><th>minikube (lesson 11)</th><th>EKS (this chapter)</th><th>Why</th></tr>
+    <tr><td>Docker Hub <code>:latest</code></td><td>ECR <code>:1.0.0</code></td><td>private, immutable, close to the nodes</td></tr>
+    <tr><td><code>secrets.yml</code> in Git</td><td><code>kubectl create secret</code></td><td>no secret values in the repository</td></tr>
+    <tr><td>hostPath PV + PVC</td><td>StatefulSet + <code>volumeClaimTemplates</code> on gp3</td><td>a real EBS disk that follows the Pod</td></tr>
+    <tr><td>ingress-nginx, <code>/etc/hosts</code></td><td>ALB Ingress, real DNS name</td><td>managed, highly available entry point</td></tr>
+    <tr><td>no probes, no resources</td><td>probes + requests/limits</td><td>traffic only to ready Pods; fair scheduling</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create the namespace and one Secret holding the database password, the full connection string and the JWT key.</p>
+    <div class="code"><pre><code>kubectl create namespace chat-app
+
+MONGO_PASS=$(openssl rand -hex 16)
+JWT=$(openssl rand -base64 48 | tr -d '\n')
+
+kubectl create secret generic chatapp-secrets -n chat-app \
+  --from-literal=mongo-root-password="$MONGO_PASS" \
+  --from-literal=mongodb-uri="mongodb://mongoadmin:$MONGO_PASS@mongodb:27017/chat?authSource=admin" \
+  --from-literal=jwt="$JWT"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>openssl rand -hex 16</dt><dd>a random 32-character password with no characters that need escaping in a URL</dd><dt>create secret generic</dt><dd>Kubernetes base64-encodes the values for you</dd><dt>three keys</dt><dd>the URI contains the password, so it's a secret too</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>namespace/chat-app created</code>, <code>secret/chatapp-secrets created</code>. In a pipeline, these values come from a vault or AWS Secrets Manager (via the External Secrets Operator), not from your shell history.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s-eks/mongodb.yml</code>: a headless Service and a one-replica StatefulSet that asks for a 5 GiB gp3 disk.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb
+  namespace: chat-app
+spec:
+  clusterIP: None
+  selector:
+    app: mongodb
+  ports:
+    - port: 27017
+      targetPort: 27017
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongodb
+  namespace: chat-app
+spec:
+  serviceName: mongodb
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mongodb
+  template:
+    metadata:
+      labels:
+        app: mongodb
+    spec:
+      containers:
+        - name: mongodb
+          image: mongo:7
+          ports:
+            - containerPort: 27017
+          env:
+            - name: MONGO_INITDB_ROOT_USERNAME
+              value: mongoadmin
+            - name: MONGO_INITDB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: chatapp-secrets
+                  key: mongo-root-password
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          readinessProbe:
+            exec:
+              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          volumeMounts:
+            - name: data
+              mountPath: /data/db
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: gp3
+        resources:
+          requests:
+            storage: 5Gi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>clusterIP: None</dt><dd>a <b>headless</b> Service: the name <code>mongodb</code> resolves straight to the Pod's IP; StatefulSets use it for stable Pod DNS (<code>mongodb-0.mongodb</code>)</dd><dt>StatefulSet</dt><dd>gives each replica a fixed name (<code>mongodb-0</code>) and its own disk that stays with it across restarts</dd><dt>serviceName</dt><dd>the headless Service that governs the Pods' DNS</dd><dt>secretKeyRef mongo-root-password</dt><dd>the password from the Secret, not from the file</dd><dt>readinessProbe exec mongosh</dt><dd>ready only when MongoDB answers a ping</dd><dt>volumeClaimTemplates</dt><dd>the StatefulSet creates the PVC <code>data-mongodb-0</code> itself; the gp3 class creates the EBS volume in the Pod's AZ</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s-eks/backend.yml</code>: the API from ECR, configured from the Secret, with probes, resources and ALB health-check settings on its Service.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: chat-app
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+        - name: backend
+          image: 111122223333.dkr.ecr.ap-south-1.amazonaws.com/chatapp-backend:1.0.0
+          ports:
+            - containerPort: 5001
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: "5001"
+            - name: MONGODB_URI
+              valueFrom:
+                secretKeyRef:
+                  name: chatapp-secrets
+                  key: mongodb-uri
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: chatapp-secrets
+                  key: jwt
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          readinessProbe:
+            tcpSocket:
+              port: 5001
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 5001
+            initialDelaySeconds: 15
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: chat-app
+  annotations:
+    alb.ingress.kubernetes.io/healthcheck-path: /api/auth/check
+    alb.ingress.kubernetes.io/success-codes: "200,401"
+spec:
+  selector:
+    app: backend
+  ports:
+    - port: 5001
+      targetPort: 5001</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>image</dt><dd>replace the account ID and Region with yours (the pipeline in chapter 13 rewrites the tag)</dd><dt>replicas: 1</dt><dd>on purpose: this backend keeps the "who's online" map and Socket.IO connections in memory, so two replicas would split users between them. Scaling it needs a Socket.IO Redis adapter and sticky sessions (a code change)</dd><dt>secretKeyRef mongodb-uri / jwt</dt><dd>values from the Secret</dd><dt>healthcheck-path /api/auth/check</dt><dd>the ALB checks each Pod. This backend has no health route and returns 404 at <code>/</code>; <code>/api/auth/check</code> answers <b>401</b> without a cookie, which proves Express is up</dd><dt>success-codes "200,401"</dt><dd>treat 401 as healthy for that path</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s-eks/frontend.yml</code>: two nginx Pods serving the React build.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: chat-app
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+        - name: frontend
+          image: 111122223333.dkr.ecr.ap-south-1.amazonaws.com/chatapp-frontend:1.0.0
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: chat-app
+spec:
+  selector:
+    app: frontend
+  ports:
+    - port: 80
+      targetPort: 80</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>replicas: 2</dt><dd>stateless, so more copies are safe; the scheduler spreads them over both nodes</dd><dt>httpGet /</dt><dd>ready when nginx serves the index page</dd><dt>Service backend must exist</dt><dd>nginx still proxies to <code>backend:5001</code> at start-up (lesson 11, chapter 7). Apply <code>backend.yml</code> first</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s-eks/ingress.yml</code>: one internet-facing ALB; API and WebSocket paths to the backend, the rest to the frontend.</p>
+    <div class="code"><pre><code>apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: chatapp
+  namespace: chat-app
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=3600
+    <span class="c"># HTTPS (recommended, needs a domain and an ACM certificate):</span>
+    <span class="c"># alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:ap-south-1:111122223333:certificate/…</span>
+    <span class="c"># alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'</span>
+    <span class="c"># alb.ingress.kubernetes.io/ssl-redirect: "443"</span>
+spec:
+  ingressClassName: alb
+  rules:
+    - http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: backend
+                port:
+                  number: 5001
+          - path: /socket.io
+            pathType: Prefix
+            backend:
+              service:
+                name: backend
+                port:
+                  number: 5001
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 80</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ingressClassName: alb</dt><dd>handled by the AWS Load Balancer Controller (the Helm chart registers the class)</dd><dt>scheme internet-facing</dt><dd>public ALB in the subnets tagged <code>kubernetes.io/role/elb</code> (<code>internal</code> for private)</dd><dt>target-type ip</dt><dd>register Pod IPs directly as targets (possible because the VPC CNI gives Pods VPC addresses); no NodePort needed</dd><dt>idle_timeout 3600</dt><dd>keep idle WebSockets open up to an hour (ALB default 60 s)</dd><dt>certificate-arn / listen-ports / ssl-redirect</dt><dd>uncomment to serve HTTPS with a free ACM certificate and redirect HTTP to HTTPS</dd><dt>no host</dt><dd>matches any host name, so the ALB's own DNS name works for a first test</dd><dt>no rewrite</dt><dd>the backend expects the <code>/api</code> prefix unchanged</dd></dl>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Traffic on EKS: Route 53 or the ALB DNS name sends the browser to an internet-facing Application Load Balancer in the public subnets; the listener rules send slash api and slash socket.io to a target group of backend Pod IPs and everything else to a target group of frontend Pod IPs; the AWS Load Balancer Controller watches the Ingress and keeps the ALB in sync; the backend reaches MongoDB on an EBS gp3 volume">
+      <defs><marker id="pe-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="40" width="130" height="60" rx="10" class="d-box"/><text x="85" y="66" text-anchor="middle" class="d-tb">Browser</text><text x="85" y="86" text-anchor="middle" class="d-tm">https://chat…</text>
+      <line x1="150" y1="70" x2="198" y2="70" class="d-hue" marker-end="url(#pe-ar4)"/>
+      <rect x="200" y="20" width="190" height="100" rx="10" class="d-fill"/><text x="295" y="50" text-anchor="middle" class="d-tw">ALB</text><text x="295" y="72" text-anchor="middle" class="d-tw">public subnets</text><text x="295" y="94" text-anchor="middle" class="d-tw">listener rules</text>
+      <rect x="430" y="20" width="250" height="56" rx="10" class="d-soft"/><text x="555" y="44" text-anchor="middle" class="d-tb">target group: backend</text><text x="555" y="64" text-anchor="middle" class="d-tm">/api, /socket.io → Pod IP:5001</text>
+      <rect x="430" y="96" width="250" height="56" rx="10" class="d-soft"/><text x="555" y="120" text-anchor="middle" class="d-tb">target group: frontend</text><text x="555" y="140" text-anchor="middle" class="d-tm">/ → Pod IPs:80 (×2)</text>
+      <line x1="390" y1="50" x2="428" y2="48" class="d-line" marker-end="url(#pe-ar4)"/>
+      <line x1="390" y1="96" x2="428" y2="122" class="d-line" marker-end="url(#pe-ar4)"/>
+      <rect x="430" y="190" width="250" height="90" rx="10" class="d-box"/><text x="555" y="214" text-anchor="middle" class="d-tb">mongodb-0 (StatefulSet)</text><text x="555" y="234" text-anchor="middle" class="d-ts">PVC data-mongodb-0</text><text x="555" y="254" text-anchor="middle" class="d-tm">EBS gp3 5Gi, same AZ</text>
+      <path d="M640,76 C660,120 660,160 620,188" class="d-line" marker-end="url(#pe-ar4)"/><text x="648" y="170" class="d-tm">:27017</text>
+      <rect x="20" y="170" width="330" height="96" rx="10" class="d-box d-dash"/>
+      <text x="36" y="194" class="d-tb">AWS Load Balancer Controller</text>
+      <text x="36" y="216" class="d-t">watches Ingress + Services + endpoints,</text>
+      <text x="36" y="236" class="d-t">creates the ALB and keeps targets in sync</text>
+      <text x="36" y="256" class="d-tm">IAM role via IRSA or Pod Identity</text>
+      <path d="M240,170 L260,122" class="d-line d-dash" marker-end="url(#pe-ar4)"/>
+    </svg>
+    <figcaption>The request path on EKS. Compare it with the minikube picture in the previous lesson: the ingress controller is now outside the cluster (the ALB itself), and targets are Pod IPs, so traffic never hops through a NodePort.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Apply in a safe order, wait, and find the ALB's address.</p>
+    <div class="code"><pre><code>kubectl apply -f storageclass-gp3.yml
+kubectl apply -f k8s-eks/mongodb.yml
+kubectl apply -f k8s-eks/backend.yml
+kubectl apply -f k8s-eks/frontend.yml
+kubectl apply -f k8s-eks/ingress.yml
+kubectl get pods,pvc -n chat-app
+kubectl get ingress chatapp -n chat-app -w</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>You'll see:</b> <code>mongodb-0</code>, one backend and two frontend Pods <code>Running</code>; <code>data-mongodb-0   Bound   pvc-…   5Gi   RWO   gp3</code>; and after 2–3 minutes the Ingress ADDRESS fills in, e.g. <code>k8s-chatapp-chatapp-1a2b3c4d5e-123456789.<wbr>ap-south-1.<wbr>elb.<wbr>amazonaws.<wbr>com</code>. Open it with <code>http://</code>: the Chatty sign-in page.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful: login needs HTTPS</span><p>As found in the previous lesson, the backend marks its login cookie <b>Secure</b> when <code>NODE_ENV</code> is not <code>development</code>. Over plain <code>http://…elb.amazonaws.com</code> the browser drops it, so sign-up "succeeds" and you're immediately logged out. The real fix: a domain (Route 53), a free <b>ACM</b> certificate, and the three commented HTTPS annotations. For a short test only, set <code>NODE_ENV</code> to <code>development</code> in <code>backend.yml</code>.</p></div>
+  <div class="note key"><span class="k">Done when</span><ul><li>Two browsers (one incognito) can sign up and chat through the ALB address or your domain</li><li><code>kubectl delete pod mongodb-0 -n chat-app</code>: the Pod returns with the same disk and your users still exist</li><li>EC2 → Load Balancers → your ALB → Target groups shows all targets <b>healthy</b></li></ul></div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">The mega project's pipeline</div><h2>DevSecOps CI with Jenkins, GitOps CD with Argo CD</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>How the Wanderlust mega project splits its pipeline: a CI job, a CD job, Argo CD</li><li>The tools and the Jenkins setup (master, worker node, credentials, plugins)</li><li>A complete Jenkinsfile for the chat app: scan, test quality, build, push to ECR, update manifests</li><li>Installing Argo CD and an <code>Application</code> that deploys <code>k8s-eks/</code> automatically</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=40811">TrainWithShubham · 11:20:11</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=41784">TrainWithShubham · 11:36:24</a></div>
+
+  <p>The video names the pipeline's parts ("CI/CD through DevSecOps with Jenkins, OWASP, Trivy, SonarQube, Docker, email notification; GitOps through Argo CD using our Git repository") and says the rest of the build continues in a separate course. The design below is taken from the project's public repository, <a href="https://github.com/LondheShubham153/Wanderlust-Mega-Project">Wanderlust-Mega-Project</a> (its <code>Jenkinsfile</code>, <code>GitOps/Jenkinsfile</code>, <code>kubernetes/</code> and README), then applied to the chat app. Jenkins itself is covered in <a href="cicd-gitops.html">CI/CD &amp; GitOps to Kubernetes</a>.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Pipeline: a developer pushes code to GitHub; the Jenkins CI job checks out code, runs a Trivy filesystem scan, OWASP dependency check, SonarQube analysis and quality gate, builds and pushes images; on success it triggers the CD job which rewrites image tags in the Kubernetes manifests and pushes a commit to GitHub and sends an email; Argo CD running in the EKS cluster notices the commit and syncs the cluster to match">
+      <defs><marker id="pe-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="20" width="140" height="56" rx="10" class="d-box"/><text x="90" y="44" text-anchor="middle" class="d-tb">Developer</text><text x="90" y="64" text-anchor="middle" class="d-tm">git push</text>
+      <rect x="20" y="130" width="140" height="70" rx="10" class="d-soft"/><text x="90" y="156" text-anchor="middle" class="d-tb">GitHub repo</text><text x="90" y="176" text-anchor="middle" class="d-ts">code + manifests</text>
+      <line x1="90" y1="76" x2="90" y2="128" class="d-line" marker-end="url(#pe-ar5)"/>
+      <rect x="200" y="20" width="300" height="150" rx="12" class="d-box"/><text x="216" y="42" class="d-th">JENKINS CI JOB (agent "Node")</text>
+      <text x="216" y="66" class="d-t">1 checkout · 2 Trivy fs scan</text>
+      <text x="216" y="88" class="d-t">3 OWASP dependency check</text>
+      <text x="216" y="110" class="d-t">4 SonarQube analysis + quality gate</text>
+      <text x="216" y="132" class="d-t">5 docker build · 6 push image:TAG</text>
+      <text x="216" y="156" class="d-ts">on success → trigger CD job with TAG</text>
+      <path d="M160,150 L198,110" class="d-line" marker-end="url(#pe-ar5)"/><text x="164" y="118" class="d-tm">webhook</text>
+      <rect x="540" y="20" width="140" height="70" rx="10" class="d-soft"/><text x="610" y="48" text-anchor="middle" class="d-tb">Registry</text><text x="610" y="68" text-anchor="middle" class="d-ts">ECR / Docker Hub</text>
+      <line x1="500" y1="110" x2="538" y2="66" class="d-line" marker-end="url(#pe-ar5)"/>
+      <rect x="200" y="200" width="300" height="100" rx="12" class="d-box"/><text x="216" y="222" class="d-th">JENKINS CD JOB</text>
+      <text x="216" y="246" class="d-t">sed image:TAG into manifests</text>
+      <text x="216" y="268" class="d-t">git commit + push · email result</text>
+      <line x1="350" y1="170" x2="350" y2="198" class="d-hue" marker-end="url(#pe-ar5)"/>
+      <path d="M200,256 L162,196" class="d-hue" marker-end="url(#pe-ar5)"/><text x="148" y="236" class="d-th">commit</text>
+      <rect x="540" y="170" width="140" height="130" rx="12" class="d-fill"/><text x="610" y="200" text-anchor="middle" class="d-tw">EKS</text><text x="610" y="226" text-anchor="middle" class="d-tw">Argo CD</text><text x="610" y="248" text-anchor="middle" class="d-tw">polls Git,</text><text x="610" y="270" text-anchor="middle" class="d-tw">syncs cluster</text>
+      <path d="M160,190 C300,320 480,320 538,250" class="d-line d-dash" marker-end="url(#pe-ar5)"/><text x="330" y="322" class="d-tm">Argo CD reads the manifests</text>
+      <line x1="610" y1="168" x2="610" y2="92" class="d-line d-dash" marker-end="url(#pe-ar5)"/><text x="618" y="136" class="d-tm">pull</text>
+    </svg>
+    <figcaption>Push vs pull. Jenkins never runs <code>kubectl</code> against the cluster; it only changes Git. Argo CD, inside the cluster, pulls Git and applies the difference. That is <b>GitOps</b>: Git is the single source of truth, every deployment is a commit, and a rollback is a <code>git revert</code>.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>How the Wanderlust repository is organised</h3>
+  <div class="code"><pre><code>Wanderlust-Mega-Project/
+├── Jenkinsfile                 <span class="c"># CI: Trivy, OWASP, SonarQube, build, push; then triggers CD</span>
+├── GitOps/Jenkinsfile          <span class="c"># CD: sed new tags into kubernetes/*.yaml, git push, email</span>
+├── Automations/                <span class="c"># scripts writing the node's public IP into .env files</span>
+├── backend/  frontend/  database/   <span class="c"># Node API (8080), React/Vite (5173), MongoDB image</span>
+├── kubernetes/                 <span class="c"># namespace wanderlust: backend, frontend, mongodb, redis, PV, PVC</span>
+├── docker-compose.yml
+└── terraform/                  <span class="c"># an EC2 instance for the "master machine"</span></code></pre><button class="copy" type="button">Copy</button></div>
+  <ul>
+    <li><b>Two Jenkins jobs.</b> <code>Wanderlust-CI</code> takes two parameters, <code>FRONTEND_DOCKER_TAG</code> and <code>BACKEND_DOCKER_TAG</code> (it fails fast if either is empty), runs: workspace clean-up → checkout → Trivy filesystem scan → OWASP dependency check → SonarQube analysis → SonarQube quality gate → env-file updates (two scripts in parallel) → docker build → docker push. On success it archives the XML reports and starts <code>Wanderlust-CD</code> with the same tags.</li>
+    <li><b>The CD job</b> checks out the repo, prints the tags, rewrites the image lines with <code>sed</code>, commits "Updated environment variables" and pushes using a GitHub personal-access-token credential, then sends an HTML email (success or failure) with <code>emailext</code>.</li>
+    <li><b>Shared library.</b> Steps like <code>trivy_scan()</code> and <code>docker_build()</code> come from a Jenkins <b>shared library</b> loaded with <code>@Library('Shared')</code>. The Jenkinsfile below writes those steps out in full, so it works without the library.</li>
+    <li><b>Machines.</b> A "master" EC2 (t2.large, 29 GB) with Docker, Jenkins (Java 17), SonarQube in a container (<code>docker run -itd --name SonarQube-Server -p 9000:9000 sonarqube:lts-community</code>), eksctl and kubectl; a Jenkins <b>worker</b> EC2 (agent label <code>Node</code>) with Java, Docker and Trivy, joined over SSH, with an IAM role.</li>
+    <li><b>Jenkins setup.</b> Plugins: OWASP Dependency-Check, SonarQube Scanner, Docker, Pipeline: Stage View, Email Extension. Tools: a Dependency-Check installation and a SonarQube Scanner installation. Credentials: SonarQube token, GitHub username + personal access token, Docker Hub login, Gmail app password (port 465 opened for SMTPS). A SonarQube webhook back to Jenkins makes the quality gate step work.</li>
+  </ul>
+
+  <h3><span class="dot"></span>A complete Jenkinsfile for the chat app</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>Jenkinsfile</code> in the root of your fork: security scans, quality gate, build, push to ECR, then a GitOps commit that bumps the image tags in <code>k8s-eks/</code>.</p>
+    <div class="code"><pre><code>pipeline {
+  agent { label 'Node' }
+
+  environment {
+    AWS_REGION = 'ap-south-1'
+    REGISTRY   = '111122223333.dkr.ecr.ap-south-1.amazonaws.com'
+    SONAR_HOME = tool 'Sonar'
+  }
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+  }
+
+  stages {
+    stage('Checkout') {
+      steps {
+        cleanWs()
+        checkout scm
+        script {
+          env.IMAGE_TAG = "${env.BUILD_NUMBER}-${sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()}"
+        }
+      }
+    }
+
+    stage('Trivy: filesystem scan') {
+      steps {
+        sh 'trivy fs --exit-code 1 --severity HIGH,CRITICAL --no-progress --format table -o trivy-fs.txt .'
+      }
+    }
+
+    stage('OWASP: dependency check') {
+      steps {
+        dependencyCheck additionalArguments: '--scan ./ --format XML', odcInstallation: 'OWASP'
+        dependencyCheckPublisher pattern: '**/dependency-check-report.xml'
+      }
+    }
+
+    stage('SonarQube: analysis') {
+      steps {
+        withSonarQubeEnv('Sonar') {
+          sh "${SONAR_HOME}/bin/sonar-scanner -Dsonar.projectKey=chat-app -Dsonar.projectName=chat-app"
+        }
+      }
+    }
+
+    stage('SonarQube: quality gate') {
+      steps {
+        timeout(time: 5, unit: 'MINUTES') {
+          waitForQualityGate abortPipeline: true
+        }
+      }
+    }
+
+    stage('Build images') {
+      steps {
+        sh '''
+          docker build -t $REGISTRY/chatapp-backend:$IMAGE_TAG backend
+          docker build -t $REGISTRY/chatapp-frontend:$IMAGE_TAG frontend
+        '''
+      }
+    }
+
+    stage('Trivy: image scan') {
+      steps {
+        sh '''
+          trivy image --exit-code 1 --severity CRITICAL --no-progress $REGISTRY/chatapp-backend:$IMAGE_TAG
+          trivy image --exit-code 1 --severity CRITICAL --no-progress $REGISTRY/chatapp-frontend:$IMAGE_TAG
+        '''
+      }
+    }
+
+    stage('Push to ECR') {
+      steps {
+        sh '''
+          aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $REGISTRY
+          docker push $REGISTRY/chatapp-backend:$IMAGE_TAG
+          docker push $REGISTRY/chatapp-frontend:$IMAGE_TAG
+        '''
+      }
+    }
+
+    stage('GitOps: update manifests') {
+      steps {
+        withCredentials([gitUsernamePassword(credentialsId: 'Github-cred', gitToolName: 'Default')]) {
+          sh '''
+            sed -i -E "s#(chatapp-backend):[^[:space:]]+#\\1:$IMAGE_TAG#" k8s-eks/backend.yml
+            sed -i -E "s#(chatapp-frontend):[^[:space:]]+#\\1:$IMAGE_TAG#" k8s-eks/frontend.yml
+            git config user.email "jenkins@example.com"
+            git config user.name "jenkins"
+            git add k8s-eks/backend.yml k8s-eks/frontend.yml
+            git commit -m "deploy: chatapp $IMAGE_TAG [skip ci]"
+            git push origin HEAD:main
+          '''
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      archiveArtifacts artifacts: 'trivy-fs.txt, **/dependency-check-report.xml', allowEmptyArchive: true
+    }
+    success {
+      emailext to: 'you@example.com', mimeType: 'text/html',
+        subject: "chat-app ${env.IMAGE_TAG} built and pushed",
+        body: "Build #${env.BUILD_NUMBER} passed. Argo CD will deploy ${env.IMAGE_TAG}. ${env.BUILD_URL}"
+    }
+    failure {
+      emailext to: 'you@example.com', attachLog: true,
+        subject: "chat-app build #${env.BUILD_NUMBER} failed",
+        body: "See ${env.BUILD_URL}"
+    }
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>agent { label 'Node' }</dt><dd>run on the worker with Docker, Trivy and the AWS CLI (the Wanderlust label)</dd><dt>tool 'Sonar'</dt><dd>path of the SonarQube Scanner installation named "Sonar" under Manage Jenkins → Tools</dd><dt>disableConcurrentBuilds</dt><dd>two builds can't race to push manifest commits</dd><dt>IMAGE_TAG</dt><dd>build number + short commit hash, e.g. <code>42-a1b2c3d</code>: unique and traceable (better than the Wanderlust manual tag parameters)</dd><dt>trivy fs --exit-code 1</dt><dd>fail the build on HIGH or CRITICAL findings in code and lock files</dd><dt>dependencyCheck … odcInstallation</dt><dd>OWASP Dependency-Check plugin step; the tool installation is named "OWASP"; the publisher shows the report in Jenkins</dd><dt>withSonarQubeEnv('Sonar')</dt><dd>injects the server URL and token configured under Manage Jenkins → System</dd><dt>waitForQualityGate</dt><dd>waits for SonarQube's webhook; aborts if the gate fails</dd><dt>trivy image</dt><dd>scan the built images before they leave the agent</dd><dt>aws ecr get-login-password</dt><dd>uses the agent's IAM role (no keys in Jenkins). The role needs ECR push permissions</dd><dt>sed -E "s#…#…#"</dt><dd>replace whatever tag follows the image name with the new one (the CD job's job in Wanderlust). <code>\\1</code> is written doubled because Groovy strings eat one backslash</dd><dt>gitUsernamePassword</dt><dd>Jenkins injects the GitHub token stored as credential <code>Github-cred</code> for <code>git push</code></dd><dt>[skip ci]</dt><dd>stop your webhook from rebuilding on the bot's own commit (configure the job to honour it)</dd><dt>emailext</dt><dd>Email Extension plugin; needs SMTP settings (Gmail app password on port 465 in the Wanderlust setup)</dd></dl>
+    <p class="result"><b>You'll see:</b> in Stage View, nine green stages; ECR shows <code>42-a1b2c3d</code> tags; GitHub shows a commit "deploy: chatapp 42-a1b2c3d"; a minute later Argo CD shows the app <b>Synced</b> with the new image.</p>
+  </div>
+
+  <h3><span class="dot"></span>Argo CD: install and connect</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Install Argo CD into the EKS cluster, open its UI, read the first admin password.</p>
+    <div class="code"><pre><code>kubectl create namespace argocd
+kubectl apply -n argocd --server-side --force-conflicts \
+  -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+kubectl get pods -n argocd -w
+
+kubectl port-forward svc/argocd-server -n argocd 8080:443 &amp;
+kubectl -n argocd get secret argocd-initial-admin-secret \
+  -o jsonpath="{.data.password}" | base64 -d; echo</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--server-side --force-conflicts</dt><dd>what Argo CD's docs now prescribe: some of its CRDs are too large for client-side apply. Pin a version tag instead of <code>stable</code> for production</dd><dt>port-forward 8080:443</dt><dd>UI at <code>https://localhost:8080</code> (self-signed certificate warning; accept it). The Wanderlust README instead patches the Service to NodePort and opens that port on the node's security group</dd><dt>argocd-initial-admin-secret</dt><dd>the first password for user <code>admin</code>; change it under User Info, then delete the Secret</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>argocd-app.yml</code>: tell Argo CD to keep namespace <code>chat-app</code> identical to <code>k8s-eks/</code> on the main branch.</p>
+    <div class="code"><pre><code>apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: chat-app
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/&lt;your-user&gt;/full-stack_chatApp.git
+    targetRevision: main
+    path: k8s-eks
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: chat-app
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: Application</dt><dd>Argo CD's custom resource: "deploy this Git path to that cluster"</dd><dt>repoURL / targetRevision / path</dt><dd>where the manifests live. A private repo needs <b>Settings → Repositories → Connect repo</b> first</dd><dt>server: https://kubernetes.default.svc</dt><dd>the cluster Argo CD runs in. The Wanderlust README registers the EKS cluster with <code>argocd cluster add &lt;context&gt;</code>; that's only needed for <i>other</i> clusters</dd><dt>automated</dt><dd>sync on every Git change (default poll every ~3 minutes, or instantly with a webhook)</dd><dt>prune</dt><dd>delete objects that were removed from Git</dd><dt>selfHeal</dt><dd>undo manual <code>kubectl edit</code> changes so the cluster always matches Git</dd><dt>CreateNamespace=true</dt><dd>the README's "Auto-Create Namespace" checkbox</dd></dl>
+    <p class="result"><b>Apply:</b> <code>kubectl apply -f argocd-app.yml</code>. The UI shows <code>chat-app</code> with a tree of Deployments, the StatefulSet, Services and the Ingress, status <b>Healthy</b> and <b>Synced</b>. Keep the Secret out of <code>k8s-eks/</code> (it was created by command), or prune would fight with it.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 14 ============ -->
+<section class="chapter" id="ch14" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">14</div><div class="ch-label">Monitoring</div><h2>Prometheus and Grafana on EKS</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The same Helm chart as on KIND, adjusted for a managed control plane</li><li>Persistent storage for Prometheus on gp3</li><li>Reaching Grafana safely</li></ul></div>
+  <p>The mega project's last part is "monitoring the cluster with Helm, Prometheus and Grafana". The previous lesson explained every piece (<a href="projects-minikube-kind.html#ch13">chapter 13 there</a>). Two differences on EKS: the scheduler, controller manager and etcd are hidden by AWS, so turn off those scrape targets; and Prometheus data should survive a Pod restart, so give it a gp3 volume.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>monitoring-values.yml</code>: chart settings for EKS.</p>
+    <div class="code"><pre><code>kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+
+prometheus:
+  prometheusSpec:
+    retention: 7d
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 20Gi
+
+grafana:
+  adminPassword: ""
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubeControllerManager/Scheduler/Etcd: enabled false</dt><dd>don't try to scrape components AWS doesn't expose (avoids permanently "down" targets and false alerts)</dd><dt>retention: 7d</dt><dd>keep a week of metrics</dd><dt>storageSpec.volumeClaimTemplate</dt><dd>a 20 GiB gp3 PVC for Prometheus's database</dd><dt>grafana.admin.existingSecret</dt><dd>take the admin login from a Secret you create, instead of the default <code>prom-operator</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create Grafana's admin Secret, install the stack, open Grafana through a port-forward.</p>
+    <div class="code"><pre><code>kubectl create namespace monitoring
+kubectl create secret generic grafana-admin -n monitoring \
+  --from-literal=admin-user=admin \
+  --from-literal=admin-password="$(openssl rand -base64 18)"
+
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo update
+helm install monitoring prometheus-community/kube-prometheus-stack \
+  -n monitoring -f monitoring-values.yml
+
+kubectl get pods -n monitoring
+kubectl port-forward svc/monitoring-grafana -n monitoring 3000:80</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-f monitoring-values.yml</dt><dd>apply the file above (a values file is easier to review than many <code>--set</code> flags)</dd><dt>release name monitoring</dt><dd>Service names start with it: <code>monitoring-grafana</code>, <code>monitoring-kube-prometheus-prometheus</code></dd><dt>port-forward</dt><dd>Grafana at <code>http://localhost:3000</code> without exposing it publicly</dd></dl>
+    <p class="result"><b>You'll see:</b> one node-exporter per node (2), kube-state-metrics, Prometheus, Alertmanager, Grafana, the operator, all <code>Running</code>, and a <code>Bound</code> 20 GiB PVC for Prometheus. Read the password with <code>kubectl get secret grafana-admin -n monitoring -o jsonpath="{.<wbr>data.<wbr>admin-password}" | base64 -d; echo</code>. Import dashboards <code>15757</code> and <code>1860</code> as in the previous lesson. To expose Grafana publicly, put it behind its own ALB Ingress with HTTPS, never a bare NodePort.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 15 ============ -->
+<section class="chapter" id="ch15" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">15</div><div class="ch-label">When it breaks</div><h2>Troubleshooting EKS, and interview angles</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The common EKS failures, how to confirm each, and the fix</li><li>Questions this project prepares you for</li></ul></div>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Likely cause</th><th>Command to confirm</th><th>Fix</th></tr>
+    <tr><td><code>eksctl create cluster</code> fails, stack ROLLBACK</td><td>missing IAM permissions, service quota (VPCs, Elastic IPs), AZ without capacity</td><td>CloudFormation → stack → <b>Events</b> tab (first red line); <code>eksctl utils describe-stacks --cluster tws-cluster</code></td><td>fix the cause, <code>eksctl delete cluster</code>, retry; request a quota increase</td></tr>
+    <tr><td><code>error: You must be logged in to the server (Unauthorized)</code></td><td>your IAM identity has no access entry, or a different AWS profile is active</td><td><code>aws sts get-caller-identity</code>; <code>aws eks list-access-entries --cluster-name tws-cluster</code></td><td>create an access entry (chapter 7) or switch profile (<code>AWS_PROFILE=…</code>)</td></tr>
+    <tr><td><code>kubectl</code> talks to the wrong cluster</td><td>current context is KIND/minikube</td><td><code>kubectl config current-context</code></td><td><code>aws eks update-kubeconfig --region ap-south-1 --name tws-cluster</code></td></tr>
+    <tr><td>Nodes never become Ready / node group creation times out</td><td>no route to the internet for private nodes (NAT missing), wrong security groups, VPC CNI not running</td><td><code>kubectl get pods -n kube-system</code>; EC2 console → instance → System log</td><td>check route tables and NAT; let eksctl build the VPC</td></tr>
+    <tr><td>Pods <code>Pending</code>: "Too many pods"</td><td>instance type's Pod-IP limit reached (t3.micro allows only 4)</td><td><code>kubectl describe pod …</code>; <code>kubectl describe node … | grep -i pods</code></td><td>bigger instance type or more nodes</td></tr>
+    <tr><td><code>ImagePullBackOff</code> from ECR</td><td>wrong account/Region in the image name, tag doesn't exist, node role lacks ECR read</td><td><code>kubectl describe pod</code> (Events); <code>aws ecr describe-images --repository-name chatapp-backend</code></td><td>fix the name or tag; attach the ECR read-only policy to the node role</td></tr>
+    <tr><td><code>exec format error</code></td><td>ARM image on x86 nodes</td><td><code>docker buildx imagetools inspect IMAGE</code></td><td>build with <code>--platform linux/amd64</code></td></tr>
+    <tr><td>PVC <code>Pending</code></td><td>EBS CSI driver missing, no default StorageClass, or driver lacks IAM permissions</td><td><code>kubectl describe pvc …</code>; <code>kubectl get sc</code>; driver logs in <code>kube-system</code></td><td>chapter 10: add-on with role, gp3 default class</td></tr>
+    <tr><td>Ingress ADDRESS stays empty</td><td>controller not running, wrong <code>ingressClassName</code>, subnets not tagged, IAM role missing</td><td><code>kubectl describe ingress chatapp -n chat-app</code> (events); <code>kubectl logs -n kube-system deploy/<wbr>aws-load-balancer-controller</code></td><td>tag public subnets <code>kubernetes.io/role/elb=1</code>; fix the service account role</td></tr>
+    <tr><td>ALB returns <code>502</code>/<code>503</code></td><td>targets unhealthy (health check path returns 404), no ready Pods</td><td>EC2 → Target groups → Targets (reason column)</td><td>set <code>healthcheck-path</code>/<code>success-codes</code> on the Service; fix readiness</td></tr>
+    <tr><td>Logged out right after login</td><td>Secure cookie over HTTP</td><td>browser DevTools → Application → Cookies</td><td>HTTPS with an ACM certificate</td></tr>
+    <tr><td><code>eksctl create iamserviceaccount</code> fails about OIDC</td><td>OIDC provider not associated</td><td><code>aws eks describe-cluster --name tws-cluster --query cluster.identity.oidc.issuer</code>; <code>aws iam list-open-id-connect-providers</code></td><td><code>eksctl utils associate-iam-oidc-provider … --approve</code></td></tr>
+    <tr><td>Jenkins <code>docker: permission denied … docker.sock</code></td><td>jenkins user not in the docker group</td><td><code>id jenkins</code></td><td><code>sudo usermod -aG docker jenkins</code> and restart the agent (the README's <code>chmod 777 /var/run/docker.sock</code> works but opens Docker to every user)</td></tr>
+    <tr><td>Argo CD app <b>OutOfSync</b> forever</td><td>a controller mutates a field, or a resource is managed by two tools</td><td>Argo CD UI → App diff</td><td>add <code>ignoreDifferences</code>, or stop applying that file by hand</td></tr>
+    <tr><td><code>eksctl delete cluster</code> hangs on the VPC</td><td>an ALB or ENI created by Kubernetes still uses the subnets</td><td><code>aws elbv2 describe-load-balancers</code></td><td>delete Ingresses and LoadBalancer Services <i>before</i> the cluster (chapter 16)</td></tr>
+  </table></div>
+  <div class="note interview"><span class="k">Interview angles</span><ul><li><b>"What does AWS manage in EKS and what do you manage?"</b> AWS: control plane (API server, etcd, scheduler, controller manager), its HA and patching. You: nodes (or use Fargate/Auto Mode), VPC, add-ons, upgrades you trigger, workloads, IAM.</li><li><b>"Why <code>--without-nodegroup</code> and then a separate node group?"</b> To set up OIDC and pick node settings separately; to manage node groups' life cycle (replace, upgrade) independently of the cluster.</li><li><b>"How does a Pod get AWS permissions without access keys?"</b> IRSA: OIDC provider + IAM role trust policy on the service account; or EKS Pod Identity via the agent add-on.</li><li><b>"How does an Ingress become an ALB?"</b> The AWS Load Balancer Controller watches Ingress objects of class <code>alb</code> and calls the ELB API; target-type <code>ip</code> registers Pod IPs.</li><li><b>"Why do EBS-backed Pods sometimes fail to schedule after a node change?"</b> EBS volumes are zonal; the Pod must run in the volume's AZ. <code>WaitForFirstConsumer</code> avoids creating the disk in the wrong zone.</li><li><b>"Push-based CD vs GitOps?"</b> Jenkins running <code>kubectl apply</code> needs cluster credentials outside the cluster; Argo CD pulls from Git, detects drift, self-heals, and makes every deploy an auditable commit.</li><li><b>"How do you upgrade EKS?"</b> One minor version at a time: control plane (<code>eksctl upgrade cluster</code>), then add-ons, then node groups (<code>eksctl upgrade nodegroup</code>); check deprecated APIs first.</li></ul></div>
+</section>
+
+<!-- ============ CHAPTER 16 ============ -->
+<section class="chapter" id="ch16" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">16</div><div class="ch-label">Clean up</div><h2>Teardown, in the right order, and checking the bill</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why the order matters (load balancers and volumes created by Kubernetes)</li><li>Full teardown for the eksctl path and the Terraform path</li><li>How to verify nothing is still billing</li></ul></div>
+  <p>Kubernetes created some AWS resources on its own: the ALB (from the Ingress) and EBS volumes (from PVCs). CloudFormation and Terraform don't know about them. Delete them from Kubernetes <b>first</b>, while the controllers are still running to clean up; otherwise they're orphaned, keep billing, and can block the VPC from being deleted.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Remove the apps (so their ALB and EBS volumes go), then the cluster, then the leftovers.</p>
+    <div class="code"><pre><code><span class="c"># 1. Things that created AWS resources from inside Kubernetes</span>
+kubectl delete application chat-app -n argocd --ignore-not-found
+kubectl delete ingress --all -n chat-app
+kubectl delete namespace chat-app            <span class="c"># PVC deleted → gp3 volume deleted (reclaimPolicy Delete)</span>
+helm uninstall monitoring -n monitoring
+kubectl delete namespace monitoring argocd
+aws elbv2 describe-load-balancers --region ap-south-1 --query 'LoadBalancers[].LoadBalancerName'
+
+<span class="c"># 2. The cluster: node groups, add-ons, eksctl-made IAM roles, VPC, stacks</span>
+eksctl delete cluster --name tws-cluster --region ap-south-1 --wait
+
+<span class="c"># 3. Leftovers created outside eksctl</span>
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+for repo in chatapp-backend chatapp-frontend; do
+  aws ecr delete-repository --region ap-south-1 --repository-name $repo --force
+done
+aws iam delete-policy --policy-arn arn:aws:iam::$ACCOUNT_ID:policy/AWSLoadBalancerControllerIAMPolicy
+aws ec2 delete-key-pair --region ap-south-1 --key-name tws-eks-key
+<span class="c"># Jenkins/SonarQube EC2 instances: terminate them in the EC2 console</span>
+<span class="c"># IAM user eks-tws-user: delete its access key (or the whole user) last</span></code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete application</dt><dd>stop Argo CD first, or its self-heal would recreate what you delete</dd><dt>delete ingress</dt><dd>the Load Balancer Controller deletes the ALB and target groups</dd><dt>delete namespace chat-app</dt><dd>removes the StatefulSet and its PVC; the EBS CSI driver deletes the volume</dd><dt>describe-load-balancers</dt><dd>should print <code>[]</code> before you continue</dd><dt>eksctl delete cluster --wait</dt><dd>deletes node groups, add-ons, the IAM roles eksctl made (including the iamserviceaccount roles), the OIDC provider and the CloudFormation stacks including the VPC, and waits until done (10–15 minutes)</dd><dt>ecr delete-repository --force</dt><dd>delete repositories even if they still contain images</dd><dt>delete-policy</dt><dd>the controller policy you created by hand (detached once its role is gone)</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>[✔] all cluster resources were deleted</code>.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Terraform path: same step 1, then destroy everything Terraform made.</p>
+    <div class="code"><pre><code>kubectl delete ingress --all -A
+kubectl delete pvc --all -A
+cd eks-terraform
+terraform destroy</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete ingress/pvc --all -A</dt><dd>all namespaces: remove Kubernetes-made ALBs and volumes first</dd><dt>terraform destroy</dt><dd>shows the plan, asks <code>yes</code>, deletes ECR repos (<code>force_delete</code>), Pod Identity roles, node group, cluster, NAT gateway and VPC</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Destroy complete! Resources: NN destroyed.</code> (around 60–70)</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Check that nothing billable is left in the Region.</p>
+    <div class="code"><pre><code>R=ap-south-1
+aws eks list-clusters --region $R
+aws cloudformation list-stacks --region $R --stack-status-filter CREATE_COMPLETE UPDATE_COMPLETE DELETE_FAILED \
+  --query 'StackSummaries[?starts_with(StackName, `eksctl-`)].StackName'
+aws ec2 describe-instances --region $R --filters Name=instance-state-name,Values=running --query 'Reservations[].Instances[].InstanceId'
+aws ec2 describe-volumes --region $R --filters Name=status,Values=available --query 'Volumes[].VolumeId'
+aws ec2 describe-nat-gateways --region $R --filter Name=state,Values=available --query 'NatGateways[].NatGatewayId'
+aws ec2 describe-addresses --region $R --query 'Addresses[].PublicIp'
+aws elbv2 describe-load-balancers --region $R --query 'LoadBalancers[].LoadBalancerName'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>list-clusters</dt><dd>should be <code>{"clusters": []}</code></dd><dt>list-stacks … DELETE_FAILED</dt><dd>a failed delete leaves resources behind; open its Events to see why</dd><dt>volumes available</dt><dd>unattached EBS disks (orphaned PVC volumes) still cost money</dd><dt>nat-gateways / addresses</dt><dd>a NAT gateway and its Elastic IP are the most expensive things to forget</dd></dl>
+    <p class="result"><b>You'll see:</b> empty lists everywhere. Check <b>Billing → Bills</b> the next day; small charges for the hours used are expected.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Deleting only the node group (or stopping the nodes) does <b>not</b> stop the bill: the control plane ($0.10/hour) and NAT gateway keep charging. Only deleting the cluster and its VPC does.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the video range this lesson owns, in order, with the chapter that explains it. The video is in Hindi/Hinglish; descriptions are translations. Chapters 8–14 and 16 go beyond the video, using the Wanderlust repository and AWS documentation listed in the references.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>1 video · range 11:19:40 → 11:41:16 (21.5 min)</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 11:42:52 · Hindi/Hinglish · used here: 11:19:40 → 11:41:16</small></span></summary>
+    <div class="vbody">
+      <p>The final section of the course. The speaker introduces EKS and the DevOps mega project (Jenkins DevSecOps CI, Argo CD GitOps, Helm monitoring), then builds an EKS cluster live from an Ubuntu EC2 server: installs AWS CLI v2, creates an IAM user with AdministratorAccess and access keys, runs <code>aws configure</code> for ap-south-1, installs eksctl, creates <code>tws-cluster</code> on Kubernetes 1.31 without a node group, associates the IAM OIDC provider, adds a two-node t2.medium node group with SSH access, inspects the CloudFormation stack, and switches kubectl between the KIND and EKS clusters. The remaining project build was moved to a separate course because of YouTube's 12-hour limit.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>EKS = AWS manages the control plane; you manage nodes and workloads.</li><li>Create clusters from the CLI, not the console: repeatable and reviewable.</li><li>An IAM identity with access keys connects the CLI to your account (prefer short-lived credentials in real work).</li><li><code>eksctl create cluster --without-nodegroup</code>, then <code>associate-iam-oidc-provider</code>, then <code>create nodegroup</code>.</li><li>eksctl works through CloudFormation (a VPC and ~32 resources).</li><li>Use at least t2/t3.medium nodes; EKS has no free tier.</li><li><code>kubectl get nodes</code> shows no control plane on EKS.</li><li>Contexts let one machine manage EKS, KIND and minikube; <code>aws eks update-kubeconfig</code> adds or restores the EKS one.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=40783">11:19:43</a></td><td>The mega project uses an EKS cluster; EKS is AWS's managed Kubernetes and AWS runs the control plane (API server, etcd, controller manager, scheduler) (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=40811">11:20:11</a></td><td>The app: a three-tier app on EKS; CI/CD with DevSecOps in Jenkins (OWASP, Trivy, SonarQube, Docker, email), GitOps with Argo CD, monitoring with Helm, Prometheus and Grafana (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=40837">11:20:37</a></td><td>The requirement: know how to create an EKS cluster; <code>kubectl get nodes</code> still shows the KIND nodes (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=40862">11:21:02</a></td><td>EKS console: Clusters, Create cluster; possible from the UI but not the best approach, use the AWS CLI (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=40888">11:21:28</a></td><td>Install AWS CLI v2 from the docs: curl the zip, install <code>unzip</code>, run the installer (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=40940">11:22:20</a></td><td>What the AWS CLI is; next, <code>aws configure</code> to connect the server to the account (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=40966">11:22:46</a></td><td>IAM: create a user <code>eks-tws-user</code> whose keys go to the server (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41020">11:23:40</a></td><td>Permissions: EKS permissions or AdministratorAccess (EKS also needs VPC, EC2) (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41047">11:24:07</a></td><td>Security credentials, Create access key, CLI use case, acknowledge (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41099">11:24:59</a></td><td>Paste access key and secret; default Region ap-south-1 (Mumbai); output format none (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41154">11:25:54</a></td><td><code>aws s3 ls</code> lists the buckets: the server is configured (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41181">11:26:21</a></td><td>All project commands are in the LondheShubham153 Wanderlust-Mega-Project repository (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41207">11:26:47</a></td><td>Install eksctl (copy the command); <code>eksctl version</code> 0.19x (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41235">11:27:15</a></td><td><code>eksctl create cluster</code>: name tws-cluster, Region ap-south-1 (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41288">11:28:08</a></td><td><code>--version</code> 1.31 (EKS's newest then), <code>--without-nodegroup</code>: control plane only; 10–20 minutes (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41340">11:29:00</a></td><td>YouTube's 12-hour upload limit; the rest of the EKS project moves to a separate free course (announcement, skipped)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41444">11:30:44</a></td><td>Cluster creation runs; note about recommended policies for the VPC CNI add-on; add-ons and OIDC (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41474">11:31:14</a></td><td>Nodes next: first associate the IAM OIDC provider (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41500">11:31:40</a></td><td>Node groups: one or more nodes; minimum and maximum (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41526">11:32:06</a></td><td>Instance type: t2.large or t2.medium, not t2.micro; node volume size; no free tier on EKS (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41553">11:32:33</a></td><td>SSH access needs a public key: the EC2 key pair name, or create a new key pair (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41603">11:33:23</a></td><td>The cluster is ready; before <code>eksctl create nodegroup</code>, enable the OIDC provider (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41630">11:33:50</a></td><td><code>eksctl utils associate-iam-oidc-provider --region … --cluster … --approve</code> (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41681">11:34:41</a></td><td><code>eksctl create nodegroup</code>: name tws-cluster-ng, t2.medium, 2/2/2 nodes, 20 GB, <code>--ssh-access</code>, <code>--ssh-public-key</code> (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41758">11:35:58</a></td><td>Node group being built; an EKS cluster in about 20 minutes; the project adds Argo CD, monitoring, Jenkins (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41809">11:36:49</a></td><td>eksctl builds the cluster with CloudFormation; the stack's resources (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41864">11:37:44</a></td><td>32 resources: control plane, security groups, node group, internet gateway, VPC, route tables, subnets; the stack's visual view (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41890">11:38:10</a></td><td>The node group has 2 nodes; <code>kubectl get nodes</code> shows two Ready nodes and no control plane (it's managed) (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=41952">11:39:12</a></td><td>Switch contexts with <code>kubectl config use-context</code> to the KIND cluster; all commands are in the kubernetes-in-one-shot repo (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=42006">11:40:06</a></td><td><code>aws eks update-kubeconfig --region ap-south-1 --name tws-cluster</code> to return to EKS; one machine manages EKS, KIND, minikube (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=42057">11:40:57</a></td><td>Recap of the whole course and its projects (end of this lesson's range; the outro and course announcement that follow are skipped)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Access entry (EKS)</dt><dd>A mapping that lets an IAM user or role use kubectl on a cluster, with an access policy for its permissions.</dd>
+    <dt>Access key</dt><dd>A key ID plus secret that lets programs act as an IAM user.</dd>
+    <dt>ACM</dt><dd>AWS Certificate Manager: free TLS certificates for load balancers.</dd>
+    <dt>Add-on (EKS)</dt><dd>Cluster software EKS installs and upgrades for you (VPC CNI, CoreDNS, kube-proxy, EBS CSI driver…).</dd>
+    <dt>ALB</dt><dd>Application Load Balancer: AWS's HTTP/HTTPS load balancer with path and host rules.</dd>
+    <dt>Argo CD</dt><dd>A GitOps tool that keeps a cluster in sync with manifests in Git.</dd>
+    <dt>Availability Zone (AZ)</dt><dd>One of several separate data centres inside an AWS Region.</dd>
+    <dt>AWS CLI</dt><dd>The command-line tool for every AWS service.</dd>
+    <dt>AWS Load Balancer Controller</dt><dd>Turns Ingress objects into ALBs and LoadBalancer Services into NLBs.</dd>
+    <dt>CloudFormation</dt><dd>AWS's infrastructure-as-code service; eksctl uses it to build clusters as stacks.</dd>
+    <dt>Context (kubeconfig)</dt><dd>A named pair of cluster and credentials; <code>use-context</code> switches between them.</dd>
+    <dt>CSI</dt><dd>Container Storage Interface: the plug-in standard storage drivers implement.</dd>
+    <dt>EBS</dt><dd>Elastic Block Store: network disks for EC2, zonal; gp3 is the general-purpose SSD type.</dd>
+    <dt>ECR</dt><dd>Elastic Container Registry: AWS's private image registry.</dd>
+    <dt>EKS</dt><dd>Elastic Kubernetes Service: Amazon's managed Kubernetes.</dd>
+    <dt>eksctl</dt><dd>The official command-line tool for creating and managing EKS clusters.</dd>
+    <dt>EKS Pod Identity</dt><dd>A newer way to give Pods IAM roles through an agent add-on, without OIDC.</dd>
+    <dt>GitOps</dt><dd>Deploying by changing Git; an in-cluster agent pulls and applies the changes.</dd>
+    <dt>Headless Service</dt><dd>A Service with <code>clusterIP: None</code>; its name resolves to the Pods' own IPs.</dd>
+    <dt>IAM</dt><dd>Identity and Access Management: AWS users, roles and permissions.</dd>
+    <dt>IRSA</dt><dd>IAM Roles for Service Accounts: Pods assume IAM roles using tokens trusted via the cluster's OIDC provider.</dd>
+    <dt>Managed node group</dt><dd>EC2 worker nodes whose creation, updates and draining EKS handles.</dd>
+    <dt>NAT gateway</dt><dd>Lets machines in private subnets reach the internet without being reachable from it.</dd>
+    <dt>OIDC provider</dt><dd>An IAM identity provider that trusts tokens signed by the cluster's OpenID Connect issuer.</dd>
+    <dt>OWASP Dependency-Check</dt><dd>Finds libraries with known vulnerabilities in a project.</dd>
+    <dt>Quality gate</dt><dd>SonarQube's pass/fail verdict on code quality for a build.</dd>
+    <dt>Region</dt><dd>A geographic AWS location such as ap-south-1 (Mumbai).</dd>
+    <dt>Security group</dt><dd>A virtual firewall attached to EC2 instances and load balancers.</dd>
+    <dt>SonarQube</dt><dd>A code-quality and static-analysis server.</dd>
+    <dt>StatefulSet</dt><dd>A controller for Pods that need stable names and their own persistent disks.</dd>
+    <dt>Target group</dt><dd>The set of IPs or instances an ALB forwards matching requests to.</dd>
+    <dt>Trivy</dt><dd>A scanner for vulnerabilities in files, dependencies and container images.</dd>
+    <dt>VPC</dt><dd>Virtual Private Cloud: your private network in AWS.</dd>
+    <dt>VPC CNI</dt><dd>EKS's networking plugin that gives every Pod a real VPC IP address.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Which parts of a Kubernetes cluster does AWS run in EKS, and how can you see that from kubectl?</summary><div><p>The control plane: API server, etcd, scheduler, controller manager (highly available, patched by AWS). <code>kubectl get nodes</code> lists only your worker nodes; there is no control-plane node.</p></div></details>
+  <details class="q"><summary>What command would you run to check which AWS identity the CLI is using?</summary><div><p><code>aws sts get-caller-identity</code>. It prints the account ID and the user or role ARN, and works without any permissions.</p></div></details>
+  <details class="q"><summary>Write the eksctl command for a 1.37 control plane called <code>tws-cluster</code> in Mumbai with no nodes.</summary><div><p><code>eksctl create cluster --name=tws-cluster --region=ap-south-1 --version=1.37 --without-nodegroup</code></p></div></details>
+  <details class="q"><summary>What does <code>eksctl utils associate-iam-oidc-provider</code> make possible, and what fails without it?</summary><div><p>It registers the cluster's OIDC issuer in IAM, so IAM roles can trust Kubernetes service-account tokens (IRSA). Without it, <code>eksctl create iamserviceaccount</code> for the Load Balancer Controller or the EBS CSI driver fails.</p></div></details>
+  <details class="q"><summary>Your node group says min 2, max 5. Will the cluster grow to 5 nodes under load by itself?</summary><div><p>No. The limits only allow it. Something must change the desired count: the Cluster Autoscaler or Karpenter (or you).</p></div></details>
+  <details class="q"><summary>kubectl says <code>Unauthorized</code> for a teammate. What do you run?</summary><div><p><code>aws eks create-access-entry --cluster-name tws-cluster --principal-arn &lt;their ARN&gt;</code> and <code>aws eks associate-access-policy … --policy-arn arn:<wbr>aws:<wbr>eks::<wbr>aws:<wbr>cluster-access-policy/<wbr>AmazonEKSViewPolicy</code> (or Edit/ClusterAdmin), and they run <code>aws eks update-kubeconfig</code>.</p></div></details>
+  <details class="q"><summary>A PVC on a new EKS cluster stays Pending. Name two likely causes.</summary><div><p>The EBS CSI driver isn't installed (or lacks its IAM role), and there's no default StorageClass (new clusters' gp2 class isn't default). Fix with the add-on and a default gp3 class.</p></div></details>
+  <details class="q"><summary>Your Ingress has class <code>alb</code> but never gets an ADDRESS. Where do you look?</summary><div><p><code>kubectl describe ingress</code> for events, and <code>kubectl logs -n kube-system deploy/<wbr>aws-load-balancer-controller</code>. Usual causes: public subnets missing the <code>kubernetes.io/role/elb</code> tag, or the controller's IAM role is missing/wrong.</p></div></details>
+  <details class="q"><summary>Why does the chat app's backend run with <code>replicas: 1</code> on EKS?</summary><div><p>It keeps online users and Socket.IO connections in process memory. Two replicas would each know only half the users. Scaling needs a shared Socket.IO adapter (e.g. Redis) and sticky sessions.</p></div></details>
+  <details class="q"><summary>In the pipeline, Jenkins never runs kubectl. How does the new image reach the cluster?</summary><div><p>Jenkins pushes the image, rewrites the tag in <code>k8s-eks/*.yml</code> and pushes a commit. Argo CD, running in the cluster, sees the commit and syncs. That's GitOps.</p></div></details>
+  <details class="q"><summary>In what order do you tear down, and why?</summary><div><p>Delete Ingresses, LoadBalancer Services and PVCs (and Argo CD apps) first, so the controllers remove the ALB and EBS volumes they created; then <code>eksctl delete cluster</code> (or <code>terraform destroy</code>); then ECR repos, the hand-made IAM policy, key pair and access keys. Otherwise orphaned load balancers and volumes keep billing and can block VPC deletion.</p></div></details>
+  <details class="q"><summary>You stopped both worker nodes. Are you still paying?</summary><div><p>Yes: the control plane ($0.10/hour), the NAT gateway and any load balancers keep charging. Only deleting the cluster and its VPC stops it.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/W04brGNgxN4">Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</a><small>TrainWithShubham · YouTube · video · source of this page (11:19:40 → 11:41:16)</small></li>
+    <li><a href="https://github.com/LondheShubham153/Wanderlust-Mega-Project">LondheShubham153/Wanderlust-Mega-Project</a><small>GitHub · the mega project's README, Jenkinsfiles and Kubernetes manifests</small></li>
+    <li><a href="https://github.com/LondheShubham153/kubernetes-in-one-shot">LondheShubham153/kubernetes-in-one-shot</a><small>GitHub · command history for the course</small></li>
+    <li><a href="https://github.com/LondheShubham153/full-stack_chatApp">LondheShubham153/full-stack_chatApp</a><small>GitHub · the chat app deployed in chapter 12</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html">Understand the Kubernetes version lifecycle on EKS</a><small>Amazon EKS User Guide · supported versions and dates</small></li>
+    <li><a href="https://aws.amazon.com/eks/pricing/">Amazon EKS pricing</a><small>AWS</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html">Installing or updating the latest version of the AWS CLI</a><small>AWS CLI User Guide</small></li>
+    <li><a href="https://eksctl.io/installation/">eksctl installation</a><small>eksctl docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/enable-iam-roles-for-service-accounts.html">Create an IAM OIDC provider for your cluster</a><small>Amazon EKS User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html">Grant IAM users access to Kubernetes with EKS access entries</a><small>Amazon EKS User Guide</small></li>
+    <li><a href="https://registry.terraform.io/modules/terraform-aws-modules/eks/aws/latest">terraform-aws-modules/eks/aws</a><small>Terraform Registry · v21 inputs used in chapter 8</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/docker-push-ecr-image.html">Pushing a Docker image to an Amazon ECR private repository</a><small>Amazon ECR User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html">Use Kubernetes volume storage with Amazon EBS</a><small>Amazon EKS User Guide · EBS CSI driver</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/lbc-helm.html">Install AWS Load Balancer Controller with Helm</a><small>Amazon EKS User Guide · commands in chapter 11</small></li>
+    <li><a href="https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/annotations/">Ingress annotations</a><small>AWS Load Balancer Controller docs</small></li>
+    <li><a href="https://argo-cd.readthedocs.io/en/stable/getting_started/">Argo CD: Getting Started</a><small>Argo CD docs</small></li>
+    <li><a href="https://www.jenkins.io/doc/book/pipeline/">Jenkins Pipeline</a><small>Jenkins User Handbook</small></li>
+    <li><a href="https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack">kube-prometheus-stack</a><small>prometheus-community Helm charts</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/delete-cluster.html">Delete a cluster</a><small>Amazon EKS User Guide · teardown</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="projects-minikube-kind.html"><small>← Previous</small><b>Projects: 3-tier apps on minikube and KIND</b></a>
+  <a class="next" href="lab-k8s-advanced.html"><small>Next →</small><b>Lab: autoscale, secure and canary-release</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the video and documentation listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all tracks</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

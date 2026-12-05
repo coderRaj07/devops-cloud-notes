@@ -1,0 +1,1635 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Terragrunt &amp; on-premises infrastructure · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Keep Terraform DRY across dev and test with Terragrunt (terragrunt.hcl, generate, inputs, values files, root and child configs, dependencies), then provision your own hardware with the Docker, vSphere, Proxmox, libvirt and MAAS providers, see drift detection work, and learn why plain SSH is not enough. Written for complete beginners.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c7)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 6 · Terraform</a><span>/</span>Terragrunt &amp; on-premises infrastructure</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 6 · Lesson 11</div>
+  <h1>One module, many <em>places</em></h1>
+  <p class="lede">This lesson has two halves. First, <b>Terragrunt</b>: a thin wrapper around Terraform that lets you describe the same infrastructure for dev, test and production without copying code, with shared values, a generated provider, a shared remote state and dependencies between parts. Second, <b>Terraform on your own hardware</b>: the providers for Docker, VMware vSphere, Proxmox, KVM/libvirt and bare-metal MAAS, a real apply and a real drift test, and the honest limits when a server only offers SSH. Every file is complete and every line is explained.</p>
+  <span class="skipnote">you manage one or two environments in the cloud only.</span>
+  <div class="meta"><span class="prio opt">Optional</span><span class="chip">15 chapters</span><span class="chip">~80 min read</span><span class="chip">no experience needed</span><span class="chip">6 diagrams</span></div>
+  <div class="sources">
+    <a class="source" href="https://jhooq.com/terragrunt-guide/"><span><b>How to use Terragrunt?</b><small>jhooq · Rahul Wagh · article · ~13 min · install, first terragrunt.hcl with the EC2 module, plan/apply/output/destroy, YAML values files, inputs and variable precedence</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-provision-on-premise-infra/"><span><b>Can Terraform provision on-premises infrastructure? vSphere, Proxmox, libvirt, MAAS, Docker and plain SSH (Terraform 1.14)</b><small>jhooq · Rahul Wagh · article · ~12 min · the "needs an API" rule, a real Docker apply, drift, hypervisor providers, MAAS, null_resource over SSH, Ansible hand-off, what broke</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Why Terragrunt exists</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Installing Terragrunt</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Your first terragrunt.hcl</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>init, plan, apply, output, destroy</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Locals and YAML values files</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Inputs and variable precedence</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Root and child configs, remote state, dependencies</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>On-prem: Terraform needs an API</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>A real apply with the Docker provider</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Drift: someone deleted a machine</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>vSphere, Proxmox and libvirt</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Bare metal with MAAS</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>Plain servers over SSH</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch14"><span class="n">14</span>Where Ansible takes over</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch15"><span class="n">15</span>What broke, and how to debug it</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The problem</div><h2>Why Terragrunt exists: the copy-paste problem</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What goes wrong when one Terraform project serves dev, test, staging and production</li><li>"DRY" in plain words</li><li>What Terragrunt adds on top of Terraform, and what it does not replace</li><li>When it is worth it, and when it is not</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terragrunt-guide/">Read · jhooq · Terragrunt intro</a></div>
+
+  <p>In the earlier lessons you wrote Terraform for one set of infrastructure. Real companies run the same infrastructure several times: once for developers to try things (<b>dev</b>), once for testers (<b>test</b>), once as a dress rehearsal (<b>staging</b>) and once for customers (<b>production</b>). Each copy is called an <b>environment</b>. The machines in each environment are almost the same; only a few values differ, such as the machine size, the number of servers or the name tag.</p>
+  <p>The article starts from the two pains people hit when they manage several environments with plain Terraform:</p>
+  <ul>
+    <li><b>Duplicated code.</b> The quick way to get a second environment is to copy the whole folder. Now there are two copies of the same <code>.tf</code> files, then four.</li>
+    <li><b>Manual updates.</b> When a value is the same everywhere (for example the instance type), you must remember to change it in every copy. Miss one and your environments quietly drift apart.</li>
+  </ul>
+
+  <div class="story"><p>Imagine a bakery chain with four shops. The owner writes the bread recipe on a card and photocopies it for each shop. One day she improves the recipe and forgets to send the new card to shop 3. Shop 3 keeps baking the old bread and nobody notices for months. The better way is one master recipe in the head office, and each shop keeps only a small note: "make 40 loaves, label them <i>Shop 3</i>". Terragrunt is that small note; the Terraform <b>module</b> is the master recipe.</p></div>
+
+  <p>Programmers call the rule behind this <b>DRY</b>: "Don't Repeat Yourself". Every piece of knowledge should live in exactly one place. <b>Terragrunt</b>, an open-source tool from the company Gruntwork, is a thin <b>wrapper</b> around Terraform: you run <code>terragrunt plan</code> instead of <code>terraform plan</code>, and Terragrunt prepares things and then calls Terraform for you. It keeps your code DRY in three ways:</p>
+  <ol class="steps">
+    <li><b>Modules, never copies.</b> The real resources live in a <b>module</b> (a reusable folder of Terraform, see <a href="modules.html">Modules</a>). Each environment folder holds only a tiny <code>terragrunt.hcl</code> file that says "use this module, with these values".</li>
+    <li><b>Shared settings in one file.</b> Provider settings, remote state settings and common values are written once and pulled in by every environment.</li>
+    <li><b>Many folders at once.</b> One command can plan or apply every part of an environment in the right order, because Terragrunt understands which part depends on which.</li>
+  </ol>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Left: plain Terraform, the dev and test folders each hold a full copy of main.tf, variables.tf and provider.tf. Right: with Terragrunt, one shared module holds the resources and the dev and test folders hold only a small terragrunt.hcl that points at the module with different inputs.">
+      <defs><marker id="tg-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="24" class="d-th">PLAIN TERRAFORM: COPY PER ENVIRONMENT</text>
+      <rect x="20" y="40" width="140" height="150" rx="10" class="d-box"/><text x="90" y="62" text-anchor="middle" class="d-tb">dev/</text>
+      <text x="36" y="90" class="d-tm">main.tf</text><text x="36" y="112" class="d-tm">variables.tf</text><text x="36" y="134" class="d-tm">provider.tf</text><text x="36" y="156" class="d-tm">backend.tf</text>
+      <rect x="180" y="40" width="140" height="150" rx="10" class="d-box"/><text x="250" y="62" text-anchor="middle" class="d-tb">test/</text>
+      <text x="196" y="90" class="d-tm">main.tf</text><text x="196" y="112" class="d-tm">variables.tf</text><text x="196" y="134" class="d-tm">provider.tf</text><text x="196" y="156" class="d-tm">backend.tf</text>
+      <line x1="160" y1="115" x2="180" y2="115" class="d-bad d-dash"/>
+      <text x="20" y="214" class="d-ts">Same code twice. Change one, forget the other,</text>
+      <text x="20" y="232" class="d-ts">and dev and test silently differ.</text>
+      <line x1="350" y1="30" x2="350" y2="310" class="d-line d-dash"/>
+      <text x="370" y="24" class="d-th">TERRAGRUNT: ONE MODULE, THIN CONFIGS</text>
+      <rect x="440" y="40" width="200" height="62" rx="10" class="d-soft"/><text x="540" y="66" text-anchor="middle" class="d-tb">ec2-instance module</text><text x="540" y="88" text-anchor="middle" class="d-ts">the resources, written once</text>
+      <rect x="380" y="180" width="140" height="70" rx="10" class="d-box"/><text x="450" y="204" text-anchor="middle" class="d-tb">dev/</text><text x="450" y="226" text-anchor="middle" class="d-tm">terragrunt.hcl</text>
+      <rect x="560" y="180" width="130" height="70" rx="10" class="d-box"/><text x="625" y="204" text-anchor="middle" class="d-tb">test/</text><text x="625" y="226" text-anchor="middle" class="d-tm">terragrunt.hcl</text>
+      <line x1="450" y1="178" x2="500" y2="106" class="d-hue" marker-end="url(#tg-ar1)"/>
+      <line x1="625" y1="178" x2="580" y2="106" class="d-hue" marker-end="url(#tg-ar1)"/>
+      <text x="380" y="150" class="d-tm">source = module</text>
+      <text x="380" y="276" class="d-ts">Each file only says which module and which values</text>
+      <text x="380" y="294" class="d-ts">(instance type, tags). The code lives in one place.</text>
+    </svg>
+    <figcaption>The DRY idea. Without Terragrunt, each environment carries a full copy of the code. With Terragrunt, the code lives once in a module and each environment folder holds a few lines that point at it with its own values.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>What Terragrunt is not</h3>
+  <p>Terragrunt does not create anything by itself and does not talk to AWS or Google. Terraform still does all the real work: it still has a plan, a state file and providers. Terragrunt only <b>generates files</b>, <b>sets variables</b> and <b>runs Terraform</b> in the right folders. That is why you must install Terraform first.</p>
+
+  <div class="compare">
+    <div style="--hue:var(--c6)"><h4>Worth it when</h4><ul><li>You run three or more environments of the same stack.</li><li>Many teams or many regions use the same modules.</li><li>You want one place for remote state and provider settings.</li></ul></div>
+    <div style="--hue:var(--c1)"><h4>Probably not worth it when</h4><ul><li>One or two environments in one cloud account.</li><li>A small team that is still learning Terraform itself.</li><li>Terraform workspaces or a simple <code>-var-file</code> per environment already work for you (see <a href="data-workspaces-meta.html">workspaces</a>).</li></ul></div>
+  </div>
+
+  <div class="note key"><span class="k">Remember this</span><p>Terragrunt = Terraform + a small configuration file per folder. The resources live in modules; each environment folder only says <i>which module</i> and <i>which values</i>. One copy of the code, many environments.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How do you avoid duplication across environments in Terraform?" Good answer: shared modules, plus either a thin wrapper such as Terragrunt (one <code>terragrunt.hcl</code> per environment, root config for state and provider) or separate root modules with per-environment tfvars. Mention the trade-off: Terragrunt adds a tool to learn and to keep in CI, in exchange for less copy-paste and ordered multi-folder runs.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Setup</div><h2>Installing Terragrunt and checking it works</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The one prerequisite: Terraform</li><li>Manual install from the GitHub releases page (download, rename, make executable, move)</li><li>Package managers for Windows, macOS, Linux and FreeBSD</li><li>Verifying the install, and a confusing version number explained</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terragrunt-guide/">Read · jhooq · 1. install</a></div>
+
+  <p>Terragrunt only wraps Terraform, so <b>install Terraform first</b> (see <a href="what-is-terraform.html">What Terraform is</a>). Then pick one of the two ways below. A <b>binary</b> is a ready-to-run program file; a <b>package manager</b> is a tool that downloads and installs programs for you.</p>
+
+  <h3><span class="dot"></span>Way 1: download the binary by hand</h3>
+  <ol class="steps">
+    <li><b>Download.</b> Open the releases page of <code>gruntwork-io/terragrunt</code> on GitHub (<a href="https://github.com/gruntwork-io/terragrunt/releases">github.<wbr>com/<wbr>gruntwork-io/<wbr>terragrunt/<wbr>releases</a>) and download the file for your system, for example <code>terragrunt_darwin_arm64</code> for an Apple-silicon Mac or <code>terragrunt_linux_amd64</code> for a normal Linux PC. When the article was written the newest release was v0.37.1; today there are much newer ones, so take the latest.</li>
+    <li><b>Rename</b> the downloaded file to just <code>terragrunt</code>.</li>
+    <li><b>Make it executable</b> and <b>move it</b> into a folder that your shell searches for programs.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Turn the downloaded file into a command you can run from anywhere (Linux and macOS).</p>
+    <div class="code"><pre><code>mv ~/Downloads/terragrunt_linux_amd64 terragrunt
+chmod u+x terragrunt
+sudo mv terragrunt /usr/local/bin/terragrunt
+which terragrunt</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mv … terragrunt</dt><dd>rename the downloaded file to <code>terragrunt</code></dd><dt>chmod u+x</dt><dd>"change mode": give the <b>u</b>ser (you) e<b>x</b>ecute permission, so the file can run as a program</dd><dt>sudo mv … /usr/local/bin/</dt><dd>move it into <code>/usr/local/bin</code>, a folder on your <b>PATH</b> (the list of folders the shell looks in for commands). <code>sudo</code> runs the command as administrator because that folder belongs to the system</dd><dt>which terragrunt</dt><dd>print where the shell finds the command, to prove the move worked</dd></dl>
+    <p class="result"><b>You see:</b> <code>/<wbr>usr/<wbr>local/<wbr>bin/<wbr>terragrunt</code>. On macOS the first run may be blocked by Gatekeeper ("cannot be opened because the developer cannot be verified"); a package manager avoids that.</p>
+  </div>
+
+  <h3><span class="dot"></span>Way 2: a package manager</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>One line per operating system, as listed in the article.</p>
+    <div class="code"><pre><code># Windows (Chocolatey)
+choco install terragrunt
+
+# macOS (Homebrew); also works on Linux if you use Homebrew there
+brew install terragrunt
+
+# Arch Linux
+pacman -S terragrunt
+
+# FreeBSD
+pkg install terragrunt</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>choco</dt><dd><b>Chocolatey</b>, a package manager for Windows; run it in an administrator PowerShell</dd><dt>brew</dt><dd><b>Homebrew</b>, the common package manager on macOS. Note: Homebrew's <code>terragrunt</code> formula may also pull in a Terraform build if you have none</dd><dt>pacman -S</dt><dd>Arch Linux's package manager; <code>-S</code> means "sync" (install). Needs <code>sudo</code></dd><dt>pkg install</dt><dd>FreeBSD's package manager</dd></dl>
+    <p class="result"><b>You see:</b> the manager's download and install log, ending with something like <code>🍺 /<wbr>opt/<wbr>homebrew/<wbr>Cellar/<wbr>terragrunt/<wbr>…</code> on Homebrew.</p>
+  </div>
+
+  <h3><span class="dot"></span>Verify the installation</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Print the Terragrunt version and the Terraform version it will call.</p>
+    <div class="code"><pre><code>terragrunt --version
+terraform version</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terragrunt --version</dt><dd>Terragrunt's own version, for example <code>terragrunt version v0.x.y</code> or newer</dd><dt>terraform version</dt><dd>the Terraform binary Terragrunt will run; Terragrunt finds it on your PATH</dd></dl>
+    <p class="result"><b>You see:</b> two version lines. The article ran <code>terragrunt version</code> (no dashes) and its screenshot showed <b>v1.2.0</b>. That was almost certainly <i>Terraform</i>'s version: older Terragrunt releases passed any command they did not know straight to Terraform, so <code>terragrunt version</code> really ran <code>terraform version</code> (Terraform 1.2.0 was current in mid-2022). Use <code>terragrunt --version</code> to see Terragrunt's own number.</p>
+  </div>
+  <div class="note tip"><span class="k">Tip</span><p>Pin versions in teams. Two people with different Terragrunt or Terraform versions can produce different plans. Tools such as <b>tenv</b> or <b>mise</b> install exact versions per project, and Terragrunt lets you add <code>terraform_<wbr>version_<wbr>constraint = "&gt;= 1.6"</code> and <code>terragrunt_<wbr>version_<wbr>constraint = "&gt;= 0.60"</code> to a config so a wrong version fails loudly.</p></div>
+  <div class="note tip"><span class="k">No laptop?</span><p>You can try the Terraform commands in a free browser terminal such as <a href="https://labex.io/playgrounds">labex.io/playgrounds</a>; install Terragrunt there with the manual steps above.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Writing it</div><h2>Your first terragrunt.hcl: one EC2 instance for dev and test</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The folder layout: one folder per environment</li><li>The <code>terraform { source }</code> block and the <code>tfr:///</code> registry address</li><li>The <code>generate</code> block that writes <code>provider.tf</code> for you, and its <code>if_exists</code> options</li><li>The <code>inputs</code> block, and the complete file for dev and for test</li><li>What Terragrunt actually does when you run it</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terragrunt-guide/">Read · jhooq · 2. first config</a></div>
+
+  <p>The article's example is deliberately small: <b>one EC2 instance</b> (a virtual machine on AWS, see <a href="terraform-on-aws.html">Terraform on AWS</a>) in a <b>DEV</b> and a <b>TEST</b> environment. Two rules from the article set the tone: Terragrunt <b>never wants duplicated code</b>, and it <b>leans on modules</b>. You need three things: a module (here the public <code>terraform-aws-modules/<wbr>ec2-instance</code> module; on Google Cloud you would use the Google modules instead), a <code>terragrunt.hcl</code> per environment, and the four commands <code>plan</code>, <code>apply</code>, <code>output</code>, <code>destroy</code>.</p>
+
+  <h3><span class="dot"></span>The folder layout</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Layout</span>The project tree. Each environment folder holds only its <code>terragrunt.hcl</code>; there is no <code>.tf</code> file anywhere.</p>
+    <div class="code"><pre><code>terragrunt-ec2/
+├── dev/
+│   └── terragrunt.hcl
+└── test/
+    └── terragrunt.hcl</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terragrunt-ec2/</dt><dd>the project root</dd><dt>dev/, test/</dt><dd>one folder per environment; you run Terragrunt <i>inside</i> one of them</dd><dt>terragrunt.hcl</dt><dd>Terragrunt's config file. It uses <b>HCL</b>, the same language as Terraform's <code>.tf</code> files</dd></dl>
+    <p class="result"><b>So:</b> to create the dev machine you <code>cd terragrunt-ec2/dev</code> and run Terragrunt there; for test, <code>cd ../test</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Part 1: which module to use</h3>
+  <div class="term">
+    <p class="does"><span class="tag">HCL</span>Tell Terragrunt where the Terraform code lives: version 4.0.0 of the EC2 module from the public Terraform Registry.</p>
+    <div class="code"><pre><code># terragrunt-ec2/dev/terragrunt.hcl
+terraform {
+  source = "tfr:///terraform-aws-modules/ec2-instance/aws?version=4.0.0"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terraform { }</dt><dd>in a <code>terragrunt.hcl</code> this block configures how Terragrunt calls Terraform (it is not the same as the <code>terraform</code> block in a <code>.tf</code> file)</dd><dt>source</dt><dd>where to fetch the module code. It can be a local path (<code>../modules/ec2</code>), a Git URL (<code>git::https:/<wbr>/<wbr>github.<wbr>com/<wbr>org/<wbr>repo.<wbr>git/<wbr>/<wbr>modules/<wbr>ec2?ref=v1.<wbr>2.<wbr>0</code>) or a registry address</dd><dt>tfr://</dt><dd>"Terraform Registry" scheme</dd><dt>/// (three slashes)</dt><dd>an empty host means "the default registry", <code>registry.terraform.io</code>. You could write <code>tfr:/<wbr>/<wbr>registry.<wbr>terraform.<wbr>io/<wbr>terraform-aws-modules/<wbr>…</code> instead</dd><dt>terraform-aws-modules/ec2-instance/aws</dt><dd>registry module address: namespace / name / provider</dd><dt>?version=4.0.0</dt><dd>pin an exact module version, so a new release can never change your infrastructure by surprise</dd></dl>
+    <p class="result"><b>So:</b> on the first run Terragrunt downloads that module into a hidden <code>.terragrunt-cache/</code> folder and runs Terraform there.</p>
+  </div>
+
+  <h3><span class="dot"></span>Part 2: generate the provider</h3>
+  <p>The module contains resources but no <b>provider</b> block (the block that tells Terraform which cloud account and region to use). The article generates one. A provider configuration usually has three important elements: a <b>profile</b> (a named set of credentials), a <b>region</b>, and the <b>credentials</b> themselves. The article points at a shared credentials file; you could use an access key and secret key instead, but you should not write them into a file you commit.</p>
+  <div class="term">
+    <p class="does"><span class="tag">HCL</span>Ask Terragrunt to write a <code>provider.tf</code> file into the working folder before Terraform runs.</p>
+    <div class="code"><pre><code>generate "provider" {
+  path      = "provider.tf"
+  if_exists = "overwrite_terragrunt"
+  contents  = &lt;&lt;EOF
+provider "aws" {
+  profile                  = "default"
+  region                   = "eu-central-1"
+  shared_credentials_files = ["/Users/you/.aws/credentials"]
+  # access_key = "&lt;insert_your_access_key&gt;"   # avoid: never commit keys
+  # secret_key = "&lt;insert_your_secret_key&gt;"
+}
+EOF
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>generate "provider"</dt><dd>a <b>generate block</b>: "write a file". The label <code>"provider"</code> is just a name for this block</dd><dt>path = "provider.tf"</dt><dd>the file name to create next to the module code</dd><dt>if_exists</dt><dd>what to do if a file with that name already exists. <code>"overwrite_terragrunt"</code>: overwrite it only if Terragrunt itself generated it earlier (it recognises its own signature comment), otherwise stop with an error. Other options: <code>"overwrite"</code> (always replace), <code>"skip"</code> (keep the existing file), <code>"error"</code> (always stop)</dd><dt>contents = &lt;&lt;EOF … EOF</dt><dd>a <b>heredoc</b>: a multi-line string that ends at the line containing only <code>EOF</code>. Everything between is copied into the file as-is</dd><dt>provider "aws"</dt><dd>the AWS provider configuration Terraform will read</dd><dt>profile = "default"</dt><dd>which named profile in the credentials file to use</dd><dt>region = "eu-central-1"</dt><dd>Frankfurt. The AMI ID in the inputs below only exists in this region</dd><dt>shared_credentials_files</dt><dd>path(s) to the credentials file. The article used the older singular <code>shared_credentials_file = "/<wbr>Users/<wbr>rwagh/<wbr>credentials"</code>; AWS provider v4 and later renamed it to this list form. If you leave it out, the provider looks in <code>~/.aws/credentials</code> automatically</dd><dt>access_key / secret_key</dt><dd>the alternative the article shows commented out. Hard-coded keys end up in Git and in the cache folder; prefer profiles, environment variables or SSO</dd></dl>
+    <p class="result"><b>So:</b> you never write a <code>provider.tf</code> by hand. The article adds two notes: the generate block is optional if the environment folder already contains a <code>provider.tf</code>, and a generated file replaces the local one (with <code>overwrite_terragrunt</code> it refuses to replace a hand-written file, which protects you from silently losing it).</p>
+  </div>
+
+  <h3><span class="dot"></span>Part 3: the inputs</h3>
+  <p>A module has <b>input variables</b>: settings you must or may pass in. For this module the article supplies two: <code>ami</code> (the <b>Amazon Machine Image</b>, i.e. which operating system disk to boot) and <code>tags</code> (labels; <code>Name</code> becomes the name you see in the console).</p>
+  <div class="term">
+    <p class="does"><span class="tag">HCL</span>Values for the module's variables.</p>
+    <div class="code"><pre><code>inputs = {
+  ami = "ami-0767046d1677be5a0"
+  tags = {
+    Name = "Terragrunt Tutorial: EC2"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>inputs = { }</dt><dd>a map of variable name → value. Terragrunt hands each one to Terraform (chapter 6 explains how)</dd><dt>ami</dt><dd>an image ID. AMI IDs are <b>per region</b> and old ones get retired, so this exact ID may no longer work; look up a current one (see the tip below)</dd><dt>tags.Name</dt><dd>the instance's display name</dd></dl>
+    <p class="result"><b>So:</b> the module gets <code>var.ami</code> and <code>var.tags</code>. Everything else (such as <code>instance_type</code>) uses the module's defaults.</p>
+  </div>
+
+  <h3><span class="dot"></span>The complete file for dev, and for test</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span>The whole <code>dev/terragrunt.hcl</code>: module, generated provider, inputs.</p>
+    <div class="code"><pre><code># terragrunt-ec2/dev/terragrunt.hcl
+terraform {
+  source = "tfr:///terraform-aws-modules/ec2-instance/aws?version=4.0.0"
+}
+
+generate "provider" {
+  path      = "provider.tf"
+  if_exists = "overwrite_terragrunt"
+  contents  = &lt;&lt;EOF
+provider "aws" {
+  profile = "default"
+  region  = "eu-central-1"
+}
+EOF
+}
+
+inputs = {
+  ami           = "ami-0767046d1677be5a0"
+  instance_type = "t2.micro"
+  tags = {
+    Name        = "Terragrunt Tutorial: EC2"
+    Environment = "dev"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terraform.source</dt><dd>the pinned module (part 1)</dd><dt>generate "provider"</dt><dd>writes <code>provider.tf</code> (part 2); credentials come from the <code>default</code> profile in <code>~/.aws/credentials</code></dd><dt>instance_type = "t2.micro"</dt><dd>a free-tier-eligible size (newer accounts may get <code>t3.micro</code> as the free-tier type instead)</dd><dt>Environment = "dev"</dt><dd>an extra tag so you can tell the copies apart</dd></dl>
+    <p class="result"><b>For test:</b> copy only this small file to <code>test/terragrunt.hcl</code> and change the tag to <code>"test"</code>. That is the duplication you accept: a dozen lines of <i>values</i>, not the code. Chapters 5 and 7 remove even that.</p>
+  </div>
+  <div class="note tip"><span class="k">Tip: find a current AMI</span><p>AWS publishes the latest image IDs as public parameters. <code>aws ssm get-parameter --region eu-central-1 --name /<wbr>aws/<wbr>service/<wbr>ami-amazon-linux-latest/<wbr>al2023-ami-kernel-default-x86_<wbr>64 --query Parameter.Value --output text</code> prints today's Amazon Linux 2023 AMI. In Terragrunt you can even call it: <code>ami = run_<wbr>cmd("--terragrunt-quiet", "aws", "ssm", "get-parameter", …)</code>, though a data source inside your own module is cleaner.</p></div>
+
+  <h3><span class="dot"></span>What happens when you run it</h3>
+  <figure class="figure">
+    <svg viewBox="0 0 700 320" role="img" aria-label="terragrunt apply in dev reads terragrunt.hcl, downloads the module into .terragrunt-cache, writes provider.tf there, exports every input as a TF_VAR environment variable, and then runs terraform init and terraform apply in the cache folder, which calls the AWS API.">
+      <defs><marker id="tg-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="150" height="56" rx="10" class="d-soft"/><text x="95" y="54" text-anchor="middle" class="d-tb">terragrunt apply</text><text x="95" y="74" text-anchor="middle" class="d-ts">run inside dev/</text>
+      <line x1="170" y1="58" x2="214" y2="58" class="d-line" marker-end="url(#tg-ar2)"/>
+      <rect x="218" y="30" width="150" height="56" rx="10" class="d-box"/><text x="293" y="54" text-anchor="middle" class="d-tb">1. read</text><text x="293" y="74" text-anchor="middle" class="d-tm">terragrunt.hcl</text>
+      <line x1="368" y1="58" x2="412" y2="58" class="d-line" marker-end="url(#tg-ar2)"/>
+      <rect x="416" y="30" width="264" height="56" rx="10" class="d-box"/><text x="548" y="54" text-anchor="middle" class="d-tb">2. download module</text><text x="548" y="74" text-anchor="middle" class="d-tm">into .terragrunt-cache/…/</text>
+      <line x1="548" y1="86" x2="548" y2="122" class="d-line" marker-end="url(#tg-ar2)"/>
+      <rect x="416" y="126" width="264" height="56" rx="10" class="d-box"/><text x="548" y="150" text-anchor="middle" class="d-tb">3. generate files</text><text x="548" y="170" text-anchor="middle" class="d-tm">provider.tf (and backend.tf)</text>
+      <line x1="416" y1="154" x2="372" y2="154" class="d-line" marker-end="url(#tg-ar2)"/>
+      <rect x="218" y="126" width="150" height="56" rx="10" class="d-box"/><text x="293" y="150" text-anchor="middle" class="d-tb">4. set inputs</text><text x="293" y="170" text-anchor="middle" class="d-tm">TF_VAR_ami=…</text>
+      <line x1="293" y1="182" x2="293" y2="218" class="d-line" marker-end="url(#tg-ar2)"/>
+      <rect x="148" y="222" width="290" height="56" rx="10" class="d-soft"/><text x="293" y="246" text-anchor="middle" class="d-tb">5. terraform init + apply</text><text x="293" y="266" text-anchor="middle" class="d-ts">in the cache folder, real Terraform</text>
+      <line x1="438" y1="250" x2="512" y2="250" class="d-hue" marker-end="url(#tg-ar2)"/>
+      <rect x="516" y="222" width="164" height="56" rx="10" class="d-box"/><text x="598" y="246" text-anchor="middle" class="d-tb">AWS API</text><text x="598" y="266" text-anchor="middle" class="d-ts">EC2 instance created</text>
+      <text x="20" y="306" class="d-ts">Terragrunt prepares the folder; Terraform still plans, applies and keeps the state.</text>
+    </svg>
+    <figcaption>What <code>terragrunt apply</code> does under the hood. Steps 1 to 4 are Terragrunt's job; step 5 is ordinary Terraform running in a temporary copy of the module.</figcaption>
+  </figure>
+  <div class="note careful"><span class="k">Careful</span><p>Add <code>.terragrunt-cache/</code> and <code>.terraform.lock.hcl</code> handling to your <code>.gitignore</code> decisions. The cache holds downloaded modules and generated files (and, with a local backend, the state file). Never commit the cache; deleting it is safe and is the first fix when Terragrunt behaves strangely after a module change.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Running it</div><h2>init, plan, apply, verify, output and destroy</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The same lifecycle as Terraform, with <code>terragrunt</code> in front</li><li>What each command prints</li><li>Checking the machine in the AWS console and with <code>terragrunt output</code></li><li>Cleaning up so you are not billed</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terragrunt-guide/">Read · jhooq · 3. run</a><a class="watch" href="https://jhooq.com/terragrunt-guide/">Read · jhooq · 4. verify</a><a class="watch" href="https://jhooq.com/terragrunt-guide/">Read · jhooq · 5. destroy</a></div>
+
+  <p>Always run Terragrunt <b>from the folder that contains the <code>terragrunt.hcl</code></b>. The commands are the Terraform ones you already know (see <a href="what-is-terraform.html">the init/plan/apply loop</a>).</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>The whole lifecycle for the dev environment.</p>
+    <div class="code"><pre><code>cd terragrunt-ec2/dev
+terragrunt init
+terragrunt plan
+terragrunt apply
+terragrunt output
+terragrunt destroy</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terragrunt init</dt><dd>downloads the module into the cache, generates <code>provider.tf</code>, then runs <code>terraform init</code> (downloads the AWS provider). Newer Terragrunt runs init automatically before plan/apply ("auto-init"), so this step is optional</dd><dt>terragrunt plan</dt><dd>shows what would change, without changing anything. First run: <code>Plan: 1 to add, 0 to change, 0 to destroy.</code></dd><dt>terragrunt apply</dt><dd>shows the plan again, asks <code>Enter a value:</code>, and on <code>yes</code> creates the instance</dd><dt>terragrunt output</dt><dd>prints the module's <b>outputs</b>: values the module exposes after apply, such as the instance ID and IPs</dd><dt>terragrunt destroy</dt><dd>deletes everything this folder created, after you type <code>yes</code></dd></dl>
+    <p class="result"><b>You see</b> (shape of the apply output):</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>Typical tail of <code>terragrunt apply</code> and <code>terragrunt output</code> (IDs and IPs will differ).</p>
+    <div class="code"><pre><code>module.ec2_instance... (plan details)
+Plan: 1 to add, 0 to change, 0 to destroy.
+
+Do you want to perform these actions?
+  Enter a value: yes
+
+aws_instance.this[0]: Creating...
+aws_instance.this[0]: Still creating... [10s elapsed]
+aws_instance.this[0]: Creation complete after 32s [id=i-0a1b2c3d4e5f60789]
+
+Apply complete! Resources: 1 added, 0 changed, 0 destroyed.
+
+$ terragrunt output
+arn               = "arn:aws:ec2:eu-central-1:123456789012:instance/i-0a1b2c3d4e5f60789"
+id                = "i-0a1b2c3d4e5f60789"
+instance_state    = "running"
+private_ip        = "172.31.22.14"
+public_ip         = "3.120.45.67"
+tags_all          = { "Environment" = "dev", "Name" = "Terragrunt Tutorial: EC2" }</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_instance.this[0]</dt><dd>the resource address inside the module (the module names its instance <code>this</code>)</dd><dt>Creation complete after 32s</dt><dd>AWS took about half a minute to start the VM</dd><dt>instance_state = "running"</dt><dd>the same "running" state you will see in the console</dd><dt>tags_all</dt><dd>the tags you passed, as AWS stored them</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Verify in the AWS console</h3>
+  <ol class="steps">
+    <li>Sign in to the AWS console and pick the <b>same region</b> as the provider (top right: <b>Europe (Frankfurt) eu-central-1</b>). A wrong region is the most common reason for "my instance is not there".</li>
+    <li>Open <b>EC2</b> → <b>Instances</b>. One instance is listed.</li>
+    <li>Check the <b>Name</b> column shows <code>Terragrunt Tutorial: EC2</code>, the tag from your inputs.</li>
+    <li>Check <b>Instance state</b> is <b>Running</b>. Click the instance ID for details (type, IPs, AMI).</li>
+  </ol>
+
+  <h3><span class="dot"></span>Destroy</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>The end of <code>terragrunt destroy</code>.</p>
+    <div class="code"><pre><code>Plan: 0 to add, 0 to change, 1 to destroy.
+  Enter a value: yes
+
+aws_instance.this[0]: Destroying... [id=i-0a1b2c3d4e5f60789]
+aws_instance.this[0]: Still destroying... [10s elapsed]
+aws_instance.this[0]: Destruction complete after 41s
+
+Destroy complete! Resources: 1 destroyed.</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>1 to destroy</dt><dd>only what this folder's state knows about; the test environment is untouched because it has its own state</dd><dt>Destruction complete</dt><dd>the instance is terminated (it stays visible as "Terminated" in the console for about an hour)</dd></dl>
+  </div>
+  <div class="note careful"><span class="k">Cost warning</span><p>An instance costs money every hour it runs once you are outside the free tier (750 hours a month of the free-tier micro type in the first year, or the newer credit-based free plan). Always run <code>terragrunt destroy</code> in <i>every</i> environment folder you applied, or <code>terragrunt run --all destroy</code> from the root (chapter 7).</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">DRY values</div><h2>Locals and YAML values files</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Moving shared values into <code>common-environment.yaml</code> at the project root</li><li>Reading it with <code>find_in_parent_folders</code>, <code>file</code> and <code>yamldecode</code></li><li>Adding <code>dev-environment.yaml</code> and <code>test-environment.yaml</code> for per-environment values</li><li>Merging common and environment values safely</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terragrunt-guide/">Read · jhooq · 6. values files</a></div>
+
+  <p>The dev and test files from chapter 3 still repeat <code>instance_type</code>. The article's next step is <b>values files</b>: plain data files kept outside <code>terragrunt.hcl</code>. One <b>common</b> file at the root holds what every environment shares; one file per environment holds what differs.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Layout</span>The project with values files.</p>
+    <div class="code"><pre><code>terragrunt-ec2/
+├── common-environment.yaml
+├── dev/
+│   ├── dev-environment.yaml
+│   └── terragrunt.hcl
+└── test/
+    ├── test-environment.yaml
+    └── terragrunt.hcl</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>common-environment.yaml</dt><dd>shared values, at the root so every environment can find it</dd><dt>dev-environment.yaml</dt><dd>dev-only values, next to dev's <code>terragrunt.hcl</code></dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The common values file. <b>YAML</b> is a simple text format of <code>key: value</code> lines; indentation shows nesting.</p>
+    <div class="code"><pre><code># terragrunt-ec2/common-environment.yaml
+locals:
+  instance_type: "t2.micro"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>locals:</dt><dd>a top-level key. The name is the article's choice; it becomes part of the path you use to read the value</dd><dt>instance_type</dt><dd>the shared machine size</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">HCL</span>Read the YAML file into a Terragrunt local and use it in the inputs.</p>
+    <div class="code"><pre><code># terragrunt-ec2/dev/terragrunt.hcl  (only the new parts)
+locals {
+  env_vars = yamldecode(
+    file(find_in_parent_folders("common-environment.yaml"))
+  )
+}
+
+inputs = {
+  ami           = "ami-00c90dbdc12232b58"
+  instance_type = local.env_vars.locals.instance_type
+  tags = {
+    Name = "Terragrunt Tutorial: EC2"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>locals { }</dt><dd>named values usable in this file as <code>local.&lt;name&gt;</code>, exactly like Terraform locals (see <a href="locals-outputs-functions.html">Locals</a>)</dd><dt>find_in_parent_folders("…")</dt><dd>a Terragrunt function: starting from this folder's <i>parent</i>, walk up the tree until a file with that name is found, and return its full path. That is how a deep folder finds the root file without hard-coding <code>../../</code></dd><dt>file(path)</dt><dd>read the file's text</dd><dt>yamldecode(text)</dt><dd>turn YAML text into an HCL object (maps and lists)</dd><dt>local.env_vars.locals.instance_type</dt><dd>walk the object: the local <code>env_vars</code>, then the YAML key <code>locals</code>, then <code>instance_type</code> → <code>"t2.micro"</code></dd></dl>
+    <p class="result"><b>So:</b> change <code>t2.micro</code> to <code>t3.micro</code> in one YAML file and both environments pick it up on their next plan. (The article's code comments label these snippets with the YAML file's path; they belong in each <code>terragrunt.hcl</code>. The original also wrapped the path in <code>"${…}"</code>, which works but is unnecessary.)</p>
+  </div>
+
+  <h3><span class="dot"></span>Adding the per-environment file</h3>
+  <p>The article creates <code>dev-environment.yaml</code> and <code>test-environment.yaml</code> for environment-specific values. Here is a complete version that reads both files and merges them, so an environment can also override a common value:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span>Complete <code>dev/dev-environment.yaml</code> and <code>dev/terragrunt.hcl</code> using common + environment values.</p>
+    <div class="code"><pre><code># terragrunt-ec2/dev/dev-environment.yaml
+locals:
+  environment: "dev"
+  ami: "ami-00c90dbdc12232b58"
+
+# ---------------------------------------------------------------
+# terragrunt-ec2/dev/terragrunt.hcl
+locals {
+  common = yamldecode(file(find_in_parent_folders("common-environment.yaml")))
+  env    = yamldecode(file("${get_terragrunt_dir()}/dev-environment.yaml"))
+  vars   = merge(local.common.locals, local.env.locals)
+}
+
+terraform {
+  source = "tfr:///terraform-aws-modules/ec2-instance/aws?version=4.0.0"
+}
+
+generate "provider" {
+  path      = "provider.tf"
+  if_exists = "overwrite_terragrunt"
+  contents  = &lt;&lt;EOF
+provider "aws" {
+  region = "eu-central-1"
+}
+EOF
+}
+
+inputs = {
+  ami           = local.vars.ami
+  instance_type = local.vars.instance_type
+  tags = {
+    Name        = "Terragrunt Tutorial: EC2 (${local.vars.environment})"
+    Environment = local.vars.environment
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get_terragrunt_dir()</dt><dd>the folder of the current <code>terragrunt.hcl</code>; used to read the file sitting next to it</dd><dt>merge(a, b)</dt><dd>combine two maps; when both have the same key, the one in <code>b</code> (the environment) wins. So <code>dev-environment.yaml</code> could set its own <code>instance_type</code></dd><dt>local.vars.*</dt><dd>the merged values</dd><dt>"…(${local.vars.environment})"</dt><dd>string interpolation, giving names like <code>Terragrunt Tutorial: EC2 (dev)</code></dd></dl>
+    <p class="result"><b>So:</b> the test folder has the same <code>terragrunt.hcl</code> with <code>test-environment.yaml</code> in the <code>env</code> line. Chapter 7 shows how even that line disappears.</p>
+  </div>
+  <div class="note tip"><span class="k">Tip</span><p>Many teams use small <code>.hcl</code> files instead of YAML (for example <code>env.hcl</code> with a <code>locals</code> block) and read them with <code>read_terragrunt_config()</code>, passing it the path that <code>find_<wbr>in_<wbr>parent_<wbr>folders("env.<wbr>hcl")</code> returns. YAML is handy when other tools must read the same values.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">How values flow</div><h2>Inputs and variable precedence</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The rules for the <code>inputs</code> block</li><li>Inputs travel as <code>TF_VAR_</code> environment variables</li><li>Terraform's precedence order, lowest to highest</li><li>The consequence: a <code>terraform.tfvars</code> beats your Terragrunt inputs</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terragrunt-guide/">Read · jhooq · 7. inputs</a></div>
+
+  <p>The article lists simple rules for inputs: the block is called <code>inputs</code>, it is a map, it lives in <code>terragrunt.hcl</code>, and when you run <code>terragrunt apply</code> each value is passed to the module <b>as an environment variable</b>. An <b>environment variable</b> is a named value the shell hands to every program it starts. Terraform reads any variable named <code>TF_VAR_&lt;name&gt;</code> as the value of <code>var.&lt;name&gt;</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>What Terragrunt effectively does with <code>inputs = { ami = "ami-00c9…", instance_type = "t2.micro" }</code>.</p>
+    <div class="code"><pre><code>export TF_VAR_ami="ami-00c90dbdc12232b58"
+export TF_VAR_instance_type="t2.micro"
+export TF_VAR_tags='{"Name":"Terragrunt Tutorial: EC2"}'
+terraform apply</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>export NAME=value</dt><dd>set an environment variable for this shell and the programs it starts</dd><dt>TF_VAR_ami</dt><dd>Terraform maps it to <code>var.ami</code></dd><dt>TF_VAR_tags='{…}'</dt><dd>maps and lists are passed as JSON text; Terraform parses them using the variable's declared type</dd></dl>
+    <p class="result"><b>So:</b> you can watch it happen with <code>terragrunt plan --terragrunt-log-level debug</code> (newer versions: <code>--log-level debug</code>), which prints the variables it sets.</p>
+  </div>
+
+  <h3><span class="dot"></span>The precedence order</h3>
+  <p>When the same variable gets a value from several places, Terraform keeps the one with the <b>highest precedence</b>; within the same level, the last one loaded wins. The article lists the order. From <b>lowest</b> to <b>highest</b>:</p>
+  <div class="lstack">
+    <div class="layer" style="--hue:var(--c9)"><span class="ln">1</span><span class="lt"><b>Environment variables</b><span><code>TF_VAR_name</code>, which is where Terragrunt <code>inputs</code> land</span></span><em>lowest</em></div>
+    <div class="layer" style="--hue:var(--c4)"><span class="ln">2</span><span class="lt"><b>terraform.tfvars</b><span>loaded automatically if present in the working folder</span></span><em></em></div>
+    <div class="layer" style="--hue:var(--c2)"><span class="ln">3</span><span class="lt"><b>terraform.tfvars.json</b><span>the JSON form, loaded after the HCL one</span></span><em></em></div>
+    <div class="layer" style="--hue:var(--c6)"><span class="ln">4</span><span class="lt"><b>*.auto.tfvars / *.auto.tfvars.json</b><span>loaded in alphabetical order of file name</span></span><em></em></div>
+    <div class="layer" style="--hue:var(--c1)"><span class="ln">5</span><span class="lt"><b>-var and -var-file on the command line</b><span>in the order given; the last one wins</span></span><em>highest</em></div>
+  </div>
+  <p>The article words one rule confusingly ("if you have already defined variables.tf … inputs will not override"). The precise version: a <b>default</b> in <code>variables.tf</code> is used only when nothing else sets the variable, so inputs <i>do</i> override defaults. But because inputs are environment variables, the <b>lowest</b> level, anything in a <code>terraform.tfvars</code>, an <code>*.auto.tfvars</code> or a <code>-var</code> flag <b>beats</b> your Terragrunt inputs. If a module you use ships a <code>terraform.tfvars</code>, its values silently win.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Override one input for a single run, the highest-precedence way.</p>
+    <div class="code"><pre><code>terragrunt plan -var="instance_type=t3.small"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-var="name=value"</dt><dd>Terragrunt passes any Terraform flag through unchanged; <code>-var</code> beats the <code>TF_VAR_</code> from inputs</dd></dl>
+    <p class="result"><b>You see:</b> the plan proposes changing the instance type to <code>t3.small</code> (<code>~ instance_type = "t2.micro" -&gt; "t3.small"</code>), even though <code>inputs</code> says <code>t2.micro</code>.</p>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p>Terragrunt inputs = <code>TF_VAR_</code> environment variables = the weakest way to set a Terraform variable. They override module defaults, and they lose to every tfvars file and every <code>-var</code> flag. Full detail on precedence is in <a href="variables-tfvars.html">Variables &amp; tfvars</a>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Going further</div><h2>Root and child configs, remote state and dependencies</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A <b>root</b> config (<code>root.hcl</code>) shared by every <b>child</b> through <code>include</code></li><li><code>remote_state</code>: one S3 bucket, a separate state key per folder, generated automatically</li><li><code>dependency</code> blocks: pass a VPC's outputs into the EC2 unit, with mock outputs for plan</li><li>Running a whole environment with <code>run --all</code> (older: <code>run-all</code>)</li><li>The production layout most teams end up with</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terragrunt-guide/">Read · jhooq · 8. summary</a></div>
+
+  <p>The article ends by listing what it planned to cover next: remote state in an S3 bucket with Terragrunt, publishing your own module on GitHub, and dependencies and merging. These are exactly the features that make Terragrunt worth its keep, so this chapter covers them with the official Terragrunt patterns. Two words first. A <b>unit</b> is one folder with a <code>terragrunt.hcl</code> that deploys one module (one state file). A <b>stack</b> is a group of units, for example "everything in dev".</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 340" role="img" aria-label="A live folder contains root.hcl at the top. Under it dev and prod folders each contain env.hcl and two units, vpc and ec2. Each unit's terragrunt.hcl includes root.hcl. Inside each environment, the ec2 unit depends on the vpc unit and reads its outputs. root.hcl configures one S3 bucket where each unit gets its own state key.">
+      <defs><marker id="tg-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="230" y="20" width="240" height="60" rx="10" class="d-soft"/><text x="350" y="44" text-anchor="middle" class="d-tb">live/root.hcl</text><text x="350" y="64" text-anchor="middle" class="d-ts">remote_state + generate provider</text>
+      <rect x="40" y="120" width="290" height="190" rx="12" class="d-box"/><text x="56" y="142" class="d-th">dev/  (env.hcl: env = "dev")</text>
+      <rect x="370" y="120" width="290" height="190" rx="12" class="d-box"/><text x="386" y="142" class="d-th">prod/  (env.hcl: env = "prod")</text>
+      <rect x="60" y="160" width="110" height="56" rx="8" class="d-soft"/><text x="115" y="184" text-anchor="middle" class="d-tb">vpc/</text><text x="115" y="204" text-anchor="middle" class="d-tm">terragrunt.hcl</text>
+      <rect x="200" y="160" width="110" height="56" rx="8" class="d-soft"/><text x="255" y="184" text-anchor="middle" class="d-tb">ec2/</text><text x="255" y="204" text-anchor="middle" class="d-tm">terragrunt.hcl</text>
+      <line x1="200" y1="188" x2="174" y2="188" class="d-hue" marker-end="url(#tg-ar3)"/>
+      <text x="115" y="240" class="d-tm">dependency "vpc"</text>
+      <rect x="390" y="160" width="110" height="56" rx="8" class="d-soft"/><text x="445" y="184" text-anchor="middle" class="d-tb">vpc/</text><text x="445" y="204" text-anchor="middle" class="d-tm">terragrunt.hcl</text>
+      <rect x="530" y="160" width="110" height="56" rx="8" class="d-soft"/><text x="585" y="184" text-anchor="middle" class="d-tb">ec2/</text><text x="585" y="204" text-anchor="middle" class="d-tm">terragrunt.hcl</text>
+      <line x1="530" y1="188" x2="504" y2="188" class="d-hue" marker-end="url(#tg-ar3)"/>
+      <line x1="185" y1="118" x2="300" y2="82" class="d-line d-dash" marker-end="url(#tg-ar3)"/>
+      <line x1="515" y1="118" x2="400" y2="82" class="d-line d-dash" marker-end="url(#tg-ar3)"/>
+      <text x="96" y="100" class="d-tm">include "root"</text><text x="520" y="100" class="d-tm">include "root"</text>
+      <text x="56" y="272" class="d-ts">state keys: dev/vpc/terraform.tfstate,</text><text x="56" y="290" class="d-ts">dev/ec2/terraform.tfstate</text>
+      <text x="386" y="272" class="d-ts">state keys: prod/vpc/terraform.tfstate,</text><text x="386" y="290" class="d-ts">prod/ec2/terraform.tfstate</text>
+      <text x="40" y="332" class="d-ts">Solid arrows: dependency (apply vpc first, read its outputs). Dashed: every unit includes the one root file.</text>
+    </svg>
+    <figcaption>The usual Terragrunt layout. One root file configures state and provider for everything. Each unit includes it, and the state key is derived from the unit's folder path, so no two units ever share a state file.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The root file</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>live/root.hcl</code>: remote state and provider, written once for every unit.</p>
+    <div class="code"><pre><code># live/root.hcl
+locals {
+  env_cfg = read_terragrunt_config(find_in_parent_folders("env.hcl"))
+  env     = local.env_cfg.locals.env
+  region  = "eu-central-1"
+}
+
+remote_state {
+  backend = "s3"
+  generate = {
+    path      = "backend.tf"
+    if_exists = "overwrite_terragrunt"
+  }
+  config = {
+    bucket         = "taskboard-tfstate-${get_aws_account_id()}"
+    key            = "${path_relative_to_include()}/terraform.tfstate"
+    region         = local.region
+    encrypt        = true
+    dynamodb_table = "taskboard-tf-locks"
+  }
+}
+
+generate "provider" {
+  path      = "provider.tf"
+  if_exists = "overwrite_terragrunt"
+  contents  = &lt;&lt;EOF
+provider "aws" {
+  region = "${local.region}"
+  default_tags {
+    tags = {
+      Environment = "${local.env}"
+      ManagedBy   = "terragrunt"
+    }
+  }
+}
+EOF
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>read_terragrunt_config(…)</dt><dd>parse another <code>.hcl</code> file and return its values; here the nearest <code>env.hcl</code> above the unit</dd><dt>remote_state { }</dt><dd>Terragrunt's way to configure the Terraform <b>backend</b> (where the state file is stored, see <a href="state.html">State</a>)</dd><dt>backend = "s3"</dt><dd>store state in an S3 bucket</dd><dt>generate = { path = "backend.tf" … }</dt><dd>write the <code>backend "s3" { … }</code> block into the unit's working folder</dd><dt>get_aws_account_id()</dt><dd>a Terragrunt function returning your AWS account number; bucket names must be globally unique, so adding it helps</dd><dt>path_relative_to_include()</dt><dd>the path from the root file to the unit, such as <code>dev/vpc</code>. This gives every unit its own state key automatically: the single most useful line in Terragrunt</dd><dt>encrypt = true</dt><dd>server-side encryption of the state object</dd><dt>dynamodb_table</dt><dd>a DynamoDB table used as a lock so two people cannot apply the same unit at once. Terragrunt creates the bucket and table for you on first run if they are missing (it asks first). Terraform 1.10+ can also lock with a lock file in S3 itself; check your Terragrunt version's docs before switching</dd><dt>default_tags</dt><dd>tags the AWS provider adds to every resource</dd></dl>
+    <p class="result"><b>So:</b> no unit ever contains a backend or provider block again.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span>The environment marker file, one per environment folder.</p>
+    <div class="code"><pre><code># live/dev/env.hcl
+locals {
+  env           = "dev"
+  instance_type = "t3.micro"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>env</dt><dd>the environment's name, read by <code>root.hcl</code> and by the units</dd><dt>instance_type</dt><dd>an environment-wide value; <code>prod/env.hcl</code> might say <code>t3.large</code></dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Two child units with a dependency</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>live/<wbr>dev/<wbr>vpc/<wbr>terragrunt.<wbr>hcl</code>: a VPC from the public VPC module.</p>
+    <div class="code"><pre><code># live/dev/vpc/terragrunt.hcl
+include "root" {
+  path = find_in_parent_folders("root.hcl")
+}
+
+terraform {
+  source = "tfr:///terraform-aws-modules/vpc/aws?version=5.8.1"
+}
+
+inputs = {
+  name            = "taskboard-dev"
+  cidr            = "10.10.0.0/16"
+  azs             = ["eu-central-1a", "eu-central-1b"]
+  public_subnets  = ["10.10.1.0/24", "10.10.2.0/24"]
+  private_subnets = ["10.10.11.0/24", "10.10.12.0/24"]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>include "root"</dt><dd>pull in everything from <code>root.hcl</code> (remote state, provider). The label <code>"root"</code> lets you refer to it as <code>include.root</code></dd><dt>find_in_parent_folders("root.hcl")</dt><dd>locate the root file. Older guides called the root file <code>terragrunt.hcl</code> too and used <code>find_in_parent_folders()</code> with no argument; current Terragrunt recommends a distinct name like <code>root.hcl</code> so the root is never mistaken for a unit</dd><dt>vpc/aws?version=5.8.1</dt><dd>the community VPC module, pinned</dd><dt>cidr, subnets</dt><dd>address ranges for the network (see <a href="../aws-networking/index.html">AWS networking</a>)</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>live/<wbr>dev/<wbr>ec2/<wbr>terragrunt.<wbr>hcl</code>: the instance, placed in the VPC's first private subnet.</p>
+    <div class="code"><pre><code># live/dev/ec2/terragrunt.hcl
+include "root" {
+  path   = find_in_parent_folders("root.hcl")
+  expose = true
+}
+
+locals {
+  env = read_terragrunt_config(find_in_parent_folders("env.hcl")).locals
+}
+
+terraform {
+  source = "tfr:///terraform-aws-modules/ec2-instance/aws?version=5.6.1"
+}
+
+dependency "vpc" {
+  config_path = "../vpc"
+
+  mock_outputs = {
+    private_subnets = ["subnet-00000000000000000"]
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+}
+
+inputs = {
+  name          = "taskboard-api-${local.env.env}"
+  instance_type = local.env.instance_type
+  subnet_id     = dependency.vpc.outputs.private_subnets[0]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>expose = true</dt><dd>make the included file's values readable here as <code>include.root.locals…</code> (not used below, shown because you will meet it)</dd><dt>dependency "vpc"</dt><dd>declare that this unit needs the VPC unit. Terragrunt will apply <code>../vpc</code> first in a <code>run --all</code>, and makes its outputs available</dd><dt>config_path = "../vpc"</dt><dd>the folder of the unit we depend on</dd><dt>mock_outputs</dt><dd>fake outputs to use when the VPC has not been applied yet, so <code>plan</code> on a brand-new environment can still run</dd><dt>mock_outputs_allowed_terraform_commands</dt><dd>only allow the fakes for <code>validate</code> and <code>plan</code>; an <code>apply</code> with fake subnet IDs would fail, so it is refused</dd><dt>dependency.vpc.outputs.private_subnets[0]</dt><dd>read the real output from the VPC unit's state</dd></dl>
+    <p class="result"><b>So:</b> there is no copy-paste of IDs between teams or folders. The EC2 unit always uses whatever subnet the VPC unit really created.</p>
+  </div>
+
+  <h3><span class="dot"></span>Running a whole environment</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Plan, apply and destroy every unit under <code>live/dev</code> in dependency order.</p>
+    <div class="code"><pre><code>cd live/dev
+terragrunt run --all plan        # newer Terragrunt CLI
+terragrunt run --all apply
+terragrunt run --all destroy     # reverse order: ec2 first, then vpc
+
+# older Terragrunt releases (same meaning)
+terragrunt run-all plan
+terragrunt run-all apply
+
+# format every .hcl file
+terragrunt hcl format            # older: terragrunt hclfmt</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>run --all plan</dt><dd>find every <code>terragrunt.hcl</code> below this folder, build the dependency graph, and run <code>plan</code> in each (independent units in parallel)</dd><dt>apply</dt><dd>vpc first, then ec2. Terragrunt asks once for the whole set ("Are you sure you want to run 'terragrunt apply' in each folder of the stack?")</dd><dt>destroy</dt><dd>runs in reverse dependency order so nothing is deleted while still in use</dd><dt>run-all</dt><dd>the older spelling; newer releases moved to <code>run --all</code> and print a deprecation warning for the old one</dd><dt>hcl format</dt><dd>reformat all HCL files consistently, like <code>terraform fmt</code></dd></dl>
+    <p class="result"><b>You see:</b> a summary of the groups, e.g. <code>Group 1 - Module live/dev/vpc</code>, <code>Group 2 - Module live/dev/ec2</code>, then each unit's normal Terraform output.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p><code>run --all apply</code> does not stop for a per-unit review; one prompt covers the whole stack. In CI, run <code>run --all plan</code> on pull requests and apply unit by unit, or save plan files. Also, a plan of the EC2 unit made with <i>mock</i> outputs is not a real preview of production values.</p></div>
+  <div class="note tip"><span class="k">Publishing your own module</span><p>The article's other planned topic. Put the module in its own Git repository, tag releases (<code>git tag v1.0.0 &amp;&amp; git push --tags</code>) and reference it with <code>source = "git::https:/<wbr>/<wbr>github.<wbr>com/<wbr>your-org/<wbr>terraform-taskboard-modules.<wbr>git/<wbr>/<wbr>ec2?ref=v1.<wbr>0.<wbr>0"</code>. The double slash <code>//</code> separates the repository from the sub-folder, and <code>?ref=</code> pins the tag.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How does Terragrunt give each component its own state?" The root config's <code>remote_state.config.key</code> uses <code>path_<wbr>relative_<wbr>to_<wbr>include()</code>, so the folder path becomes the state key (<code>dev/<wbr>vpc/<wbr>terraform.<wbr>tfstate</code>). "How do components share values?" <code>dependency</code> blocks read another unit's outputs, with <code>mock_outputs</code> for plans before the dependency exists.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">On-premises, the rule</div><h2>Terraform needs an API, not a server</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What "on-premises" means and why people ask whether Terraform works there</li><li>The one rule: there must be an <b>API</b> in front of the hardware</li><li>The provider table: vSphere, Proxmox, libvirt, MAAS, Docker, and plain SSH</li><li>Why "can it read the thing back?" decides everything</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-provision-on-premise-infra/">Read · jhooq · TL;DR</a><a class="watch" href="https://jhooq.com/terraform-provision-on-premise-infra/">Read · jhooq · 1. the one rule</a></div>
+
+  <p><b>On-premises</b> (often "on-prem") means hardware your company owns and runs in its own building or rented data-centre space, instead of renting from a cloud like AWS. People ask: "Will Terraform give us the same plan/apply workflow on our own servers as on AWS?" The article's answer is <b>yes, if there is an API</b>.</p>
+  <p>An <b>API</b> (application programming interface) is a door that programs knock on to ask for things: "create a VM with 2 CPUs", "list the VMs", "delete VM 42". AWS is one big API. On your own hardware, the API comes from management software: <b>VMware vCenter</b> for vSphere, <b>Proxmox VE</b>, <b>libvirt</b> on a KVM host, <b>Canonical MAAS</b> for physical machines, or the <b>Docker engine</b>. A Terraform <b>provider</b> is the plug-in that speaks one such API.</p>
+
+  <div class="story"><p>Think of a hotel. If the hotel has a front desk (an API), you can ask "book room 12", later ask "is room 12 still booked to me?", and "cancel room 12". If the hotel has no desk, only a back door with a key (SSH), you can walk in and do things, but nobody keeps a register. Next week you cannot ask "is my room still as I left it?" because there is no one to ask. Terraform needs the front desk.</p></div>
+
+  <div class="tbl"><table>
+    <tr><th>On-prem platform</th><th>Provider (version <code>init</code> picked on 2026-10-16)</th><th>What Terraform manages</th><th>Detects drift?</th></tr>
+    <tr><td>VMware vSphere / vCenter</td><td><code>vmware/vsphere</code> v2.17.1</td><td>VMs, datastores, networks, folders, tags</td><td>yes</td></tr>
+    <tr><td>Proxmox VE</td><td><code>bpg/proxmox</code> v0.116.1</td><td>VMs, LXC containers, storage, users</td><td>yes</td></tr>
+    <tr><td>KVM / libvirt</td><td><code>dmacvicar/libvirt</code> v0.9.9</td><td>domains (VMs), volumes, networks, cloud-init disks</td><td>yes</td></tr>
+    <tr><td>Bare metal</td><td><code>canonical/maas</code></td><td>machines, deployments, VLANs, subnets</td><td>yes</td></tr>
+    <tr><td>Docker engine</td><td><code>kreuzwerker/docker</code> v3.9.0</td><td>images, containers, networks, volumes</td><td>yes</td></tr>
+    <tr><td>A server with only SSH</td><td><code>null_resource</code> + <code>remote-exec</code></td><td>runs a script once</td><td><b>no</b></td></tr>
+  </table></div>
+  <p>Every row except the last has a <b>Read</b> operation: the provider can ask the API "what does this thing look like right now?". That is what lets <code>terraform plan</code> compare reality with the <b>state file</b> (Terraform's record of what it created). When reality and state differ, that difference is called <b>drift</b>, and spotting and fixing drift is the main reason to use Terraform at all. Over plain SSH there is nothing to read.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Top: Terraform talks through a provider to an API such as vCenter, Proxmox, libvirt, MAAS or the Docker socket; the API creates and reads back machines on your hardware, so plan can compare reality with state. Bottom: with only SSH, Terraform can push a script to a server but cannot read the server back, so drift is invisible.">
+      <defs><marker id="tg-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker><marker id="tg-ar4g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="22" class="d-th">WITH AN API: CREATE AND READ BACK</text>
+      <rect x="20" y="36" width="130" height="60" rx="10" class="d-soft"/><text x="85" y="62" text-anchor="middle" class="d-tb">Terraform</text><text x="85" y="82" text-anchor="middle" class="d-ts">+ state file</text>
+      <rect x="190" y="36" width="130" height="60" rx="10" class="d-box"/><text x="255" y="62" text-anchor="middle" class="d-tb">provider</text><text x="255" y="82" text-anchor="middle" class="d-tm">vmware/vsphere</text>
+      <rect x="360" y="36" width="140" height="60" rx="10" class="d-box"/><text x="430" y="62" text-anchor="middle" class="d-tb">API</text><text x="430" y="82" text-anchor="middle" class="d-tm">vCenter :443</text>
+      <rect x="540" y="36" width="140" height="60" rx="10" class="d-box"/><text x="610" y="62" text-anchor="middle" class="d-tb">your hardware</text><text x="610" y="82" text-anchor="middle" class="d-ts">VMs, disks, networks</text>
+      <line x1="150" y1="58" x2="186" y2="58" class="d-line" marker-end="url(#tg-ar4)"/>
+      <line x1="320" y1="58" x2="356" y2="58" class="d-line" marker-end="url(#tg-ar4)"/>
+      <line x1="500" y1="58" x2="536" y2="58" class="d-line" marker-end="url(#tg-ar4)"/>
+      <path d="M610,100 C610,140 85,140 85,104" class="d-good" marker-end="url(#tg-ar4g)"/>
+      <text x="350" y="150" text-anchor="middle" class="d-ts">Read: "this is what exists now" → plan compares with state → drift found</text>
+      <line x1="20" y1="172" x2="680" y2="172" class="d-line d-dash"/>
+      <text x="20" y="198" class="d-th">ONLY SSH: PUSH, NEVER READ</text>
+      <rect x="20" y="212" width="130" height="60" rx="10" class="d-soft"/><text x="85" y="238" text-anchor="middle" class="d-tb">Terraform</text><text x="85" y="258" text-anchor="middle" class="d-ts">+ state file</text>
+      <rect x="190" y="212" width="170" height="60" rx="10" class="d-box"/><text x="275" y="238" text-anchor="middle" class="d-tb">null_resource</text><text x="275" y="258" text-anchor="middle" class="d-tm">remote-exec</text>
+      <rect x="540" y="212" width="140" height="60" rx="10" class="d-box"/><text x="610" y="238" text-anchor="middle" class="d-tb">plain server</text><text x="610" y="258" text-anchor="middle" class="d-ts">sshd :22 only</text>
+      <line x1="150" y1="242" x2="186" y2="242" class="d-line" marker-end="url(#tg-ar4)"/>
+      <line x1="360" y1="242" x2="536" y2="242" class="d-line" marker-end="url(#tg-ar4)"/><text x="448" y="232" text-anchor="middle" class="d-tm">run setup.sh</text>
+      <path d="M610,276 C610,310 85,310 85,280" class="d-bad d-dash"/>
+      <text x="350" y="322" text-anchor="middle" class="d-ts">No read-back: plan only compares the script's hash in state. Drift is invisible.</text>
+    </svg>
+    <figcaption>The one rule. A provider that talks to an API can create a thing and later read it back, so <code>plan</code> notices when reality changed. Over plain SSH, Terraform can push a script but never looks at the server again.</figcaption>
+  </figure>
+  <div class="note key"><span class="k">Remember this</span><p>The requirement is an API, not a particular brand of hardware. If your racks only offer SSH, put a management layer in front (MAAS, Proxmox, vSphere) or hand those servers to a configuration tool like Ansible (chapter 14).</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Hands on</div><h2>A real apply with the Docker provider</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why the Docker engine is the on-prem provider everyone already has</li><li>A complete <code>main.tf</code>: one image, one network, two nginx containers</li><li>The real output from Terraform 1.14.3 and Docker 28.0.4</li><li>Provider defaults worth knowing (<code>wait_timeout</code>, <code>must_run</code>…)</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-provision-on-premise-infra/">Read · jhooq · 2. real apply</a></div>
+
+  <p>You probably do not have a vCenter at home, but you can install <b>Docker</b> (see <a href="../containers/index.html">Containers</a>). The Docker provider behaves exactly like the hypervisor providers: a <b>daemon</b> (background service) on your machine, an API <b>socket</b> (<code>/var/run/docker.sock</code>), and resources Terraform can create and read back. That makes it a free way to learn the whole on-prem workflow.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span>Complete <code>main.tf</code>: pull nginx, make a private network, run two containers on ports 8080 and 8081.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.6"
+  required_providers {
+    docker = {
+      source  = "kreuzwerker/docker"
+      version = "~&gt; 3.0"
+    }
+  }
+}
+
+provider "docker" {}
+
+resource "docker_image" "nginx" {
+  name         = "nginx:1.27-alpine"
+  keep_locally = true
+}
+
+resource "docker_network" "app" {
+  name = "onprem-app"
+}
+
+resource "docker_container" "web" {
+  count = 2
+  name  = "onprem-web-${count.index + 1}"
+  image = docker_image.nginx.image_id
+
+  networks_advanced {
+    name = docker_network.app.name
+  }
+
+  ports {
+    internal = 80
+    external = 8080 + count.index
+  }
+}
+
+output "urls" {
+  value = [for c in docker_container.web : "http://localhost:${c.ports[0].external}"]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>required_version</dt><dd>refuse to run on an older Terraform (chapter 15 explains why this matters on-prem)</dd><dt>kreuzwerker/docker ~&gt; 3.0</dt><dd>the community Docker provider; <code>~&gt; 3.0</code> allows any 3.x</dd><dt>provider "docker" {}</dt><dd>empty means "use the local Docker socket". For a remote engine: <code>host = "ssh://user@docker-host"</code> or <code>tcp://…:2376</code> with TLS certs</dd><dt>docker_image</dt><dd>pull the image <code>nginx:1.27-alpine</code></dd><dt>keep_locally = true</dt><dd>do not delete the image from the machine on <code>destroy</code></dd><dt>docker_network</dt><dd>a user-defined bridge network called <code>onprem-app</code>; containers on it can reach each other by name</dd><dt>count = 2</dt><dd>make two copies of the container (see <a href="loops-dynamic-blocks.html">count and for_each</a>)</dd><dt>count.index + 1</dt><dd>0 and 1 become names <code>onprem-web-1</code> and <code>onprem-web-2</code></dd><dt>image_id</dt><dd>the image's ID (attribute name in provider v3)</dd><dt>networks_advanced</dt><dd>attach the container to our network</dd><dt>ports internal/external</dt><dd>publish container port 80 on host port 8080 and 8081</dd><dt>output "urls"</dt><dd>a <code>for</code> expression building one URL per container</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>The article's real run (Terraform 1.14.3, Docker 28.0.4, Ubuntu 24.04).</p>
+    <div class="code"><pre><code>$ terraform version
+Terraform v1.14.3
+
+$ terraform init
+- Installing kreuzwerker/docker v3.9.0...
+Terraform has been successfully initialized!
+
+$ terraform apply -auto-approve
+docker_image.nginx: Creating...
+docker_network.app: Creating...
+docker_network.app: Creation complete after 3s [id=6728722ab598...]
+docker_image.nginx: Creation complete after 4s [id=sha256:6769dc3a703c...nginx:1.27-alpine]
+docker_container.web[0]: Creating...
+docker_container.web[1]: Creating...
+docker_container.web[1]: Creation complete after 1s [id=086e94f6d191...]
+docker_container.web[0]: Creation complete after 1s [id=7b5a5e1dc81a...]
+Apply complete! Resources: 4 added, 0 changed, 0 destroyed.
+Outputs:
+urls = [
+  "http://localhost:8080",
+  "http://localhost:8081",
+]
+
+$ docker ps --filter name=onprem --format 'table {{.Names}}\t{{.Ports}}\t{{.Status}}'
+NAMES          PORTS                  STATUS
+onprem-web-1   0.0.0.0:8080-&gt;80/tcp   Up Less than a second
+onprem-web-2   0.0.0.0:8081-&gt;80/tcp   Up Less than a second
+
+$ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8081/
+200</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-auto-approve</dt><dd>skip the "yes" prompt (fine in a lab, risky in production)</dd><dt>image and network in parallel</dt><dd>they do not depend on each other, so Terraform creates them at the same time; the containers wait for both</dd><dt>4 added</dt><dd>image + network + 2 containers</dd><dt>docker ps --filter … --format</dt><dd>list running containers whose name contains <code>onprem</code>, as a table of name, ports, status</dd><dt>curl -s -o /dev/null -w '%{http_code}'</dt><dd>fetch the page silently, throw the body away, print only the HTTP status code</dd><dt>200</dt><dd>"OK": nginx is answering</dd></dl>
+    <p class="result"><b>Measured:</b> the whole apply took <b>4502 ms</b>, most of it the image pull.</p>
+  </div>
+  <p>The article points out provider defaults you can see in the plan: <code>wait_timeout = 60</code> (seconds to wait for a container's health check when <code>wait = true</code>), <code>container_<wbr>read_<wbr>refresh_<wbr>timeout_<wbr>milliseconds = 15000</code> (how long the engine may take to answer a read), <code>restart = "no"</code> (no automatic restart policy) and <code>must_run = true</code> (Terraform treats a stopped container as needing a fix). For a real service you would set <code>restart = "unless-stopped"</code> and a <code>healthcheck</code> block with <code>wait = true</code>.</p>
+  <div class="note tip"><span class="k">Try it</span><p>Save the file in an empty folder, run <code>terraform init &amp;&amp; terraform apply</code>, open <code>http://localhost:8080</code>, then <code>terraform destroy</code>. No cloud account and no cost.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">The real value</div><h2>Drift: what happens when someone deletes a machine by hand</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Deleting a container outside Terraform, the way a colleague deletes a VM in the vSphere client</li><li>How <b>refresh</b> notices, and how the plan proposes exactly the missing piece</li><li><code>-detailed-exitcode</code>: making CI fail on drift</li><li>Cleaning up with destroy</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-provision-on-premise-infra/">Read · jhooq · 3. drift</a></div>
+
+  <p>This test separates "Terraform can run on-prem" from "Terraform is useful on-prem". The article removed one container behind Terraform's back:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Simulate drift, detect it, repair it.</p>
+    <div class="code"><pre><code>$ docker rm -f onprem-web-2
+onprem-web-2
+
+$ terraform plan -detailed-exitcode
+docker_container.web[1]: Refreshing state... [id=086e94f6d191...]
+
+  # docker_container.web[1] will be created
+  + resource "docker_container" "web" {
+      + name = "onprem-web-2"
+      + ports {
+          + external = 8081
+          + internal = 80
+        }
+    }
+
+Plan: 1 to add, 0 to change, 0 to destroy.
+$ echo $?
+2
+
+$ terraform apply -auto-approve
+docker_container.web[1]: Creation complete after 0s [id=72e71ea9d9c4...]
+Apply complete! Resources: 1 added, 0 changed, 0 destroyed.
+
+$ terraform destroy -auto-approve
+Destroy complete! Resources: 4 destroyed.
+$ terraform state list
+$</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker rm -f</dt><dd>force-remove a container (stop and delete), outside Terraform</dd><dt>Refreshing state…</dt><dd>before planning, Terraform asks the provider to <b>read</b> every resource in state; the read for <code>web[1]</code> finds nothing</dd><dt>will be created</dt><dd>the plan proposes recreating only the missing container, with the same name and port</dd><dt>-detailed-exitcode</dt><dd>changes what <code>plan</code> returns as its <b>exit code</b> (the number a program hands back to the shell): <code>0</code> no changes, <code>1</code> error, <code>2</code> changes present</dd><dt>echo $?</dt><dd>print the last command's exit code: <code>2</code>, so drift was found (the article shows it as <code>[exit 2]</code>)</dd><dt>state list (empty)</dt><dd>after destroy, Terraform tracks nothing</dd></dl>
+    <p class="result"><b>So:</b> a nightly CI job running <code>terraform plan -detailed-exitcode</code> fails (exit 2) the moment someone changes infrastructure by hand. The vSphere, Proxmox, libvirt and MAAS providers behave the same because they all implement Read.</p>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="The drift loop: the state file says two containers exist; refresh reads the real API and finds only one; the plan is the difference, one to add; apply creates it and the state matches reality again. A CI job reads the exit code: 0 means no drift, 2 means drift, 1 means error.">
+      <defs><marker id="tg-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="40" width="170" height="80" rx="10" class="d-box"/><text x="105" y="64" text-anchor="middle" class="d-tb">state file</text><text x="105" y="86" text-anchor="middle" class="d-tm">web[0], web[1]</text><text x="105" y="106" text-anchor="middle" class="d-ts">"what I created"</text>
+      <rect x="265" y="40" width="170" height="80" rx="10" class="d-box"/><text x="350" y="64" text-anchor="middle" class="d-tb">refresh (Read)</text><text x="350" y="86" text-anchor="middle" class="d-tm">web[0] only</text><text x="350" y="106" text-anchor="middle" class="d-ts">"what exists now"</text>
+      <rect x="510" y="40" width="170" height="80" rx="10" class="d-soft"/><text x="595" y="64" text-anchor="middle" class="d-tb">plan = difference</text><text x="595" y="86" text-anchor="middle" class="d-tm">+ web[1]</text><text x="595" y="106" text-anchor="middle" class="d-ts">1 to add</text>
+      <line x1="190" y1="80" x2="261" y2="80" class="d-line" marker-end="url(#tg-ar5)"/>
+      <line x1="435" y1="80" x2="506" y2="80" class="d-line" marker-end="url(#tg-ar5)"/>
+      <path d="M595,124 C595,190 105,190 105,124" class="d-hue" marker-end="url(#tg-ar5)"/>
+      <text x="350" y="178" text-anchor="middle" class="d-ts">apply creates web[1]; state and reality match again</text>
+      <rect x="140" y="212" width="420" height="70" rx="10" class="d-box"/>
+      <text x="350" y="236" text-anchor="middle" class="d-tb">CI: terraform plan -detailed-exitcode</text>
+      <text x="350" y="260" text-anchor="middle" class="d-tm">exit 0 = no drift · exit 2 = drift found · exit 1 = error</text>
+    </svg>
+    <figcaption>Drift detection. Refresh reads reality through the API, the plan is the gap between reality and configuration, apply closes it. The exit code lets an automated job raise an alarm.</figcaption>
+  </figure>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How would you detect manual changes to infrastructure?" Schedule <code>terraform plan -detailed-exitcode</code> (or <code>terraform plan -refresh-only</code> to see drift without proposing config changes) and alert on exit code 2. It only works for resources whose provider can read them back.</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Hypervisors</div><h2>vSphere, Proxmox and libvirt</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a <b>hypervisor</b> is</li><li>Declaring all three providers, <code>init</code>, <code>validate</code> and provider sizes</li><li>The unreachable-vCenter error, line by line</li><li>Complete working VM configs for vSphere (clone a template), Proxmox (bpg) and libvirt (cloud-init)</li><li>Air-gapped data centres: <code>terraform providers mirror</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-provision-on-premise-infra/">Read · jhooq · 4. hypervisors</a></div>
+
+  <p>A <b>hypervisor</b> is software that splits one physical server into many <b>virtual machines</b> (VMs). <b>VMware vSphere</b> (ESXi hosts managed by a <b>vCenter</b> server) is the common commercial one. <b>Proxmox VE</b> is a free, open-source platform built on KVM. <b>KVM</b> is the hypervisor built into Linux, usually driven through <b>libvirt</b>, a management library with its own API. The article could not run a vCenter on a laptop, so it did what you can do before you get access: declare, initialise, validate, and see how a plan fails without the API.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span>The article's configuration: three providers declared, one vSphere VM.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    vsphere = { source = "vmware/vsphere", version = "~&gt; 2.0" }
+    proxmox = { source = "bpg/proxmox", version = "~&gt; 0.60" }
+    libvirt = { source = "dmacvicar/libvirt", version = "~&gt; 0.8" }
+  }
+}
+
+variable "vsphere_password" {
+  type      = string
+  sensitive = true
+}
+
+provider "vsphere" {
+  user                 = "administrator@vsphere.local"
+  password             = var.vsphere_password
+  vsphere_server       = "vcenter.example.internal"
+  allow_unverified_ssl = true
+}
+
+data "vsphere_datacenter" "dc" {
+  name = "DC1"
+}
+
+resource "vsphere_virtual_machine" "vm" {
+  name             = "app-01"
+  resource_pool_id = "resgroup-1"
+  datastore_id     = "datastore-1"
+  num_cpus         = 2
+  memory           = 4096
+  guest_id         = "ubuntu64Guest"
+
+  network_interface {
+    network_id = "network-1"
+  }
+
+  disk {
+    label = "disk0"
+    size  = 40
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>vmware/vsphere ~&gt; 2.0</dt><dd>the official vSphere provider, signed by a HashiCorp partner</dd><dt>bpg/proxmox ~&gt; 0.60</dt><dd>the actively maintained community Proxmox provider</dd><dt>dmacvicar/libvirt ~&gt; 0.8</dt><dd>the libvirt provider. Note <code>~&gt; 0.8</code> allows anything below 1.0, which is why <code>init</code> picked 0.9.9</dd><dt>sensitive = true</dt><dd>hide the password in plan output (it is still stored in state)</dd><dt>vsphere_server</dt><dd>the vCenter host name; the provider talks to it on HTTPS port 443</dd><dt>allow_unverified_ssl = true</dt><dd>accept vCenter's self-signed certificate. Only acceptable until you trust the real certificate</dd><dt>data "vsphere_datacenter"</dt><dd>look up the datacenter object named <code>DC1</code></dd><dt>resource_pool_id, datastore_id, network_id</dt><dd>vCenter's internal object IDs (here placeholders like <code>resgroup-1</code>); the full example below looks them up by name instead</dd><dt>num_cpus, memory</dt><dd>2 vCPUs and 4096 MB of RAM</dd><dt>guest_id</dt><dd>the guest OS type vSphere should expect</dd><dt>disk size = 40</dt><dd>a 40 GB virtual disk</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>init, validate, provider sizes, and the plan without a vCenter.</p>
+    <div class="code"><pre><code>$ terraform init
+- Installing dmacvicar/libvirt v0.9.9...
+- Installing vmware/vsphere v2.17.1... (signed by a HashiCorp partner)
+- Installing bpg/proxmox v0.116.1...
+Terraform has been successfully initialized!
+
+$ terraform validate
+Success! The configuration is valid.
+
+$ du -sh .terraform/providers/registry.terraform.io/*/* | sort -h
+ 27M	.terraform/providers/registry.terraform.io/dmacvicar/libvirt
+ 28M	.terraform/providers/registry.terraform.io/bpg/proxmox
+ 36M	.terraform/providers/registry.terraform.io/vmware/vsphere
+
+$ terraform plan
+Planning failed. Terraform encountered an error while generating this plan.
+
+Error: error setting up new vSphere SOAP client: Post "https://vcenter.example.internal/sdk":
+dial tcp: lookup vcenter.example.internal on 127.0.0.53:53: no such host
+
+  with provider["registry.terraform.io/vmware/vsphere"],
+  on main.tf line 8, in provider "vsphere":
+   8: provider "vsphere" {</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>validate: Success</dt><dd>syntax and types are checked with no API at all, so <code>terraform validate</code> belongs in CI even for on-prem code</dd><dt>du -sh … | sort -h</dt><dd>disk usage of each provider folder, smallest first: 27 to 36 MB each</dd><dt>SOAP client</dt><dd>vCenter's API style; the provider's first step is to log in at <code>https://vcenter…/sdk</code></dd><dt>lookup … on 127.0.0.53:53: no such host</dt><dd>DNS could not resolve the name (127.0.0.53 is the local DNS resolver on Ubuntu)</dd><dt>in provider "vsphere"</dt><dd>the failure is in the <i>provider</i> block, before any resource is evaluated</dd></dl>
+    <p class="result"><b>Three lessons:</b> validate passes without an API, plan does not; providers are large and need a registry or a mirror; and a plan fails at the provider configuration the moment the API is unreachable, which is where DNS, firewall and certificate problems show up on a real network.</p>
+  </div>
+
+  <h3><span class="dot"></span>A complete vSphere VM (clone from a template)</h3>
+  <p>In practice nobody installs an OS from scratch with Terraform. You keep a <b>template</b> (a VM image prepared once, with VMware Tools and cloud-init or guest customization) and <b>clone</b> it. This version looks up every ID by name:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>vsphere.tf</code>: clone <code>ubuntu-24.04-template</code> into <code>app-01</code> with a static IP.</p>
+    <div class="code"><pre><code>data "vsphere_datacenter" "dc" {
+  name = "DC1"
+}
+
+data "vsphere_compute_cluster" "cluster" {
+  name          = "Cluster1"
+  datacenter_id = data.vsphere_datacenter.dc.id
+}
+
+data "vsphere_datastore" "ds" {
+  name          = "datastore1"
+  datacenter_id = data.vsphere_datacenter.dc.id
+}
+
+data "vsphere_network" "net" {
+  name          = "VM Network"
+  datacenter_id = data.vsphere_datacenter.dc.id
+}
+
+data "vsphere_virtual_machine" "template" {
+  name          = "ubuntu-24.04-template"
+  datacenter_id = data.vsphere_datacenter.dc.id
+}
+
+resource "vsphere_virtual_machine" "app" {
+  name             = "app-01"
+  resource_pool_id = data.vsphere_compute_cluster.cluster.resource_pool_id
+  datastore_id     = data.vsphere_datastore.ds.id
+  num_cpus         = 2
+  memory           = 4096
+  guest_id         = data.vsphere_virtual_machine.template.guest_id
+  scsi_type        = data.vsphere_virtual_machine.template.scsi_type
+
+  network_interface {
+    network_id   = data.vsphere_network.net.id
+    adapter_type = data.vsphere_virtual_machine.template.network_interface_types[0]
+  }
+
+  disk {
+    label            = "disk0"
+    size             = 40
+    thin_provisioned = true
+  }
+
+  clone {
+    template_uuid = data.vsphere_virtual_machine.template.id
+    customize {
+      linux_options {
+        host_name = "app-01"
+        domain    = "example.internal"
+      }
+      network_interface {
+        ipv4_address = "10.0.10.21"
+        ipv4_netmask = 24
+      }
+      ipv4_gateway    = "10.0.10.1"
+      dns_server_list = ["10.0.0.53"]
+    }
+  }
+
+  wait_for_guest_net_timeout = 5
+}
+
+output "app_ip" {
+  value = vsphere_virtual_machine.app.default_ip_address
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>data "vsphere_compute_cluster"</dt><dd>find the cluster; its <code>resource_pool_id</code> is where the VM's CPU/RAM come from</dd><dt>data "vsphere_datastore"</dt><dd>the storage the disk will live on</dd><dt>data "vsphere_network"</dt><dd>the port group (virtual switch network) to plug into</dd><dt>data "vsphere_virtual_machine" "template"</dt><dd>the template to copy; it also tells us its guest type, SCSI controller type and NIC type so the clone matches</dd><dt>thin_provisioned</dt><dd>allocate disk space only as it is used</dd><dt>clone.template_uuid</dt><dd>copy this template</dd><dt>customize</dt><dd>VMware guest customization: set host name and static IP inside the new VM (needs VMware Tools / open-vm-tools in the template)</dd><dt>wait_for_guest_net_timeout = 5</dt><dd>wait up to 5 minutes for the guest to report an IP, so the output is filled and later steps do not connect too early</dd><dt>default_ip_address</dt><dd>the IP the guest reported</dd></dl>
+    <p class="result"><b>You see</b> on apply: <code>vsphere_<wbr>virtual_<wbr>machine.<wbr>app: Still creating... [1m30s elapsed]</code> then <code>Creation complete after 2m4s</code>, and <code>app_ip = "10.0.10.21"</code>. Clones take minutes, not seconds.</p>
+  </div>
+
+  <h3><span class="dot"></span>A complete Proxmox VM (bpg provider)</h3>
+  <p>The article notes the block shape is the same: an <b>endpoint</b> and an <b>API token</b>. A Proxmox API token is created under <b>Datacenter → Permissions → API Tokens</b> and looks like <code>terraform@pve!tf=&lt;uuid&gt;</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>proxmox.tf</code>: clone template VM 9000 into a 2-core, 4 GB VM with cloud-init.</p>
+    <div class="code"><pre><code>variable "proxmox_api_token" {
+  type      = string
+  sensitive = true
+}
+
+provider "proxmox" {
+  endpoint  = "https://pve-01.example.internal:8006/"
+  api_token = var.proxmox_api_token
+  insecure  = true
+
+  ssh {
+    agent    = true
+    username = "root"
+  }
+}
+
+resource "proxmox_virtual_environment_vm" "app" {
+  name      = "app-01"
+  node_name = "pve-01"
+
+  clone {
+    vm_id = 9000
+  }
+
+  agent {
+    enabled = true
+  }
+
+  cpu {
+    cores = 2
+  }
+
+  memory {
+    dedicated = 4096
+  }
+
+  disk {
+    datastore_id = "local-lvm"
+    interface    = "scsi0"
+    size         = 40
+  }
+
+  network_device {
+    bridge = "vmbr0"
+  }
+
+  initialization {
+    ip_config {
+      ipv4 {
+        address = "dhcp"
+      }
+    }
+    user_account {
+      username = "ubuntu"
+      keys     = [trimspace(file("~/.ssh/id_ed25519.pub"))]
+    }
+  }
+}
+
+output "app_ipv4" {
+  value = proxmox_virtual_environment_vm.app.ipv4_addresses
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>endpoint</dt><dd>the Proxmox web/API address, port 8006</dd><dt>api_token</dt><dd>token ID and secret in one string; pass it with <code>TF_VAR_proxmox_api_token</code>, never in the file</dd><dt>insecure = true</dt><dd>accept a self-signed certificate (lab only)</dd><dt>ssh { agent = true }</dt><dd>some operations (uploading snippets or images) use SSH to the node; use your SSH agent's key</dd><dt>node_name</dt><dd>which Proxmox host in the cluster runs the VM</dd><dt>clone.vm_id = 9000</dt><dd>copy an existing template VM (commonly built from an Ubuntu cloud image)</dd><dt>agent.enabled</dt><dd>use the QEMU guest agent so Proxmox can report the VM's IP</dd><dt>cpu.cores, memory.dedicated</dt><dd>2 cores, 4096 MB</dd><dt>disk interface scsi0, size 40</dt><dd>resize the cloned boot disk to 40 GB</dd><dt>network_device.bridge</dt><dd>the Linux bridge on the host, usually <code>vmbr0</code></dd><dt>initialization</dt><dd>cloud-init settings: DHCP address and a user with your SSH public key</dd></dl>
+    <p class="result"><b>You see:</b> <code>proxmox_<wbr>virtual_<wbr>environment_<wbr>vm.<wbr>app: Creation complete after 48s [id=101]</code> and a list of IPs once the guest agent reports them.</p>
+  </div>
+
+  <h3><span class="dot"></span>A complete libvirt/KVM VM</h3>
+  <p>The libvirt provider has a special advantage the article highlights: its API is reachable <b>over SSH</b> (<code>uri = "qemu+ssh:/<wbr>/<wbr>root@kvm-01/<wbr>system"</code>), so any Linux KVM host becomes Terraform-manageable without installing anything on it. Version 0.9 of the provider rewrote its schema to mirror libvirt's XML, so this example pins the long-stable 0.8 line:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>libvirt.tf</code> (provider 0.8.3): Ubuntu cloud image → 20 GB disk → cloud-init → VM.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    libvirt = {
+      source  = "dmacvicar/libvirt"
+      version = "0.8.3"
+    }
+  }
+}
+
+provider "libvirt" {
+  uri = "qemu+ssh://root@kvm-01/system"
+}
+
+resource "libvirt_volume" "base" {
+  name   = "noble-base.qcow2"
+  pool   = "default"
+  source = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
+  format = "qcow2"
+}
+
+resource "libvirt_volume" "disk" {
+  name           = "app-01.qcow2"
+  pool           = "default"
+  base_volume_id = libvirt_volume.base.id
+  size           = 21474836480
+}
+
+resource "libvirt_cloudinit_disk" "init" {
+  name      = "app-01-init.iso"
+  pool      = "default"
+  user_data = file("${path.module}/cloud-init.yaml")
+}
+
+resource "libvirt_domain" "app" {
+  name      = "app-01"
+  memory    = 2048
+  vcpu      = 2
+  cloudinit = libvirt_cloudinit_disk.init.id
+
+  network_interface {
+    network_name   = "default"
+    wait_for_lease = true
+  }
+
+  disk {
+    volume_id = libvirt_volume.disk.id
+  }
+
+  console {
+    type        = "pty"
+    target_type = "serial"
+    target_port = "0"
+  }
+}
+
+output "app_ip" {
+  value = libvirt_domain.app.network_interface[0].addresses[0]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>uri = "qemu+ssh://…/system"</dt><dd>connect to the system libvirt daemon on host <code>kvm-01</code> over SSH as root. For the local machine: <code>qemu:///system</code></dd><dt>libvirt_volume "base"</dt><dd>download the Ubuntu 24.04 cloud image into the storage pool <code>default</code></dd><dt>base_volume_id</dt><dd>make the VM disk a thin copy-on-write layer over the base image</dd><dt>size = 21474836480</dt><dd>20 GiB in bytes (20 × 1024³)</dd><dt>libvirt_cloudinit_disk</dt><dd>a small ISO containing cloud-init user data; the VM reads it on first boot</dd><dt>libvirt_domain</dt><dd>libvirt calls a VM a <b>domain</b></dd><dt>wait_for_lease</dt><dd>wait until the VM gets a DHCP address on the libvirt <code>default</code> network</dd><dt>console pty/serial</dt><dd>cloud images print to the serial console; without this they can hang at boot</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The <code>cloud-init.yaml</code> used by libvirt above (and usable by MAAS in chapter 12).</p>
+    <div class="code"><pre><code>#cloud-config
+hostname: app-01
+users:
+  - name: ubuntu
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... you@laptop
+package_update: true
+packages:
+  - qemu-guest-agent
+runcmd:
+  - systemctl enable --now qemu-guest-agent</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>#cloud-config</dt><dd>the required first line; tells cloud-init this is a config file</dd><dt>users</dt><dd>create user <code>ubuntu</code> with passwordless sudo and your public key</dd><dt>package_update / packages</dt><dd>run <code>apt update</code> and install the guest agent</dd><dt>runcmd</dt><dd>commands run once at the end of first boot</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Air-gapped data centres</h3>
+  <p>Providers of 27 to 36 MB each must be downloaded from a registry. Many data centres have no internet. Terraform's answer is a <b>provider mirror</b>: download once on a connected machine, copy the folder in, and point Terraform at it.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Build a mirror, then tell Terraform to use only the mirror.</p>
+    <div class="code"><pre><code># on a machine with internet, in the project folder
+terraform providers mirror /opt/tf-mirror
+
+# copy /opt/tf-mirror into the data centre, then on the jump host:
+cat &gt; ~/.terraformrc &lt;&lt;'EOF'
+provider_installation {
+  filesystem_mirror {
+    path    = "/opt/tf-mirror"
+    include = ["registry.terraform.io/*/*"]
+  }
+  direct {
+    exclude = ["registry.terraform.io/*/*"]
+  }
+}
+EOF
+terraform init</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>providers mirror DIR</dt><dd>download every provider this configuration needs into DIR, in the layout Terraform expects (add <code>-platform=linux_amd64</code> for another OS)</dd><dt>~/.terraformrc</dt><dd>the Terraform CLI configuration file</dd><dt>filesystem_mirror</dt><dd>install matching providers from that folder</dd><dt>direct { exclude }</dt><dd>never try the internet for those providers</dd></dl>
+    <p class="result"><b>You see:</b> <code>- Installing vmware/vsphere v2.17.1...</code> with no network access, followed by the usual "successfully initialized".</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Physical servers</div><h2>Bare metal with MAAS</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why physical servers need one extra piece: something that can PXE-boot and install them</li><li>The <code>canonical/maas</code> provider: <code>allocate_params</code> and <code>deploy_params</code></li><li>Alternatives: Tinkerbell and vendor Redfish APIs</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-provision-on-premise-infra/">Read · jhooq · 5. bare metal</a></div>
+
+  <p><b>Bare metal</b> means a physical server with no hypervisor: the OS runs directly on the hardware. To manage it like a VM you need software that can power it on, boot it over the network (<b>PXE boot</b>: the server loads an installer from the network instead of from its disk), write an OS image to its disk, and report back. <b>MAAS</b> ("Metal as a Service", by Canonical) does exactly that and exposes an API, so the <code>canonical/maas</code> provider can turn a rack into Terraform resources.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span>Ask MAAS for a machine with at least 8 CPUs, 32 GB RAM and an <code>nvme</code> tag, and install Ubuntu 22.04 on it.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    maas = {
+      source  = "canonical/maas"
+      version = "~&gt; 2.0"
+    }
+  }
+}
+
+variable "maas_api_key" {
+  type      = string
+  sensitive = true
+}
+
+provider "maas" {
+  api_url     = "http://maas.example.internal:5240/MAAS"
+  api_key     = var.maas_api_key
+  api_version = "2.0"
+}
+
+resource "maas_instance" "db" {
+  allocate_params {
+    min_cpu_count = 8
+    min_memory    = 32768
+    tags          = ["nvme"]
+  }
+  deploy_params {
+    distro_series = "jammy"
+    user_data     = file("cloud-init.yaml")
+  }
+}
+
+output "db_ips" {
+  value = maas_instance.db.ip_addresses
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>api_url</dt><dd>the MAAS region controller's API, port 5240</dd><dt>api_key</dt><dd>a key from the MAAS UI (your user → API keys), in the form <code>consumer:token:secret</code></dd><dt>api_version = "2.0"</dt><dd>the MAAS API version</dd><dt>allocate_params</dt><dd>pick any free machine from the pool that matches: at least 8 CPUs, 32768 MB RAM, tagged <code>nvme</code></dd><dt>deploy_params.distro_series</dt><dd>the OS to install; <code>jammy</code> is Ubuntu 22.04</dd><dt>user_data</dt><dd>cloud-init config applied on first boot (the file from chapter 11 works)</dd><dt>ip_addresses</dt><dd>the addresses MAAS assigned</dd></dl>
+    <p class="result"><b>So:</b> <code>terraform destroy</code> releases the machine back to the pool (MAAS can wipe its disks). The article says plainly that the author has not run MAAS; this block follows the provider documentation, and it is included because it is the only route that gives bare metal the same create/read/destroy loop as a VM.</p>
+  </div>
+  <div class="note tip"><span class="k">Alternatives</span><p>Without MAAS, look for an equivalent: <b>Tinkerbell</b> (an open-source bare-metal provisioning engine) or the server vendor's <b>Redfish</b> API (a standard HTTPS API on the server's management controller, such as Dell iDRAC or HPE iLO). Without any of these, bare metal falls into the next chapter: SSH only.</p></div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">No API at all</div><h2>Plain servers over SSH: null_resource and remote-exec</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Copying and running a script with <code>file</code> and <code>remote-exec</code> provisioners</li><li>Triggers: re-run only when the script's hash changes</li><li>Why the second apply says "No changes" without ever looking at the server</li><li>The modern <code>terraform_data</code> replacement</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-provision-on-premise-infra/">Read · jhooq · 6. SSH</a></div>
+
+  <p>When there is no API, Terraform can still reach a server over <b>SSH</b> (secure shell, the standard way to log in to a Linux machine remotely) using <b>provisioners</b>: steps that run commands after a resource is created (see <a href="provisioners-userdata-templates.html">Provisioners</a>). A <code>null_resource</code> is a resource that creates nothing; it exists only to hang provisioners and triggers on.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span>Copy <code>setup.sh</code> to a server and run it; re-run whenever the script changes.</p>
+    <div class="code"><pre><code>resource "null_resource" "server" {
+  triggers = {
+    script_hash = filemd5("${path.module}/setup.sh")
+  }
+
+  connection {
+    type        = "ssh"
+    host        = "127.0.0.1"
+    user        = "runner"
+    private_key = file("${path.module}/key")
+  }
+
+  provisioner "file" {
+    source      = "setup.sh"
+    destination = "/tmp/setup.sh"
+  }
+
+  provisioner "remote-exec" {
+    inline = ["bash /tmp/setup.sh"]
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>null_resource</dt><dd>from the <code>hashicorp/null</code> provider; a placeholder resource</dd><dt>triggers</dt><dd>a map of values; if any value changes, the resource is <b>replaced</b> (destroyed and created again), which re-runs the provisioners</dd><dt>filemd5(…)</dt><dd>an MD5 fingerprint of the script file; editing the script changes it</dd><dt>connection</dt><dd>how provisioners reach the machine: SSH to 127.0.0.1 as user <code>runner</code> with this private key</dd><dt>provisioner "file"</dt><dd>copy a local file to the server</dd><dt>provisioner "remote-exec"</dt><dd>run commands on the server; <code>inline</code> is a list of shell commands</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Bash</span>A small <code>setup.sh</code> matching the article's output (it writes a version file).</p>
+    <div class="code"><pre><code>#!/usr/bin/env bash
+set -euo pipefail
+echo "configuring $(hostname) as $(whoami)"
+mkdir -p /tmp/app
+echo "v1" &gt; /tmp/app/VERSION
+echo "done"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>set -euo pipefail</dt><dd>stop on the first error, on unset variables, and on failures inside pipes</dd><dt>$(hostname) / $(whoami)</dt><dd>print the machine name and user</dd><dt>echo "v1" &gt; /tmp/app/VERSION</dt><dd>record which version of the setup ran</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>First apply, a second apply, then a changed script.</p>
+    <div class="code"><pre><code>$ terraform apply -auto-approve
+null_resource.server: Provisioning with 'file'...
+null_resource.server: Provisioning with 'remote-exec'...
+null_resource.server (remote-exec): Connecting to remote host via SSH...
+null_resource.server (remote-exec):   Host: 127.0.0.1
+null_resource.server (remote-exec):   User: runner
+null_resource.server (remote-exec):   Private key: true
+null_resource.server (remote-exec): Connected!
+null_resource.server (remote-exec): configuring runnervm8k3b6 as runner
+null_resource.server (remote-exec): done
+null_resource.server: Creation complete after 1s [id=4579479065449266934]
+Apply complete! Resources: 1 added, 0 changed, 0 destroyed.
+
+$ cat /tmp/app/VERSION
+v1
+
+$ terraform apply -auto-approve
+No changes. Your infrastructure matches the configuration.
+
+$ sed -i 's/v1/v2/' setup.sh
+$ terraform apply -auto-approve
+  # null_resource.server must be replaced
+-/+ resource "null_resource" "server" {
+      ~ triggers = { # forces replacement
+          ~ "script_hash" = "9519710c1836e480dd3bb4d0b7631f0d" -&gt; "ad990c002195c492ad326d4e27406cfd"
+        }
+    }
+null_resource.server (remote-exec): configuring runnervm8k3b6 as runner
+Apply complete! Resources: 1 added, 0 changed, 1 destroyed.
+
+$ cat /tmp/app/VERSION
+v2</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Connected!</dt><dd>SSH worked; the script's output is streamed with a <code>(remote-exec)</code> prefix</dd><dt>[id=4579…]</dt><dd>a random ID; a null_resource has no real object behind it</dd><dt>No changes</dt><dd>Terraform compared the trigger in state with the file's current hash. It did <b>not</b> log in to check the server</dd><dt>sed -i 's/v1/v2/'</dt><dd>edit the script in place, changing v1 to v2</dd><dt>-/+ must be replaced, forces replacement</dt><dd>the hash changed, so the resource is destroyed and re-created, re-running the script</dd></dl>
+    <p class="result"><b>The honest capability:</b> run a script when its content changes. If someone wiped <code>/tmp/app</code> on the server, the next plan would still say "No changes". HashiCorp's own documentation calls provisioners a <b>last resort</b> for this reason.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">HCL</span>The same thing with the built-in <code>terraform_data</code> resource (Terraform 1.4+), which needs no extra provider.</p>
+    <div class="code"><pre><code>resource "terraform_data" "server" {
+  triggers_replace = [filemd5("${path.module}/setup.sh")]
+
+  connection {
+    type        = "ssh"
+    host        = var.server_ip
+    user        = "runner"
+    private_key = file("${path.module}/key")
+  }
+
+  provisioner "file" {
+    source      = "setup.sh"
+    destination = "/tmp/setup.sh"
+  }
+
+  provisioner "remote-exec" {
+    inline = ["bash /tmp/setup.sh"]
+  }
+}
+
+variable "server_ip" {
+  type = string
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terraform_data</dt><dd>built into Terraform (provider <code>terraform.<wbr>io/<wbr>builtin/<wbr>terraform</code>); the recommended replacement for <code>null_resource</code></dd><dt>triggers_replace</dt><dd>any value; when it changes, the resource is replaced</dd><dt>var.server_ip</dt><dd>the server address as a variable instead of a hard-coded IP</dd></dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 14 ============ -->
+<section class="chapter" id="ch14" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">14</div><div class="ch-label">Division of labour</div><h2>Where Ansible takes over</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Terraform owns everything with an API; Ansible owns what is inside the machine</li><li>Why Ansible can do what remote-exec cannot</li><li>The hand-off: Terraform writes an inventory, Ansible reads it</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-provision-on-premise-infra/">Read · jhooq · 7. Ansible</a></div>
+
+  <p><b>Ansible</b> is a configuration tool: it logs in over SSH and makes a machine match a description (packages installed, files present, services running). Crucially, it <b>checks</b> the machine on every run and reports <code>changed=0</code> when nothing needs doing. That is exactly what <code>remote-exec</code> cannot do. The split the article recommends:</p>
+  <ul>
+    <li><b>Terraform</b> owns everything that has an API: the VM (vSphere, Proxmox, libvirt), its disks, its network, its DNS record, the load-balancer entry. It knows whether they exist and fixes drift.</li>
+    <li><b>Ansible</b> owns what is inside the VM: packages, configuration files, services, users.</li>
+    <li>The <b>hand-off is an inventory</b>: Terraform writes the IPs it created to a file or an output; Ansible reads them.</li>
+  </ul>
+  <figure class="figure">
+    <svg viewBox="0 0 700 260" role="img" aria-label="Terraform creates VMs through the vSphere API and writes their IP addresses into inventory.ini. Ansible reads inventory.ini, connects to each VM over SSH, checks its state and installs packages and config, reporting changed equals zero when nothing needs doing.">
+      <defs><marker id="tg-ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="40" width="160" height="70" rx="10" class="d-soft"/><text x="100" y="66" text-anchor="middle" class="d-tb">Terraform</text><text x="100" y="88" text-anchor="middle" class="d-ts">VMs, disks, networks, DNS</text>
+      <rect x="270" y="40" width="160" height="70" rx="10" class="d-box"/><text x="350" y="66" text-anchor="middle" class="d-tb">inventory.ini</text><text x="350" y="88" text-anchor="middle" class="d-tm">10.0.10.21, .22</text>
+      <rect x="520" y="40" width="160" height="70" rx="10" class="d-soft"/><text x="600" y="66" text-anchor="middle" class="d-tb">Ansible</text><text x="600" y="88" text-anchor="middle" class="d-ts">packages, config, services</text>
+      <line x1="180" y1="75" x2="266" y2="75" class="d-line" marker-end="url(#tg-ar6)"/><text x="223" y="66" text-anchor="middle" class="d-tm">writes</text>
+      <line x1="430" y1="75" x2="516" y2="75" class="d-line" marker-end="url(#tg-ar6)"/><text x="473" y="66" text-anchor="middle" class="d-tm">reads</text>
+      <rect x="170" y="160" width="160" height="60" rx="10" class="d-box"/><text x="250" y="186" text-anchor="middle" class="d-tb">app-01 VM</text><text x="250" y="206" text-anchor="middle" class="d-ts">created by API</text>
+      <rect x="370" y="160" width="160" height="60" rx="10" class="d-box"/><text x="450" y="186" text-anchor="middle" class="d-tb">app-02 VM</text><text x="450" y="206" text-anchor="middle" class="d-ts">created by API</text>
+      <line x1="100" y1="110" x2="200" y2="156" class="d-hue" marker-end="url(#tg-ar6)"/><text x="82" y="140" class="d-tm">vSphere API</text>
+      <line x1="600" y1="110" x2="500" y2="156" class="d-good" marker-end="url(#tg-ar6)"/><text x="560" y="140" class="d-tm">SSH, every run</text>
+      <text x="20" y="250" class="d-ts">Terraform answers "does the VM exist?". Ansible answers "is the VM configured?", and checks each time.</text>
+    </svg>
+    <figcaption>Terraform builds the machines and writes an inventory; Ansible configures the inside of each machine and re-checks it on every run.</figcaption>
+  </figure>
+  <div class="term">
+    <p class="does"><span class="tag">HCL</span>Write an Ansible inventory from the VMs Terraform created (using <code>vsphere_<wbr>virtual_<wbr>machine.<wbr>web</code> with <code>count</code>).</p>
+    <div class="code"><pre><code>resource "local_file" "inventory" {
+  filename = "${path.module}/inventory.ini"
+  content = templatefile("${path.module}/inventory.tftpl", {
+    web_ips = [for vm in vsphere_virtual_machine.web : vm.default_ip_address]
+  })
+}
+
+output "web_ips" {
+  value = [for vm in vsphere_virtual_machine.web : vm.default_ip_address]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>local_file</dt><dd>from the <code>hashicorp/local</code> provider: write a file on the machine running Terraform</dd><dt>templatefile(path, vars)</dt><dd>render a template file with the given variables (see <a href="provisioners-userdata-templates.html">templates</a>)</dd><dt>[for vm in … : vm.default_ip_address]</dt><dd>a list of every web VM's IP</dd><dt>output "web_ips"</dt><dd>the same list, for scripts that prefer <code>terraform output -json web_ips</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Template</span><code>inventory.tftpl</code>, then a tiny playbook and the command that runs it.</p>
+    <div class="code"><pre><code># inventory.tftpl
+[web]
+%{ for ip in web_ips ~}
+${ip} ansible_user=ubuntu
+%{ endfor ~}
+
+# site.yml
+- hosts: web
+  become: true
+  tasks:
+    - name: nginx is installed
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+        update_cache: true
+    - name: nginx is running
+      ansible.builtin.service:
+        name: nginx
+        state: started
+        enabled: true
+
+# run it
+ansible-playbook -i inventory.ini site.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>%{ for … ~} … %{ endfor ~}</dt><dd>a template loop; <code>~</code> trims the newline so lines do not double up</dd><dt>${ip} ansible_user=ubuntu</dt><dd>one host per line, logging in as <code>ubuntu</code></dd><dt>hosts: web</dt><dd>run on the <code>[web]</code> group</dd><dt>become: true</dt><dd>use sudo</dd><dt>state: present / started</dt><dd>describe the wanted state; Ansible only acts if reality differs</dd></dl>
+    <p class="result"><b>You see:</b> on the first run <code>changed=2</code> per host; on the second run <code>ok=3 changed=0</code>. That second line is the read-back that remote-exec never gives you.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 15 ============ -->
+<section class="chapter" id="ch15" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">15</div><div class="ch-label">Production notes</div><h2>What broke, and how to debug Terragrunt and on-prem Terraform</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The four surprises from the article's run</li><li>A troubleshooting table for both halves of this lesson</li><li>Best practices to take to work</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-provision-on-premise-infra/">Read · jhooq · 8. what broke</a><a class="watch" href="https://jhooq.com/terraform-provision-on-premise-infra/">Read · jhooq · 9. conclusion</a></div>
+
+  <p>Everything in the on-prem article ran as one script on a GitHub Actions runner on 2026-10-16 with Terraform 1.14.3 and Docker 28.0.4. Four things went wrong or surprised the author:</p>
+  <ol class="steps">
+    <li><b>"Your version of Terraform is out of date!"</b> The pinned 1.14.3 printed that the latest was 1.16.6. Harmless here, but on-prem jump hosts often run a years-old Terraform, and a provider needing a newer protocol then fails with a far less helpful message. Fix: pin <code>required_version</code> so the failure is explicit.</li>
+    <li><b>The vSphere error came from DNS.</b> <code>lookup vcenter.example.internal … no such host</code> is the first line of the plan; nothing about the VM is evaluated. On a real network the same spot shows a <b>timeout</b> from a firewall rule. When a plan hangs for a minute on-prem, check port 443 to vCenter before reading the HCL.</li>
+    <li><b>remote-exec said "No changes" when the server could have been broken.</b> Only the trigger in state was compared. Seeing "No changes" for a server Terraform never looked at is the clearest argument for a real provider or for Ansible.</li>
+    <li><b>The containers showed "Up Less than a second" while already serving 200.</b> Docker reports status from start time and nginx answers instantly. VMs take minutes between "created" and "usable"; use <code>wait_<wbr>for_<wbr>guest_<wbr>net_<wbr>timeout</code> (vSphere), <code>wait_for_lease</code> (libvirt) or the guest agent (Proxmox) instead of chaining a remote-exec that connects too early.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Quick checks when an on-prem plan fails or hangs.</p>
+    <div class="code"><pre><code># does the name resolve?
+dig +short vcenter.example.internal
+
+# is port 443 reachable, and what certificate does it present?
+nc -vz vcenter.example.internal 443
+openssl s_client -connect vcenter.example.internal:443 -servername vcenter.example.internal &lt;/dev/null | openssl x509 -noout -subject -enddate
+
+# see what the provider is doing
+TF_LOG=DEBUG terraform plan 2&gt; tf-debug.log
+
+# Terragrunt: see the generated files and the exact terraform command
+terragrunt plan --log-level debug
+ls .terragrunt-cache/*/*/</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>dig +short</dt><dd>print only the IP the name resolves to (empty means a DNS problem)</dd><dt>nc -vz host 443</dt><dd>try a TCP connection to port 443 without sending data; "succeeded" or "timed out"</dd><dt>openssl s_client … | openssl x509</dt><dd>show who the certificate is for and when it expires (a mismatch is why <code>allow_unverified_ssl</code> gets switched on)</dd><dt>TF_LOG=DEBUG</dt><dd>verbose Terraform and provider logs; <code>2&gt;</code> sends them to a file</dd><dt>--log-level debug</dt><dd>Terragrunt's verbose mode (older releases: <code>--terragrunt-log-level debug</code>)</dd><dt>.terragrunt-cache</dt><dd>inspect the generated <code>provider.tf</code> and <code>backend.tf</code></dd></dl>
+  </div>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr>
+    <tr><td><code>Error: Unsupported block type</code> or odd syntax errors from Terragrunt</td><td>Old Terragrunt with new syntax (e.g. <code>run --all</code>, <code>root.hcl</code> patterns)</td><td>Upgrade Terragrunt; add <code>terragrunt_<wbr>version_<wbr>constraint</code></td></tr>
+    <tr><td>Module changes not picked up</td><td>Stale <code>.terragrunt-cache</code></td><td>Delete the cache folder; re-run</td></tr>
+    <tr><td>Generate block refuses to write <code>provider.tf</code></td><td>A hand-written file exists and <code>if_exists = "overwrite_terragrunt"</code></td><td>Remove the hand-written file or choose <code>overwrite</code>/<code>skip</code> deliberately</td></tr>
+    <tr><td>Input value ignored</td><td>A <code>terraform.tfvars</code> or <code>-var</code> has higher precedence than <code>TF_VAR_</code></td><td>Remove the tfvars or pass the value one way only</td></tr>
+    <tr><td>Two units overwrite each other's state</td><td>Static <code>key</code> in <code>remote_state</code></td><td>Use <code>path_<wbr>relative_<wbr>to_<wbr>include()</code> in the key</td></tr>
+    <tr><td><code>dependency</code> error "has no outputs" on plan</td><td>The dependency was never applied</td><td>Add <code>mock_outputs</code> for plan/validate, or apply the dependency first</td></tr>
+    <tr><td>vSphere plan fails with <code>no such host</code> or hangs</td><td>DNS or firewall to vCenter</td><td><code>dig</code>, <code>nc -vz … 443</code>; fix DNS/firewall</td></tr>
+    <tr><td><code>x509: certificate signed by unknown authority</code></td><td>vCenter/Proxmox self-signed certificate</td><td>Trust the CA on the runner; use <code>allow_unverified_ssl</code>/<code>insecure</code> only in labs</td></tr>
+    <tr><td><code>init</code> fails with no internet</td><td>Air-gapped network</td><td><code>terraform providers mirror</code> + <code>filesystem_mirror</code></td></tr>
+    <tr><td>VM output IP is empty</td><td>Guest tools/agent missing or timeout too short</td><td>Install open-vm-tools / qemu-guest-agent; raise <code>wait_<wbr>for_<wbr>guest_<wbr>net_<wbr>timeout</code></td></tr>
+    <tr><td>Server broken but plan says "No changes"</td><td>null_resource/remote-exec never reads the server</td><td>Use a real provider, or Ansible for in-machine config</td></tr>
+  </table></div>
+  <div class="note key"><span class="k">Remember this</span><ul><li>Terragrunt: modules for code, one root file for state and provider, a thin <code>terragrunt.hcl</code> per unit, <code>dependency</code> for wiring, <code>run --all</code> for whole environments.</li><li>On-prem: Terraform works wherever there is an API (vSphere, Proxmox, libvirt, MAAS, Docker), with the same plan/apply/drift/destroy loop as the cloud. Validate passes without the API; plan does not.</li><li>Over bare SSH, null_resource plus remote-exec runs a script when it changes and nothing more. Let Terraform own API-managed resources and Ansible own the inside of the machine.</li></ul></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Can Terraform manage our on-prem VMware estate?" Yes, with the vSphere provider, as long as the runner can reach vCenter on 443 with a trusted certificate and a service account with the right vCenter role. Clone from templates, wait for guest networking, write an inventory for Ansible, store state remotely, mirror providers if the network is air-gapped, and run plan with <code>-detailed-exitcode</code> on a schedule to catch drift.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every section of both articles, in order, and where this page explains it. Tap a section name to open the original.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>2 articles · ~25 min of reading</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c4)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>How to use Terragrunt?</b><small>jhooq · Rahul Wagh · article · ~13 min · May 2022, updated Jun 2022</small></span></summary>
+    <div class="vbody">
+      <p>A beginner's guide that installs Terragrunt, builds a <code>terragrunt.hcl</code> for one EC2 instance in DEV and TEST using the public <code>ec2-instance</code> module, runs the full lifecycle, then moves a shared value into a YAML file and explains how inputs reach the module and which variable source wins. It closes with a list of follow-up topics (remote state in S3, own modules on GitHub, dependencies and merge).</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Terraform alone leads to duplicated code and manual updates across environments.</li><li>Terragrunt never wants duplication and leans on modules.</li><li>A <code>terragrunt.hcl</code> = module <code>source</code> + generated provider + <code>inputs</code>.</li><li><code>yamldecode(file(find_<wbr>in_<wbr>parent_<wbr>folders(…)))</code> shares values from the root.</li><li>Inputs become <code>TF_VAR_</code> environment variables, the lowest-precedence source.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/terragrunt-guide/">Intro</a></td><td>Terragrunt as a wrapper; redundancy and manual updates across Dev/Test/Staging/Prod; DRY; EC2 in DEV and TEST as the example</td><td><a href="#ch1">ch 1</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terragrunt-guide/">1. How to install Terragrunt?</a></td><td>Terraform prerequisite; manual binary (download v0.37.1, rename, <code>chmod u+x</code>, <code>mv</code> to <code>/usr/local/bin</code>); choco, brew, pacman, pkg; <code>terragrunt version</code> showing v1.2.0</td><td><a href="#ch2">ch 2</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terragrunt-guide/">2. First Terragrunt implementation</a></td><td>No duplication, rely on modules; AWS/Google modules; project structure; <code>tfr:/<wbr>/<wbr>/<wbr>…ec2-instance/<wbr>aws?version=4.<wbr>0.<wbr>0</code>; provider with profile, region, shared credentials file (or keys); generate block notes; inputs <code>ami</code> and <code>tags</code>; final file</td><td><a href="#ch3">ch 3</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terragrunt-guide/">3. Run plan, apply, output, destroy</a></td><td><code>terragrunt init</code> in the folder with terragrunt.hcl; plan shows 1 to add; apply creates the instance</td><td><a href="#ch4">ch 4</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terragrunt-guide/">4. Verify the EC2 instance</a></td><td>Console check in the right region: tags and running state; <code>terragrunt output</code></td><td><a href="#ch4">ch 4</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terragrunt-guide/">5. terragrunt destroy</a></td><td>Remove the instance; output shape</td><td><a href="#ch4">ch 4</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terragrunt-guide/">6. Locals and values files</a></td><td><code>common-environment.yaml</code> at the root with <code>instance_type</code>; dev/test environment YAML files; <code>yamldecode</code> + <code>find_in_parent_folders</code>; <code>local.<wbr>env_<wbr>vars.<wbr>locals.<wbr>instance_<wbr>type</code> in inputs</td><td><a href="#ch5">ch 5</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terragrunt-guide/">7. Inputs and variable precedence</a></td><td>Rules for the inputs block; passed as environment variables; precedence: env vars, terraform.tfvars, terraform.tfvars.json, *.auto.tfvars in name order, -var/-var-file</td><td><a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terragrunt-guide/">8. Summary</a></td><td>Recap; planned posts on S3 remote state, own GitHub module, dependencies and merge; GitHub repo <code>rahulwagh/<wbr>Terraform-Topics</code></td><td><a href="#ch7">ch 7</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c8)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Can Terraform provision on-premises infrastructure? (Terraform 1.14)</b><small>jhooq · Rahul Wagh · article · ~12 min · Jun 2023, rewritten Oct 2026</small></span></summary>
+    <div class="vbody">
+      <p>A rewrite organised around one question: is there an API in front of the hardware? It shows a provider table, a real Docker apply (4 resources in 4502 ms), a drift test with <code>-detailed-exitcode</code>, init/validate of the vSphere, Proxmox and libvirt providers plus the unreachable-vCenter error, a MAAS block, a null_resource over SSH whose second apply reports "No changes" without checking the server, the Terraform/Ansible split, and four things that went wrong.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>The requirement is an API; drift detection needs a Read operation.</li><li>Validate passes without the API; plan fails at the provider block.</li><li>Providers are 27–36 MB; air-gapped sites need <code>terraform providers mirror</code>.</li><li>remote-exec only re-runs on trigger changes and never reads the server.</li><li>Terraform for API-managed resources, Ansible for inside the machine.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-provision-on-premise-infra/">TL;DR</a></td><td>Yes via vSphere, Proxmox, libvirt, MAAS, Docker; SSH has no API; 4502 ms apply; drift exit 2; provider sizes 36/28/27 MB; vCenter DNS error; test environment details</td><td><a href="#ch8">ch 8</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-provision-on-premise-infra/">1. The one rule</a></td><td>Provider table with versions; Read operation makes drift detection possible</td><td><a href="#ch8">ch 8</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-provision-on-premise-infra/">2. A real apply (Docker)</a></td><td>nginx image, network, 2 containers, output URLs; init/apply/docker ps/curl output; provider defaults</td><td><a href="#ch9">ch 9</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-provision-on-premise-infra/">3. Drift</a></td><td><code>docker rm -f</code>; refresh; plan 1 to add; exit 2; re-apply; destroy; empty state list</td><td><a href="#ch10">ch 10</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-provision-on-premise-infra/">4. vSphere, Proxmox and libvirt</a></td><td>Three providers declared; vSphere VM; init, validate, <code>du -sh</code>; SOAP client DNS error; validate in CI; mirrors; allow_unverified_ssl; Proxmox endpoint/api_token; libvirt <code>qemu+ssh</code></td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-provision-on-premise-infra/">5. Bare metal - MAAS</a></td><td>PXE and imaging; <code>maas_instance</code> allocate/deploy params; not run by the author; Tinkerbell, Redfish</td><td><a href="#ch12">ch 12</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-provision-on-premise-infra/">6. Plain servers over SSH</a></td><td>null_resource with filemd5 trigger, file + remote-exec; outputs; "No changes" without checking; script change forces replacement; provisioners as last resort</td><td><a href="#ch13">ch 13</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-provision-on-premise-infra/">7. Where Ansible takes over</a></td><td>Terraform owns API resources, Ansible owns the inside; inventory hand-off</td><td><a href="#ch14">ch 14</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-provision-on-premise-infra/">8. What broke</a></td><td>Out-of-date warning (pin required_version); DNS/firewall to vCenter; remote-exec "No changes"; "Up Less than a second" vs VM readiness</td><td><a href="#ch15">ch 15</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-provision-on-premise-infra/">9. Conclusion</a></td><td>Five-point summary</td><td><a href="#ch15">ch 15</a></td></tr>
+      </table></div>
+      <p>Left out: the closing "subscribe on YouTube / code on GitHub" promotion and the author bio.</p>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Air-gapped</dt><dd>A network with no internet connection; providers must come from a mirror.</dd>
+    <dt>AMI</dt><dd>Amazon Machine Image: the boot disk image an EC2 instance starts from. IDs differ per region.</dd>
+    <dt>Ansible</dt><dd>A configuration tool that connects over SSH and makes machines match a described state, checking on every run.</dd>
+    <dt>API</dt><dd>A programmable interface that lets software create, read, change and delete things.</dd>
+    <dt>Bare metal</dt><dd>A physical server running an OS directly, without a hypervisor.</dd>
+    <dt>Cloud-init</dt><dd>The standard first-boot configuration tool in cloud and VM images (users, keys, packages).</dd>
+    <dt>dependency block</dt><dd>Terragrunt block that orders units and reads another unit's outputs.</dd>
+    <dt>Drift</dt><dd>A difference between real infrastructure and what Terraform's state/config says.</dd>
+    <dt>DRY</dt><dd>"Don't Repeat Yourself": keep each piece of knowledge in one place.</dd>
+    <dt>Environment</dt><dd>One copy of a system for one purpose: dev, test, staging, production.</dd>
+    <dt>-detailed-exitcode</dt><dd>Plan flag: exit 0 no changes, 1 error, 2 changes present.</dd>
+    <dt>find_in_parent_folders</dt><dd>Terragrunt function that walks up the folder tree to find a named file.</dd>
+    <dt>generate block</dt><dd>Terragrunt block that writes a file (such as provider.tf) into the working folder.</dd>
+    <dt>Heredoc</dt><dd>A multi-line string written between <code>&lt;&lt;EOF</code> and <code>EOF</code>.</dd>
+    <dt>Hypervisor</dt><dd>Software that runs many virtual machines on one physical server (ESXi, KVM, Proxmox).</dd>
+    <dt>if_exists</dt><dd>Generate-block option: overwrite, overwrite_terragrunt, skip or error.</dd>
+    <dt>include block</dt><dd>Terragrunt block that pulls a parent config (such as root.hcl) into a unit.</dd>
+    <dt>inputs</dt><dd>Terragrunt map of values passed to the module as <code>TF_VAR_</code> environment variables.</dd>
+    <dt>libvirt</dt><dd>A Linux management API for KVM and other hypervisors; reachable over SSH.</dd>
+    <dt>MAAS</dt><dd>Metal as a Service: Canonical's bare-metal provisioning system with an API.</dd>
+    <dt>mock_outputs</dt><dd>Fake dependency outputs used for plan/validate before the dependency exists.</dd>
+    <dt>Module</dt><dd>A reusable folder of Terraform code with inputs and outputs.</dd>
+    <dt>null_resource / terraform_data</dt><dd>Resources that create nothing; used to attach triggers and provisioners.</dd>
+    <dt>On-premises</dt><dd>Hardware your organisation owns and runs itself.</dd>
+    <dt>path_relative_to_include</dt><dd>Terragrunt function giving the unit's path relative to the root file; used for unique state keys.</dd>
+    <dt>Provider mirror</dt><dd>A local copy of provider binaries, created with <code>terraform providers mirror</code>.</dd>
+    <dt>Provisioner</dt><dd>A step (file copy, remote-exec, local-exec) run when a resource is created; a last resort.</dd>
+    <dt>PXE boot</dt><dd>Booting a machine from the network so it can be installed remotely.</dd>
+    <dt>Refresh</dt><dd>The step where Terraform reads every resource's current state through the provider.</dd>
+    <dt>remote_state</dt><dd>Terragrunt block that configures (and generates) the Terraform backend.</dd>
+    <dt>root.hcl</dt><dd>The shared parent Terragrunt config every unit includes.</dd>
+    <dt>run --all</dt><dd>Terragrunt command that runs a Terraform command in every unit below a folder, in dependency order (older: run-all).</dd>
+    <dt>Stack / unit</dt><dd>A unit is one folder with one terragrunt.hcl and one state; a stack is a group of units.</dd>
+    <dt>.terragrunt-cache</dt><dd>Hidden folder where Terragrunt downloads modules and writes generated files.</dd>
+    <dt>tfr:///</dt><dd>Terragrunt source scheme for the default Terraform Registry.</dd>
+    <dt>TF_VAR_name</dt><dd>Environment variable Terraform reads as <code>var.name</code>; the lowest precedence source.</dd>
+    <dt>Trigger</dt><dd>A value whose change forces a resource to be replaced (re-running provisioners).</dd>
+    <dt>vCenter / vSphere</dt><dd>VMware's management server (vCenter) and platform (vSphere) for ESXi hypervisors.</dd>
+    <dt>Wrapper</dt><dd>A tool that prepares things and then calls another tool, as Terragrunt calls Terraform.</dd>
+    <dt>yamldecode</dt><dd>Function that turns YAML text into an HCL object.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>What two problems with plain Terraform across several environments does Terragrunt address?</summary><div><p>Duplicated code (a full copy of the configuration per environment) and manual updates (changing a shared value in every copy and forgetting one). Terragrunt keeps the code in modules and leaves each environment with a small <code>terragrunt.hcl</code> of values.</p></div></details>
+  <details class="q"><summary>What does <code>tfr:/<wbr>/<wbr>/<wbr>terraform-aws-modules/<wbr>ec2-instance/<wbr>aws?version=4.<wbr>0.<wbr>0</code> mean?</summary><div><p>Fetch the module <code>terraform-aws-modules/<wbr>ec2-instance/<wbr>aws</code> from the Terraform Registry; the empty host (three slashes) means the default registry, registry.terraform.io; <code>?version=4.0.0</code> pins the exact version.</p></div></details>
+  <details class="q"><summary>You ran <code>terragrunt version</code> and saw v1.2.0, but you installed a much newer Terragrunt. Why?</summary><div><p>Older Terragrunt forwarded unknown commands to Terraform, so <code>terragrunt version</code> printed Terraform's version. Use <code>terragrunt --version</code> for Terragrunt's own.</p></div></details>
+  <details class="q"><summary>What does <code>if_exists = "overwrite_terragrunt"</code> do in a generate block?</summary><div><p>Overwrite the target file only if Terragrunt generated it earlier (it carries Terragrunt's signature); if a hand-written file with that name exists, stop with an error instead of replacing it.</p></div></details>
+  <details class="q"><summary>Your <code>inputs</code> sets <code>instance_type = "t2.micro"</code> but the plan uses <code>t3.large</code>. Where would you look?</summary><div><p>Inputs are <code>TF_VAR_</code> environment variables, the lowest precedence. Look for a <code>terraform.tfvars</code>, <code>terraform.tfvars.json</code>, <code>*.auto.tfvars</code> in the module, or a <code>-var</code>/<code>-var-file</code> flag, any of which beats the input.</p></div></details>
+  <details class="q"><summary>How does a root config give every unit its own state file automatically?</summary><div><p>In <code>root.hcl</code>, <code>remote_state.config.key = "${path_<wbr>relative_<wbr>to_<wbr>include()}/<wbr>terraform.<wbr>tfstate"</code>. The unit's folder path relative to the root (e.g. <code>dev/vpc</code>) becomes part of the key.</p></div></details>
+  <details class="q"><summary>Why do <code>dependency</code> blocks need <code>mock_outputs</code>, and why restrict them to validate and plan?</summary><div><p>Before the dependency has been applied it has no outputs, so plan would fail. Mocks let plan run on a brand-new environment. They are restricted so an apply never creates real resources with fake IDs.</p></div></details>
+  <details class="q"><summary>What command applies every unit under <code>live/dev</code> in the right order?</summary><div><p><code>cd live/dev &amp;&amp; terragrunt run --all apply</code> (older releases: <code>terragrunt run-all apply</code>). Destroy runs in reverse order.</p></div></details>
+  <details class="q"><summary>What single requirement decides whether Terraform is useful for on-prem hardware?</summary><div><p>An API in front of the hardware that supports reading resources back (vCenter, Proxmox, libvirt, MAAS, Docker). Without Read there is no drift detection.</p></div></details>
+  <details class="q"><summary>Someone deleted a VM by hand. What command would you run in CI to catch it, and what exit code means drift?</summary><div><p><code>terraform plan -detailed-exitcode</code>. Exit 2 means changes are present (drift); 0 means none; 1 means an error.</p></div></details>
+  <details class="q"><summary><code>terraform validate</code> passes but <code>terraform plan</code> fails with "error setting up new vSphere SOAP client … no such host". What is wrong and how do you check?</summary><div><p>The runner cannot resolve or reach vCenter; validate needs no API but plan configures the provider first. Check with <code>dig +short vcenter…</code> and <code>nc -vz vcenter… 443</code>; fix DNS, firewall or certificate trust.</p></div></details>
+  <details class="q"><summary>Why does a second apply of a null_resource with a remote-exec say "No changes" even if the server was wiped?</summary><div><p>Terraform only compares the trigger values (the script's hash) in state with the current file. It never connects to read the server. Use a real provider or Ansible for configuration that must be checked.</p></div></details>
+  <details class="q"><summary>Your data centre has no internet. How do you run <code>terraform init</code> there?</summary><div><p>On a connected machine run <code>terraform providers mirror /opt/tf-mirror</code>, copy the folder in, and add a <code>provider_installation { filesystem_mirror { path = "/opt/tf-mirror" } direct { exclude = [...] } }</code> block to <code>~/.terraformrc</code>.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://jhooq.com/terragrunt-guide/">How to use Terragrunt?</a><small>jhooq · Rahul Wagh · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-provision-on-premise-infra/">Can Terraform provision on-premises infrastructure?</a><small>jhooq · Rahul Wagh · article · a source of this page</small></li>
+    <li><a href="https://terragrunt.gruntwork.io/docs/">Terragrunt documentation</a><small>Gruntwork · official docs (config blocks, functions, CLI)</small></li>
+    <li><a href="https://terragrunt.gruntwork.io/docs/reference/config-blocks-and-attributes/">Terragrunt configuration blocks and attributes</a><small>Gruntwork · terraform, generate, remote_state, include, dependency, inputs</small></li>
+    <li><a href="https://terragrunt.gruntwork.io/docs/reference/built-in-functions/">Terragrunt built-in functions</a><small>Gruntwork · find_in_parent_folders, path_relative_to_include, read_terragrunt_config, get_aws_account_id</small></li>
+    <li><a href="https://github.com/gruntwork-io/terragrunt/releases">Terragrunt releases</a><small>GitHub · binaries and changelog</small></li>
+    <li><a href="https://registry.terraform.io/modules/terraform-aws-modules/ec2-instance/aws/latest">terraform-aws-modules/<wbr>ec2-instance</a><small>Terraform Registry · the module used in the Terragrunt example</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/values/variables#variable-definition-precedence">Variable definition precedence</a><small>HashiCorp · Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/cli/commands/plan#detailed-exitcode">terraform plan -detailed-exitcode</a><small>HashiCorp · Terraform CLI docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/cli/commands/providers/mirror">terraform providers mirror</a><small>HashiCorp · Terraform CLI docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/cli/config/config-file#provider-installation">CLI configuration: provider_installation</a><small>HashiCorp · filesystem mirrors</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/resources/provisioners/syntax">Provisioners</a><small>HashiCorp · "provisioners are a last resort"</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/resources/terraform-data">The terraform_data resource</a><small>HashiCorp · Terraform 1.4+</small></li>
+    <li><a href="https://registry.terraform.io/providers/kreuzwerker/docker/latest/docs">kreuzwerker/docker provider</a><small>Terraform Registry · provider docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/vmware/vsphere/latest/docs">vmware/vsphere provider</a><small>Terraform Registry · provider docs (virtual machine, clone, customize)</small></li>
+    <li><a href="https://registry.terraform.io/providers/bpg/proxmox/latest/docs">bpg/proxmox provider</a><small>Terraform Registry · provider docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/dmacvicar/libvirt/latest/docs">dmacvicar/libvirt provider</a><small>Terraform Registry · provider docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/canonical/maas/latest/docs">canonical/maas provider</a><small>Terraform Registry · provider docs</small></li>
+    <li><a href="https://cloudinit.readthedocs.io/en/latest/">cloud-init documentation</a><small>Canonical · user-data format</small></li>
+    <li><a href="https://docs.ansible.com/ansible/latest/inventory_guide/intro_inventory.html">How to build your inventory</a><small>Ansible docs</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="terraform-on-aws.html"><small>← Previous</small><b>Terraform on AWS: EC2, ALB+SSL, IAM, S3, ECR, multi-account</b></a>
+  <a class="next" href="terraform-on-gcp.html"><small>Next →</small><b>Terraform on Google Cloud</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the articles listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

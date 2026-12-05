@@ -1,0 +1,1106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kubernetes Dashboard · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Install the Kubernetes Dashboard (the classic recommended.yaml and today's Helm chart), create an admin ServiceAccount with a ClusterRoleBinding, log in with a token, reach it through kubectl proxy or port-forward, fix the Forbidden, insecure-access and system:anonymous 403 errors, and use it to inspect workloads.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c5)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 3 · Kubernetes Advanced &amp; Operations</a><span>/</span>Kubernetes Dashboard</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span><span style="background:var(--c10)"></span><span style="background:var(--c11)"></span><span style="background:var(--c12)"></span></div>
+  <div class="kicker">Topic 3 · Lesson 8</div>
+  <h1>A window into your <em>cluster</em></h1>
+  <p class="lede">The Kubernetes Dashboard is a web page that shows everything running in a cluster: pods, Deployments, logs, events, nodes. Setting it up teaches more than the page itself: cluster-wide permissions, service-account tokens, and the three different "forbidden" errors that stop almost everyone the first time. This lesson installs it the classic way and today's way, logs in, gets past every error, and tours the screens.</p>
+  <span class="skipnote">you will monitor with Prometheus and Grafana (Topic 5); the dashboard is a convenience UI. Note that the project was archived in January 2026, so treat it as a learning tool (chapter 1 explains the alternatives).</span>
+  <div class="meta"><span class="prio opt">Optional</span><span class="chip">10 chapters</span><span class="chip">~60 min read</span><span class="chip">no experience needed</span><span class="chip">5 diagrams</span><span class="chip">tested with chart 7.14.0 on Kubernetes 1.33</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/W04brGNgxN4?t=24325"><img src="https://i.ytimg.com/vi/W04brGNgxN4/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 11:42:52 · Hindi/English · this lesson uses 6:45:25 → 7:13:55 (Monitoring and logging using Kubernetes Dashboard)</small></span></a>
+    <a class="source" href="https://jhooq.com/setting-up-kubernetes-dashboard/"><span><b>Kubernetes Dashboard | Kubernetes Admin GUI | Kubernetes Desktop Client</b><small>Rahul Wagh · jhooq.com · reading · ~10 min · Jun 2019, updated Dec 2020 · minikube, a local Vagrant cluster, GKE; ServiceAccount, ClusterRoleBinding, token</small></span></a>
+    <a class="source" href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/"><span><b>How to fix kubernetes dashboard forbidden 403 error</b><small>Rahul Wagh · jhooq.com · reading · ~5 min · Jun 2020 · the system:anonymous fix used in chapter 8 (the full article is covered in the Security &amp; RBAC lesson)</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>What the Dashboard is, and its status</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Why it needs cluster-wide permissions</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>The classic install: recommended.yaml</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Today's install: the Helm chart</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>An admin user: ServiceAccount + ClusterRoleBinding</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Tokens: short-lived, long-lived, legacy</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Reaching it: proxy, port-forward, tunnels</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>The three "forbidden" errors and their fixes</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>A full local run on KIND</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Using it well, securing it, alternatives</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The big picture</div><h2>What the Dashboard is, and its status</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What the Dashboard shows and what it can do</li><li>How a web page in your browser ends up talking to the cluster</li><li>The project's status in 2026 and what to use instead</li><li>Which version each source used</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=24377">TrainWithShubham · 6:46:17</a><a class="watch" href="https://jhooq.com/setting-up-kubernetes-dashboard/">Read · jhooq · intro</a></div>
+
+  <p>So far you have worked with Kubernetes through <code>kubectl</code>, typing commands and reading text. The <b>Kubernetes Dashboard</b> is a general-purpose <b>web UI</b> (a page in your browser) for the same cluster. In the video's words, a dashboard means "tell me everything that is running in my whole cluster". You can:</p>
+  <ul>
+    <li>see every workload (Deployments, pods, Jobs, CronJobs, DaemonSets, StatefulSets) and its health;</li>
+    <li>open a pod and read its <b>logs</b>, its <b>events</b> (what Kubernetes did to it and why), its mounted volumes, and even open a shell inside it;</li>
+    <li>scale a Deployment, edit an object's YAML, delete things, or create new ones from a form or pasted YAML;</li>
+    <li>browse Services, Ingresses, ConfigMaps, Secrets, volumes, nodes, namespaces, roles and service accounts;</li>
+    <li>with <b>metrics-server</b> installed, see small CPU and memory graphs.</li>
+  </ul>
+  <div class="story"><p><code>kubectl</code> is talking to the building manager on the phone: precise, fast, but you must know what to ask. The Dashboard is the CCTV room: every floor on a wall of screens, and you can walk up to one and zoom in. Useful for a quick look, but you still need the manager's keys (permissions) to open any door.</p></div>
+
+  <h3><span class="dot"></span>How the pieces connect</h3>
+  <p>The Dashboard is itself an app that runs <em>inside</em> the cluster as pods. It never gets special powers of its own: every time you click, it calls the Kubernetes <b>API server</b> (the cluster's front door) using the <b>token</b> you logged in with. So what you can see is exactly what that token is allowed to see. Your browser, meanwhile, is outside the cluster, so you need a safe way in: <code>kubectl proxy</code> or <code>kubectl port-forward</code>.</p>
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Two ways in: browser to kubectl proxy on localhost 8001, which adds your kubeconfig credentials and goes to the API server service proxy and then the dashboard Service; or browser to kubectl port-forward on 8443, tunnelled to the kong-proxy Service. The dashboard then calls the API server with your bearer token">
+      <defs><marker id="db-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="28" class="d-th">YOUR LAPTOP</text>
+      <rect x="20" y="40" width="130" height="250" rx="12" class="d-box"/>
+      <text x="85" y="66" text-anchor="middle" class="d-tb">browser</text>
+      <rect x="34" y="96" width="102" height="62" rx="8" class="d-soft"/>
+      <text x="85" y="120" text-anchor="middle" class="d-ts">kubectl proxy</text>
+      <text x="85" y="142" text-anchor="middle" class="d-tm">:8001</text>
+      <rect x="34" y="200" width="102" height="62" rx="8" class="d-soft"/>
+      <text x="85" y="224" text-anchor="middle" class="d-ts">port-forward</text>
+      <text x="85" y="246" text-anchor="middle" class="d-tm">:8443</text>
+      <text x="230" y="28" class="d-th">CLUSTER</text>
+      <rect x="220" y="40" width="460" height="270" rx="12" class="d-box"/>
+      <rect x="240" y="96" width="150" height="166" rx="10" class="d-fill"/>
+      <text x="315" y="160" text-anchor="middle" class="d-tw">API server</text>
+      <text x="315" y="180" text-anchor="middle" class="d-tw">:6443</text>
+      <line x1="136" y1="127" x2="238" y2="127" class="d-hue" marker-end="url(#db-ar1)"/>
+      <text x="187" y="118" text-anchor="middle" class="d-ts">+ your creds</text>
+      <line x1="136" y1="231" x2="238" y2="231" class="d-hue" marker-end="url(#db-ar1)"/>
+      <text x="187" y="222" text-anchor="middle" class="d-ts">tunnel</text>
+      <rect x="460" y="70" width="200" height="70" rx="10" class="d-soft"/>
+      <text x="560" y="98" text-anchor="middle" class="d-tb">Service</text>
+      <text x="560" y="120" text-anchor="middle" class="d-tm">kubernetes-dashboard</text>
+      <rect x="460" y="176" width="200" height="110" rx="10" class="d-soft"/>
+      <text x="560" y="204" text-anchor="middle" class="d-tb">dashboard pods</text>
+      <text x="560" y="226" text-anchor="middle" class="d-ts">UI + backend</text>
+      <text x="560" y="262" text-anchor="middle" class="d-tm">calls API with token</text>
+      <line x1="390" y1="120" x2="456" y2="105" class="d-line" marker-end="url(#db-ar1)"/>
+      <text x="424" y="96" text-anchor="middle" class="d-ts">proxy</text>
+      <line x1="560" y1="140" x2="560" y2="172" class="d-line" marker-end="url(#db-ar1)"/>
+      <line x1="458" y1="250" x2="392" y2="250" class="d-line d-dash" marker-end="url(#db-ar1)"/>
+      <text x="424" y="242" text-anchor="middle" class="d-ts">token</text>
+    </svg>
+    <figcaption>Both routes are tunnels that start on your own machine, so nothing is exposed to the internet. Whatever route you use, the Dashboard's view of the cluster is limited by the token you paste into its login page (dashed arrow).</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Versions, and the project's status in 2026</h3>
+  <div class="tbl"><table>
+    <tr><th>Version</th><th>Used by</th><th>Install</th><th>Namespace</th></tr>
+    <tr><td>v1.10.1 (2018)</td><td>the article, minikube part</td><td><code>kubernetes-dashboard.yaml</code></td><td><code>kube-system</code></td></tr>
+    <tr><td>v2.0.0 – v2.7.0 (2020–2022)</td><td>the article (v2.0.0), the video (v2.7.0)</td><td><code>recommended.yaml</code> with <code>kubectl apply</code></td><td><code>kubernetes-dashboard</code></td></tr>
+    <tr><td>chart 7.x (2024–2025)</td><td>this page, chapter 4</td><td>Helm chart only (manifests dropped)</td><td>your choice, usually <code>kubernetes-dashboard</code></td></tr>
+  </table></div>
+  <div class="note careful"><span class="k">Archived in January 2026</span><p>The <code>kubernetes/dashboard</code> repository was archived on 21 January 2026 for lack of maintainers and now lives read-only at <code>github.<wbr>com/<wbr>kubernetes-retired/<wbr>dashboard</code>. The last release is Helm chart 7.14.0 (October 2025). Its Helm repository index at <code>kubernetes.<wbr>github.<wbr>io/<wbr>dashboard</code> now returns 404, so <code>helm repo add</code> fails; chapter 4 installs the chart straight from the release file instead (tested). No more security fixes will come. The project itself recommends <b>Headlamp</b> (<code>kubernetes-sigs/headlamp</code>, under SIG UI) as the successor. Learn the Dashboard for the concepts and for older clusters you will meet at work; for new setups, use Headlamp, your cloud console, Lens or k9s (chapter 10).</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Permissions</div><h2>Why it needs cluster-wide permissions</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Namespace-level access (Role, RoleBinding) vs cluster-level access (ClusterRole, ClusterRoleBinding)</li><li>Why a "see everything" dashboard user needs the cluster-level kind</li><li>The chain: ServiceAccount → binding → role → token</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=24325">TrainWithShubham · 6:45:25</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=24351">TrainWithShubham · 6:45:51</a></div>
+
+  <p>The video arrives here straight from the RBAC chapter. <b>RBAC</b> (role-based access control) is how Kubernetes decides who may do what. Earlier, users such as an "apache user" or a "MySQL user" only needed rights inside one namespace: get pods, delete pods and so on. For that you write a <b>Role</b> (a list of allowed actions inside one namespace) and a <b>RoleBinding</b> (which gives that Role to a user or service account, in that namespace).</p>
+  <p>A dashboard user is different. Seeing the metrics, logs, pods and Deployments of the <em>whole</em> cluster means reading every namespace and cluster-wide things like nodes. For that you need the cluster-level versions: a <b>ClusterRole</b> (allowed actions across all namespaces and on cluster-scoped objects) and a <b>ClusterRoleBinding</b> (gives a ClusterRole to someone, cluster-wide).</p>
+  <div class="compare">
+    <div style="--hue:var(--c4)"><h4>Namespace level</h4><p><b>Role</b> + <b>RoleBinding</b>. "Alice may read pods in <code>shop</code>." Cannot reach nodes or other namespaces.</p></div>
+    <div style="--hue:var(--c8)"><h4>Cluster level</h4><p><b>ClusterRole</b> + <b>ClusterRoleBinding</b>. "The dashboard admin may do anything anywhere." A ClusterRole can also be used by a RoleBinding to grant it in one namespace only.</p></div>
+  </div>
+  <p>The users of a dashboard are usually not people with certificates but a <b>ServiceAccount</b>: an identity for programs, stored in the cluster. You give it rights with a binding, then ask Kubernetes for a <b>token</b> (a signed string proving "I am this ServiceAccount") and paste it into the login page.</p>
+  <figure class="figure">
+    <svg viewBox="0 0 680 270" role="img" aria-label="ServiceAccount admin-user in namespace kubernetes-dashboard is named as subject of ClusterRoleBinding admin-user-binding, whose roleRef points to ClusterRole cluster-admin; kubectl create token gives a token used to sign in; the dashboard then acts with the rights of cluster-admin">
+      <defs><marker id="db-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="190" height="84" rx="10" class="d-soft"/>
+      <text x="115" y="58" text-anchor="middle" class="d-tb">ServiceAccount</text>
+      <text x="115" y="80" text-anchor="middle" class="d-tm">admin-user</text>
+      <text x="115" y="100" text-anchor="middle" class="d-ts">ns kubernetes-dashboard</text>
+      <rect x="245" y="30" width="190" height="84" rx="10" class="d-box"/>
+      <text x="340" y="58" text-anchor="middle" class="d-tb">ClusterRoleBinding</text>
+      <text x="340" y="80" text-anchor="middle" class="d-tm">admin-user-binding</text>
+      <text x="340" y="100" text-anchor="middle" class="d-ts">subjects → roleRef</text>
+      <rect x="470" y="30" width="190" height="84" rx="10" class="d-soft"/>
+      <text x="565" y="58" text-anchor="middle" class="d-tb">ClusterRole</text>
+      <text x="565" y="80" text-anchor="middle" class="d-tm">cluster-admin</text>
+      <text x="565" y="100" text-anchor="middle" class="d-ts">verbs * on everything</text>
+      <line x1="243" y1="72" x2="212" y2="72" class="d-hue" marker-end="url(#db-ar2)"/>
+      <line x1="435" y1="72" x2="468" y2="72" class="d-hue" marker-end="url(#db-ar2)"/>
+      <line x1="115" y1="114" x2="115" y2="160" class="d-line" marker-end="url(#db-ar2)"/>
+      <rect x="20" y="164" width="190" height="80" rx="10" class="d-box"/>
+      <text x="115" y="190" text-anchor="middle" class="d-tm">kubectl create token</text>
+      <text x="115" y="212" text-anchor="middle" class="d-tb">token (JWT)</text>
+      <text x="115" y="232" text-anchor="middle" class="d-ts">eyJhbGciOi...</text>
+      <line x1="210" y1="204" x2="266" y2="204" class="d-line" marker-end="url(#db-ar2)"/>
+      <rect x="270" y="164" width="390" height="80" rx="10" class="d-soft"/>
+      <text x="465" y="192" text-anchor="middle" class="d-tb">Dashboard login → every API call</text>
+      <text x="465" y="216" text-anchor="middle" class="d-ts">sends "Authorization: Bearer TOKEN";</text>
+      <text x="465" y="234" text-anchor="middle" class="d-ts">API server checks RBAC for admin-user</text>
+    </svg>
+    <figcaption>The binding is the glue: it names the subject (who) and the roleRef (which rights). The token only proves identity; RBAC decides what that identity may do.</figcaption>
+  </figure>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Role vs ClusterRole?" A Role is namespaced and can only grant namespaced resources in its namespace. A ClusterRole is cluster-scoped: it can cover cluster-scoped resources (nodes, PVs, namespaces), non-resource URLs, and all namespaces when bound with a ClusterRoleBinding, or one namespace when bound with a RoleBinding.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Install, classic</div><h2>The classic install: <code>recommended.yaml</code></h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The one command both sources use</li><li>Every object it creates and why</li><li>The minikube shortcut and the article's three environments</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=24402">TrainWithShubham · 6:46:42</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=24458">TrainWithShubham · 6:47:38</a><a class="watch" href="https://jhooq.com/setting-up-kubernetes-dashboard/">Read · jhooq · Step 1 (all three setups)</a></div>
+
+  <p>Until 2023 the Dashboard shipped as one YAML file in its GitHub repository. The video keeps the steps in its "kube-starter" repository, in a <code>dashboard</code> folder, and starts with <code>mkdir dashboard; cd dashboard</code>. Then:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Install Dashboard v2.7.0 (the version in the video) from the project's official manifest.</p>
+    <div class="code"><pre><code>kubectl apply -f https://raw.githubusercontent.com/kubernetes/dashboard/v2.7.0/aio/deploy/recommended.yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl apply -f URL</dt><dd>kubectl can read a manifest straight from a web address</dd><dt>raw.githubusercontent.com/...</dt><dd>the raw file in the Dashboard's GitHub repository, at tag <code>v2.7.0</code> (still downloadable even though the repo is archived)</dd><dt>aio/deploy/recommended.yaml</dt><dd>"aio" = all in one: namespace, accounts, RBAC, Deployments and Services in one file</dd></dl>
+    <div class="code"><pre><code>namespace/kubernetes-dashboard created
+serviceaccount/kubernetes-dashboard created
+service/kubernetes-dashboard created
+secret/kubernetes-dashboard-certs created
+secret/kubernetes-dashboard-csrf created
+secret/kubernetes-dashboard-key-holder created
+configmap/kubernetes-dashboard-settings created
+role.rbac.authorization.k8s.io/kubernetes-dashboard created
+clusterrole.rbac.authorization.k8s.io/kubernetes-dashboard created
+rolebinding.rbac.authorization.k8s.io/kubernetes-dashboard created
+clusterrolebinding.rbac.authorization.k8s.io/kubernetes-dashboard created
+deployment.apps/kubernetes-dashboard created
+service/dashboard-metrics-scraper created
+deployment.apps/dashboard-metrics-scraper created</code></pre></div>
+    <p class="result"><b>Same output</b> in the article for v2.0.0. The video points out that you already know every object here from earlier chapters (namespace, ServiceAccount, Service, Secret, ConfigMap, Role, RoleBinding, Deployment), except the ClusterRole, which chapter 5 explains.</p>
+  </div>
+
+  <h3><span class="dot"></span>What each object is for</h3>
+  <div class="tbl"><table>
+    <tr><th>Object</th><th>Purpose</th></tr>
+    <tr><td>Namespace <code>kubernetes-dashboard</code></td><td>keeps all Dashboard objects together</td></tr>
+    <tr><td>ServiceAccount <code>kubernetes-dashboard</code></td><td>the Dashboard pod's <em>own</em> identity (for its settings and certificates), not the one you log in with</td></tr>
+    <tr><td>Service <code>kubernetes-dashboard</code></td><td>stable address for the UI, port 443 → container port 8443 (HTTPS)</td></tr>
+    <tr><td>Secrets <code>-certs</code>, <code>-csrf</code>, <code>-key-holder</code></td><td>its self-signed TLS certificate, the anti-forgery (CSRF) key, and the key that encrypts login sessions</td></tr>
+    <tr><td>ConfigMap <code>kubernetes-dashboard-settings</code></td><td>UI settings saved from the Settings page</td></tr>
+    <tr><td>Role + RoleBinding</td><td>let the Dashboard's own account read and update those Secrets and that ConfigMap</td></tr>
+    <tr><td>ClusterRole + ClusterRoleBinding</td><td>let it read metrics from the metrics scraper, cluster-wide</td></tr>
+    <tr><td>Deployment <code>kubernetes-dashboard</code></td><td>the UI and its backend (image <code>kubernetesui/<wbr>dashboard:<wbr>v2.7.0</code>)</td></tr>
+    <tr><td>Deployment + Service <code>dashboard-metrics-scraper</code></td><td>collects CPU/memory numbers from metrics-server and keeps a short history for the graphs</td></tr>
+  </table></div>
+  <div class="note key"><span class="k">The Dashboard's own account is deliberately weak</span><p>Its ServiceAccount can barely do anything. That is a security feature: the UI acts with <em>your</em> token's rights. It is why you must create a separate login account (chapter 5).</p></div>
+
+  <h3><span class="dot"></span>The article's three environments</h3>
+  <div class="compare">
+    <div style="--hue:var(--c9)"><h4>minikube</h4><p>The article (kubectl 1.14, minikube 1.1.1) applied the old v1.10.1 file, which lived in <code>kube-system</code>. Today simply run <code>minikube dashboard</code> (or <code>minikube addons enable dashboard</code>): minikube installs it and opens a proxied URL with no token needed.</p></div>
+    <div style="--hue:var(--c6)"><h4>Local cluster (Vagrant)</h4><p>A kubeadm cluster on Vagrant VMs: apply <code>recommended.yaml</code> v2.0.0, then account, binding, token, <code>kubectl proxy</code>. The login page offers "Kubeconfig" or "Token".</p></div>
+    <div style="--hue:var(--c3)"><h4>GKE</h4><p>Create a Google Cloud project (new accounts get $300 free credit), Kubernetes Engine → Clusters → Create, give it a name, then Connect, which pastes a <code>gcloud container clusters get-credentials</code> command into Cloud Shell. Then the same steps; access is through Cloud Shell's Web Preview (chapter 7).</p></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>The article's v1.10.1 install for minikube, kept for history (do not use on a modern cluster).</p>
+    <div class="code"><pre><code>kubectl apply -f https://raw.githubusercontent.com/kubernetes/dashboard/v1.10.1/src/deploy/recommended/kubernetes-dashboard.yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>v1.10.1</dt><dd>runs in <code>kube-system</code>; its proxy URL therefore contains <code>/namespaces/kube-system/</code>. Its old API versions are rejected by Kubernetes 1.16 and newer</dd></dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Install, today</div><h2>Today's install: the Helm chart</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Installing chart 7.14.0 with one Helm command</li><li>The five components and how requests flow between them</li><li>What changed for you compared with v2</li></ul></div>
+
+  <p>From version 7.0.0 the Dashboard is installed only with <b>Helm</b>, the package manager for Kubernetes (see the Helm topic). Version 7 split the app into several small services behind a <b>Kong</b> gateway. Because the project's Helm repository page is gone after the archive, point Helm at the chart file attached to the final GitHub release:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Install the last Dashboard release (chart 7.14.0) into its own namespace.</p>
+    <div class="code"><pre><code>helm upgrade --install kubernetes-dashboard \
+  https://github.com/kubernetes-retired/dashboard/releases/download/kubernetes-dashboard-7.14.0/kubernetes-dashboard-7.14.0.tgz \
+  --create-namespace --namespace kubernetes-dashboard
+kubectl -n kubernetes-dashboard get pods,svc</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>helm upgrade --install NAME CHART</dt><dd>install the release called <code>kubernetes-dashboard</code>, or upgrade it if it already exists (safe to re-run)</dd>
+      <dt>https://.../kubernetes-dashboard-7.14.0.tgz</dt><dd>Helm accepts a chart archive by URL. Before the archive the documented form was <code>helm repo add kubernetes-dashboard https:/<wbr>/<wbr>kubernetes.<wbr>github.<wbr>io/<wbr>dashboard/<wbr></code> then chart <code>kubernetes-dashboard/<wbr>kubernetes-dashboard</code>; that repo URL now returns 404</dd>
+      <dt>--create-namespace --namespace kubernetes-dashboard</dt><dd>create the namespace if needed and install there</dd>
+    </dl>
+    <div class="code"><pre><code>NOTES:
+*************************************************************************************************
+*** PLEASE BE PATIENT: Kubernetes Dashboard may need a few minutes to get up and become ready ***
+*************************************************************************************************
+
+Congratulations! You have just installed Kubernetes Dashboard in your cluster.
+
+To access Dashboard run:
+  kubectl -n kubernetes-dashboard port-forward svc/kubernetes-dashboard-kong-proxy 8443:443
+
+Dashboard will be available at:
+  https://localhost:8443
+
+NAME                                                       READY   STATUS    RESTARTS   AGE
+pod/kubernetes-dashboard-api-79f5bdc7cd-gnmp5              1/1     Running   0          66s
+pod/kubernetes-dashboard-auth-6c75d9b4d8-twdlv             1/1     Running   0          66s
+pod/kubernetes-dashboard-kong-76f95967c6-h2dtb             1/1     Running   0          66s
+pod/kubernetes-dashboard-metrics-scraper-74d8cb664-kngwr   1/1     Running   0          66s
+pod/kubernetes-dashboard-web-59b8766cc-25pxd               1/1     Running   0          66s
+
+NAME                                           TYPE        CLUSTER-IP      PORT(S)
+service/kubernetes-dashboard-api               ClusterIP   10.43.127.240   8000/TCP
+service/kubernetes-dashboard-auth              ClusterIP   10.43.42.221    8000/TCP
+service/kubernetes-dashboard-kong-proxy        ClusterIP   10.43.115.202   443/TCP
+service/kubernetes-dashboard-metrics-scraper   ClusterIP   10.43.6.40      8000/TCP
+service/kubernetes-dashboard-web               ClusterIP   10.43.62.203    8000/TCP</code></pre></div>
+    <p class="result"><b>Real output</b> from a test install on Kubernetes 1.33 (k3s). Images: <code>kubernetesui/<wbr>dashboard-api:<wbr>1.14.0</code>, <code>dashboard-auth:1.4.0</code>, <code>dashboard-web:1.7.0</code>, <code>dashboard-metrics-scraper:<wbr>1.2.2</code>, <code>kong:3.9</code>.</p>
+  </div>
+  <figure class="figure">
+    <svg viewBox="0 0 680 300" role="img" aria-label="Dashboard 7 components: the kong-proxy Service on 443 routes / to web, /api/v1/login and csrftoken and me to auth, and other /api paths to api; api calls the Kubernetes API server with the user's token; metrics-scraper reads metrics-server">
+      <defs><marker id="db-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="110" width="140" height="80" rx="10" class="d-fill"/>
+      <text x="90" y="144" text-anchor="middle" class="d-tw">kong-proxy</text>
+      <text x="90" y="164" text-anchor="middle" class="d-tw">:443 HTTPS</text>
+      <rect x="290" y="20" width="160" height="60" rx="10" class="d-soft"/>
+      <text x="370" y="46" text-anchor="middle" class="d-tb">web</text>
+      <text x="370" y="66" text-anchor="middle" class="d-ts">the Angular UI files</text>
+      <rect x="290" y="120" width="160" height="60" rx="10" class="d-soft"/>
+      <text x="370" y="146" text-anchor="middle" class="d-tb">auth</text>
+      <text x="370" y="166" text-anchor="middle" class="d-ts">login, CSRF, "me"</text>
+      <rect x="290" y="220" width="160" height="60" rx="10" class="d-soft"/>
+      <text x="370" y="246" text-anchor="middle" class="d-tb">api</text>
+      <text x="370" y="266" text-anchor="middle" class="d-ts">lists pods, logs, YAML</text>
+      <line x1="160" y1="130" x2="286" y2="56" class="d-hue" marker-end="url(#db-ar3)"/>
+      <text x="206" y="84" class="d-tm">/</text>
+      <line x1="160" y1="150" x2="286" y2="150" class="d-hue" marker-end="url(#db-ar3)"/>
+      <text x="170" y="142" class="d-tm">/api/v1/login</text>
+      <line x1="160" y1="170" x2="286" y2="244" class="d-hue" marker-end="url(#db-ar3)"/>
+      <text x="176" y="230" class="d-tm">/api/*</text>
+      <rect x="500" y="120" width="164" height="60" rx="10" class="d-box"/>
+      <text x="582" y="146" text-anchor="middle" class="d-tb">API server</text>
+      <text x="582" y="166" text-anchor="middle" class="d-ts">checks your token</text>
+      <line x1="450" y1="240" x2="530" y2="182" class="d-line" marker-end="url(#db-ar3)"/>
+      <line x1="450" y1="150" x2="496" y2="150" class="d-line" marker-end="url(#db-ar3)"/>
+      <rect x="500" y="220" width="164" height="60" rx="10" class="d-soft"/>
+      <text x="582" y="246" text-anchor="middle" class="d-tb">metrics-scraper</text>
+      <text x="582" y="266" text-anchor="middle" class="d-ts">reads metrics-server</text>
+    </svg>
+    <figcaption>Version 7 is a small microservice app of its own. Kong is the single entry point, so that is the one Service you port-forward to. Everything that touches cluster data goes through the API server with your token.</figcaption>
+  </figure>
+  <div class="tbl"><table>
+    <tr><th>What changed from v2 to v7</th><th>Effect on you</th></tr>
+    <tr><td>Helm only</td><td><code>kubectl apply -f recommended.yaml</code> no longer exists for v7</td></tr>
+    <tr><td>Kong in front</td><td>port-forward to <code>svc/<wbr>kubernetes-dashboard-kong-proxy</code>, not <code>svc/kubernetes-dashboard</code></td></tr>
+    <tr><td>Login page</td><td>only "Bearer token"; the v2 "Kubeconfig" option is gone. The page even reminds you: <code>kubectl -n NAMESPACE create token SERVICE_ACCOUNT</code></td></tr>
+    <tr><td>Optional extras in the chart</td><td>can also install ingress-nginx, cert-manager and metrics-server if you enable them in values</td></tr>
+  </table></div>
+  <p>The ServiceAccount, binding and token steps in the next two chapters are identical for v2 and v7.</p>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Login account</div><h2>An admin user: ServiceAccount + ClusterRoleBinding</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The video's <code>dashboard-admin-user.yml</code>, line by line</li><li>Several YAML documents in one file with <code>---</code></li><li>Finding the right ClusterRole, and the <code>apiGroup</code> error</li><li>A read-only viewer, the safer choice</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=24512">TrainWithShubham · 6:48:32</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=24593">TrainWithShubham · 6:49:53</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=24811">TrainWithShubham · 6:53:31</a><a class="watch" href="https://jhooq.com/setting-up-kubernetes-dashboard/">Read · jhooq · Steps 3–4</a></div>
+
+  <p>We want a Kubernetes Dashboard and a user to log in with. The user will be a ServiceAccount called <code>admin-user</code>. The video notes you could use a ServiceAccount or a user; a ServiceAccount is simplest because Kubernetes can issue its tokens. We do <em>not</em> need to write a ClusterRole: a built-in ClusterRole called <b>cluster-admin</b>, which holds every permission, already exists. We only bind our user to it.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>dashboard-admin-user.yml</code>: the login account and its cluster-wide admin binding, in one file (corrected version).</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: admin-user
+  namespace: kubernetes-dashboard
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: admin-user-binding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+- kind: ServiceAccount
+  name: admin-user
+  namespace: kubernetes-dashboard</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>kind: ServiceAccount</dt><dd>an identity for programs; core API, <code>apiVersion: v1</code></dd>
+      <dt>metadata.namespace: kubernetes-dashboard</dt><dd>the video stresses this: put it in the Dashboard's namespace (any namespace works, but you must use the same one everywhere below)</dd>
+      <dt>---</dt><dd>separates two YAML documents in one file. Many projects keep all their Deployments, Services and Ingresses in one file this way; it is perfectly fine</dd>
+      <dt>rbac.authorization.k8s.io/v1</dt><dd>the API group and version of all RBAC objects</dd>
+      <dt>kind: ClusterRoleBinding</dt><dd>cluster-wide binding. It has no namespace (if you add one, Kubernetes ignores it)</dd>
+      <dt>metadata.name</dt><dd>any name; the video uses <code>admin-user-binding</code>, the official docs <code>admin-user</code></dd>
+      <dt>roleRef</dt><dd>which role is granted: <code>kind: ClusterRole</code>, <code>name: cluster-admin</code>, in the RBAC <code>apiGroup</code>. Cannot be changed after creation; delete and recreate instead</dd>
+      <dt>subjects</dt><dd>who receives it. For a ServiceAccount: <code>kind</code>, <code>name</code> and <code>namespace</code>, and <b>no</b> <code>apiGroup</code></dd>
+    </dl>
+    <p class="result"><b>Apply:</b> <code>kubectl apply -f dashboard-admin-user.yml</code> prints <code>serviceaccount/admin-user created</code> and <code>clusterrolebinding.<wbr>rbac.<wbr>authorization.<wbr>k8s.<wbr>io/<wbr>admin-user-binding created</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Finding the role's name</h3>
+  <p>The video lists ClusterRoles to find the right one and is surprised by how many there are:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>List the ClusterRoles and look at the built-in "user-facing" ones.</p>
+    <div class="code"><pre><code>kubectl get clusterroles
+kubectl get clusterrole cluster-admin admin edit view
+kubectl describe clusterrole cluster-admin</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get clusterroles</dt><dd>dozens of entries: many are for Kubernetes' own components (<code>system:...</code>). ClusterRoles are not namespaced, so <code>-n</code> makes no difference</dd><dt>cluster-admin admin edit view</dt><dd>the four roles meant for people: everything; full control inside a namespace; read/write most objects but not RBAC; read-only (not Secrets)</dd></dl>
+    <div class="code"><pre><code>Name:         cluster-admin
+Labels:       kubernetes.io/bootstrapping=rbac-defaults
+PolicyRule:
+  Resources  Non-Resource URLs  Resource Names  Verbs
+  ---------  -----------------  --------------  -----
+  *.*        []                 []              [*]
+             [*]                []              [*]</code></pre></div>
+  </div>
+
+  <h3><span class="dot"></span>The error from the video</h3>
+  <p>The first version put <code>apiGroup: rbac.authorization.k8s.io</code> inside the subject and left out its namespace. Reproduced on Kubernetes 1.33:</p>
+  <pre><code>The ClusterRoleBinding "admin-user-binding" is invalid:
+* subjects[0].apiGroup: Unsupported value: "rbac.authorization.k8s.io": supported values: ""
+* subjects[0].namespace: Required value</code></pre>
+  <p>A ServiceAccount lives in the core API group, whose name is the empty string <code>""</code>, so a subject of kind ServiceAccount takes no <code>apiGroup</code>. (Subjects of kind <code>User</code> or <code>Group</code> do use <code>apiGroup: rbac.authorization.k8s.io</code>, which is where the mix-up comes from.) And a ServiceAccount is namespaced, so the subject must say which namespace. The video removes the line, adds the namespace, applies again and gets <code>serviceaccount/admin-user unchanged</code> plus the binding created.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>The article's way: create both objects from the terminal with a heredoc, no file needed.</p>
+    <div class="code"><pre><code>cat &lt;&lt;EOF | kubectl create -f -
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: admin-user
+  namespace: kubernetes-dashboard
+EOF</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>cat &lt;&lt;EOF ... EOF</dt><dd>a "heredoc": everything between the markers is fed to <code>cat</code> as text</dd><dt>| kubectl create -f -</dt><dd>pipe it to kubectl, which reads the YAML from standard input (<code>-</code>). <code>create</code> fails if the object exists; <code>apply</code> would update it</dd></dl>
+    <p class="result"><b>Note:</b> the article creates the account in <code>kube-system</code> for its minikube and Vagrant clusters and in <code>kubernetes-dashboard</code> for GKE. Any namespace works as long as the binding's subject and the token command use the same one.</p>
+  </div>
+
+  <h3><span class="dot"></span>Safer: a read-only viewer</h3>
+  <p><code>cluster-admin</code> can delete the whole cluster, and anyone who copies the token gets that power. For looking around, bind the built-in <code>view</code> ClusterRole instead:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>dashboard-viewer.yml</code>: a login that can read almost everything but change nothing and cannot read Secrets.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dashboard-viewer
+  namespace: kubernetes-dashboard
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: dashboard-viewer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+- kind: ServiceAccount
+  name: dashboard-viewer
+  namespace: kubernetes-dashboard</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>name: view</dt><dd>built-in read-only role; no Secrets, no RBAC objects, no writes</dd><dt>one namespace only?</dt><dd>use <code>kind: RoleBinding</code> with <code>metadata.namespace: shop</code> and the same <code>roleRef</code>: the viewer then sees only <code>shop</code></dd></dl>
+    <div class="code"><pre><code>$ kubectl auth can-i list pods -A --as=system:serviceaccount:kubernetes-dashboard:dashboard-viewer
+yes
+$ kubectl auth can-i list secrets -A --as=system:serviceaccount:kubernetes-dashboard:dashboard-viewer
+no</code></pre></div>
+    <p class="result"><b>In the UI:</b> the Secrets page shows an error banner, "secrets is forbidden: User "system:serviceaccount:kubernetes-dashboard:dashboard-viewer" cannot list resource "secrets"...". That is RBAC working (chapter 8).</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Tokens</div><h2>Tokens: short-lived, long-lived, legacy</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>kubectl create token</code> and how long its token lasts</li><li>A long-lived token Secret, and why to avoid it</li><li>The article's <code>describe secret</code> trick, and why it returns nothing on new clusters</li><li>What a token actually contains</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=24891">TrainWithShubham · 6:54:51</a><a class="watch" href="https://jhooq.com/setting-up-kubernetes-dashboard/">Read · jhooq · Step 5</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Ask Kubernetes for a fresh token for <code>admin-user</code> (the video's way, Kubernetes 1.24+).</p>
+    <div class="code"><pre><code>kubectl -n kubernetes-dashboard create token admin-user
+kubectl -n kubernetes-dashboard create token admin-user --duration=8h</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-n kubernetes-dashboard</dt><dd>the namespace of the ServiceAccount</dd><dt>create token NAME</dt><dd>calls the TokenRequest API: the API server signs a new token for that account. Nothing is stored in the cluster</dd><dt>--duration=8h</dt><dd>requested lifetime. The default is 1 hour; the server may cap it (on some clusters it can be longer)</dd></dl>
+    <p class="result"><b>Output:</b> one very long line starting <code>eyJhbGciOiJSUzI1NiIsImtpZCI6...</code>. Copy all of it; the video saves it in a text file for the next step.</p>
+  </div>
+
+  <h3><span class="dot"></span>What is inside a token</h3>
+  <p>The token is a <b>JWT</b> (JSON Web Token): three Base64 parts joined by dots, <code>header.payload.signature</code>. The payload says who it is for and until when; the signature, made with the cluster's private key, makes it impossible to forge or edit.</p>
+  <figure class="figure">
+    <svg viewBox="0 0 680 210" role="img" aria-label="A JWT has three parts separated by dots: header with algorithm RS256, payload with issuer, subject system:serviceaccount:kubernetes-dashboard:admin-user, audience and expiry, and a signature made by the API server's key">
+      <rect x="20" y="20" width="170" height="130" rx="10" class="d-soft"/>
+      <text x="105" y="46" text-anchor="middle" class="d-tb">header</text>
+      <text x="34" y="76" class="d-tm">"alg": "RS256",</text>
+      <text x="34" y="98" class="d-tm">"kid": "Cu7Ck-..."</text>
+      <text x="34" y="132" class="d-ts">which key signed it</text>
+      <text x="197" y="90" class="d-tb">.</text>
+      <rect x="208" y="20" width="306" height="130" rx="10" class="d-soft"/>
+      <text x="361" y="46" text-anchor="middle" class="d-tb">payload (claims)</text>
+      <text x="222" y="72" class="d-tm">"sub": "system:serviceaccount:</text>
+      <text x="222" y="92" class="d-tm">  kubernetes-dashboard:admin-user"</text>
+      <text x="222" y="112" class="d-tm">"exp": 1796443200</text>
+      <text x="222" y="134" class="d-ts">who, audience, issued, expires</text>
+      <text x="521" y="90" class="d-tb">.</text>
+      <rect x="532" y="20" width="128" height="130" rx="10" class="d-fill"/>
+      <text x="596" y="76" text-anchor="middle" class="d-tw">signature</text>
+      <text x="596" y="98" text-anchor="middle" class="d-tw">by the API</text>
+      <text x="596" y="118" text-anchor="middle" class="d-tw">server key</text>
+      <text x="20" y="180" class="d-ts">Anyone holding the string can use it until "exp". Treat it like a password: never paste it into chat, tickets or Git.</text>
+    </svg>
+    <figcaption>A ServiceAccount token. Decode the middle part with <code>cut -d. -f2 | base64 -d</code> (add <code>=</code> padding if needed) to see the claims; you cannot change them without breaking the signature.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>A long-lived token (only if you must)</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>admin-user-secret.yml</code>: ask Kubernetes to keep a non-expiring token for <code>admin-user</code> in a Secret.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Secret
+metadata:
+  name: admin-user
+  namespace: kubernetes-dashboard
+  annotations:
+    kubernetes.io/service-account.name: "admin-user"
+type: kubernetes.io/service-account-token</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>type: kubernetes.io/service-account-token</dt><dd>a special Secret type: the token controller fills in <code>token</code>, <code>ca.crt</code> and <code>namespace</code> for you</dd><dt>annotation service-account.name</dt><dd>which ServiceAccount the token belongs to; it must exist</dd></dl>
+    <div class="code"><pre><code>kubectl apply -f admin-user-secret.yml
+kubectl get secret admin-user -n kubernetes-dashboard -o jsonpath="{.data.token}" | base64 -d</code></pre></div>
+    <p class="result"><b>Output:</b> the token. It never expires and only stops working when you delete the Secret or the ServiceAccount. Prefer short-lived tokens.</p>
+  </div>
+
+  <h3><span class="dot"></span>The article's legacy method</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Find the auto-created token Secret of <code>admin-user</code> and print it (works only on clusters older than 1.24).</p>
+    <div class="code"><pre><code>kubectl -n kube-system describe secret $(kubectl -n kube-system get secret | grep admin-user | awk '{print $1}')</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>$( ... )</dt><dd>run the inner command first and paste its output here</dd><dt>get secret | grep admin-user</dt><dd>list Secrets and keep the line whose name contains <code>admin-user</code> (e.g. <code>admin-user-token-z9phm</code>)</dd><dt>awk '{print $1}'</dt><dd>keep only the first column, the name</dd><dt>describe secret NAME</dt><dd>shows the Secret with its <code>token:</code> value in plain text</dd></dl>
+    <div class="code"><pre><code>Name:         admin-user-token-z9phm
+Namespace:    kube-system
+Annotations:  kubernetes.io/service-account.name: admin-user
+Type:  kubernetes.io/service-account-token
+Data
+====
+ca.crt:     1066 bytes
+namespace:  11 bytes
+token:      eyJhbGciOiJSUzI1NiIsImtpZCI6IiJ9.eyJpc3MiOi...</code></pre></div>
+    <p class="result"><b>Why it fails today:</b> since Kubernetes 1.24 ServiceAccounts no longer get a token Secret automatically, so <code>grep</code> finds nothing and <code>describe</code> lists every Secret in the namespace instead. Use <code>create token</code> or the Secret above. The GKE section of the article shows a related trap: its output is the <code>default-token-...</code> Secret of the <code>default</code> account (because grep matched nothing useful), which has no admin rights.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Access</div><h2>Reaching it: proxy, port-forward, tunnels</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>kubectl proxy</code> and the long proxy URL, piece by piece</li><li><code>kubectl port-forward</code> for v7</li><li>Reaching a cluster on a cloud VM: the video's long road, and the short safe road (SSH tunnel)</li><li>GKE Cloud Shell's Web Preview</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=24864">TrainWithShubham · 6:54:24</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=24943">TrainWithShubham · 6:55:43</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=25027">TrainWithShubham · 6:57:07</a><a class="watch" href="https://jhooq.com/setting-up-kubernetes-dashboard/">Read · jhooq · Step 2 and GKE Step 7</a></div>
+
+  <h3><span class="dot"></span><code>kubectl proxy</code></h3>
+  <p><code>kubectl proxy</code> starts a small web server on your machine (port 8001). Every request it receives is forwarded to the API server <em>with your kubeconfig credentials attached</em>. The API server has a built-in "service proxy" that can forward a request on to any Service in the cluster. Together they give you a URL for the Dashboard.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Start the proxy and open the v2 Dashboard through it.</p>
+    <div class="code"><pre><code>kubectl proxy
+# Starting to serve on 127.0.0.1:8001
+# then open:
+# http://localhost:8001/api/v1/namespaces/kubernetes-dashboard/services/https:kubernetes-dashboard:/proxy/</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>kubectl proxy</dt><dd>listens on <code>127.0.0.1:8001</code> by default: only your own machine can use it</dd>
+      <dt>/api/v1/namespaces/kubernetes-dashboard</dt><dd>the namespace where the Dashboard's Service lives (<code>kube-system</code> for the old v1.10.1)</dd>
+      <dt>/services/https:kubernetes-dashboard:</dt><dd><code>SCHEME:SERVICE_NAME:PORT</code>. <code>https</code> because the Dashboard serves HTTPS; empty port = the Service's only port</dd>
+      <dt>/proxy/</dt><dd>"forward the rest of the path to that Service". The trailing slash matters</dd>
+    </dl>
+    <p class="result"><b>For v7:</b> <code>http:/<wbr>/<wbr>localhost:<wbr>8001/<wbr>api/<wbr>v1/<wbr>namespaces/<wbr>kubernetes-dashboard/<wbr>services/<wbr>https:<wbr>kubernetes-dashboard-kong-proxy:<wbr>443/<wbr>proxy/<wbr></code> (spell out <code>:443</code>; in our test the empty-port form returned 503). A wrong namespace or name gives JSON <code>"services \"kubernetes-dashboard\" not found"</code> with code 404: the article's v2 URL with <code>kube-system</code> fails this way, because v2 lives in <code>kubernetes-dashboard</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span><code>kubectl port-forward</code> (the v7 way)</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Tunnel local port 8443 to the Kong proxy and log in at https://localhost:8443.</p>
+    <div class="code"><pre><code>kubectl -n kubernetes-dashboard port-forward svc/kubernetes-dashboard-kong-proxy 8443:443</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>port-forward svc/NAME</dt><dd>picks a pod behind the Service and tunnels to it through the API server</dd><dt>8443:443</dt><dd>LOCAL:REMOTE port</dd></dl>
+    <p class="result"><b>What you see:</b> <code>Forwarding from 127.0.0.1:8443 -&gt; 8443</code>. The browser warns about the self-signed certificate ("Your connection is not private"); for a local tunnel choose Advanced → Proceed. Then the login card: "Kubernetes Dashboard · Bearer token". Paste the token, Sign in. For v2 the equivalent is <code>port-forward svc/kubernetes-dashboard 8443:443</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>The video's road: a cluster on an EC2 machine</h3>
+  <p>In the video the KIND cluster runs on an AWS EC2 server, and the browser is on a laptop. <code>kubectl proxy</code> on the server only listens on the server's own <code>127.0.0.1</code>, so the laptop cannot reach it. What was tried, in order:</p>
+  <ol class="steps">
+    <li><b>Open the port in AWS.</b> EC2 → the instance → Security → its security group → Edit inbound rules → Add rule: Custom TCP, port <code>8001</code>, source Anywhere (<code>0.0.0.0/0</code>) → Save. Copy the instance's public IP.</li>
+    <li><b>Listen on all interfaces.</b> <code>kubectl proxy --port=8001 --address=0.0.0.0</code>. <code>http://PUBLIC_IP:8001</code> now answers, but with the single word <b>Forbidden</b>.</li>
+    <li><b>Allow other host names.</b> A GitHub answer (21 thumbs up) gives the fix: <code>--accept-hosts='.*'</code>. kubectl proxy rejects requests whose <code>Host</code> header is not localhost, as protection against DNS rebinding attacks. With the flag, the proxy URL shows the Dashboard.</li>
+    <li><b>Try to sign in.</b> The token is pasted, but the page says "Insecure access detected. Sign in will not be available. Access Dashboard over HTTPS or using localhost." The Dashboard refuses to send a token over plain HTTP to a non-localhost address.</li>
+    <li><b>Give up on the server, go local.</b> The presenter moves to his laptop with a local KIND cluster, where <code>localhost</code> just works (chapter 9).</li>
+  </ol>
+  <div class="note careful"><span class="k">Never do steps 1–3 on a real cluster</span><p><code>--address=0.0.0.0 --accept-hosts='.*'</code> plus a security group open to the world turns your kubeconfig's admin rights into a public, unauthenticated door to the API server: anyone who finds the IP can run anything. Use it at most for seconds on a throw-away lab, and delete the security group rule straight after.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>The safe way to reach a dashboard on a remote server: an SSH tunnel (no ports opened, no flags).</p>
+    <div class="code"><pre><code># on your laptop:
+ssh -i my-key.pem -L 8001:127.0.0.1:8001 ubuntu@PUBLIC_IP
+# in that SSH session, on the server:
+kubectl proxy
+# on your laptop's browser:
+# http://localhost:8001/api/v1/namespaces/kubernetes-dashboard/services/https:kubernetes-dashboard:/proxy/</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-i my-key.pem</dt><dd>your EC2 key pair file</dd><dt>-L 8001:127.0.0.1:8001</dt><dd>local port forwarding: your laptop's port 8001 is carried through the encrypted SSH connection to the server's <code>127.0.0.1:8001</code></dd><dt>ubuntu@PUBLIC_IP</dt><dd>the server's user and address; only port 22 needs to be open</dd></dl>
+    <p class="result"><b>Why it works:</b> the browser talks to <code>localhost</code>, so both the Host check and the "insecure access" check pass, and nothing new is exposed. For v7 forward 8443 instead and run the port-forward command on the server.</p>
+  </div>
+
+  <h3><span class="dot"></span>GKE: Cloud Shell's Web Preview</h3>
+  <ol class="steps">
+    <li>In Cloud Shell, run <code>kubectl proxy</code> (it listens on 8001 inside Cloud Shell).</li>
+    <li>Click <b>Web Preview</b> → "Preview on port 8080". A tab opens at an address like <code>https:/<wbr>/<wbr>8080-dot-12576724-dot-devshell.<wbr>appspot.<wbr>com/<wbr>?authuser=0</code>.</li>
+    <li>Edit that address: change <code>8080</code> to <code>8001</code>, and replace <code>/?authuser=0</code> with <code>/<wbr>api/<wbr>v1/<wbr>namespaces/<wbr>kubernetes-dashboard/<wbr>services/<wbr>https:<wbr>kubernetes-dashboard:/<wbr>proxy/<wbr>#/<wbr>login</code>.</li>
+    <li>Choose <b>Token</b>, paste the token, Sign in. Web Preview is HTTPS, so the insecure-access check passes.</li>
+  </ol>
+  <p>Modern GKE has its own Workloads pages in the Cloud Console, so this is mostly of historical interest.</p>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Troubleshooting</div><h2>The three "forbidden" errors and their fixes</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Telling the errors apart by their exact text</li><li>kubectl proxy's plain "Forbidden"</li><li>The API server's <code>system:anonymous</code> 403, and the article's client-certificate fix</li><li>RBAC "forbidden" banners inside the UI</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=25103">TrainWithShubham · 6:58:23</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=25233">TrainWithShubham · 7:00:33</a><a class="watch" href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">Read · jhooq · forbidden 403</a></div>
+
+  <p>"Forbidden" shows up at three different walls, each built by a different component. The fix depends entirely on which wall you hit, so read the message carefully.</p>
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Three walls on the way from browser to data: kubectl proxy's host check returns plain Forbidden; the API server returns 403 for system:anonymous when no credentials are sent; RBAC returns forbidden for the token's ServiceAccount; separately the dashboard login refuses insecure access over plain HTTP from a non-localhost address">
+      <defs><marker id="db-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="16" y="40" width="100" height="56" rx="10" class="d-box"/>
+      <text x="66" y="73" text-anchor="middle" class="d-tb">browser</text>
+      <line x1="116" y1="68" x2="158" y2="68" class="d-line" marker-end="url(#db-ar4)"/>
+      <rect x="162" y="30" width="150" height="76" rx="10" class="d-soft"/>
+      <text x="237" y="56" text-anchor="middle" class="d-tb">1 · kubectl proxy</text>
+      <text x="237" y="78" text-anchor="middle" class="d-ts">Host header allowed?</text>
+      <text x="237" y="96" text-anchor="middle" class="d-ts">(--accept-hosts)</text>
+      <line x1="312" y1="68" x2="354" y2="68" class="d-line" marker-end="url(#db-ar4)"/>
+      <rect x="358" y="30" width="150" height="76" rx="10" class="d-soft"/>
+      <text x="433" y="56" text-anchor="middle" class="d-tb">2 · API server</text>
+      <text x="433" y="78" text-anchor="middle" class="d-ts">who is calling?</text>
+      <text x="433" y="96" text-anchor="middle" class="d-ts">(credentials)</text>
+      <line x1="508" y1="68" x2="550" y2="68" class="d-line" marker-end="url(#db-ar4)"/>
+      <rect x="554" y="30" width="130" height="76" rx="10" class="d-soft"/>
+      <text x="619" y="56" text-anchor="middle" class="d-tb">3 · RBAC</text>
+      <text x="619" y="78" text-anchor="middle" class="d-ts">may this token</text>
+      <text x="619" y="96" text-anchor="middle" class="d-ts">list secrets?</text>
+      <line x1="237" y1="106" x2="237" y2="150" class="d-bad" marker-end="url(#db-ar4)"/>
+      <rect x="162" y="154" width="150" height="70" rx="10" class="d-bad d-dash"/>
+      <text x="237" y="180" text-anchor="middle" class="d-tm">Forbidden</text>
+      <text x="237" y="204" text-anchor="middle" class="d-ts">plain text, 403</text>
+      <line x1="433" y1="106" x2="433" y2="150" class="d-bad" marker-end="url(#db-ar4)"/>
+      <rect x="358" y="154" width="150" height="70" rx="10" class="d-bad d-dash"/>
+      <text x="433" y="180" text-anchor="middle" class="d-tm">system:anonymous</text>
+      <text x="433" y="204" text-anchor="middle" class="d-ts">JSON, code 403</text>
+      <line x1="619" y1="106" x2="619" y2="150" class="d-bad" marker-end="url(#db-ar4)"/>
+      <rect x="554" y="154" width="130" height="70" rx="10" class="d-bad d-dash"/>
+      <text x="619" y="180" text-anchor="middle" class="d-tm">is forbidden:</text>
+      <text x="619" y="204" text-anchor="middle" class="d-ts">banner in UI</text>
+      <rect x="16" y="252" width="668" height="62" rx="10" class="d-box"/>
+      <text x="32" y="278" class="d-tb">Not a 403, but similar: "Insecure access detected"</text>
+      <text x="32" y="300" class="d-ts">the Dashboard login refuses tokens over plain HTTP unless the address is localhost: use a tunnel or HTTPS</text>
+    </svg>
+    <figcaption>Where each message comes from. Wall 2 is skipped when you go through kubectl proxy (it adds your credentials); wall 1 exists only when you use kubectl proxy.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Wall 1: kubectl proxy says "Forbidden"</h3>
+  <p>The response body is just <code>Forbidden</code> (HTTP 403), with no JSON. It appears when you reach the proxy using any name other than localhost, for example the server's public IP. Tested: with a <code>Host: 203.0.113.10:8001</code> header the default proxy returns 403; with <code>--accept-hosts='.*'</code> it returns 200.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>The video's working command, for a disposable lab only.</p>
+    <div class="code"><pre><code>kubectl proxy --port=8001 --address=0.0.0.0 --accept-hosts='.*'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--port=8001</dt><dd>port to listen on (the default)</dd><dt>--address=0.0.0.0</dt><dd>listen on every network interface, not just 127.0.0.1</dd><dt>--accept-hosts='.*'</dt><dd>a regular expression for allowed Host headers; <code>.*</code> = any. The default is <code>^localhost$,^127\.0\.0\.1$,^\[:<wbr>:<wbr>1\]$</code></dd></dl>
+    <p class="result"><b>Better fix:</b> do not expose the proxy at all; use the SSH tunnel from chapter 7. A narrower alternative is <code>--accept-hosts='^203\.0\.113\.10$'</code> (your IP only), still without authentication.</p>
+  </div>
+
+  <h3><span class="dot"></span>Wall 2: <code>User "system:anonymous" cannot get services/proxy</code></h3>
+  <p>This is the error in the jhooq 403 article. The full response looks like:</p>
+  <pre><code>{
+  "kind": "Status",
+  "apiVersion": "v1",
+  "metadata": {},
+  "status": "Failure",
+  "message": "services \"https:kubernetes-dashboard:\" is forbidden: User \"system:anonymous\" cannot get services/proxy in the namespace \"kube-system\"",
+  "reason": "Forbidden",
+  "details": {
+    "name": "https:kubernetes-dashboard:",
+    "kind": "services"
+  },
+  "code": 403
+}</code></pre>
+  <p><b>Root cause:</b> the request reached the API server <em>without any credentials</em>, so Kubernetes treated it as the built-in anonymous user, who may do almost nothing. It happens when the browser opens the API server's own address (for example <code>https://CONTROL_PLANE_IP:6443/<wbr>api/v1/<wbr>namespaces/.../<wbr>proxy/</code>) instead of going through <code>kubectl proxy</code>, which would have added your credentials. On clusters that switch anonymous access off (k3s, most managed clusters) the same mistake gives <code>401 Unauthorized</code> instead; we saw exactly that in testing.</p>
+  <p><b>The article's fix:</b> give the browser the same client certificate your kubeconfig uses, so it can authenticate itself to the API server.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Turn the client certificate and key from your kubeconfig into a <code>.p12</code> file a browser can import (run where the kubeconfig lives, e.g. the Vagrant control-plane VM).</p>
+    <div class="code"><pre><code>find / -name '*.kube*' 2&gt;/dev/null          # locate the kubeconfig if unsure
+cd /home/vagrant
+grep 'client-certificate-data' ~/.kube/config | head -n 1 | awk '{print $2}' | base64 -d &gt;&gt; kubecfg.crt
+grep 'client-key-data' ~/.kube/config | head -n 1 | awk '{print $2}' | base64 -d &gt;&gt; kubecfg.key
+openssl pkcs12 -export -clcerts -inkey kubecfg.key -in kubecfg.crt -out kubecfg.p12 -name "kubernetes-client"
+scp kubecfg.p12 YOU@YOUR_LAPTOP_IP:/home/YOU/   # copy it to the machine with the browser</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>find / -name '*.kube*' 2&gt;/dev/null</dt><dd>search the whole disk; hide "permission denied" noise. Usual places: <code>~/.kube/config</code> or <code>/etc/kubernetes/admin.conf</code></dd>
+      <dt>grep 'client-certificate-data'</dt><dd>the kubeconfig line holding your certificate, Base64-encoded</dd>
+      <dt>head -n 1 | awk '{print $2}'</dt><dd>first match only, second field (the value after the colon)</dd>
+      <dt>base64 -d &gt;&gt; kubecfg.crt</dt><dd>decode to PEM and write the file (<code>&gt;</code> would be safer than <code>&gt;&gt;</code>, which appends if the file already exists)</dd>
+      <dt>client-key-data → kubecfg.key</dt><dd>the matching private key</dd>
+      <dt>openssl pkcs12 -export</dt><dd>bundle certificate + key into one PKCS#12 file; it asks for an export password you will need when importing</dd>
+      <dt>-clcerts -name "kubernetes-client"</dt><dd>include only the client certificate; give the bundle a friendly name</dd>
+    </dl>
+    <p class="result"><b>Import it:</b> Firefox → Settings (Preferences) → search "Certificates" → View Certificates → Your Certificates → Import → choose <code>kubecfg.p12</code> and type the export password. In Chrome: Settings → Privacy and security → Security → Manage certificates. Reload the URL; the browser presents the certificate and the page loads. Tested with curl: the same URL that gave 401 returned 200 with <code>--cert kubecfg.crt --key kubecfg.key</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">That certificate is the master key</span><p>A kubeadm admin kubeconfig's certificate belongs to group <code>system:masters</code> (we checked: <code>subject=/<wbr>O=system:<wbr>masters/<wbr>CN=system:<wbr>admin</code>), which bypasses RBAC entirely and cannot be revoked short of rotating the cluster CA. Importing it into a browser profile spreads it further. Prefer <code>kubectl proxy</code> or a tunnel on localhost; delete <code>kubecfg.*</code> files when done.</p></div>
+
+  <h3><span class="dot"></span>Wall 3: RBAC banners inside the Dashboard</h3>
+  <p>You are logged in, but pages show red banners such as <code>secrets is forbidden: User "system:<wbr>serviceaccount:<wbr>kubernetes-dashboard:<wbr>dashboard-viewer" cannot list resource "secrets" in API group "" at the cluster scope</code>. The token works; its ServiceAccount simply lacks that permission. Check and fix with RBAC:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Ask the API server what an account may do, then grant what is missing.</p>
+    <div class="code"><pre><code>kubectl auth can-i --list --as=system:serviceaccount:kubernetes-dashboard:dashboard-viewer
+kubectl get clusterrolebinding,rolebinding -A -o wide | grep dashboard-viewer</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>auth can-i --list --as=...</dt><dd>impersonate the ServiceAccount and list everything it is allowed to do</dd><dt>get ...binding -o wide | grep</dt><dd>find which bindings mention the account and which role each grants</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Every error in one table</h3>
+  <div class="tbl"><table>
+    <tr><th>Message</th><th>Where</th><th>Fix</th></tr>
+    <tr><td><code>Forbidden</code> (plain text)</td><td>kubectl proxy reached by IP or hostname</td><td>use localhost via a tunnel; lab only: <code>--accept-hosts</code></td></tr>
+    <tr><td><code>User "system:anonymous" cannot get services/proxy</code> (403) or <code>Unauthorized</code> (401)</td><td>browser hit the API server directly</td><td>go through <code>kubectl proxy</code>/port-forward, or import the client certificate</td></tr>
+    <tr><td><code>Insecure access detected. Sign in will not be available.</code></td><td>Dashboard login over plain HTTP, non-localhost</td><td>localhost (tunnel) or HTTPS</td></tr>
+    <tr><td><code>... is forbidden: User "system:serviceaccount:..."</code></td><td>banner after login</td><td>bind a suitable role to that ServiceAccount</td></tr>
+    <tr><td><code>services "kubernetes-dashboard" not found</code> (404)</td><td>proxy URL</td><td>right namespace and Service name; v7 uses <code>kubernetes-dashboard-kong-proxy:<wbr>443</code></td></tr>
+    <tr><td>Login page: <code>MSG_LOGIN_UNAUTHORIZED_ERROR</code> / "Unauthorized (401)"</td><td>token expired, truncated or from another cluster</td><td>create a new token, copy the whole line</td></tr>
+    <tr><td><code>This site can't provide a secure connection</code></td><td>typing <code>https://</code> for kubectl proxy, which speaks plain HTTP</td><td>use <code>http://</code> for port 8001; <code>https://</code> for the port-forward on 8443</td></tr>
+    <tr><td><code>subjects[0].apiGroup: Unsupported value</code></td><td>applying the binding</td><td>remove <code>apiGroup</code> from a ServiceAccount subject; add <code>namespace</code></td></tr>
+  </table></div>
+  <div class="note tip"><span class="k">The presenter's advice</span><p>Day-to-day work is mostly errors. Copy the exact message into a search engine or an AI assistant, read the GitHub issue threads, and look for the answer that others confirmed. That is how the <code>--accept-hosts</code> fix was found live.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Hands-on</div><h2>A full local run on KIND</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Moving the manifests to a laptop through GitHub (the video's detour)</li><li>A four-node KIND cluster from a config file</li><li>Install, admin user, proxy, token, sign in</li><li>Filling the cluster with workloads so the Dashboard has something to show</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=25285">TrainWithShubham · 7:01:25</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=25615">TrainWithShubham · 7:06:55</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=25692">TrainWithShubham · 7:08:12</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=25770">TrainWithShubham · 7:09:30</a></div>
+
+  <h3><span class="dot"></span>The detour: getting the files onto the laptop</h3>
+  <p>All the YAML from the course was on the EC2 server, so the presenter pushed it to a new GitHub repository and cloned it on his MacBook. Useful Git lessons on the way:</p>
+  <ol class="steps">
+    <li>On GitHub: New repository → name <code>kubernetes-in-one-shot</code> → Public → Create.</li>
+    <li>On the server: <code>git remote -v</code> shows no remote yet, so <code>git remote add origin https:/<wbr>/<wbr>github.<wbr>com/<wbr>YOU/<wbr>kubernetes-in-one-shot.<wbr>git</code>.</li>
+    <li>Pushing over HTTPS needs a <b>personal access token</b>, not your password: GitHub → Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic), give it a note, an expiry (e.g. 30 days) and the <code>repo</code> scope, Generate, copy it.</li>
+    <li><code>git add .</code> warns "adding embedded git repository": folders that were themselves cloned repos (an autoscaler repo and <code>django-notes-app</code>). Delete the folder or its <code>.git</code> (<code>rm -rf django-notes-app/.git</code>) so their files are added as normal files, or leave them out.</li>
+    <li><code>git commit -m "added k8s in one shot manifests"</code>, then <code>git push origin master</code> (the local branch was called <code>master</code>, not <code>main</code>).</li>
+    <li>On the laptop: <code>git clone https:/<wbr>/<wbr>github.<wbr>com/<wbr>YOU/<wbr>kubernetes-in-one-shot.<wbr>git</code> and <code>cd</code> into it.</li>
+  </ol>
+
+  <h3><span class="dot"></span>The cluster</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>config.yml</code>: a KIND cluster with one control-plane node and three workers.</p>
+    <div class="code"><pre><code>kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.33.1
+  - role: worker
+    image: kindest/node:v1.33.1
+  - role: worker
+    image: kindest/node:v1.33.1
+  - role: worker
+    image: kindest/node:v1.33.1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind.x-k8s.io/v1alpha4</dt><dd>KIND's config format</dd><dt>role</dt><dd><code>control-plane</code> runs the API server and friends; <code>worker</code> nodes run your pods</dd><dt>image: kindest/node:v1.33.1</dt><dd>the Kubernetes version of each node; pin it so everyone gets the same cluster</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Create the cluster and wait for all four nodes to become Ready.</p>
+    <div class="code"><pre><code>kind create cluster --name tws-cluster --config config.yml
+kubectl get nodes</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--name tws-cluster</dt><dd>the cluster name used in the video</dd><dt>--config config.yml</dt><dd>use the node layout above</dd></dl>
+    <div class="code"><pre><code>Creating cluster "tws-cluster" ...
+ ✓ Ensuring node image (kindest/node:v1.33.1)
+ ✓ Preparing nodes
+ ✓ Writing configuration
+ ✓ Starting control-plane
+ ✓ Installing CNI
+ ✓ Installing StorageClass
+ ✓ Joining worker nodes
+NAME                        STATUS   ROLES           AGE   VERSION
+tws-cluster-control-plane   Ready    control-plane   60s   v1.33.1
+tws-cluster-worker          Ready    &lt;none&gt;          40s   v1.33.1
+tws-cluster-worker2         Ready    &lt;none&gt;          40s   v1.33.1
+tws-cluster-worker3         Ready    &lt;none&gt;          40s   v1.33.1</code></pre></div>
+    <p class="result"><b>Note:</b> nodes show <code>NotReady</code> for the first few seconds while the network add-on starts.</p>
+  </div>
+
+  <h3><span class="dot"></span>Dashboard, user, login</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>The whole sequence on the laptop (v2.7.0 as in the video).</p>
+    <div class="code"><pre><code>kubectl apply -f https://raw.githubusercontent.com/kubernetes/dashboard/v2.7.0/aio/deploy/recommended.yaml
+cd dashboard
+kubectl apply -f dashboard-admin-user.yml
+kubectl -n kubernetes-dashboard create token admin-user
+kubectl proxy &amp;
+# open http://localhost:8001/api/v1/namespaces/kubernetes-dashboard/services/https:kubernetes-dashboard:/proxy/</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl proxy &amp;</dt><dd>the trailing <code>&amp;</code> runs it in the background so you can keep typing; <code>fg</code> brings it back, <code>kill %1</code> stops it</dd></dl>
+    <p class="result"><b>What you see:</b> no errors this time (it is localhost). Choose Token, paste, Sign in. The Workloads page says "There is nothing to display here", because the <code>default</code> namespace is empty. With chart 7.14.0, use the Helm command from chapter 4 and the port-forward from chapter 7 instead; the rest is the same.</p>
+  </div>
+
+  <h3><span class="dot"></span>Give it something to show</h3>
+  <p>The video applies the nginx examples from earlier chapters: a namespace, a Deployment, a DaemonSet, a Job, a CronJob and an Ingress. This file creates a similar set:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>nginx-demo.yml</code>: a namespace with a Deployment, Service, DaemonSet, Job and CronJob.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Namespace
+metadata:
+  name: nginx
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx-deployment
+  namespace: nginx
+spec:
+  replicas: 3
+  selector:
+    matchLabels: {app: nginx}
+  template:
+    metadata:
+      labels: {app: nginx}
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27
+          ports:
+            - containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx-service
+  namespace: nginx
+spec:
+  selector: {app: nginx}
+  ports:
+    - port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nginx-daemonset
+  namespace: nginx
+spec:
+  selector:
+    matchLabels: {app: nginx-ds}
+  template:
+    metadata:
+      labels: {app: nginx-ds}
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: demo-job
+  namespace: nginx
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: hello
+          image: busybox:1.37
+          command: ["sh", "-c", "echo job done"]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: minute-backup
+  namespace: nginx
+spec:
+  schedule: "* * * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: backup
+              image: busybox:1.37
+              command: ["sh", "-c", "date; echo backup taken"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: Namespace</dt><dd>everything else goes in <code>nginx</code></dd><dt>Deployment replicas: 3</dt><dd>three nginx pods, managed through a ReplicaSet</dd><dt>DaemonSet</dt><dd>one pod on every worker node</dd><dt>Job</dt><dd>runs once and shows as Succeeded</dd><dt>CronJob "* * * * *"</dt><dd>every minute, so new Jobs keep appearing</dd></dl>
+    <p class="result"><b>Apply:</b> <code>kubectl apply -f nginx-demo.yml</code>. Then in the Dashboard, change the <b>namespace selector</b> at the top from <code>default</code> to <code>nginx</code> (or "All namespaces"): Deployments, DaemonSets, CronJobs, Jobs, Pods and ReplicaSets appear, with green and grey status icons. The video also notices one <b>Pending</b> pod, which you can open to read why it cannot be scheduled.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Day to day</div><h2>Using it well, securing it, alternatives</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A tour of the sidebar, section by section</li><li>Debugging a pod: logs, events, shell, YAML</li><li>Security rules for any cluster UI</li><li>Headlamp, k9s, Lens and cloud consoles; clean-up</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=25858">TrainWithShubham · 7:10:58</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=25910">TrainWithShubham · 7:11:50</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=25988">TrainWithShubham · 7:13:08</a></div>
+
+  <h3><span class="dot"></span>The sidebar, mapped to what you have learned</h3>
+  <p>The video uses the sidebar as a checklist of the course: almost every item is a concept already covered.</p>
+  <div class="lstack">
+    <div class="layer" style="--hue:var(--c1)"><span class="ln">1</span><span class="lt"><b>Workloads</b><span>CronJobs, DaemonSets, Deployments, Jobs, Pods, ReplicaSets, ReplicationControllers, StatefulSets</span></span><em>status and counts</em></div>
+    <div class="layer" style="--hue:var(--c4)"><span class="ln">2</span><span class="lt"><b>Service</b><span>Ingresses, Ingress Classes, Services</span></span><em>how traffic gets in</em></div>
+    <div class="layer" style="--hue:var(--c6)"><span class="ln">3</span><span class="lt"><b>Config and Storage</b><span>ConfigMaps, Persistent Volume Claims, Secrets, Storage Classes</span></span><em>settings and data</em></div>
+    <div class="layer" style="--hue:var(--c8)"><span class="ln">4</span><span class="lt"><b>Cluster</b><span>Cluster Role Bindings, Cluster Roles, Events, Namespaces, Network Policies, Nodes, Persistent Volumes, Role Bindings, Roles, Service Accounts</span></span><em>the cluster itself</em></div>
+    <div class="layer" style="--hue:var(--c11)"><span class="ln">5</span><span class="lt"><b>Custom Resource Definitions</b><span>new object types (the CRDs lesson)</span></span><em>extensions</em></div>
+  </div>
+  <p>At this point of the course only Events, Network Policies and CRDs had not yet been taught. The presenter's summary: with one dashboard you now see monitoring (what is running and healthy) and logging (each pod's output) for the whole cluster. Real projects later use Prometheus and Grafana for metrics over time.</p>
+
+  <h3><span class="dot"></span>Debugging a pod from the UI</h3>
+  <ol class="steps">
+    <li>Workloads → Pods → click a pod (e.g. one of <code>nginx-deployment-...</code>).</li>
+    <li>The page shows its node, IP, labels, status, conditions, the containers and their images, and its <b>volume mounts</b> (where things are mounted).</li>
+    <li>Scroll to <b>Events</b>: "Scheduled", "Pulling image", "Started", or the reason for trouble (<code>FailedScheduling: 0/4 nodes are available</code>, <code>ImagePullBackOff</code>, <code>Back-off restarting failed container</code>). Same as <code>kubectl describe pod</code>.</li>
+    <li>Top-right icons: <b>Logs</b> (choose the container; same as <code>kubectl logs</code>), <b>Exec</b> (a shell in the browser; same as <code>kubectl exec -it ... -- sh</code>), <b>Edit</b> (the live YAML), <b>Delete</b>.</li>
+    <li>On a Deployment: the <b>Scale</b> icon changes replicas; <b>Restart</b> triggers a rollout restart.</li>
+    <li>The <b>+</b> at the top creates objects from pasted YAML, a file, or a simple form.</li>
+  </ol>
+  <div class="note tip"><span class="k">Graphs need metrics-server</span><p>CPU and memory sparklines appear only if metrics-server runs in the cluster (<code>kubectl top nodes</code> works). On KIND install it and add the <code>--kubelet-insecure-tls</code> argument, because KIND's kubelet certificates are self-signed.</p></div>
+
+  <h3><span class="dot"></span>Security rules</h3>
+  <ul>
+    <li><b>Never expose it publicly</b> (no NodePort, LoadBalancer or open Ingress). Reach it through <code>kubectl port-forward</code>, an SSH tunnel, or an Ingress protected by single sign-on (e.g. oauth2-proxy).</li>
+    <li><b>Least privilege.</b> Give people the <code>view</code> role or namespace-scoped RoleBindings; keep <code>cluster-admin</code> tokens for break-glass use.</li>
+    <li><b>Short-lived tokens</b> from <code>create token</code>; avoid long-lived token Secrets.</li>
+    <li><b>Do not skip login.</b> v2 had an <code>--enable-skip-login</code> flag; combined with a powerful Dashboard ServiceAccount it has caused real breaches (the 2018 Tesla cryptojacking incident started with an unprotected Kubernetes console).</li>
+    <li><b>It is unmaintained now.</b> No patches will come; keep it off production clusters.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Alternatives</h3>
+  <div class="tbl"><table>
+    <tr><th>Tool</th><th>What it is</th><th>Start</th></tr>
+    <tr><td><b>Headlamp</b></td><td>The recommended successor, under Kubernetes SIG UI. Desktop app or in-cluster web UI, plugin system, uses your kubeconfig or tokens.</td><td>desktop app from headlamp.dev, or its Helm chart</td></tr>
+    <tr><td><b>k9s</b></td><td>A full-screen terminal UI: fast keyboard navigation over pods, logs, YAML</td><td><code>brew install k9s</code>, then <code>k9s</code></td></tr>
+    <tr><td><b>Lens / FreeLens</b></td><td>Desktop IDE for clusters using your kubeconfig</td><td>download the desktop app</td></tr>
+    <tr><td>Cloud consoles</td><td>EKS, GKE and AKS show workloads in their web consoles, behind your cloud login</td><td>open the cluster in the console</td></tr>
+    <tr><td><b>Grafana</b></td><td>Metrics and logs over time, alerts: the production answer to "monitoring"</td><td>Topic 5</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Clean up</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Remove the demo workloads, the login accounts and the Dashboard, then the KIND cluster.</p>
+    <div class="code"><pre><code>kubectl delete -f nginx-demo.yml
+kubectl delete clusterrolebinding admin-user-binding dashboard-viewer
+kubectl -n kubernetes-dashboard delete serviceaccount admin-user dashboard-viewer
+# v7 (Helm):
+helm uninstall kubernetes-dashboard -n kubernetes-dashboard
+kubectl delete namespace kubernetes-dashboard
+# v2 (manifest):
+kubectl delete -f https://raw.githubusercontent.com/kubernetes/dashboard/v2.7.0/aio/deploy/recommended.yaml
+kind delete cluster --name tws-cluster</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete clusterrolebinding</dt><dd>cluster-scoped, so no <code>-n</code>; deleting the namespace would not remove it</dd><dt>helm uninstall</dt><dd>removes everything the chart installed</dd><dt>kind delete cluster</dt><dd>throws away the practice cluster (one you created yourself)</dd></dl>
+    <p class="result"><b>Also:</b> stop any background <code>kubectl proxy</code> (<code>kill %1</code>), remove any security-group rule you opened for port 8001, and revoke the GitHub token if you made one only for this.</p>
+  </div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the sources this lesson uses, in order, with where this page explains it. Tap a time or section to open the original. The video is in Hindi with English technical terms; everything here is translated.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>1 video (28 min used) · 2 readings · ~15 min</span></div>
+  <div class="vids">
+
+  <details class="vdet" open style="--hue:var(--c5)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 11:42:52 · Hindi/English · used 6:45:25 → 7:13:55</small></span></summary>
+    <div class="vbody">
+      <p>The chapter "Monitoring and logging using Kubernetes dashboard". It explains why a dashboard user needs cluster-level RBAC, installs Dashboard v2.7.0 from <code>recommended.yaml</code> on an EC2-hosted KIND cluster, writes a ServiceAccount plus ClusterRoleBinding to <code>cluster-admin</code> (fixing an <code>apiGroup</code> mistake), creates a token, and fights through kubectl proxy's address and host restrictions (Forbidden, fixed with <code>--accept-hosts</code>) until the login refuses insecure HTTP. It then pushes the course files to GitHub, recreates everything on a laptop KIND cluster, signs in, deploys nginx workloads and tours the sidebar, pods, logs and events.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Cluster-wide viewing needs ClusterRole/ClusterRoleBinding; <code>cluster-admin</code> already exists.</li><li>ServiceAccount subjects have no <code>apiGroup</code> but need a <code>namespace</code>.</li><li><code>kubectl -n kubernetes-dashboard create token admin-user</code> gives the login token.</li><li><code>kubectl proxy</code> serves only localhost; remote access hits Forbidden and then "Insecure access detected".</li><li>On localhost everything works; switch namespaces to see workloads.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24325">6:45:25</a></td><td>Cluster-level RBAC: why (metrics, monitoring, logs of the whole cluster) (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24351">6:45:51</a></td><td>Namespace-level users vs a cluster-level user: ClusterRole, ClusterRoleBinding (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24377">6:46:17</a></td><td><code>mkdir dashboard</code>; the kube-starter repo has the KIND dashboard steps (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24402">6:46:42</a></td><td>Apply the recommended manifest files (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24431">6:47:11</a></td><td>The URL comes from the official Dashboard GitHub repository (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24458">6:47:38</a></td><td>Created: ServiceAccount, Service, Secrets, ConfigMap, Role, ClusterRole, bindings (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24484">6:48:04</a></td><td>Deployment and Service; all concepts known except ClusterRole (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24512">6:48:32</a></td><td><code>dashboard-admin-user.yml</code>: <code>kind: ServiceAccount</code>, <code>apiVersion: v1</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24540">6:49:00</a></td><td>Name <code>admin-user</code>; namespace <code>kubernetes-dashboard</code> is important (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24567">6:49:27</a></td><td>Several YAML documents in one file with <code>---</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24593">6:49:53</a></td><td>ClusterRoleBinding, because the ClusterRole already exists (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24618">6:50:18</a></td><td><code>apiVersion: rbac.authorization.k8s.io/v1</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24647">6:50:47</a></td><td>Name <code>admin-user-binding</code>; subjects and roleRef (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24673">6:51:13</a></td><td>Subject: kind ServiceAccount, name admin-user, apiGroup (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24726">6:52:06</a></td><td>roleRef: <code>kubectl get clusterrole</code> to find the name (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24753">6:52:33</a></td><td>So many roles; the repo notes say <code>cluster-admin</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24780">6:53:00</a></td><td><code>cluster-admin</code> holds all access; apply (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24811">6:53:31</a></td><td>Error: subjects[0].apiGroup unsupported value (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24836">6:53:56</a></td><td>Fix: remove apiGroup, add namespace; applied (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24864">6:54:24</a></td><td>To open it you need <code>kubectl proxy</code> and a token (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24891">6:54:51</a></td><td><code>kubectl -n kubernetes-dashboard create token admin-user</code> (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24916">6:55:16</a></td><td>Save the token; <code>kubectl proxy --address 0.0.0.0</code> (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24943">6:55:43</a></td><td>Serving on 8001; security group inbound rule 8001 from anywhere (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24971">6:56:11</a></td><td>Public IP:8001; "can't provide a secure connection"; the exact proxy path (<a href="#ch7">ch 7</a>, <a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=24999">6:56:39</a></td><td>Still failing; try port binding (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25027">6:57:07</a></td><td>Plain <code>kubectl proxy</code> serves on 127.0.0.1 only (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25052">6:57:32</a></td><td>Searching how to expose kubectl proxy (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25078">6:57:58</a></td><td><code>--port 8001 --address 0.0.0.0</code> (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25103">6:58:23</a></td><td>"Forbidden": at least port 8001 answers (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25128">6:58:48</a></td><td>Searching "kubectl proxy forbidden"; GitHub issue (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25154">6:59:14</a></td><td>Answer with 21 thumbs up: <code>--accept-hosts</code> (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25180">6:59:40</a></td><td>The Dashboard finally appears (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25208">7:00:08</a></td><td>Real work is full of errors: search and solve; paste the token (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25233">7:00:33</a></td><td>"Insecure access detected. Sign in will not be available" (<a href="#ch7">ch 7</a>, <a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25259">7:00:59</a></td><td>Switch to the laptop; no local cluster yet (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25285">7:01:25</a></td><td>Push the course files to GitHub (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25310">7:01:50</a></td><td>New public repository <code>kubernetes-in-one-shot</code> (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25340">7:02:20</a></td><td><code>git remote add origin</code>; access needs a token (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25366">7:02:46</a></td><td>GitHub Settings → Developer settings → personal access token (classic) (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25422">7:03:42</a></td><td>"Embedded git repository" warning; remove autoscaler and django-notes-app <code>.git</code> (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25501">7:05:01</a></td><td><code>git commit</code>; <code>git push origin master</code> (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25558">7:05:58</a></td><td>Clone on the laptop (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25615">7:06:55</a></td><td><code>kind create cluster --name tws-cluster --config config.yml</code> (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25666">7:07:46</a></td><td><code>kubectl get nodes</code>: all Ready (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25692">7:08:12</a></td><td>Apply recommended files and the admin user (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25742">7:09:02</a></td><td>Proxy URL; paste token; sign in, no errors (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25770">7:09:30</a></td><td>"Nothing to display"; proxy in background with <code>&amp;</code>; create nginx objects (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25831">7:10:31</a></td><td>Pods, ReplicaSets, Deployments running; switch the namespace to nginx (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25858">7:10:58</a></td><td>Deployments, DaemonSets, CronJobs, Pods, Ingress all visible (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25885">7:11:25</a></td><td>Workload status; the sidebar as a course checklist (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25910">7:11:50</a></td><td>Config and storage, cluster items; events, network policies, CRDs not yet covered (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25962">7:12:42</a></td><td>Monitoring and logging via the Dashboard; Prometheus and Grafana later (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=25988">7:13:08</a></td><td>Pod details: events, logs, mounts (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26014">7:13:34</a></td><td>A pending pod; wrap-up, next topic CRDs (<a href="#ch9">ch 9</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" open style="--hue:var(--c3)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Kubernetes Dashboard | Kubernetes Admin GUI | Kubernetes Desktop Client</b><small>Rahul Wagh · jhooq.com · ~10 min · Jun 2019, updated Dec 2020</small></span></summary>
+    <div class="vbody">
+      <p>The same seven-step recipe in three environments: minikube with Dashboard v1.10.1 in <code>kube-system</code>; a kubeadm cluster on Vagrant with v2.0.0; and GKE, reached through Cloud Shell's Web Preview. Each time: apply the manifest, create an <code>admin-user</code> ServiceAccount, bind it to <code>cluster-admin</code>, print its token Secret with <code>describe secret</code>, start <code>kubectl proxy</code>, and sign in with the token.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Dashboard is only reachable over HTTPS or localhost; kubeconfig login does not support external identity providers or certificate auth.</li><li>Use the existing <code>cluster-admin</code> ClusterRole; only a binding is needed.</li><li>The <code>describe secret</code> token trick only works before Kubernetes 1.24.</li><li>On GKE, edit the Web Preview URL: port 8001 and the proxy path.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/setting-up-kubernetes-dashboard/">Intro</a></td><td>general-purpose web UI to manage and debug; three environments</td><td><a href="#ch1">ch 1</a></td></tr>
+        <tr><td><a href="https://jhooq.com/setting-up-kubernetes-dashboard/">1 · Minikube: what you need, Step 1</a></td><td>kubectl 1.14, minikube 1.1.1; apply v1.10.1 manifest</td><td><a href="#ch3">ch 3</a></td></tr>
+        <tr><td><a href="https://jhooq.com/setting-up-kubernetes-dashboard/">1 · Step 2</a></td><td><code>kubectl proxy</code>, kube-system URL; HTTPS-only and kubeconfig notes</td><td><a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="https://jhooq.com/setting-up-kubernetes-dashboard/">1 · Steps 3–4</a></td><td><code>dashboard-adminuser.yaml</code>, <code>adminuser-rolebinding.yaml</code> (cluster-admin)</td><td><a href="#ch5">ch 5</a></td></tr>
+        <tr><td><a href="https://jhooq.com/setting-up-kubernetes-dashboard/">1 · Steps 5–7</a></td><td>describe-secret token, paste, overview page</td><td><a href="#ch6">ch 6</a>, <a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="https://jhooq.com/setting-up-kubernetes-dashboard/">2 · Local cluster: Step 1</a></td><td>v2.0.0 <code>recommended.yaml</code> and its output</td><td><a href="#ch3">ch 3</a></td></tr>
+        <tr><td><a href="https://jhooq.com/setting-up-kubernetes-dashboard/">2 · Step 2</a></td><td><code>kubectl proxy</code>; login page offers kubeconfig or token</td><td><a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="https://jhooq.com/setting-up-kubernetes-dashboard/">2 · Steps 3–4</a></td><td>ServiceAccount and binding with <code>cat &lt;&lt;EOF | kubectl create -f -</code></td><td><a href="#ch5">ch 5</a></td></tr>
+        <tr><td><a href="https://jhooq.com/setting-up-kubernetes-dashboard/">2 · Steps 5–6</a></td><td>token, sign in</td><td><a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="https://jhooq.com/setting-up-kubernetes-dashboard/">3 · GKE: Step 1</a></td><td>project, Kubernetes Engine → Create cluster, Connect, get-credentials; $300 credit</td><td><a href="#ch3">ch 3</a></td></tr>
+        <tr><td><a href="https://jhooq.com/setting-up-kubernetes-dashboard/">3 · Steps 2–6</a></td><td>install, account in <code>kubernetes-dashboard</code>, binding, proxy, token</td><td><a href="#ch3">ch 3</a>, <a href="#ch5">ch 5</a>, <a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="https://jhooq.com/setting-up-kubernetes-dashboard/">3 · Steps 7–8</a></td><td>Web Preview URL edit (8080 → 8001, proxy path, <code>#/login</code>); sign in</td><td><a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="https://jhooq.com/setting-up-kubernetes-dashboard/">Summary</a></td><td>three setups done</td><td><a href="#ch1">ch 1</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" open style="--hue:var(--c8)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>How to fix kubernetes dashboard forbidden 403 error</b><small>Rahul Wagh · jhooq.com · ~5 min · Jun 2020 · fix section only; full coverage in the Security &amp; RBAC lesson</small></span></summary>
+    <div class="vbody">
+      <p>After installing the Dashboard (v2.4.0) and starting <code>kubectl proxy</code>, the browser gets a 403 JSON error for <code>system:anonymous</code>. The article's diagnosis: the browser has no client certificate, so Kubernetes does not trust it. Fix: extract the certificate and key from the kubeconfig, bundle them as <code>kubecfg.p12</code>, copy it to the laptop and import it into the browser.</p>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">1 · The error</a></td><td>install, proxy, the 403 JSON for system:anonymous</td><td><a href="#ch8">ch 8</a></td></tr>
+        <tr><td><a href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">2 · Root cause</a></td><td>no user certificate, so no trust</td><td><a href="#ch8">ch 8</a></td></tr>
+        <tr><td><a href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">3 · Steps 1–4</a></td><td>find kubeconfig; kubecfg.crt, kubecfg.key, kubecfg.p12</td><td><a href="#ch8">ch 8</a></td></tr>
+        <tr><td><a href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">3 · Steps 5–6</a></td><td><code>scp</code> to the laptop; import in Firefox (Chrome link)</td><td><a href="#ch8">ch 8</a></td></tr>
+        <tr><td><a href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">Summary</a></td><td>the three files needed</td><td><a href="#ch8">ch 8</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>--accept-hosts</dt><dd>kubectl proxy flag: which Host headers it accepts (default: localhost only).</dd>
+    <dt>API server</dt><dd>The cluster's front door; every kubectl and Dashboard request goes through it.</dd>
+    <dt>Bearer token</dt><dd>A token sent in the <code>Authorization: Bearer ...</code> header to prove identity.</dd>
+    <dt>cluster-admin</dt><dd>Built-in ClusterRole with every permission on everything.</dd>
+    <dt>ClusterRole</dt><dd>A set of permissions usable cluster-wide or on cluster-scoped objects.</dd>
+    <dt>ClusterRoleBinding</dt><dd>Gives a ClusterRole to users, groups or ServiceAccounts across the cluster.</dd>
+    <dt>CSRF</dt><dd>Cross-site request forgery; the Dashboard keeps a key to block it.</dd>
+    <dt>Headlamp</dt><dd>The Kubernetes SIG UI web/desktop UI that succeeds the Dashboard.</dd>
+    <dt>Heredoc</dt><dd>Shell syntax (<code>&lt;&lt;EOF</code>) that feeds the following lines as input to a command.</dd>
+    <dt>JWT</dt><dd>JSON Web Token: header.payload.signature, signed so it cannot be altered.</dd>
+    <dt>Kong</dt><dd>An API gateway; Dashboard 7 uses it as its single entry point.</dd>
+    <dt>kubectl port-forward</dt><dd>Tunnel from a local port to a pod or Service through the API server.</dd>
+    <dt>kubectl proxy</dt><dd>Local HTTP server that forwards to the API server with your credentials.</dd>
+    <dt>metrics-server</dt><dd>Cluster add-on that provides current CPU/memory figures (<code>kubectl top</code>).</dd>
+    <dt>PKCS#12 (.p12)</dt><dd>File format bundling a certificate and its private key, importable into browsers.</dd>
+    <dt>RBAC</dt><dd>Role-based access control: roles hold permissions, bindings hand them out.</dd>
+    <dt>Role / RoleBinding</dt><dd>Namespace-scoped permissions and the object that grants them.</dd>
+    <dt>Security group</dt><dd>AWS's virtual firewall for an EC2 instance; inbound rules open ports.</dd>
+    <dt>Service proxy</dt><dd>API server path <code>/<wbr>api/<wbr>v1/<wbr>namespaces/<wbr>NS/<wbr>services/<wbr>SCHEME:<wbr>NAME:<wbr>PORT/<wbr>proxy/<wbr></code> that forwards to a Service.</dd>
+    <dt>ServiceAccount</dt><dd>An identity for programs (and dashboard logins) inside the cluster.</dd>
+    <dt>SSH tunnel</dt><dd><code>ssh -L</code>: carries a local port to a remote one inside an encrypted connection.</dd>
+    <dt>system:anonymous</dt><dd>The user Kubernetes assigns to requests that bring no credentials.</dd>
+    <dt>system:masters</dt><dd>Group that bypasses RBAC; admin kubeconfig certificates belong to it.</dd>
+    <dt>TokenRequest</dt><dd>API behind <code>kubectl create token</code>: issues short-lived ServiceAccount tokens.</dd>
+    <dt>view</dt><dd>Built-in read-only ClusterRole (no Secrets).</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Why does a dashboard login usually need a ClusterRoleBinding instead of a RoleBinding?</summary><div><p>Because it must read every namespace and cluster-scoped objects such as nodes. A RoleBinding grants rights in one namespace only. (For a namespace-only viewer, a RoleBinding is exactly right.)</p></div></details>
+  <details class="q"><summary>What command gives you a login token for ServiceAccount <code>admin-user</code> in namespace <code>kubernetes-dashboard</code>, valid for 2 hours?</summary><div><p><code>kubectl -n kubernetes-dashboard create token admin-user --duration=2h</code></p></div></details>
+  <details class="q"><summary>Your binding fails with <code>subjects[0].apiGroup: Unsupported value: "rbac.authorization.k8s.io"</code>. What is wrong?</summary><div><p>A ServiceAccount subject must not have <code>apiGroup</code> (its group is the core group, <code>""</code>) and must have a <code>namespace</code>. Remove the line and add <code>namespace: kubernetes-dashboard</code>.</p></div></details>
+  <details class="q"><summary>How do you install the final Dashboard release today, and which Service do you port-forward to?</summary><div><p><code>helm upgrade --install kubernetes-dashboard https:/<wbr>/<wbr>github.<wbr>com/<wbr>kubernetes-retired/<wbr>dashboard/<wbr>releases/<wbr>download/<wbr>kubernetes-dashboard-7.14.0/<wbr>kubernetes-dashboard-7.14.0.<wbr>tgz --create-namespace --namespace kubernetes-dashboard</code>, then <code>kubectl -n kubernetes-dashboard port-forward svc/<wbr>kubernetes-dashboard-kong-proxy 8443:443</code> and open https://localhost:8443.</p></div></details>
+  <details class="q"><summary>You open http://SERVER_IP:8001 and get just "Forbidden". Which component said that, and what is the safe fix?</summary><div><p>kubectl proxy, rejecting a Host header that is not localhost. Safe fix: an SSH tunnel (<code>ssh -L 8001:127.0.0.1:8001 user@SERVER_IP</code>) and browse localhost. Lab-only fix: <code>--address=0.0.0.0 --accept-hosts='.*'</code>.</p></div></details>
+  <details class="q"><summary>The Dashboard loads but says "Insecure access detected. Sign in will not be available". Why?</summary><div><p>It refuses to accept a token over plain HTTP from a non-localhost address, because the token could be sniffed. Use localhost (tunnel or port-forward) or HTTPS.</p></div></details>
+  <details class="q"><summary>What does <code>User "system:anonymous" cannot get services/proxy</code> tell you?</summary><div><p>The request reached the API server with no credentials at all. Go through kubectl proxy/port-forward, or (as the jhooq article does) import the kubeconfig's client certificate into the browser as a .p12 file.</p></div></details>
+  <details class="q"><summary>Why does <code>kubectl describe secret $(kubectl get secret | grep admin-user | awk '{print $1}')</code> print no token on a new cluster?</summary><div><p>Since Kubernetes 1.24 ServiceAccounts no longer get an automatic token Secret. Use <code>kubectl create token</code>, or create a <code>kubernetes.<wbr>io/<wbr>service-account-token</code> Secret with the account's annotation.</p></div></details>
+  <details class="q"><summary>A teammate only needs to look. What do you bind instead of cluster-admin, and how do you check it?</summary><div><p>The built-in <code>view</code> ClusterRole (or a RoleBinding to it per namespace). Check with <code>kubectl auth can-i --list --as=system:<wbr>serviceaccount:<wbr>kubernetes-dashboard:<wbr>dashboard-viewer</code>.</p></div></details>
+  <details class="q"><summary>The Dashboard shows "There is nothing to display here" right after login. Is something broken?</summary><div><p>Usually not: the namespace selector is on <code>default</code>, which may be empty. Pick the right namespace or "All namespaces".</p></div></details>
+  <details class="q"><summary>Name two reasons not to run the Dashboard on a production cluster in 2026.</summary><div><p>The project is archived (no security fixes since 2025's last release), and any exposed UI with a powerful token is a high-value target. Prefer Headlamp, cloud consoles, k9s/Lens with personal kubeconfigs, and Grafana for monitoring.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://www.youtube.com/watch?v=W04brGNgxN4">Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</a><small>TrainWithShubham · YouTube · a source of this page (6:45:25 → 7:13:55)</small></li>
+    <li><a href="https://jhooq.com/setting-up-kubernetes-dashboard/">Kubernetes Dashboard | Kubernetes Admin GUI | Kubernetes Desktop Client</a><small>Rahul Wagh · jhooq.com · a source of this page</small></li>
+    <li><a href="https://jhooq.com/message-services-https-kubernetes-dashboard-is-forbidden-user/">How to fix kubernetes dashboard forbidden 403 error</a><small>Rahul Wagh · jhooq.com · the client-certificate fix in chapter 8</small></li>
+    <li><a href="https://github.com/kubernetes-retired/dashboard">kubernetes-retired/dashboard</a><small>GitHub · archived repository, README, releases (chart 7.14.0)</small></li>
+    <li><a href="https://github.com/kubernetes-retired/dashboard/blob/master/docs/user/access-control/creating-sample-user.md">Creating sample user</a><small>Dashboard docs · ServiceAccount, ClusterRoleBinding, create token, long-lived Secret</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/access-application-cluster/web-ui-dashboard/">Deploy and Access the Kubernetes Dashboard</a><small>Kubernetes documentation</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a><small>Kubernetes documentation · Role, ClusterRole, bindings, default roles</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/security/service-accounts/">Service Accounts</a><small>Kubernetes documentation · token types, 1.24 change</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_token/">kubectl create token</a><small>Kubernetes reference</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_proxy/">kubectl proxy</a><small>Kubernetes reference · --address, --accept-hosts</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/">Use Port Forwarding to Access Applications in a Cluster</a><small>Kubernetes documentation</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/access-application-cluster/access-cluster-services/">Access Services Running on Clusters</a><small>Kubernetes documentation · the API server proxy URL format</small></li>
+    <li><a href="https://kind.sigs.k8s.io/docs/user/configuration/">kind · Configuration</a><small>kind.sigs.k8s.io · multi-node clusters</small></li>
+    <li><a href="https://minikube.sigs.k8s.io/docs/handbook/dashboard/">minikube · Dashboard</a><small>minikube handbook</small></li>
+    <li><a href="https://headlamp.dev/">Headlamp</a><small>Kubernetes SIG UI · the recommended successor</small></li>
+    <li><a href="https://k9scli.io/">k9s</a><small>terminal UI for Kubernetes</small></li>
+    <li><a href="https://github.com/kubernetes-sigs/metrics-server">metrics-server</a><small>kubernetes-sigs · needed for graphs and kubectl top</small></li>
+    <li><a href="https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens">Managing your personal access tokens</a><small>GitHub Docs · used in the chapter 9 detour</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="sidecars-service-mesh.html"><small>← Previous</small><b>Sidecars, init containers &amp; Istio</b></a>
+  <a class="next" href="cluster-setup-upgrades.html"><small>Next →</small><b>Self-managed clusters: install, upgrade, fix</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the video and readings listed under References, translated from Hindi where needed and written for complete beginners. All credit for the original teaching goes to their authors. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

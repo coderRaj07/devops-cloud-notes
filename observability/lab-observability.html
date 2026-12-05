@@ -1,0 +1,1635 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lab: monitor an app end to end · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="A hands-on lab for complete beginners: instrument the TaskBoard FastAPI app with prometheus-client, scrape it with Prometheus and node_exporter, write PromQL, test alert rules with promtool, make an alert fire and resolve through Alertmanager to a webhook you can watch, and build a provisioned Grafana dashboard, all with Docker Compose.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c6)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 5 · Monitoring with Prometheus &amp; Grafana</a><span>/</span>Lab: monitor an app end to end</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span></div>
+  <div class="kicker">Topic 5 · Lesson 7</div>
+  <h1>Monitor an app <em>end to end</em></h1>
+  <p class="lede">In this lab you take a small to-do app called TaskBoard and make it observable. The app will count its own requests and time them. Prometheus will collect those numbers every few seconds. You will ask questions with PromQL, write alert rules and test them, break the app on purpose so an alert fires and then clears, watch the notification arrive, and look at it all on a Grafana dashboard that builds itself from files. Everything runs on your own computer with Docker Compose, for free.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">12 chapters</span><span class="chip">~2 hours hands-on</span><span class="chip">no experience needed</span><span class="chip">3 diagrams</span><span class="chip">tested on Prometheus 3.5 · Grafana 12.1</span></div>
+  <div class="sources">
+    <a class="source" href="https://prometheus.io/docs/prometheus/latest/configuration/configuration/"><span><b>Prometheus configuration, alerting rules, recording rules and unit tests</b><small>prometheus.io · official docs · scrape configs, rule files, promtool</small></span></a>
+    <a class="source" href="https://prometheus.io/docs/alerting/latest/configuration/"><span><b>Alertmanager configuration</b><small>prometheus.io · official docs · routes, receivers, webhook payload, inhibition</small></span></a>
+    <a class="source" href="https://grafana.com/docs/grafana/latest/administration/provisioning/"><span><b>Provision Grafana</b><small>grafana.com · official docs · data sources and dashboards from files</small></span></a>
+    <a class="source" href="https://prometheus.github.io/client_python/"><span><b>Prometheus Python client</b><small>prometheus.github.io · official docs · Counter, Gauge, Histogram, exposition</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>What you will build</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Install the tools</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Start from here: the app</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Prometheus: what to scrape</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Rules, and testing them</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Alertmanager and a webhook</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Grafana from files</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Start the whole stack</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Traffic and PromQL</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Fire an alert, then clear it</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>The dashboard</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Fixes, checklist, clean-up</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The goal</div><h2>What you will build, and why each piece is there</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The eight small programs (containers) in this lab and what each one does</li><li>How a number travels from the app to an alert and a dashboard</li><li>Which web addresses (ports) you will open</li><li>What "done" looks like</li></ul></div>
+  <div class="watchrow"><a class="watch" href="monitoring-vs-observability.html">Lesson 5.1 · architecture</a><a class="watch" href="prometheus-setup.html">Lesson 5.2 · instrument</a></div>
+
+  <p><b>TaskBoard</b> is the tiny to-do app used in every lab of these notes. It has three parts: an <b>API</b> (a program that answers web requests, written in Python with <b>FastAPI</b>) on port 8000, a <b>PostgreSQL</b> database that stores the tasks, and a small <b>nginx</b> web page on port 8080 that calls the API. The API has two real endpoints: <code>GET /tasks</code> lists tasks and <code>POST /tasks</code> adds one. <code>GET /healthz</code> says "I am alive".</p>
+  <p>Right now, if TaskBoard became slow or started failing, nobody would know until a user complained. <b>Monitoring</b> fixes that. The app will keep running totals ("I have answered 5,210 requests, 12 of them failed") and expose them on a web page called <code>/metrics</code>. A collector reads that page every few seconds and stores the numbers with a timestamp. Rules check the numbers. If something is wrong for long enough, a notification goes out. A dashboard draws the numbers as graphs.</p>
+
+  <div class="story"><p>Think of a hospital patient. The patient (the app) is wired to sensors that report pulse and temperature (metrics). A monitor at the nurses' station reads the sensors every few seconds and keeps a chart (Prometheus). If the pulse stays above a limit for a minute, the monitor beeps (an alert rule). The beep goes to a pager system that decides who to call and stops duplicate calls (Alertmanager). The big screen on the wall with all the charts is Grafana.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 400" role="img" aria-label="Architecture of the lab: load script calls web and API; Prometheus pulls metrics from the API, node exporter and itself; Prometheus sends firing alerts to Alertmanager which posts to a webhook receiver; Grafana queries Prometheus">
+      <defs>
+        <marker id="ob-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker>
+        <marker id="ob-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-fill"/></marker>
+      </defs>
+      <text x="20" y="22" class="d-th">TASKBOARD (THE APP)</text>
+      <rect x="20" y="34" width="120" height="56" rx="10" class="d-box"/><text x="80" y="58" text-anchor="middle" class="d-tb">load.sh</text><text x="80" y="76" text-anchor="middle" class="d-ts">fake users</text>
+      <rect x="180" y="34" width="130" height="56" rx="10" class="d-box"/><text x="245" y="58" text-anchor="middle" class="d-tb">web (nginx)</text><text x="245" y="76" text-anchor="middle" class="d-tm">:8080</text>
+      <rect x="350" y="34" width="150" height="56" rx="10" class="d-soft"/><text x="425" y="58" text-anchor="middle" class="d-tb">api (FastAPI)</text><text x="425" y="76" text-anchor="middle" class="d-tm">:8000 /metrics</text>
+      <rect x="540" y="34" width="140" height="56" rx="10" class="d-box"/><text x="610" y="58" text-anchor="middle" class="d-tb">db (Postgres)</text><text x="610" y="76" text-anchor="middle" class="d-tm">:5432</text>
+      <line x1="140" y1="62" x2="176" y2="62" class="d-line" marker-end="url(#ob-ar1)"/>
+      <line x1="310" y1="62" x2="346" y2="62" class="d-line" marker-end="url(#ob-ar1)"/>
+      <line x1="500" y1="62" x2="536" y2="62" class="d-line" marker-end="url(#ob-ar1)"/>
+      <text x="20" y="152" class="d-th">MONITORING</text>
+      <rect x="20" y="166" width="160" height="62" rx="10" class="d-box"/><text x="100" y="192" text-anchor="middle" class="d-tb">node-exporter</text><text x="100" y="212" text-anchor="middle" class="d-tm">:9100 host CPU, RAM</text>
+      <rect x="250" y="160" width="200" height="74" rx="12" class="d-soft"/><text x="350" y="188" text-anchor="middle" class="d-tb">Prometheus</text><text x="350" y="206" text-anchor="middle" class="d-tm">:9090 stores series</text><text x="350" y="223" text-anchor="middle" class="d-ts">evaluates rules every 15 s</text>
+      <rect x="530" y="166" width="150" height="62" rx="10" class="d-box"/><text x="605" y="192" text-anchor="middle" class="d-tb">Grafana</text><text x="605" y="212" text-anchor="middle" class="d-tm">:3000 dashboards</text>
+      <line x1="390" y1="158" x2="420" y2="94" class="d-hue" marker-end="url(#ob-ar2)"/><text x="412" y="128" class="d-th">pull GET /metrics</text><text x="412" y="143" class="d-ts">every 5 s</text>
+      <line x1="248" y1="197" x2="184" y2="197" class="d-hue" marker-end="url(#ob-ar2)"/><text x="190" y="252" class="d-ts">pull every 15 s</text>
+      <line x1="528" y1="197" x2="454" y2="197" class="d-line" marker-end="url(#ob-ar1)"/><text x="462" y="188" class="d-tm">PromQL</text>
+      <rect x="250" y="310" width="200" height="62" rx="10" class="d-box"/><text x="350" y="336" text-anchor="middle" class="d-tb">Alertmanager</text><text x="350" y="356" text-anchor="middle" class="d-tm">:9093 group, route</text>
+      <rect x="530" y="310" width="150" height="62" rx="10" class="d-box"/><text x="605" y="336" text-anchor="middle" class="d-tb">webhook</text><text x="605" y="356" text-anchor="middle" class="d-tm">:5001 prints alerts</text>
+      <line x1="350" y1="236" x2="350" y2="306" class="d-line" marker-end="url(#ob-ar1)"/><text x="360" y="276" class="d-ts">firing / resolved alerts</text>
+      <line x1="452" y1="341" x2="526" y2="341" class="d-line" marker-end="url(#ob-ar1)"/><text x="462" y="332" class="d-tm">POST JSON</text>
+    </svg>
+    <figcaption>The whole lab. Blue arrows are <b>pulls</b>: Prometheus goes and fetches <code>/metrics</code> from each target. Apps never push to Prometheus. Alerts flow down to Alertmanager, which posts them to a tiny receiver that prints them, so you can see exactly what a Slack or PagerDuty integration would get.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The pieces, one line each</h3>
+  <div class="tbl"><table>
+    <tr><th>Container</th><th>Image and version</th><th>Job in this lab</th><th>Open in browser</th></tr>
+    <tr><td><code>api</code></td><td><code>taskboard-api:obs</code> (built here; Python 3.12, FastAPI 0.116, prometheus-client 0.22)</td><td>The app. Exposes <code>/metrics</code></td><td><a href="http://localhost:8000/docs">localhost:8000/docs</a></td></tr>
+    <tr><td><code>web</code></td><td><code>taskboard-web:obs</code> (nginx 1.27)</td><td>Front page; forwards <code>/api/</code> to the API</td><td><a href="http://localhost:8080">localhost:8080</a></td></tr>
+    <tr><td><code>db</code></td><td><code>postgres:16</code></td><td>Stores tasks</td><td>(not exposed)</td></tr>
+    <tr><td><code>prometheus</code></td><td><code>prom/prometheus:v3.5.0</code> (a long-term-support release)</td><td>Scrapes, stores, evaluates rules</td><td><a href="http://localhost:9090">localhost:9090</a></td></tr>
+    <tr><td><code>node-exporter</code></td><td><code>prom/node-exporter:v1.9.1</code></td><td>Turns machine stats into metrics</td><td>(internal only)</td></tr>
+    <tr><td><code>alertmanager</code></td><td><code>prom/alertmanager:v0.28.1</code></td><td>Groups, silences and routes alerts</td><td><a href="http://localhost:9093">localhost:9093</a></td></tr>
+    <tr><td><code>webhook</code></td><td><code>python:3.12-slim</code> + a 25-line script</td><td>Receives and prints notifications</td><td>(read its logs)</td></tr>
+    <tr><td><code>grafana</code></td><td><code>grafana/grafana:12.1.0</code></td><td>Dashboards, data source from files</td><td><a href="http://localhost:3000">localhost:3000</a> (admin / admin)</td></tr>
+  </table></div>
+
+  <div class="note key"><span class="k">Done when</span><p>You can (1) see every target <b>UP</b> on the Prometheus Targets page, (2) run a PromQL query that shows p95 latency, (3) watch <code>TaskBoardHighErrorRate</code> go <b>pending → firing → resolved</b> and see both notifications printed by the webhook, (4) stop the API and see <code>TaskBoardApiDown</code> fire and clear, and (5) open the provisioned <b>TaskBoard API</b> dashboard in Grafana with live graphs. The full checklist is in <a href="#ch12">chapter 12</a>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Prerequisites</div><h2>Install the tools (or use a browser playground)</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a terminal is and how to open one</li><li>Installing Docker with Compose, plus <code>curl</code> and <code>jq</code></li><li>Checking that the ports you need are free</li><li>A free browser alternative if you can't install anything</li></ul></div>
+  <div class="watchrow"><a class="watch" href="prometheus-setup.html">Lesson 5.2 · install</a><a class="watch" href="../containers/index.html">Topic 1 · containers</a></div>
+
+  <p>A <b>terminal</b> is a window where you type commands instead of clicking. On macOS open <b>Terminal</b> (press <kbd>Cmd</kbd>+<kbd>Space</kbd>, type "Terminal", press <kbd>Enter</kbd>). On Linux press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd>. Each command below is typed (or pasted) on one line and run with <kbd>Enter</kbd>.</p>
+  <p><b>Docker</b> runs programs inside <b>containers</b>: sealed boxes that carry everything the program needs. <b>Docker Compose</b> starts several containers together from one file. You need about <b>4 GB of free RAM</b> and <b>3 GB of disk</b> for the images in this lab.</p>
+
+  <h3><span class="dot"></span>macOS</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Install</span>Install Homebrew's Docker Desktop, plus <code>jq</code> (a tool that pretty-prints JSON).</p>
+    <div class="code"><pre><code>brew install --cask docker   # Docker Desktop (includes Compose)
+open -a Docker                # start it once; wait for the whale icon to stop animating
+brew install jq               # curl is already on macOS</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>brew</dt><dd><b>Homebrew</b>, the macOS package installer. If you don't have it, install it from <a href="https://brew.sh">brew.sh</a> first.</dd><dt>--cask docker</dt><dd>installs the Docker Desktop app (a "cask" is a graphical app)</dd><dt>open -a Docker</dt><dd>starts Docker Desktop; containers can only run while it is running</dd><dt>jq</dt><dd>formats and filters JSON output from the Prometheus API</dd></dl>
+    <p class="result"><b>Alternative:</b> if you prefer a lighter, command-line-only engine, <code>brew install colima docker docker-compose</code> then <code>colima start --cpu 4 --memory 6</code>. With Colima, keep the lab folder <b>inside your home folder</b>; folders such as <code>/tmp</code> are not shared with containers (see <a href="#ch12">troubleshooting</a>).</p>
+  </div>
+
+  <h3><span class="dot"></span>Linux (Ubuntu or Debian)</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Install</span>Install Docker Engine with the Compose plugin using Docker's official convenience script, then let your user run Docker without <code>sudo</code>.</p>
+    <div class="code"><pre><code>sudo apt-get update &amp;&amp; sudo apt-get install -y curl jq
+curl -fsSL https://get.docker.com -o get-docker.sh
+sudo sh get-docker.sh
+sudo usermod -aG docker "$USER"
+newgrp docker</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apt-get install -y curl jq</dt><dd>installs <code>curl</code> (makes web requests from the terminal) and <code>jq</code>; <code>-y</code> answers "yes" to the prompt</dd><dt>curl -fsSL … -o get-docker.sh</dt><dd>downloads Docker's official install script to a file so you can read it before running it</dd><dt>sudo sh get-docker.sh</dt><dd>installs Docker Engine, the CLI and the <code>docker compose</code> plugin</dd><dt>usermod -aG docker "$USER"</dt><dd>adds you to the <code>docker</code> group so you don't need <code>sudo</code> for every command</dd><dt>newgrp docker</dt><dd>applies the new group in this terminal (or log out and in again)</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Check it works</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Check</span>Print the versions, then check that the ports this lab uses are free.</p>
+    <div class="code"><pre><code>docker version --format '{{.Server.Version}}'
+docker compose version
+for p in 3000 8000 8080 9090 9093; do lsof -nP -iTCP:$p -sTCP:LISTEN &gt;/dev/null &amp;&amp; echo "port $p is BUSY" || echo "port $p free"; done</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker version --format</dt><dd>prints only the engine version; an error here means Docker isn't running</dd><dt>docker compose version</dt><dd>Compose v2 is built in; the command is <code>docker compose</code> (with a space)</dd><dt>lsof -iTCP:$p -sTCP:LISTEN</dt><dd>lists any program already listening on that port</dd></dl>
+    <div class="result"><b>You'll see</b> something like:<pre><code>29.5.2
+Docker Compose version 5.4.0
+port 3000 free
+port 8000 free
+…</code></pre>If a port is <b>BUSY</b> (other dev servers love 3000 and 8000), change the left-hand number of that port in <code>docker-compose.yml</code>, for example <code>"3001:3000"</code>, and use the new number in your browser. The author's own machine had both 3000 and 8000 taken while testing this lab.</div>
+  </div>
+
+  <div class="note tip"><span class="k">No install? Use a browser playground</span><p>Free online sandboxes such as <a href="https://labex.io/playgrounds">LabEx playgrounds</a> give you a Linux machine with Docker in a browser tab. Pick an Ubuntu or Docker playground, then follow the Linux steps. Open the web UIs through the playground's port-forward feature.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Start from here</div><h2>The TaskBoard app, with metrics built in</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The folder layout for the whole lab</li><li>The three metric types you'll use: <b>counter</b>, <b>gauge</b>, <b>histogram</b></li><li>How a <b>middleware</b> times every request</li><li>Why labels must use the route <i>template</i>, never raw IDs</li><li>The web page and Dockerfiles</li></ul></div>
+  <div class="watchrow"><a class="watch" href="prometheus-setup.html">Lesson 5.2 · instrumentation</a><a class="watch" href="custom-metrics-promql.html">Lesson 5.3 · metric types</a></div>
+
+  <p>This block contains every file you need, so the lab works even if you skipped the other labs. Create a folder in your home directory and the sub-folders in one go:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create the lab folder and all sub-folders.</p>
+    <div class="code"><pre><code>mkdir -p ~/taskboard-obs &amp;&amp; cd ~/taskboard-obs
+mkdir -p api web webhook prometheus/rules prometheus/tests alertmanager \
+         grafana/provisioning/datasources grafana/provisioning/dashboards grafana/dashboards</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mkdir -p</dt><dd>make directories; <code>-p</code> also makes parents and doesn't complain if they exist</dd><dt>~/taskboard-obs</dt><dd><code>~</code> means your home folder</dd><dt>cd</dt><dd>"change directory": move into the new folder. All later commands run from here.</dd><dt>\</dt><dd>a backslash at the end of a line continues the command on the next line</dd></dl>
+  </div>
+  <p>When you have finished chapters 3–8 the folder looks like this:</p>
+  <pre><code>taskboard-obs/
+├── docker-compose.yml            <span class="c"># ch 8: starts all 8 containers</span>
+├── load.sh                       <span class="c"># ch 9: fake traffic</span>
+├── api/
+│   ├── Dockerfile
+│   ├── requirements.txt
+│   └── main.py                   <span class="c"># the app + /metrics</span>
+├── web/
+│   ├── Dockerfile
+│   ├── nginx.conf
+│   └── index.html
+├── webhook/receiver.py           <span class="c"># ch 6: prints alerts</span>
+├── prometheus/
+│   ├── prometheus.yml            <span class="c"># ch 4</span>
+│   ├── rules/taskboard.yml       <span class="c"># ch 5</span>
+│   └── tests/taskboard_test.yml  <span class="c"># ch 5</span>
+├── alertmanager/alertmanager.yml <span class="c"># ch 6</span>
+└── grafana/
+    ├── provisioning/datasources/prometheus.yml
+    ├── provisioning/dashboards/taskboard.yml
+    └── dashboards/taskboard.json <span class="c"># ch 7</span></code></pre>
+
+  <h3><span class="dot"></span>Three kinds of numbers</h3>
+  <p>A <b>metric</b> is a named number that changes over time. Prometheus stores each one as a <b>time series</b>: a list of (timestamp, value) pairs. Every series has a name plus <b>labels</b>, small key="value" tags such as <code>path="/tasks"</code> that let you slice the numbers later.</p>
+  <div class="compare">
+    <div style="--hue:var(--c1)"><h4>Counter</h4><p>Only goes up (or resets to 0 when the app restarts). "Requests handled so far". You almost always look at its <i>rate</i> of growth, not the raw value. Name ends in <code>_total</code>.</p></div>
+    <div style="--hue:var(--c4)"><h4>Gauge</h4><p>Goes up and down. "Requests in progress right now", "free memory". You read its current value.</p></div>
+    <div style="--hue:var(--c2)"><h4>Histogram</h4><p>Sorts each measurement into <b>buckets</b> ("under 5 ms", "under 10 ms"…). Lets Prometheus estimate percentiles such as p95 latency across many app copies.</p></div>
+  </div>
+  <div class="story"><p>A counter is a car's odometer: it only ever goes up, and you work out speed from how fast it grows. A gauge is the fuel needle. A histogram is a row of jars labelled "under 1 minute", "under 5 minutes", "under 10 minutes": every time a customer is served you drop a marble into every jar whose label is true. Counting marbles tells you "95% were served in under 5 minutes".</p></div>
+
+  <h3><span class="dot"></span>The API code</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/requirements.txt</code>: the Python libraries, pinned to exact versions so the build is repeatable.</p>
+    <div class="code"><pre><code>fastapi==0.116.1
+uvicorn[standard]==0.35.0
+prometheus-client==0.22.1
+psycopg[binary]==3.2.9</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>fastapi</dt><dd>the web framework that maps URLs to Python functions</dd><dt>uvicorn[standard]</dt><dd>the server process that runs the FastAPI app</dd><dt>prometheus-client</dt><dd>the official Python library for defining metrics and printing them in Prometheus' text format</dd><dt>psycopg[binary]</dt><dd>PostgreSQL driver (version 3), with a pre-compiled C part so nothing needs compiling</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/main.py</code>: the whole app. The metric parts are at the top and in the <code>measure</code> middleware.</p>
+    <div class="code"><pre><code>"""TaskBoard API: a tiny to-do service with Prometheus metrics."""
+import os
+import random
+import time
+from contextlib import asynccontextmanager
+
+import psycopg
+from fastapi import FastAPI, Request, Response
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
+from pydantic import BaseModel
+
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://taskboard:taskboard@db:5432/taskboard")
+
+# --- Metrics -----------------------------------------------------------------
+REQUESTS = Counter(
+    "taskboard_http_requests",  # the client adds the _total suffix
+    "HTTP requests handled, by method, route and status code.",
+    ["method", "path", "status"],
+)
+LATENCY = Histogram(
+    "taskboard_http_request_duration_seconds",
+    "Time spent handling a request, in seconds.",
+    ["method", "path"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
+)
+IN_PROGRESS = Gauge("taskboard_http_requests_in_progress", "Requests being handled right now.")
+TASKS_CREATED = Counter("taskboard_tasks_created", "Tasks created since the process started.")
+
+
+class TaskIn(BaseModel):
+    title: str
+
+
+def db():
+    return psycopg.connect(DATABASE_URL, autocommit=True)
+
+
+def create_table() -&gt; None:
+    for _ in range(30):  # wait up to 30 s for Postgres to accept connections
+        try:
+            with db() as conn:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS tasks ("
+                    " id SERIAL PRIMARY KEY, title TEXT NOT NULL,"
+                    " done BOOLEAN NOT NULL DEFAULT FALSE)"
+                )
+            return
+        except psycopg.OperationalError:
+            time.sleep(1)
+    raise RuntimeError("database never became ready")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    create_table()  # runs once, before the first request
+    yield
+
+
+app = FastAPI(title="TaskBoard API", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def measure(request: Request, call_next):
+    if request.url.path == "/metrics":  # don't measure the scrape itself
+        return await call_next(request)
+    IN_PROGRESS.inc()
+    start = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        route = request.scope.get("route")
+        path = route.path if route else "unmatched"  # template, e.g. /tasks, never /tasks/123
+        LATENCY.labels(request.method, path).observe(time.perf_counter() - start)
+        REQUESTS.labels(request.method, path, str(status)).inc()
+        IN_PROGRESS.dec()
+
+
+@app.get("/healthz")
+def healthz():
+    return {"status": "ok"}
+
+
+@app.get("/tasks")
+def list_tasks():
+    with db() as conn:
+        rows = conn.execute("SELECT id, title, done FROM tasks ORDER BY id").fetchall()
+    return [{"id": r[0], "title": r[1], "done": r[2]} for r in rows]
+
+
+@app.post("/tasks", status_code=201)
+def create_task(task: TaskIn):
+    with db() as conn:
+        row = conn.execute(
+            "INSERT INTO tasks (title) VALUES (%s) RETURNING id", (task.title,)
+        ).fetchone()
+    TASKS_CREATED.inc()
+    return {"id": row[0], "title": task.title, "done": False}
+
+
+# --- Lab-only endpoints to create bad behaviour on purpose -------------------
+@app.get("/debug/fail")
+def debug_fail():
+    return Response("simulated failure\n", status_code=500)
+
+
+@app.get("/debug/slow")
+def debug_slow(ms: int = 800):
+    time.sleep(ms / 1000 * random.uniform(0.8, 1.2))
+    return {"slept_ms": ms}
+
+
+@app.get("/metrics")
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>DATABASE_URL</dt><dd>where Postgres is; read from an environment variable that Compose sets, with a default</dd>
+      <dt>Counter("taskboard_http_requests", …)</dt><dd>a counter. The Python client adds <code>_total</code> to the name automatically, so Prometheus sees <code>taskboard_http_requests_total</code>.</dd>
+      <dt>["method", "path", "status"]</dt><dd>the label names. Each unique combination (GET /tasks 200, POST /tasks 201…) becomes its own series.</dd>
+      <dt>Histogram(… buckets=(0.005 … 5.0))</dt><dd>bucket upper limits in seconds. Choose them around the latencies you care about; your alert threshold (0.5 s) must be one of them for accurate answers near it.</dd>
+      <dt>Gauge(…in_progress)</dt><dd>goes up when a request starts and down when it ends</dd>
+      <dt>create_table() / lifespan</dt><dd>on start-up, retry for up to 30 s until Postgres accepts connections, then create the <code>tasks</code> table if missing. <code>lifespan</code> is FastAPI's current start-up hook (it replaced the old <code>@app.on_event</code>).</dd>
+      <dt>@app.middleware("http")</dt><dd>a <b>middleware</b> wraps every request: code before <code>call_next</code> runs first, code after runs when the response is ready</dd>
+      <dt>if request.url.path == "/metrics"</dt><dd>don't count Prometheus' own scrapes, or every scrape would add traffic to your graphs</dd>
+      <dt>time.perf_counter()</dt><dd>a precise stopwatch for measuring short durations</dd>
+      <dt>try / finally</dt><dd>the <code>finally</code> part runs even if the handler crashes, so failures are counted too (status stays 500)</dd>
+      <dt>route.path if route else "unmatched"</dt><dd>uses the route <b>template</b> (e.g. <code>/tasks/{id}</code>), never the real URL (<code>/tasks/123</code>). Unknown URLs become <code>unmatched</code>. This keeps the number of series small.</dd>
+      <dt>LATENCY.labels(…).observe(seconds)</dt><dd>drops one measurement into the right histogram buckets</dd>
+      <dt>REQUESTS.labels(…).inc()</dt><dd>adds 1 to the counter for this method, route and status</dd>
+      <dt>TASKS_CREATED.inc()</dt><dd>a <b>business metric</b>: something product people care about, not just technical health</dd>
+      <dt>/debug/fail and /debug/slow</dt><dd>lab-only endpoints that return HTTP 500 or sleep ~0.8 s, so you can cause errors and slowness on demand. Never ship these.</dd>
+      <dt>generate_latest() / CONTENT_TYPE_LATEST</dt><dd>prints every metric in the Prometheus text format with the right content type</dd>
+    </dl>
+  </div>
+
+  <div class="note careful"><span class="k">Cardinality: the classic production mistake</span><p><b>Cardinality</b> is the number of distinct series. Every new label value creates a new series held in Prometheus' memory. Labels like <code>user_id</code>, <code>email</code>, a full URL with IDs, or a request ID can create millions of series and crash Prometheus. Keep label values to a small, fixed set: method, route template, status code, region.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/Dockerfile</code>: the recipe for the <code>taskboard-api</code> image.</p>
+    <div class="code"><pre><code>FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY main.py .
+EXPOSE 8000
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>FROM python:3.12-slim</dt><dd>start from a small official Python image</dd><dt>WORKDIR /app</dt><dd>work inside <code>/app</code> in the image</dd><dt>COPY requirements.txt . / RUN pip install</dt><dd>install libraries first, so Docker can reuse this layer when only the code changes</dd><dt>COPY main.py .</dt><dd>add the app code</dd><dt>EXPOSE 8000</dt><dd>documents the port the app listens on</dd><dt>CMD ["uvicorn", "main:app", …]</dt><dd>start Uvicorn, load <code>app</code> from <code>main.py</code>, listen on all interfaces at port 8000</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>The web front end</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/index.html</code>: a one-page to-do list that calls the API through nginx.</p>
+    <div class="code"><pre><code>&lt;!doctype html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;&lt;meta charset="utf-8"&gt;&lt;title&gt;TaskBoard&lt;/title&gt;&lt;/head&gt;
+&lt;body&gt;
+  &lt;h1&gt;TaskBoard&lt;/h1&gt;
+  &lt;form id="f"&gt;&lt;input id="t" placeholder="New task" required&gt; &lt;button&gt;Add&lt;/button&gt;&lt;/form&gt;
+  &lt;ul id="list"&gt;&lt;/ul&gt;
+  &lt;script&gt;
+    async function load() {
+      const tasks = await (await fetch('/api/tasks')).json();
+      document.getElementById('list').innerHTML =
+        tasks.map(t =&gt; `&lt;li&gt;${t.title.replace(/&lt;/g, '&amp;lt;')}&lt;/li&gt;`).join('');
+    }
+    document.getElementById('f').onsubmit = async (e) =&gt; {
+      e.preventDefault();
+      await fetch('/api/tasks', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({title: document.getElementById('t').value})});
+      document.getElementById('t').value = ''; load();
+    };
+    load();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>fetch('/api/tasks')</dt><dd>asks nginx for <code>/api/tasks</code>; nginx forwards it to the API's <code>/tasks</code></dd><dt>replace(/&lt;/g, '&amp;lt;')</dt><dd>escapes <code>&lt;</code> so a task title can't inject HTML</dd><dt>onsubmit … method: 'POST'</dt><dd>adds a task, then reloads the list</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Files</span><code>web/nginx.conf</code> and <code>web/Dockerfile</code>: serve the page and forward <code>/api/</code> to the API container.</p>
+    <div class="code"><pre><code># web/nginx.conf
+server {
+    listen 80;
+    root /usr/share/nginx/html;
+    location /api/ {
+        proxy_pass http://api:8000/;
+    }
+}
+
+# web/Dockerfile
+FROM nginx:1.27-alpine
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY index.html /usr/share/nginx/html/index.html</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>listen 80</dt><dd>nginx listens on port 80 inside the container (Compose maps it to 8080 on your machine)</dd><dt>location /api/ { proxy_pass http://api:8000/; }</dt><dd>requests starting with <code>/api/</code> go to the container named <code>api</code>; the trailing <code>/</code> strips the <code>/api</code> prefix</dd><dt>FROM nginx:1.27-alpine</dt><dd>small official nginx image</dd><dt>COPY nginx.conf …/default.conf</dt><dd>replaces nginx's default site with ours</dd></dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Scraping</div><h2>Prometheus: tell it what to scrape</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What "scrape", "target", "job" and "instance" mean</li><li>Every line of <code>prometheus.yml</code></li><li>Why you get an <code>up</code> metric for free</li><li>Checking the file with <code>promtool</code> before you start anything</li></ul></div>
+  <div class="watchrow"><a class="watch" href="monitoring-vs-observability.html">Lesson 5.1 · pull model</a><a class="watch" href="prometheus-setup.html">Lesson 5.2 · config &amp; discovery</a><a class="watch" href="https://prometheus.io/docs/prometheus/latest/configuration/configuration/">Docs · configuration</a></div>
+
+  <p>Prometheus <b>pulls</b>. Every <b>scrape interval</b> it makes an HTTP GET to each <b>target</b> (an address like <code>api:8000</code>) and reads the text on <code>/metrics</code>. Targets are grouped into <b>jobs</b> (all copies of the same program). Prometheus adds two labels to every series it scrapes: <code>job</code> (the job name) and <code>instance</code> (the target address). It also writes a synthetic series <code>up{job, instance}</code>: <b>1</b> if the scrape worked, <b>0</b> if it failed. That one series is the simplest "is it alive?" alert.</p>
+  <div class="story"><p>The pull model is like a teacher taking attendance. The teacher (Prometheus) walks down a list of names (targets) at fixed times and writes down what each student says. If a student doesn't answer, the teacher marks them absent (<code>up = 0</code>). Students never have to know who the teacher is, and a missing student is noticed automatically.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>prometheus/prometheus.yml</code>: global timing, where rules live, where Alertmanager is, and five scrape jobs.</p>
+    <div class="code"><pre><code>global:
+  scrape_interval: 15s       # how often to scrape every target
+  evaluation_interval: 15s   # how often to evaluate recording and alert rules
+  external_labels:
+    env: lab
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: taskboard-api
+    scrape_interval: 5s      # faster than global so the lab reacts quickly
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8000"]
+        labels:
+          app: taskboard
+          tier: backend
+
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>global.scrape_interval: 15s</dt><dd>default time between scrapes of each target. 15–60 s is normal in production.</dd>
+      <dt>evaluation_interval: 15s</dt><dd>how often recording and alerting rules are calculated</dd>
+      <dt>external_labels: env: lab</dt><dd>added to every alert and to data sent to other systems (federation, remote storage), so you can tell environments apart</dd>
+      <dt>rule_files: /etc/prometheus/rules/*.yml</dt><dd>load every <code>.yml</code> in that folder as a rule file (the tests live in a different folder on purpose, see chapter 5)</dd>
+      <dt>alerting.alertmanagers</dt><dd>where to send firing alerts: the <code>alertmanager</code> container on port 9093</dd>
+      <dt>job_name: prometheus</dt><dd>Prometheus scrapes its own metrics (useful for "is the TSDB healthy?")</dd>
+      <dt>job_name: taskboard-api</dt><dd>our app. <code>scrape_interval: 5s</code> overrides the global value so the lab reacts quickly</dd>
+      <dt>metrics_path: /metrics</dt><dd>the URL path to read (this is the default; shown here so you know where to change it)</dd>
+      <dt>static_configs.targets: ["api:8000"]</dt><dd>a fixed list of addresses. Inside Compose, <code>api</code> is the service name, resolved by Docker's DNS.</dd>
+      <dt>labels: app, tier</dt><dd>extra labels attached to every series from this target</dd>
+      <dt>job_name: node</dt><dd>node_exporter: CPU, memory, disk, network of the machine</dd>
+      <dt>job_name: alertmanager / grafana</dt><dd>both expose their own <code>/metrics</code>; monitoring your monitoring is good practice</dd>
+    </dl>
+  </div>
+
+  <div class="note tip"><span class="k">Static vs service discovery</span><p><code>static_configs</code> is fine for a lab. In real systems targets come and go, so Prometheus asks a <b>service discovery</b> source for the current list: <code>kubernetes_sd_configs</code> on Kubernetes, <code>ec2_sd_configs</code> on AWS, <code>file_sd_configs</code> for a JSON file that another tool writes. <a href="prometheus-setup.html">Lesson 5.2</a> covers discovery and <code>relabel_configs</code>.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Check</span>Validate the config with <b>promtool</b>, the checker that ships inside the Prometheus image, without installing anything.</p>
+    <div class="code"><pre><code>docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" \
+  --entrypoint promtool prom/prometheus:v3.5.0 \
+  check config /etc/prometheus/prometheus.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker run --rm</dt><dd>run a throw-away container and delete it afterwards</dd><dt>-v "$PWD/prometheus:/etc/prometheus:ro"</dt><dd>mount your <code>prometheus</code> folder into the container, read-only. <code>$PWD</code> is the current folder.</dd><dt>--entrypoint promtool</dt><dd>run <code>promtool</code> instead of the Prometheus server</dd><dt>check config</dt><dd>parses the main file and every rule file it references</dd></dl>
+    <div class="result"><b>You'll see</b> (after you also write the rules file in chapter 5):<pre><code>Checking /etc/prometheus/prometheus.yml
+  SUCCESS: 1 rule files found
+ SUCCESS: /etc/prometheus/prometheus.yml is valid prometheus config file syntax
+
+Checking /etc/prometheus/rules/taskboard.yml
+  SUCCESS: 7 rules found</code></pre>Before the rules file exists you get <code>SUCCESS: 0 rule files found</code>, which is fine.</div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Rules</div><h2>Recording rules, alert rules, and unit tests for them</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Recording rules: pre-computed queries with a <code>level:metric:operation</code> name</li><li>Alert rules: <code>expr</code>, <code>for</code>, <code>labels</code>, <code>annotations</code></li><li>The alert life cycle: inactive → pending → firing → resolved</li><li>Testing rules with <code>promtool test rules</code> before production does it for you</li></ul></div>
+  <div class="watchrow"><a class="watch" href="pushgateway-alertmanager.html">Lesson 5.4 · alert rules</a><a class="watch" href="custom-metrics-promql.html">Lesson 5.3 · PromQL</a><a class="watch" href="https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/">Docs · unit testing rules</a></div>
+
+  <p>A <b>rule</b> is a PromQL query that Prometheus runs on its own every <code>evaluation_interval</code>. There are two kinds:</p>
+  <ul>
+    <li>A <b>recording rule</b> saves the result of a query as a new series. Dashboards and alerts then read the cheap saved series instead of recomputing a heavy query every time. The naming convention is <code>level:metric:operations</code>, for example <code>job:taskboard_http_requests:rate1m</code> = "per job, the request counter, as a 1-minute rate".</li>
+    <li>An <b>alerting rule</b> is a query that returns the series that are "bad right now". If a series stays bad for the <code>for</code> duration, the alert <b>fires</b> and is sent to Alertmanager.</li>
+  </ul>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>prometheus/rules/taskboard.yml</code>: three recording rules and four alerts.</p>
+    <div class="code"><pre><code>groups:
+  - name: taskboard-recording
+    rules:
+      - record: job:taskboard_http_requests:rate1m
+        expr: sum by (job) (rate(taskboard_http_requests_total[1m]))
+      - record: job:taskboard_http_errors:ratio_rate1m
+        expr: |
+          sum by (job) (rate(taskboard_http_requests_total{status=~"5.."}[1m]))
+          /
+          sum by (job) (rate(taskboard_http_requests_total[1m]))
+      - record: job:taskboard_http_request_duration_seconds:p95_1m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (job, le) (rate(taskboard_http_request_duration_seconds_bucket[1m])))
+
+  - name: taskboard-alerts
+    rules:
+      - alert: TaskBoardApiDown
+        expr: up{job="taskboard-api"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "TaskBoard API target {{ $labels.instance }} is down"
+          description: "Prometheus could not scrape {{ $labels.instance }} for 30 seconds."
+
+      - alert: TaskBoardHighErrorRate
+        expr: job:taskboard_http_errors:ratio_rate1m{job="taskboard-api"} &gt; 0.05
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TaskBoard 5xx ratio is {{ $value | humanizePercentage }}"
+          description: "More than 5% of requests failed for 1 minute."
+
+      - alert: TaskBoardSlowP95
+        expr: job:taskboard_http_request_duration_seconds:p95_1m{job="taskboard-api"} &gt; 0.5
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TaskBoard p95 latency is {{ $value | humanizeDuration }}"
+          description: "95% of requests should finish in under 500 ms."
+
+  - name: node-alerts
+    rules:
+      - alert: HostHighCpu
+        expr: 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[2m]))) &gt; 90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CPU on {{ $labels.instance }} above 90% for 5 minutes"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>groups / name</dt><dd>rules live in named groups; rules in one group run in order, every group on its own schedule</dd>
+      <dt>record: job:taskboard_http_requests:rate1m</dt><dd>requests per second over the last minute, summed per job</dd>
+      <dt>rate(…_total[1m])</dt><dd>per-second growth of a counter, averaged over the last 1 minute. It handles counter resets on restart.</dd>
+      <dt>sum by (job) (…)</dt><dd>add the series together, keeping only the <code>job</code> label</dd>
+      <dt>{status=~"5.."}</dt><dd>regular-expression match: status codes 500–599</dd>
+      <dt>errors / total</dt><dd>the share of requests that failed, between 0 and 1 (0.05 = 5%)</dd>
+      <dt>histogram_quantile(0.95, sum by (job, le) (rate(…_bucket[1m])))</dt><dd>the estimated 95th-percentile latency. You must keep the <code>le</code> label (the bucket limit) in the <code>sum by</code>.</dd>
+      <dt>alert: TaskBoardApiDown, expr: up{…} == 0</dt><dd>the scrape failed: the app is down or unreachable</dd>
+      <dt>for: 30s</dt><dd>the condition must stay true for 30 s before firing; until then the alert is <b>pending</b>. This avoids paging someone for a two-second blip.</dd>
+      <dt>labels: severity</dt><dd>extra labels added to the alert; Alertmanager routes on them</dd>
+      <dt>annotations: summary, description</dt><dd>human text. <code>{{ $labels.instance }}</code> inserts a label value; <code>{{ $value }}</code> the query result</dd>
+      <dt>humanizePercentage / humanizeDuration</dt><dd>template functions that print 0.4545 as "45.45%" and 0.9449 as "944.9ms"</dd>
+      <dt>TaskBoardHighErrorRate</dt><dd>more than 5% of requests failed for 1 minute; it reads the recording rule</dd>
+      <dt>TaskBoardSlowP95</dt><dd>p95 latency above 0.5 s for 1 minute</dd>
+      <dt>HostHighCpu</dt><dd>machine CPU busy above 90% for 5 minutes, from node_exporter's idle time</dd>
+    </dl>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Timeline of an alert: the error ratio rises above 5 percent, the alert is pending for one minute, then firing, Alertmanager sends a firing notification after group wait; when errors stop the alert becomes inactive and a resolved notification is sent at the next group interval">
+      <defs><marker id="ob-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="40" y="22" class="d-th">5xx RATIO (job:taskboard_http_errors:ratio_rate1m)</text>
+      <line x1="40" y1="96" x2="680" y2="96" class="d-bad d-dash"/><text x="600" y="90" class="d-ts">threshold 0.05</text>
+      <polyline points="40,124 150,124 150,44 520,44 520,124 680,124" class="d-hue"/>
+      <text x="300" y="38" class="d-ts">≈ 0.45 while load.sh errors runs</text>
+      <rect x="40" y="150" width="110" height="36" rx="6" class="d-box"/><text x="95" y="173" text-anchor="middle" class="d-t">inactive</text>
+      <rect x="150" y="150" width="180" height="36" rx="6" class="d-soft"/><text x="240" y="173" text-anchor="middle" class="d-tb">pending (for: 1m)</text>
+      <rect x="330" y="150" width="190" height="36" rx="6" class="d-fill"/><text x="425" y="173" text-anchor="middle" class="d-tw">FIRING</text>
+      <rect x="520" y="150" width="160" height="36" rx="6" class="d-box"/><text x="600" y="173" text-anchor="middle" class="d-t">inactive again</text>
+      <line x1="40" y1="206" x2="680" y2="206" class="d-line" marker-end="url(#ob-ar3)"/>
+      <text x="150" y="224" text-anchor="middle" class="d-tm">t=0</text><text x="330" y="224" text-anchor="middle" class="d-tm">+1 min</text><text x="520" y="224" text-anchor="middle" class="d-tm">load stops</text>
+      <line x1="345" y1="236" x2="345" y2="252" class="d-line"/><circle cx="345" cy="258" r="6" class="d-fill"/>
+      <text x="358" y="262" class="d-t">FIRING sent</text><text x="358" y="280" class="d-ts">after group_wait 10 s</text>
+      <line x1="560" y1="236" x2="560" y2="252" class="d-line"/><circle cx="560" cy="258" r="6" class="d-fill"/>
+      <text x="573" y="262" class="d-t">RESOLVED sent</text><text x="573" y="280" class="d-ts">next group_interval</text>
+      <text x="40" y="262" class="d-th">ALERTMANAGER</text>
+    </svg>
+    <figcaption>The life of <code>TaskBoardHighErrorRate</code>. The query must be true at every evaluation for the whole <code>for</code> window; a single good evaluation resets it to inactive. Alertmanager then adds its own waits (chapter 6). In the test run, the firing notification arrived about 75 seconds after the alert went pending, and the resolved one about a minute after the load stopped.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Unit-test the rules</h3>
+  <p>Rules are code, so test them. <code>promtool test rules</code> feeds made-up series into your rules and checks the results, all offline in a second. Put tests in a <b>separate folder</b>: if they sat in <code>rules/</code>, the <code>*.yml</code> glob would make Prometheus try to load them as rules and fail (that exact error happened while building this lab: <code>field tests not found in type rulefmt.RuleGroups</code>).</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>prometheus/tests/taskboard_test.yml</code>: two tests, one per alert type.</p>
+    <div class="code"><pre><code>rule_files:
+  - ../rules/taskboard.yml
+
+evaluation_interval: 15s
+
+tests:
+  - interval: 15s
+    input_series:
+      # the API answers for 1 minute, then disappears
+      - series: 'up{job="taskboard-api", instance="api:8000"}'
+        values: '1 1 1 1 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 1m15s     # down for 15 s: still pending, nothing fires
+        alertname: TaskBoardApiDown
+        exp_alerts: []
+      - eval_time: 1m45s     # down for 45 s: past for: 30s, so it fires
+        alertname: TaskBoardApiDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: taskboard-api
+              instance: api:8000
+            exp_annotations:
+              summary: "TaskBoard API target api:8000 is down"
+              description: "Prometheus could not scrape api:8000 for 30 seconds."
+
+  - interval: 15s
+    input_series:
+      # 10 requests per 15 s, of which 2 fail: a 20% error ratio
+      - series: 'taskboard_http_requests_total{job="taskboard-api", status="200"}'
+        values: '0+8x20'
+      - series: 'taskboard_http_requests_total{job="taskboard-api", status="500"}'
+        values: '0+2x20'
+    promql_expr_test:
+      - expr: job:taskboard_http_errors:ratio_rate1m
+        eval_time: 3m
+        exp_samples:
+          - labels: 'job:taskboard_http_errors:ratio_rate1m{job="taskboard-api"}'
+            value: 0.2
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TaskBoardHighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: taskboard-api
+            exp_annotations:
+              summary: "TaskBoard 5xx ratio is 20%"
+              description: "More than 5% of requests failed for 1 minute."</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>rule_files: ../rules/taskboard.yml</dt><dd>which rules to test, relative to the test file</dd>
+      <dt>interval: 15s</dt><dd>the gap between the values you list in <code>values</code></dd>
+      <dt>values: '1 1 1 1 0 0 0 0 0'</dt><dd>one sample per 15 s: up for 1 minute (four 1s), then down</dd>
+      <dt>eval_time: 1m15s, exp_alerts: []</dt><dd>15 s after going down the alert is only pending, so no firing alert is expected</dd>
+      <dt>eval_time: 1m45s</dt><dd>45 s down is more than <code>for: 30s</code>, so the alert must fire with exactly these labels and annotations</dd>
+      <dt>values: '0+8x20'</dt><dd>shorthand: start at 0 and add 8 each step, 20 times (a counter growing by 8 per 15 s)</dd>
+      <dt>promql_expr_test</dt><dd>checks a query result directly: 2 errors out of 10 requests = 0.2</dd>
+      <dt>summary: "TaskBoard 5xx ratio is 20%"</dt><dd>also tests your annotation templates</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Check the rule file syntax, then run the unit tests.</p>
+    <div class="code"><pre><code>docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" --entrypoint promtool \
+  prom/prometheus:v3.5.0 check rules /etc/prometheus/rules/taskboard.yml
+
+docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" -w /etc/prometheus/tests \
+  --entrypoint promtool prom/prometheus:v3.5.0 test rules taskboard_test.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>check rules</dt><dd>syntax and PromQL check of a rule file</dd><dt>-w /etc/prometheus/tests</dt><dd>start in the tests folder, so the relative <code>../rules/</code> path works</dd><dt>test rules</dt><dd>runs every test case; exits with code 1 if any fails, so it fits in a CI pipeline</dd></dl>
+    <div class="result"><b>You'll see:</b><pre><code>Checking /etc/prometheus/rules/taskboard.yml
+  SUCCESS: 7 rules found
+
+  SUCCESS</code></pre>Change <code>value: 0.2</code> to <code>0.3</code> and run again: promtool prints the expected and the actual value and <code>FAILED</code>. Change it back.</div>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How do you avoid noisy alerts?" Alert on symptoms users feel (error rate, latency, availability) rather than causes (CPU), use a <code>for</code> window, use ratios not raw counts, route by severity, add inhibition so one root cause pages once, and unit-test rules in CI with <code>promtool test rules</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Notifications</div><h2>Alertmanager, and a webhook receiver you can watch</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why Prometheus doesn't send emails itself</li><li>Routes, receivers, grouping and the three timers</li><li>Inhibition: one root cause, one page</li><li>A 25-line receiver that prints exactly what Alertmanager sends</li></ul></div>
+  <div class="watchrow"><a class="watch" href="pushgateway-alertmanager.html">Lesson 5.4 · Alertmanager</a><a class="watch" href="https://prometheus.io/docs/alerting/latest/configuration/">Docs · Alertmanager config</a></div>
+
+  <p>Prometheus only decides <i>that</i> something is wrong. <b>Alertmanager</b> decides <i>who hears about it and how often</i>. It <b>groups</b> related alerts into one message, <b>routes</b> them to a <b>receiver</b> (Slack, email, PagerDuty, a webhook…) based on labels, holds back duplicates, lets people add <b>silences</b> during maintenance, and <b>inhibits</b> (mutes) alerts that are just side effects of a bigger one.</p>
+  <div class="story"><p>Prometheus is the smoke detector in each room. Alertmanager is the building's alarm desk: when ten detectors on one floor go off, the desk makes one phone call ("fire on floor 3"), not ten. If the whole building has lost power, it doesn't also report "lift not working".</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>alertmanager/alertmanager.yml</code>: one receiver, a route tree, and an inhibition rule.</p>
+    <div class="code"><pre><code>global:
+  resolve_timeout: 5m
+
+route:
+  receiver: lab-webhook            # default receiver for everything
+  group_by: ["alertname", "job"]   # one notification per alert name + job
+  group_wait: 10s                  # wait this long to batch the first notification
+  group_interval: 30s              # wait this long before sending changes to a group
+  repeat_interval: 1h              # re-send a still-firing alert this often
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: lab-webhook
+      group_wait: 0s               # critical: tell me immediately
+
+receivers:
+  - name: lab-webhook
+    webhook_configs:
+      - url: http://webhook:5001/alerts
+        send_resolved: true        # also notify when the alert clears
+
+inhibit_rules:
+  # if the API is down, don't also page about its error rate or latency
+  - source_matchers: ['alertname="TaskBoardApiDown"']
+    target_matchers: ['alertname=~"TaskBoardHighErrorRate|TaskBoardSlowP95"']
+    equal: ["job"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>resolve_timeout: 5m</dt><dd>used only for alerts that arrive without an end time; Prometheus always sends one, so this rarely matters</dd>
+      <dt>route.receiver</dt><dd>the default receiver at the top of the routing tree</dd>
+      <dt>group_by: ["alertname", "job"]</dt><dd>alerts with the same name and job are bundled into one notification</dd>
+      <dt>group_wait: 10s</dt><dd>when a new group appears, wait 10 s to collect more alerts before the first message</dd>
+      <dt>group_interval: 30s</dt><dd>after that, send changes to the group (new alert, resolved alert) at most every 30 s. Production values are often 5m.</dd>
+      <dt>repeat_interval: 1h</dt><dd>remind people about a still-firing alert every hour (4h is common in production)</dd>
+      <dt>routes / matchers: ['severity="critical"']</dt><dd>a child route: critical alerts match here first and use <code>group_wait: 0s</code>. Matching uses the alert's labels.</dd>
+      <dt>receivers / webhook_configs.url</dt><dd>POST a JSON body to our receiver container</dd>
+      <dt>send_resolved: true</dt><dd>also notify when the alert clears</dd>
+      <dt>inhibit_rules</dt><dd>while <code>TaskBoardApiDown</code> fires, mute error-rate and latency alerts with the same <code>job</code> label</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Check</span>Validate it with <b>amtool</b>, which ships inside the Alertmanager image.</p>
+    <div class="code"><pre><code>docker run --rm -v "$PWD/alertmanager:/a:ro" --entrypoint amtool \
+  prom/alertmanager:v0.28.1 check-config /a/alertmanager.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--entrypoint amtool</dt><dd>run Alertmanager's command-line tool instead of the server</dd><dt>check-config</dt><dd>parses the file and lists what it found</dd></dl>
+    <div class="result"><b>You'll see:</b><pre><code>Checking '/a/alertmanager.yml'  SUCCESS
+Found:
+ - global config
+ - route
+ - 1 inhibit rules
+ - 1 receivers
+ - 0 templates</code></pre></div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>webhook/receiver.py</code>: a tiny HTTP server that prints one line per alert. Standard library only, so no image build is needed.</p>
+    <div class="code"><pre><code>"""A webhook receiver you can watch: prints every Alertmanager notification."""
+import json
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        now = datetime.now().strftime("%H:%M:%S")
+        print(f"\n[{now}] group status={body['status']} receiver={body['receiver']}", flush=True)
+        for a in body["alerts"]:
+            print(f"  {a['status'].upper():8} {a['labels']['alertname']:24} "
+                  f"severity={a['labels'].get('severity', '-')} "
+                  f"summary={a['annotations'].get('summary', '')}", flush=True)
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *args):  # silence the default access log
+        pass
+
+
+print("webhook receiver listening on :5001", flush=True)
+HTTPServer(("0.0.0.0", 5001), Handler).serve_forever()</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>BaseHTTPRequestHandler / HTTPServer</dt><dd>Python's built-in web server classes</dd>
+      <dt>do_POST</dt><dd>called for every POST; Alertmanager always POSTs</dd>
+      <dt>json.loads(self.rfile.read(Content-Length))</dt><dd>read the request body and parse the JSON</dd>
+      <dt>body['status']</dt><dd>"firing" if any alert in the group fires, "resolved" when all are resolved</dd>
+      <dt>body['alerts']</dt><dd>the list of alerts in this group, each with <code>status</code>, <code>labels</code>, <code>annotations</code>, <code>startsAt</code>, <code>endsAt</code>, <code>fingerprint</code></dd>
+      <dt>flush=True</dt><dd>print immediately so <code>docker compose logs</code> shows it straight away</dd>
+      <dt>send_response(200)</dt><dd>reply "OK"; any other code makes Alertmanager retry</dd>
+    </dl>
+  </div>
+  <div class="note tip"><span class="k">Going to Slack later</span><p>Swap the receiver for <code>slack_configs: [{ api_url: …, channel: '#alerts', send_resolved: true }]</code>. Keep the webhook URL out of Git: Alertmanager supports <code>api_url_file</code> pointing at a mounted secret file (or read it from Vault, see <a href="../vault/lab-vault.html">the Vault lab</a>).</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Dashboards as code</div><h2>Grafana, configured entirely from files</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What <b>provisioning</b> is and why teams keep dashboards in Git</li><li>The data source file and the dashboard provider file</li><li>A dashboard JSON with request rate, p95, error rate and up panels</li><li>Grafana's <code>$__rate_interval</code> and a route variable</li></ul></div>
+  <div class="watchrow"><a class="watch" href="grafana.html">Lesson 5.5 · data sources &amp; dashboards</a><a class="watch" href="https://grafana.com/docs/grafana/latest/administration/provisioning/">Docs · provisioning</a></div>
+
+  <p>In <a href="grafana.html">lesson 5.5</a> you click "Add data source" and build panels by hand. That is great for learning, but clicks are lost when the container is recreated, and nobody can review them. <b>Provisioning</b> means Grafana reads YAML and JSON files from <code>/etc/grafana/provisioning</code> at start-up and creates the data sources and dashboards itself. The files live in Git next to the app.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>grafana/provisioning/datasources/prometheus.yml</code>: connect Grafana to Prometheus.</p>
+    <div class="code"><pre><code>apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 5s</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apiVersion: 1</dt><dd>version of the provisioning file format</dd><dt>uid: prometheus</dt><dd>a fixed ID. The dashboard JSON refers to this uid, so the link never breaks.</dd><dt>access: proxy</dt><dd>the Grafana server (not your browser) makes the queries, so <code>http://prometheus:9090</code> resolves inside Docker</dd><dt>isDefault: true</dt><dd>new panels use this source</dd><dt>editable: false</dt><dd>the UI can't change it; the file is the source of truth</dd><dt>jsonData.timeInterval: 5s</dt><dd>tells Grafana the shortest scrape interval, used to compute <code>$__rate_interval</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>grafana/provisioning/dashboards/taskboard.yml</code>: a <b>dashboard provider</b> telling Grafana which folder of JSON files to load.</p>
+    <div class="code"><pre><code>apiVersion: 1
+providers:
+  - name: taskboard
+    folder: TaskBoard
+    type: file
+    disableDeletion: true
+    updateIntervalSeconds: 30
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>folder: TaskBoard</dt><dd>dashboards appear in a Grafana folder called TaskBoard</dd><dt>type: file</dt><dd>load from files on disk</dd><dt>disableDeletion: true</dt><dd>the dashboard can't be deleted from the UI</dd><dt>updateIntervalSeconds: 30</dt><dd>re-read the folder every 30 s, so edits to the JSON show up without a restart</dd><dt>allowUiUpdates: false</dt><dd>UI edits can't be saved; change the JSON instead</dd><dt>options.path</dt><dd>the folder inside the container (Compose mounts <code>grafana/dashboards</code> there)</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>grafana/dashboards/taskboard.json</code>: seven panels and one variable.</p>
+    <div class="code"><pre><code>{
+  "uid": "taskboard",
+  "title": "TaskBoard API",
+  "tags": ["taskboard", "lab"],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "path",
+        "label": "Route",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": { "query": "label_values(taskboard_http_requests_total, path)", "refId": "path" },
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true,
+        "current": { "text": "All", "value": "$__all" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "API up",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "up{job=\"taskboard-api\"}", "legendFormat": "{{instance}}" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "green", "value": 1 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Request rate (req/s) by route",
+      "gridPos": { "x": 6, "y": 0, "w": 18, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (path) (rate(taskboard_http_requests_total{job=\"taskboard-api\", path=~\"$path\"}[$__rate_interval]))",
+          "legendFormat": "{{path}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps", "min": 0 }, "overrides": [] }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Error rate (5xx share)",
+      "gridPos": { "x": 0, "y": 5, "w": 6, "h": 3 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(taskboard_http_requests_total{job=\"taskboard-api\", status=~\"5..\"}[$__rate_interval])) / sum(rate(taskboard_http_requests_total{job=\"taskboard-api\"}[$__rate_interval]))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 0.01 }, { "color": "red", "value": 0.05 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "p95 latency by route",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, path) (rate(taskboard_http_request_duration_seconds_bucket{job=\"taskboard-api\", path=~\"$path\"}[$__rate_interval])))",
+          "legendFormat": "p95 {{path}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": { "thresholdsStyle": { "mode": "line" } },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.5 } ] }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Errors (req/s) by status",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (status) (rate(taskboard_http_requests_total{job=\"taskboard-api\", status=~\"4..|5..\"}[$__rate_interval]))",
+          "legendFormat": "{{status}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps", "min": 0 }, "overrides": [] }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Host CPU busy % (node_exporter)",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode=\"idle\"}[$__rate_interval])))",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Scrape targets up",
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "up", "legendFormat": "{{job}}" }
+      ],
+      "fieldConfig": { "defaults": { "min": 0, "max": 1, "decimals": 0 }, "overrides": [] }
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>"uid": "taskboard"</dt><dd>stable ID; the URL becomes <code>/d/taskboard</code></dd>
+      <dt>"schemaVersion": 41</dt><dd>the dashboard JSON format version; Grafana upgrades older versions automatically on load</dd>
+      <dt>"refresh": "5s", "time": now-15m</dt><dd>auto-refresh every 5 s and show the last 15 minutes</dd>
+      <dt>templating.list[0] "path"</dt><dd>a <b>variable</b> filled by <code>label_values(taskboard_http_requests_total, path)</code>: a drop-down of routes. <code>includeAll</code> and <code>multi</code> allow "All" and several picks. Panels use it as <code>path=~"$path"</code>.</dd>
+      <dt>"gridPos": {x, y, w, h}</dt><dd>position on a 24-column grid</dd>
+      <dt>panel 1 stat: up{job="taskboard-api"}</dt><dd>value mappings turn 0/1 into red DOWN / green UP</dd>
+      <dt>panel 2: sum by (path) (rate(…[$__rate_interval]))</dt><dd>requests per second per route. <code>$__rate_interval</code> is Grafana's safe window: at least four scrape intervals, and it grows when you zoom out.</dd>
+      <dt>panel 3: 5xx share, unit percentunit</dt><dd>0.45 is shown as 45%; thresholds colour it orange at 1% and red at 5%</dd>
+      <dt>panel 4: histogram_quantile(0.95, sum by (le, path) (…))</dt><dd>p95 latency per route, with a red threshold line at 0.5 s</dd>
+      <dt>panel 5: status=~"4..|5.."</dt><dd>client and server errors per second, split by status code</dd>
+      <dt>panel 6: 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}…)))</dt><dd>CPU busy percent: the share of time the CPUs were <i>not</i> idle</dd>
+      <dt>panel 7: up</dt><dd>every scrape target at a glance</dd>
+    </dl>
+  </div>
+  <div class="note tip"><span class="k">Where dashboard JSON comes from in real life</span><p>Nobody types it from scratch. Build the panel in the UI, then <b>Share → Export → Save to file</b> (or <b>Edit → JSON model</b>), commit that file, and let provisioning load it. For many dashboards, teams generate JSON with tools such as Grafonnet (Jsonnet) or the Grafana Terraform provider.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Run it</div><h2>Start the whole stack with Docker Compose</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Every service in <code>docker-compose.yml</code></li><li>How node_exporter sees the host's <code>/proc</code> and <code>/sys</code></li><li>Building, starting and checking that every target is UP</li></ul></div>
+  <div class="watchrow"><a class="watch" href="real-setups.html">Lesson 5.6 · node exporter</a><a class="watch" href="https://docs.docker.com/compose/compose-file/">Docs · Compose file</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>docker-compose.yml</code>: eight services and three named volumes.</p>
+    <div class="code"><pre><code>name: taskboard-obs
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: taskboard
+      POSTGRES_PASSWORD: taskboard
+      POSTGRES_DB: taskboard
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taskboard"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: ./api
+    image: taskboard-api:obs
+    environment:
+      DATABASE_URL: postgresql://taskboard:taskboard@db:5432/taskboard
+      PROMETHEUS_DISABLE_CREATED_SERIES: "True"   # hide the extra *_created series
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build: ./web
+    image: taskboard-web:obs
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+      - --web.enable-lifecycle          # allows POST /-/reload
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prom-data:/prometheus
+    ports:
+      - "9090:9090"
+
+  node-exporter:
+    image: prom/node-exporter:v1.9.1
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+    volumes:
+      - ./alertmanager:/etc/alertmanager:ro
+    ports:
+      - "9093:9093"
+
+  webhook:
+    image: python:3.12-slim
+    command: ["python", "-u", "/app/receiver.py"]
+    volumes:
+      - ./webhook:/app:ro
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  db-data:
+  prom-data:
+  grafana-data:</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>name: taskboard-obs</dt><dd>the Compose <b>project</b> name; containers become <code>taskboard-obs-api-1</code> and so on</dd>
+      <dt>db.healthcheck: pg_isready</dt><dd>Docker runs this every 5 s; the database counts as "healthy" once Postgres accepts connections</dd>
+      <dt>api.depends_on: db: condition: service_healthy</dt><dd>start the API only after the database is healthy</dd>
+      <dt>build: ./api + image: taskboard-api:obs</dt><dd>build from <code>api/Dockerfile</code> and tag the result with the shared TaskBoard image name</dd>
+      <dt>PROMETHEUS_DISABLE_CREATED_SERIES</dt><dd>stops the Python client from adding an extra <code>*_created</code> timestamp series next to every counter and histogram; they are rarely used and double the output</dd>
+      <dt>ports: "8000:8000"</dt><dd>host port : container port. Change the left number if the port is busy.</dd>
+      <dt>prometheus.command</dt><dd>the config path, keep data 2 days (<code>retention.time</code>), and <code>--web.enable-lifecycle</code> so you can reload config with <code>POST /-/reload</code></dd>
+      <dt>./prometheus:/etc/prometheus:ro</dt><dd>mount your config folder read-only</dd>
+      <dt>prom-data:/prometheus</dt><dd>a named volume for the time-series database, so data survives restarts</dd>
+      <dt>node-exporter --path.procfs / --path.sysfs</dt><dd>read the host's <code>/proc</code> and <code>/sys</code> (mounted at <code>/host/…</code>) instead of the container's own</dd>
+      <dt>mount-points-exclude=…($$|/)</dt><dd>skip pseudo filesystems. <code>$$</code> is an escaped <code>$</code>, because Compose treats a single <code>$</code> as a variable.</dd>
+      <dt>webhook: python:3.12-slim + volume</dt><dd>no build needed; the script is mounted and run with <code>python -u</code> (unbuffered output)</dd>
+      <dt>GF_SECURITY_ADMIN_PASSWORD</dt><dd>Grafana settings can be set as <code>GF_&lt;SECTION&gt;_&lt;KEY&gt;</code> environment variables. admin/admin is for the lab only.</dd>
+      <dt>./grafana/provisioning:/etc/grafana/provisioning:ro</dt><dd>where Grafana looks for provisioning files</dd>
+    </dl>
+  </div>
+  <div class="note careful"><span class="k">node_exporter on macOS</span><p>On a Mac, Docker runs inside a small Linux virtual machine, so node_exporter reports that VM's CPU and memory, not your Mac's. That's fine for learning. On a Linux server the official recommendation is to run node_exporter directly on the host (a systemd service, as in <a href="real-setups.html">lesson 5.6</a>) or as a container with <code>pid: host</code>, <code>network_mode: host</code> and <code>/:/host:ro,rslave</code> plus <code>--path.rootfs=/host</code>.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Build the two TaskBoard images, start everything in the background, and list the containers.</p>
+    <div class="code"><pre><code>docker compose up -d --build
+docker compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Ports}}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>up</dt><dd>create and start all services</dd><dt>-d</dt><dd>"detached": run in the background and give the terminal back</dd><dt>--build</dt><dd>(re)build images that have a <code>build:</code> section</dd><dt>ps --format 'table …'</dt><dd>show service, state and ports as a table</dd></dl>
+    <div class="result"><b>You'll see</b> (the first run downloads about 2 GB of images):<pre><code>SERVICE         STATE     PORTS
+alertmanager    running   0.0.0.0:9093-&gt;9093/tcp
+api             running   0.0.0.0:8000-&gt;8000/tcp
+db              running   5432/tcp
+grafana         running   0.0.0.0:3000-&gt;3000/tcp
+node-exporter   running   9100/tcp
+prometheus      running   0.0.0.0:9090-&gt;9090/tcp
+web             running   0.0.0.0:8080-&gt;80/tcp
+webhook         running</code></pre></div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Check</span>Ask Prometheus' HTTP API for the health of every target.</p>
+    <div class="code"><pre><code>curl -s localhost:9090/api/v1/targets \
+  | jq -r '.data.activeTargets[] | "\(.labels.job)\t\(.health)\t\(.lastError)"'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>/api/v1/targets</dt><dd>the same data as the <b>Status → Targets</b> page, as JSON</dd><dt>jq -r '…'</dt><dd>for each active target print job, health and last error, separated by tabs; <code>-r</code> prints raw text without quotes</dd></dl>
+    <div class="result"><b>You'll see</b> (empty last column = no error):<pre><code>alertmanager	up
+grafana	up
+node	up
+prometheus	up
+taskboard-api	up</code></pre>In the browser, open <a href="http://localhost:9090/targets">localhost:9090/targets</a>: five green <b>UP</b> rows, each with "Last scrape" a few seconds ago.</div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Query</div><h2>Make some traffic, then ask questions with PromQL</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Reading the raw <code>/metrics</code> page</li><li>A load script with three modes: normal, errors, slow</li><li>Nine PromQL queries, from raw counters to p95 latency</li><li>How <code>histogram_quantile</code> really works, and why you sometimes get <code>NaN</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="custom-metrics-promql.html">Lesson 5.3 · PromQL</a><a class="watch" href="monitoring-vs-observability.html">Lesson 5.1 · percentiles</a><a class="watch" href="https://prometheus.io/docs/prometheus/latest/querying/functions/">Docs · PromQL functions</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Use the app once, then read the metrics it exposes.</p>
+    <div class="code"><pre><code>curl -s localhost:8000/healthz
+curl -s -X POST localhost:8000/tasks -H 'Content-Type: application/json' -d '{"title":"write the lab"}'
+curl -s localhost:8000/tasks
+curl -s localhost:8000/metrics | grep '^taskboard_' | head -20</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-X POST … -d '{…}'</dt><dd>send a POST request with a JSON body</dd><dt>-H 'Content-Type: application/json'</dt><dd>tell FastAPI the body is JSON</dd><dt>grep '^taskboard_'</dt><dd>keep only our own metrics (the client also exports <code>python_*</code> and <code>process_*</code>)</dd></dl>
+    <div class="result"><b>You'll see</b> (trimmed):<pre><code>{"status":"ok"}
+{"id":1,"title":"write the lab","done":false}
+[{"id":1,"title":"write the lab","done":false}]
+taskboard_http_requests_total{method="GET",path="/healthz",status="200"} 1.0
+taskboard_http_requests_total{method="POST",path="/tasks",status="201"} 1.0
+taskboard_http_requests_total{method="GET",path="/tasks",status="200"} 1.0
+taskboard_http_request_duration_seconds_bucket{le="0.005",method="POST",path="/tasks"} 0.0
+taskboard_http_request_duration_seconds_bucket{le="0.01",method="POST",path="/tasks"} 0.0
+taskboard_http_request_duration_seconds_bucket{le="0.025",method="POST",path="/tasks"} 1.0
+…
+taskboard_http_request_duration_seconds_bucket{le="+Inf",method="POST",path="/tasks"} 1.0
+taskboard_http_request_duration_seconds_count{method="POST",path="/tasks"} 1.0
+taskboard_http_request_duration_seconds_sum{method="POST",path="/tasks"} 0.011444569972809404</code></pre>The histogram is really three kinds of series: one <code>_bucket</code> per limit (<b>cumulative</b>: "how many took ≤ this long"), a <code>_count</code> and a <code>_sum</code>. The POST took 11 ms, so it is counted in every bucket from <code>0.025</code> upwards. If port 8000 is taken on your machine, use <code>localhost:8080/api/…</code> instead: nginx forwards to the same API.</div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>load.sh</code>: sends about 10–12 requests per second for a chosen time. Make it executable with <code>chmod +x load.sh</code>.</p>
+    <div class="code"><pre><code>#!/usr/bin/env bash
+# Usage: ./load.sh [normal|errors|slow] [seconds]
+#   normal  ~10 req/s of GET/POST /tasks
+#   errors  same, plus one /debug/fail (HTTP 500) per round: about 45% errors
+#   slow    same, plus requests to /debug/slow that take ~0.8 s
+set -euo pipefail
+MODE="${1:-normal}"
+DURATION="${2:-120}"
+API="${API:-http://localhost:8000}"
+END=$((SECONDS + DURATION))
+n=0
+echo "mode=$MODE for ${DURATION}s against $API (Ctrl+C to stop)"
+while [ $SECONDS -lt $END ]; do
+  curl -s -o /dev/null "$API/tasks" &amp;
+  if [ $((n % 5)) -eq 0 ]; then
+    curl -s -o /dev/null -X POST "$API/tasks" \
+      -H 'Content-Type: application/json' -d "{\"title\":\"task $n\"}" &amp;
+  fi
+  case "$MODE" in
+    errors) curl -s -o /dev/null "$API/debug/fail" &amp; ;;
+    slow)   curl -s -o /dev/null "$API/debug/slow?ms=800" &amp; ;;
+  esac
+  n=$((n + 1))
+  sleep 0.1
+done
+wait
+echo "done: $n rounds"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>#!/usr/bin/env bash</dt><dd>run this file with bash</dd>
+      <dt>set -euo pipefail</dt><dd>stop on errors, on unset variables and on failures inside pipes</dd>
+      <dt>MODE="${1:-normal}"</dt><dd>first argument, default <code>normal</code>; <code>DURATION</code> is the second argument, default 120 s</dd>
+      <dt>API="${API:-http://localhost:8000}"</dt><dd>override with <code>API=http://localhost:8080/api ./load.sh</code> if needed</dd>
+      <dt>while [ $SECONDS -lt $END ]</dt><dd><code>SECONDS</code> is bash's built-in "seconds since start" counter</dd>
+      <dt>curl -s -o /dev/null … &amp;</dt><dd>silent request, throw the body away, run in the background so requests overlap like real users</dd>
+      <dt>$((n % 5)) -eq 0</dt><dd>every fifth round also creates a task</dd>
+      <dt>case "$MODE" in errors) … slow) …</dt><dd>add one failing or one slow request per round</dd>
+      <dt>sleep 0.1</dt><dd>about ten rounds per second</dd>
+      <dt>wait</dt><dd>wait for background requests to finish before exiting</dd>
+    </dl>
+  </div>
+  <p>Open a <b>second terminal</b> in the same folder and start normal traffic: <code>./load.sh normal 300</code>. Then open <a href="http://localhost:9090/query">localhost:9090/query</a>, type each query below into the box, press <b>Execute</b>, and switch between the <b>Table</b> and <b>Graph</b> tabs.</p>
+
+  <div class="tbl"><table>
+    <tr><th>#</th><th>Query</th><th>Plain meaning</th><th>Seen in the test run</th></tr>
+    <tr><td>1</td><td><code>taskboard_http_requests_total</code></td><td>Raw counters: total since the app started. Only useful as an input.</td><td>one row per method/path/status</td></tr>
+    <tr><td>2</td><td><code>rate(taskboard_http_requests_total[1m])</code></td><td>Requests per second, per series, averaged over 1 minute</td><td>~9.2 for GET /tasks 200</td></tr>
+    <tr><td>3</td><td><code>sum by (path, status) (rate(taskboard_http_requests_total[1m]))</code></td><td>Same, but collapsed to route + status</td><td>/tasks 200 ≈ 9.2, /tasks 201 ≈ 1.8</td></tr>
+    <tr><td>4</td><td><code>sum(rate(taskboard_http_requests_total{status=~"5.."}[1m])) / sum(rate(taskboard_http_requests_total[1m]))</code></td><td>Share of requests that failed</td><td>0 normally; 0.4545 in errors mode</td></tr>
+    <tr><td>5</td><td><code>histogram_quantile(0.95, sum by (le, path) (rate(taskboard_http_request_duration_seconds_bucket[5m])))</code></td><td>95% of requests on each route were faster than this</td><td>/tasks ≈ 0.020 s; /debug/slow ≈ 0.97 s</td></tr>
+    <tr><td>6</td><td><code>increase(taskboard_tasks_created_total[5m])</code></td><td>Tasks created in the last 5 minutes (a business number)</td><td>grows by ~2 per second of load</td></tr>
+    <tr><td>7</td><td><code>taskboard_http_requests_in_progress</code></td><td>Gauge: requests being handled right now</td><td>0–8 depending on load</td></tr>
+    <tr><td>8</td><td><code>node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes</code></td><td>Share of the machine's memory still free</td><td>a number between 0 and 1</td></tr>
+    <tr><td>9</td><td><code>up == 0</code></td><td>Targets that failed their last scrape</td><td>"Empty query result" = good</td></tr>
+  </table></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>The same queries from the terminal through the HTTP API (handy in scripts).</p>
+    <div class="code"><pre><code>q() { curl -s --data-urlencode "query=$1" localhost:9090/api/v1/query \
+      | jq -c '.data.result[] | {m: .metric, v: .value[1]}'; }
+q 'sum by (path, status) (rate(taskboard_http_requests_total[1m]))'
+q 'histogram_quantile(0.95, sum by (le, path) (rate(taskboard_http_request_duration_seconds_bucket[5m])))'
+q 'job:taskboard_http_errors:ratio_rate1m'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>q() { … }</dt><dd>defines a small shell function called <code>q</code> for this terminal session</dd><dt>--data-urlencode "query=$1"</dt><dd>sends the query safely encoded (PromQL is full of characters URLs don't like)</dd><dt>/api/v1/query</dt><dd>an <b>instant query</b>: one value per series, at "now". <code>/api/v1/query_range</code> returns a graph's worth of points.</dd><dt>.value[1]</dt><dd>each result is <code>[timestamp, "value"]</code>; values come back as strings</dd></dl>
+    <div class="result"><b>Real output</b> while <code>./load.sh errors</code> was running:<pre><code>{"m":{"path":"/tasks","status":"200"},"v":"9.200167275768651"}
+{"m":{"path":"/healthz","status":"200"},"v":"0"}
+{"m":{"path":"/tasks","status":"201"},"v":"1.836397025400462"}
+{"m":{"path":"/debug/fail","status":"500"},"v":"9.218349424534992"}
+{"m":{"path":"/debug/fail"},"v":"0.004755614793777149"}
+{"m":{"path":"/tasks"},"v":"0.020288108721499554"}
+{"m":{"path":"/healthz"},"v":"NaN"}
+{"m":{"__name__":"job:taskboard_http_errors:ratio_rate1m","job":"taskboard-api"},"v":"0.4544642857142857"}</code></pre></div>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 320" role="img" aria-label="Cumulative histogram buckets for 1000 requests and how histogram_quantile finds the 950th request between the 0.5 and 1 second buckets and interpolates 0.6 seconds">
+      <text x="20" y="22" class="d-th">CUMULATIVE BUCKETS · 1,000 REQUESTS IN THE WINDOW</text>
+      <line x1="60" y1="240" x2="680" y2="240" class="d-line"/>
+      <rect x="70" y="141" width="62" height="99" rx="4" class="d-soft"/><text x="101" y="134" text-anchor="middle" class="d-tm">520</text><text x="101" y="258" text-anchor="middle" class="d-tm">≤0.01</text>
+      <rect x="156" y="73" width="62" height="167" rx="4" class="d-soft"/><text x="187" y="66" text-anchor="middle" class="d-tm">880</text><text x="187" y="258" text-anchor="middle" class="d-tm">≤0.05</text>
+      <rect x="242" y="65" width="62" height="175" rx="4" class="d-soft"/><text x="273" y="58" text-anchor="middle" class="d-tm">920</text><text x="273" y="258" text-anchor="middle" class="d-tm">≤0.1</text>
+      <rect x="328" y="62" width="62" height="178" rx="4" class="d-soft"/><text x="359" y="55" text-anchor="middle" class="d-tm">935</text><text x="359" y="258" text-anchor="middle" class="d-tm">≤0.25</text>
+      <rect x="414" y="61" width="62" height="179" rx="4" class="d-fill"/><text x="445" y="54" text-anchor="middle" class="d-th">940</text><text x="445" y="258" text-anchor="middle" class="d-tm">≤0.5</text>
+      <rect x="500" y="52" width="62" height="188" rx="4" class="d-fill"/><text x="531" y="45" text-anchor="middle" class="d-th">990</text><text x="531" y="258" text-anchor="middle" class="d-tm">≤1</text>
+      <rect x="586" y="50" width="62" height="190" rx="4" class="d-soft"/><text x="617" y="43" text-anchor="middle" class="d-tm">1000</text><text x="617" y="258" text-anchor="middle" class="d-tm">≤+Inf</text>
+      <line x1="60" y1="59" x2="680" y2="59" class="d-bad d-dash"/>
+      <text x="64" y="50" class="d-ts">rank 950 (95% of 1,000)</text>
+      <text x="20" y="286" class="d-t">The 950th request is between bucket 0.5 s (940) and bucket 1 s (990). Assume an even spread inside:</text>
+      <text x="20" y="306" class="d-tb">p95 ≈ 0.5 + (950 − 940) / (990 − 940) × (1 − 0.5) = 0.6 s</text>
+    </svg>
+    <figcaption>How <code>histogram_quantile</code> estimates p95. It only knows the bucket counts, so the answer is an interpolation inside one bucket: it can never be more precise than your bucket limits. That is why the slow test showed "944.9ms" when the real sleeps were 640–960 ms: everything between 0.5 and 1 s looks the same to it.</figcaption>
+  </figure>
+
+  <div class="note careful"><span class="k">Three PromQL traps you just met</span><ul>
+    <li><b>NaN</b>: <code>/healthz</code> got no requests in the window, so its rate is 0/0. Filter with <code>… &gt; 0</code> or ignore it.</li>
+    <li><b>rate() needs at least two samples</b>: with a 5 s scrape, <code>[1m]</code> is safe; with a 1-minute scrape, <code>[1m]</code> returns nothing. Rule of thumb: window ≥ 4 × scrape interval (Grafana's <code>$__rate_interval</code> does this for you).</li>
+    <li><b>Rate first, then sum</b>: always <code>sum(rate(x[5m]))</code>, never <code>rate(sum(x)[5m])</code>. Summing raw counters across restarts hides resets and gives wrong rates.</li>
+  </ul></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Break it</div><h2>Make an alert fire, then make it resolve</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Experiment A: a high error rate, from pending to firing to resolved</li><li>Experiment B: the API goes down, and inhibition</li><li>Experiment C: slow responses and the p95 alert</li><li>Silences, and reloading config without a restart</li></ul></div>
+  <div class="watchrow"><a class="watch" href="pushgateway-alertmanager.html">Lesson 5.4 · alerts end to end</a><a class="watch" href="https://prometheus.io/docs/alerting/latest/clients/">Docs · sending alerts</a></div>
+
+  <p>Keep three windows open: a terminal following the webhook (<code>docker compose logs -f webhook</code>), the Prometheus alerts page <a href="http://localhost:9090/alerts">localhost:9090/alerts</a>, and the Alertmanager page <a href="http://localhost:9093">localhost:9093</a>.</p>
+
+  <h3><span class="dot"></span>Experiment A: high error rate</h3>
+  <ol class="steps">
+    <li><b>Start the follower.</b> In terminal 1: <code>docker compose logs -f --no-log-prefix webhook</code>. It prints <code>webhook receiver listening on :5001</code> and waits.</li>
+    <li><b>Cause errors.</b> In terminal 2: <code>./load.sh errors 170</code>. About 45% of requests now return HTTP 500.</li>
+    <li><b>Watch pending.</b> Within ~15 s the alerts page shows <code>TaskBoardHighErrorRate</code> in yellow <b>Pending</b>. The <code>for: 1m</code> clock is running.</li>
+    <li><b>Watch firing.</b> About a minute later it turns red <b>Firing</b>. Alertmanager's page now lists it under the group <code>alertname="TaskBoardHighErrorRate", job="taskboard-api"</code>.</li>
+    <li><b>Read the notification</b> in terminal 1 (real output below).</li>
+    <li><b>Let the load finish.</b> When <code>load.sh</code> prints <code>done</code>, the ratio falls to 0 within a minute, the alert becomes inactive, and a <b>RESOLVED</b> line appears at the next group interval.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Watch</span>Check the state from the terminal while you wait.</p>
+    <div class="code"><pre><code>curl -s localhost:9090/api/v1/alerts | jq -c '.data.alerts[] | {n: .labels.alertname, s: .state, since: .activeAt}'
+curl -s localhost:9093/api/v2/alerts | jq -c '.[] | {n: .labels.alertname, st: .status.state, inh: .status.inhibitedBy}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>:9090/api/v1/alerts</dt><dd>Prometheus' view: every pending or firing alert and since when</dd><dt>:9093/api/v2/alerts</dt><dd>Alertmanager's view: active, suppressed (silenced or inhibited) and by what</dd></dl>
+    <div class="result"><b>Real output</b> from the test run:<pre><code>{"n":"TaskBoardHighErrorRate","s":"firing","since":"2026-12-05T01:15:52.936008925Z"}
+
+# docker compose logs webhook
+webhook receiver listening on :5001
+
+[01:17:07] group status=firing receiver=lab-webhook
+  FIRING   TaskBoardHighErrorRate   severity=warning summary=TaskBoard 5xx ratio is 45.45%
+
+[01:20:07] group status=resolved receiver=lab-webhook
+  RESOLVED TaskBoardHighErrorRate   severity=warning summary=TaskBoard 5xx ratio is 45.28%</code></pre>Notice the resolved message still says "45.28%": annotations are frozen at the last firing evaluation. Write resolved-friendly text, or template on <code>.Status</code> in a real receiver.</div>
+  </div>
+
+  <h3><span class="dot"></span>Experiment B: the API goes down</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Stop the API container, wait for the page, then start it again.</p>
+    <div class="code"><pre><code>docker compose stop api      # up{job="taskboard-api"} becomes 0 at the next scrape
+# ... wait about 45 seconds, watch terminal 1 ...
+docker compose start api     # scrapes succeed again</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>stop</dt><dd>stops the container but keeps it, so <code>start</code> brings back the same one</dd><dt>about 45 s</dt><dd>up to 5 s until the next failed scrape + <code>for: 30s</code> + up to 15 s until the next rule evaluation; critical alerts use <code>group_wait: 0s</code></dd></dl>
+    <div class="result"><b>Real timings:</b> stopped at 01:20:22, FIRING printed at 01:21:07 (45 s), started again at about 01:21:10, RESOLVED printed at 01:22:07.<pre><code>[01:21:07] group status=firing receiver=lab-webhook
+  FIRING   TaskBoardApiDown         severity=critical summary=TaskBoard API target api:8000 is down
+
+[01:22:07] group status=resolved receiver=lab-webhook
+  RESOLVED TaskBoardApiDown         severity=critical summary=TaskBoard API target api:8000 is down</code></pre></div>
+  </div>
+  <p><b>Try inhibition:</b> start <code>./load.sh errors 240</code>, wait until <code>TaskBoardHighErrorRate</code> fires, then <code>docker compose stop api</code>. When <code>TaskBoardApiDown</code> fires, the Alertmanager API shows the error-rate alert with <code>"st":"suppressed"</code> and the ApiDown fingerprint in <code>inhibitedBy</code>: one root cause, one page. (Because the error alert was already notified before the API went down, you'll see no new message for it until it resolves.)</p>
+
+  <h3><span class="dot"></span>Experiment C: slow responses</h3>
+  <p>Run <code>./load.sh slow 120</code>. One request per round hits <code>/debug/slow</code>, which sleeps about 0.8 s. In the test run the alert fired about 90 seconds after the load started:</p>
+  <pre><code>[01:23:52] group status=firing receiver=lab-webhook
+  FIRING   TaskBoardSlowP95         severity=warning summary=TaskBoard p95 latency is 944.9ms</code></pre>
+  <p>Note this alert covers the whole job. The healthy <code>/tasks</code> route still had a p95 of 17 ms; one slow route pulled the job's p95 over the line. In real life you would alert per route (<code>sum by (job, path, le)</code>) or exclude known-slow endpoints.</p>
+
+  <h3><span class="dot"></span>Silence an alert during maintenance</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create a 30-minute silence with <code>amtool</code> inside the Alertmanager container, list it, and remove it.</p>
+    <div class="code"><pre><code>am() { docker compose exec -T alertmanager amtool --alertmanager.url=http://localhost:9093 "$@"; }
+am silence add alertname=TaskBoardSlowP95 --duration=30m --author=me --comment="load test"
+am silence query
+am silence expire $(am silence query -q)</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>am() { … "$@"; }</dt><dd>a small shell function so you don't retype the long prefix; <code>-T</code> stops Docker adding terminal control characters to the output, which would break <code>$( … )</code></dd><dt>--alertmanager.url</dt><dd>which Alertmanager to talk to</dd><dt>silence add alertname=…</dt><dd>a matcher; every alert with those labels is muted</dd><dt>--duration=30m</dt><dd>silences always expire; you can't forget them forever</dd><dt>--author / --comment</dt><dd>who and why, shown in the UI. Teams require a ticket link here.</dd><dt>silence query -q</dt><dd>prints only the silence IDs, which <code>silence expire</code> takes</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>e6d7fa7d-8562-4578-a361-cbcf9949f471
+ID                                    Matchers                      Ends At                  Created By  Comment
+e6d7fa7d-8562-4578-a361-cbcf9949f471  alertname="TaskBoardSlowP95"  2026-12-05 02:22:08 UTC  me          load test</code></pre>After <code>expire</code>, <code>silence query</code> prints only the header row. The same silence appears under <b>Silences</b> in the Alertmanager UI, where you can also create one from an alert with one click.</div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>After editing <code>prometheus.yml</code> or a rule file, reload Prometheus without restarting it.</p>
+    <div class="code"><pre><code>curl -s -X POST -o /dev/null -w 'reload %{http_code}\n' localhost:9090/-/reload</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>/-/reload</dt><dd>re-reads config and rules; only enabled because of <code>--web.enable-lifecycle</code></dd><dt>-w 'reload %{http_code}\n'</dt><dd>print just the HTTP status</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>reload 200</code>. A broken file gives a 500 and Prometheus keeps the old config; <code>docker compose logs prometheus</code> shows why. Alertmanager reloads the same way at <code>localhost:9093/-/reload</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Look at it</div><h2>Open the provisioned dashboard in Grafana</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Logging in and finding the dashboard</li><li>Reading each panel during the experiments</li><li>Checking provisioning through Grafana's API</li><li>Changing the dashboard the "as code" way</li></ul></div>
+  <div class="watchrow"><a class="watch" href="grafana.html">Lesson 5.5 · dashboards &amp; variables</a></div>
+
+  <ol class="steps">
+    <li><b>Log in.</b> Open <a href="http://localhost:3000">localhost:3000</a>, user <code>admin</code>, password <code>admin</code>. Grafana asks you to change the password; you may click <b>Skip</b> in the lab.</li>
+    <li><b>Find the data source.</b> <b>Connections → Data sources</b> shows <b>Prometheus</b>. Open it: a banner says it was added by config and can't be modified in the UI. Scroll down and click <b>Test</b>: "Successfully queried the Prometheus API."</li>
+    <li><b>Open the dashboard.</b> <b>Dashboards → TaskBoard → TaskBoard API</b> (or go straight to <code>localhost:3000/d/taskboard</code>).</li>
+    <li><b>Run traffic.</b> <code>./load.sh errors 120</code>: the request-rate panel shows <code>/debug/fail</code>, the error-rate stat turns red at ~45%, the errors panel shows a <code>500</code> line.</li>
+    <li><b>Stop the API.</b> The <b>API up</b> stat turns red DOWN after the next scrape, and "Scrape targets up" drops one line to 0.</li>
+    <li><b>Use the variable.</b> Pick only <code>/tasks</code> in the <b>Route</b> drop-down: the rate and p95 panels redraw for that route only.</li>
+    <li><b>Explore a panel.</b> Hover a panel, press <kbd>e</kbd> to edit, and look at the query. Grafana warns that the dashboard is provisioned and can't be saved; use <b>Export → Export as JSON</b> to copy your change into <code>grafana/dashboards/taskboard.json</code>. Within 30 s Grafana loads the new file.</li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">Check</span>Confirm provisioning from the terminal using Grafana's HTTP API.</p>
+    <div class="code"><pre><code>curl -s -u admin:admin localhost:3000/api/health
+curl -s -u admin:admin localhost:3000/api/datasources | jq -c '.[] | {name, uid, url, isDefault}'
+curl -s -u admin:admin 'localhost:3000/api/search?query=TaskBoard' | jq -c '.[] | {uid, title, folderTitle}'
+curl -s -u admin:admin localhost:3000/api/datasources/uid/prometheus/health | jq -c .</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-u admin:admin</dt><dd>basic authentication with the lab login</dd><dt>/api/health</dt><dd>Grafana's own health and version</dd><dt>/api/datasources</dt><dd>every data source; ours must have <code>uid: prometheus</code></dd><dt>/api/search?query=</dt><dd>finds dashboards and folders by name</dd><dt>/api/datasources/uid/…/health</dt><dd>the same as the <b>Test</b> button</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>{
+  "database": "ok",
+  "version": "12.1.0",
+  "commit": "ccd7b6ce7ea6184b8c7eb1de044174147dd9a648"
+}
+{"name":"Prometheus","uid":"prometheus","url":"http://prometheus:9090","isDefault":true}
+{"uid":"bg6b7667icni8d","title":"TaskBoard","folderTitle":null}
+{"uid":"taskboard","title":"TaskBoard API","folderTitle":"TaskBoard"}
+{"details":{"application":"Prometheus","features":{"rulerApiEnabled":false}},"message":"Successfully queried the Prometheus API.","status":"OK"}</code></pre>The first search hit is the folder (its uid is random), the second is the dashboard with the fixed uid from the JSON.</div>
+  </div>
+  <div class="note tip"><span class="k">Grafana alerting vs Prometheus alerting</span><p>Grafana can also evaluate alerts itself (<a href="grafana.html">lesson 5.5</a>). A common rule: keep paging alerts in Prometheus rules (versioned, unit-tested, still work when Grafana is down) and use Grafana alerts for data sources Prometheus can't see, such as SQL or logs.</p></div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Finish</div><h2>Troubleshooting, checklist, clean-up and stretch goals</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The problems you are most likely to hit, and fixes</li><li>The "done when" checklist</li><li>Removing everything</li><li>Six ways to take the lab further</li></ul></div>
+
+  <h3><span class="dot"></span>Troubleshooting</h3>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr>
+    <tr><td><code>Bind for 0.0.0.0:3000 failed: port is already allocated</code>, or <code>curl localhost:8000</code> answers with someone else's app</td><td>Another program uses that port (dev servers love 3000 and 8000)</td><td>Change the host side in Compose, e.g. <code>"3001:3000"</code>; for the API use <code>localhost:8080/api</code> or <code>API=http://localhost:8001 ./load.sh</code></td></tr>
+    <tr><td>promtool or amtool: <code>path '…' does not exist</code></td><td>The folder isn't shared with the Docker VM (Colima and Docker Desktop share your home folder, not <code>/tmp</code>)</td><td>Keep the lab under <code>~/</code>, or add the folder in Docker Desktop → Settings → Resources → File sharing</td></tr>
+    <tr><td>Prometheus exits; log says <code>field tests not found in type rulefmt.RuleGroups</code></td><td>The test file is inside <code>rules/</code> and matched by <code>*.yml</code></td><td>Move tests to <code>prometheus/tests/</code></td></tr>
+    <tr><td>Target <code>taskboard-api</code> is DOWN: <code>connection refused</code></td><td>API container crashed or is still starting</td><td><code>docker compose logs api</code>; usually Postgres wasn't ready or a typo in <code>main.py</code></td></tr>
+    <tr><td>Target DOWN: <code>no such host</code></td><td>Wrong target name</td><td>Use the Compose service name (<code>api:8000</code>), not <code>localhost</code>: inside a container, localhost is the container itself</td></tr>
+    <tr><td>Query returns nothing</td><td>No traffic yet, a typo, or a window shorter than two scrapes</td><td>Run <code>load.sh</code>; check the metric name on <code>/metrics</code>; use <code>[1m]</code> or more</td></tr>
+    <tr><td><code>histogram_quantile</code> returns NaN or one flat value</td><td>No requests on that route, or <code>le</code> dropped from <code>sum by</code></td><td>Keep <code>le</code>: <code>sum by (le, path)</code></td></tr>
+    <tr><td>Alert fires in Prometheus, webhook prints nothing</td><td>Alertmanager not reachable, wrong URL, or waiting for <code>group_wait</code></td><td>Status → Runtime &amp; build info lists Alertmanagers; <code>docker compose logs alertmanager</code> shows "Notify … failed"</td></tr>
+    <tr><td>Grafana panels say "No data"; dashboard missing</td><td>Data source uid mismatch or provisioning error</td><td><code>docker compose logs grafana | grep -i provision</code>. The two "no such file or directory" lines for <code>plugins</code> and <code>alerting</code> folders are harmless.</td></tr>
+    <tr><td>Changes to <code>prometheus.yml</code> ignored</td><td>Not reloaded</td><td><code>curl -X POST localhost:9090/-/reload</code></td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Done when</h3>
+  <ul>
+    <li>☐ <code>promtool check config</code>, <code>promtool test rules</code> and <code>amtool check-config</code> all print SUCCESS.</li>
+    <li>☐ <code>docker compose ps</code> shows 8 running services; Targets page shows 5 UP.</li>
+    <li>☐ You can explain what each of the nine queries in chapter 9 returns.</li>
+    <li>☐ The webhook printed FIRING and RESOLVED for <code>TaskBoardHighErrorRate</code>.</li>
+    <li>☐ Stopping the API fired <code>TaskBoardApiDown</code>, and starting it resolved it.</li>
+    <li>☐ The <b>TaskBoard API</b> dashboard shows live rate, p95, error rate and up.</li>
+    <li>☐ You created and expired a silence.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Clean up</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Stop and delete all containers, the network and the three data volumes, then the two images you built.</p>
+    <div class="code"><pre><code>docker compose down -v
+docker image rm taskboard-api:obs taskboard-web:obs</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>down</dt><dd>stops and removes the project's containers and network</dd><dt>-v</dt><dd>also deletes the named volumes (Prometheus data, Grafana data, Postgres data). Leave it off to keep history.</dd><dt>image rm</dt><dd>removes the locally built images; the downloaded Prometheus/Grafana images stay cached (remove with <code>docker image prune -a</code> if you need the space)</dd></dl>
+    <div class="result"><b>You'll see</b> lines ending in:<pre><code> Volume taskboard-obs_prom-data Removed
+ Volume taskboard-obs_db-data Removed
+ Volume taskboard-obs_grafana-data Removed
+ Network taskboard-obs_default Removed</code></pre></div>
+  </div>
+
+  <h3><span class="dot"></span>Stretch goals</h3>
+  <ol>
+    <li><b>Database metrics:</b> add <code>prometheuscommunity/postgres-exporter</code> with <code>DATA_SOURCE_NAME</code>, scrape it, and graph <code>pg_stat_database_numbackends</code>.</li>
+    <li><b>Black-box checks:</b> add <code>prom/blackbox-exporter</code> and probe <code>http://web:80</code> from outside the app, the way a user would. Alert on <code>probe_success == 0</code>.</li>
+    <li><b>SLO burn-rate alert:</b> with a 99.9% availability target, page when the 1-hour <i>and</i> 5-minute error ratios are both above 14.4 × 0.001 (the multi-window, multi-burn-rate pattern from the Google SRE workbook).</li>
+    <li><b>Slack:</b> replace the webhook receiver with <code>slack_configs</code>, keeping the URL in a file mounted from a secret.</li>
+    <li><b>Kubernetes:</b> install the <code>kube-prometheus-stack</code> Helm chart on KIND, deploy the <code>taskboard</code> chart, and scrape it with a <code>ServiceMonitor</code> instead of <code>static_configs</code> (<a href="real-setups.html">lesson 5.6</a> and <a href="../helm/index.html">the Helm topic</a>).</li>
+    <li><b>Long-term storage:</b> add <code>remote_write</code> to send samples to a Grafana Mimir, Thanos or VictoriaMetrics container, and query a week of data.</li>
+  </ol>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Walk me through how you'd monitor a new service." Instrument the four <b>golden signals</b> (latency as a histogram, traffic, errors, saturation), expose <code>/metrics</code>, add it to service discovery, write recording rules for the expensive queries, alert on user-facing symptoms with a <code>for</code> window and unit tests, route by severity in Alertmanager with inhibition, and ship a provisioned dashboard from Git. Then mention cardinality limits and how you'd keep Prometheus itself healthy (retention, <code>up</code> of Prometheus, remote storage).</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>This lab has no videos of its own. It puts the topic's lessons into practice and follows the official documentation for every file. Below, each lesson and doc set is mapped to the lab chapters that use it.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>6 lessons · 4 official doc sets</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Lesson 5.1 · Monitoring, observability &amp; Prometheus architecture</b><small>monitoring-vs-observability.html · used in chapters 1, 4, 9</small></span></summary>
+    <div class="vbody">
+      <p>Metrics, logs and traces; why p95/p99 matter more than averages; how Prometheus pulls, stores and evaluates.</p>
+      <p class="vk">Key takeaways used here</p>
+      <ul><li>Pull model and the free <code>up</code> series.</li><li>Percentiles show what slow users feel; averages hide them.</li></ul>
+      <div class="tbl"><table><tr><th>Lab part</th><th>What it relies on</th></tr>
+        <tr><td><a href="#ch1">ch 1</a></td><td>The architecture diagram: targets, server, Alertmanager, Grafana</td></tr>
+        <tr><td><a href="#ch4">ch 4</a></td><td>Scrape, job, instance, pull vs push</td></tr>
+        <tr><td><a href="#ch9">ch 9</a></td><td>p95 latency and what it means</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Lesson 5.2 · Install, instrument, discover &amp; export</b><small>prometheus-setup.html · used in chapters 2, 3, 4, 8</small></span></summary>
+    <div class="vbody">
+      <p>Running Prometheus, adding a client library to an app, service discovery and exporters.</p>
+      <div class="tbl"><table><tr><th>Lab part</th><th>What it relies on</th></tr>
+        <tr><td><a href="#ch3">ch 3</a></td><td>Instrumenting a Python app with prometheus-client</td></tr>
+        <tr><td><a href="#ch4">ch 4</a></td><td><code>scrape_configs</code>, static targets, the note on service discovery</td></tr>
+        <tr><td><a href="#ch8">ch 8</a></td><td>node_exporter as the standard machine exporter</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c3)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>Lesson 5.3 · Custom metrics &amp; PromQL</b><small>custom-metrics-promql.html · used in chapters 3, 5, 9</small></span></summary>
+    <div class="vbody">
+      <p>Counters, gauges, histograms and summaries, then PromQL selectors, functions and aggregation.</p>
+      <div class="tbl"><table><tr><th>Lab part</th><th>What it relies on</th></tr>
+        <tr><td><a href="#ch3">ch 3</a></td><td>Choosing counter vs gauge vs histogram; bucket choice</td></tr>
+        <tr><td><a href="#ch5">ch 5</a></td><td><code>rate</code>, <code>sum by</code>, regex matchers, <code>histogram_quantile</code> in rules</td></tr>
+        <tr><td><a href="#ch9">ch 9</a></td><td>Nine queries and the three traps</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c4)">
+    <summary><span class="vnum">4</span><span class="vtitle"><b>Lesson 5.4 · Pushgateway &amp; Alertmanager</b><small>pushgateway-alertmanager.html · used in chapters 5, 6, 10</small></span></summary>
+    <div class="vbody">
+      <p>Alert rules, Alertmanager routing, receivers and notifications. (The Pushgateway part is not needed here: TaskBoard is a long-running service, so it is scraped, not pushed.)</p>
+      <div class="tbl"><table><tr><th>Lab part</th><th>What it relies on</th></tr>
+        <tr><td><a href="#ch5">ch 5</a></td><td>Alert rule fields and the <code>for</code> clause</td></tr>
+        <tr><td><a href="#ch6">ch 6</a></td><td>Routes, receivers, grouping timers, inhibition</td></tr>
+        <tr><td><a href="#ch10">ch 10</a></td><td>Seeing pending, firing and resolved; silences</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c5)">
+    <summary><span class="vnum">5</span><span class="vtitle"><b>Lesson 5.5 · Grafana: data sources, dashboards &amp; alerts</b><small>grafana.html · used in chapters 7, 11</small></span></summary>
+    <div class="vbody">
+      <p>Installing Grafana, adding Prometheus, building panels, dashboard variables and Grafana alerting.</p>
+      <div class="tbl"><table><tr><th>Lab part</th><th>What it relies on</th></tr>
+        <tr><td><a href="#ch7">ch 7</a></td><td>The same data source and panels, but as provisioned files</td></tr>
+        <tr><td><a href="#ch11">ch 11</a></td><td>Navigating dashboards, variables, exporting JSON</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c6)">
+    <summary><span class="vnum">6</span><span class="vtitle"><b>Lesson 5.6 · Real setups: Ubuntu, Kubernetes on AWS, vs Zabbix</b><small>real-setups.html · used in chapters 8, 12</small></span></summary>
+    <div class="vbody">
+      <p>Prometheus, node_exporter and Grafana as systemd services and on Kubernetes.</p>
+      <div class="tbl"><table><tr><th>Lab part</th><th>What it relies on</th></tr>
+        <tr><td><a href="#ch8">ch 8</a></td><td>Running node_exporter on a real host vs in a container</td></tr>
+        <tr><td><a href="#ch12">ch 12</a></td><td>Stretch goal: kube-prometheus-stack and ServiceMonitor</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c7)">
+    <summary><span class="vnum">7</span><span class="vtitle"><b>Official documentation</b><small>prometheus.io · grafana.com · prometheus.github.io · docs.docker.com</small></span></summary>
+    <div class="vbody">
+      <p>Every file was written against the current docs and run on the versions listed in chapter 1.</p>
+      <div class="tbl"><table><tr><th>Doc</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://prometheus.io/docs/prometheus/latest/configuration/configuration/">Configuration</a></td><td><code>global</code>, <code>scrape_configs</code>, <code>alerting</code>, <code>rule_files</code></td><td><a href="#ch4">4</a></td></tr>
+        <tr><td><a href="https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/">Alerting rules</a></td><td><code>for</code>, labels, annotation templates</td><td><a href="#ch5">5</a></td></tr>
+        <tr><td><a href="https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/">Unit testing rules</a></td><td><code>input_series</code>, <code>alert_rule_test</code>, expanding notation</td><td><a href="#ch5">5</a></td></tr>
+        <tr><td><a href="https://prometheus.io/docs/practices/rules/">Recording rule naming</a></td><td><code>level:metric:operations</code></td><td><a href="#ch5">5</a></td></tr>
+        <tr><td><a href="https://prometheus.io/docs/alerting/latest/configuration/">Alertmanager config</a></td><td>route, receivers, <code>webhook_config</code>, <code>inhibit_rules</code></td><td><a href="#ch6">6</a></td></tr>
+        <tr><td><a href="https://prometheus.io/docs/practices/histograms/">Histograms and summaries</a></td><td>bucket choice, quantile error</td><td><a href="#ch9">9</a></td></tr>
+        <tr><td><a href="https://grafana.com/docs/grafana/latest/administration/provisioning/">Grafana provisioning</a></td><td>data source and dashboard provider files</td><td><a href="#ch7">7</a></td></tr>
+        <tr><td><a href="https://prometheus.github.io/client_python/">client_python</a></td><td>metric types, exposition, disabling <code>_created</code></td><td><a href="#ch3">3</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Alertmanager</dt><dd>The service that groups, routes, silences and inhibits alerts sent by Prometheus, then notifies receivers.</dd>
+    <dt>Alerting rule</dt><dd>A PromQL query evaluated on a schedule; matching series that stay true for <code>for</code> become firing alerts.</dd>
+    <dt>Annotation</dt><dd>Human-readable text on an alert (summary, description, runbook link). Not used for routing.</dd>
+    <dt>Bucket</dt><dd>One "≤ limit" counter of a histogram, labelled <code>le</code>.</dd>
+    <dt>Cardinality</dt><dd>The number of distinct time series; driven by label values.</dd>
+    <dt>Counter</dt><dd>A metric that only increases (resets on restart). Read with <code>rate()</code> or <code>increase()</code>.</dd>
+    <dt>Docker Compose</dt><dd>A tool that starts several containers from one YAML file.</dd>
+    <dt>Exporter</dt><dd>A program that translates another system's stats into Prometheus metrics (node_exporter, postgres-exporter).</dd>
+    <dt>for</dt><dd>How long an alert condition must stay true before firing. Until then the alert is pending.</dd>
+    <dt>Gauge</dt><dd>A metric that can go up and down.</dd>
+    <dt>group_wait / group_interval / repeat_interval</dt><dd>Alertmanager timers: wait before the first message, wait between updates to a group, wait before repeating a still-firing alert.</dd>
+    <dt>Histogram</dt><dd>A metric that counts observations in buckets, plus <code>_sum</code> and <code>_count</code>.</dd>
+    <dt>histogram_quantile</dt><dd>PromQL function that estimates a percentile from bucket rates.</dd>
+    <dt>Inhibition</dt><dd>Muting some alerts while another, more important alert fires.</dd>
+    <dt>Instance / job</dt><dd>A single scrape target address / a group of targets doing the same job.</dd>
+    <dt>Label</dt><dd>A key="value" pair that identifies a series.</dd>
+    <dt>Middleware</dt><dd>Code that runs around every request in a web framework.</dd>
+    <dt>p95</dt><dd>The 95th percentile: 95% of requests were faster than this value.</dd>
+    <dt>PromQL</dt><dd>Prometheus' query language.</dd>
+    <dt>Provisioning</dt><dd>Configuring Grafana from files at start-up instead of by clicking.</dd>
+    <dt>rate()</dt><dd>Per-second average increase of a counter over a time window.</dd>
+    <dt>Receiver</dt><dd>An Alertmanager destination: webhook, Slack, email, PagerDuty…</dd>
+    <dt>Recording rule</dt><dd>A rule that saves a query result as a new series.</dd>
+    <dt>Scrape</dt><dd>One HTTP GET of a target's <code>/metrics</code> page.</dd>
+    <dt>Silence</dt><dd>A time-limited mute for alerts matching certain labels.</dd>
+    <dt>Time series</dt><dd>A metric name plus labels, with a list of timestamped values.</dd>
+    <dt>up</dt><dd>Series Prometheus writes for every target: 1 if the last scrape worked, 0 if not.</dd>
+    <dt>Webhook</dt><dd>An HTTP POST sent to a URL when something happens.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Your counter is named <code>taskboard_http_requests</code> in Python. What name do you query in Prometheus, and why?</summary><div><p><code>taskboard_http_requests_total</code>. The Python client appends <code>_total</code> to counters, following the OpenMetrics naming rule.</p></div></details>
+  <details class="q"><summary>Why do the labels use the route template (<code>/tasks/{id}</code>) instead of the real URL?</summary><div><p>Each distinct label value is a new time series. Real URLs with IDs create unbounded cardinality, which eats Prometheus memory and can crash it. Templates give a small fixed set.</p></div></details>
+  <details class="q"><summary>What command checks <code>prometheus.yml</code> and its rules without installing Prometheus?</summary><div><p><code>docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" --entrypoint promtool prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml</code>. For tests: <code>promtool test rules</code>; for Alertmanager: <code>amtool check-config</code>.</p></div></details>
+  <details class="q"><summary>Write the PromQL for the share of 5xx responses over the last 5 minutes.</summary><div><p><code>sum(rate(taskboard_http_requests_total{status=~"5.."}[5m])) / sum(rate(taskboard_http_requests_total[5m]))</code></p></div></details>
+  <details class="q"><summary>Write the PromQL for p95 latency per route. Which label must you keep, and why?</summary><div><p><code>histogram_quantile(0.95, sum by (le, path) (rate(taskboard_http_request_duration_seconds_bucket[5m])))</code>. You must keep <code>le</code>, because the function needs the bucket limits to interpolate.</p></div></details>
+  <details class="q"><summary>Buckets: ≤0.5 s has 940, ≤1 s has 990, total 1,000. What p95 does Prometheus report?</summary><div><p>The 950th request is in the 0.5–1 s bucket: 0.5 + (950 − 940)/(990 − 940) × 0.5 = 0.6 s. The true value could be anywhere in that bucket.</p></div></details>
+  <details class="q"><summary>An alert has <code>for: 30s</code> and the API is stopped. Why does the notification take about 45 s?</summary><div><p>Up to one scrape interval (5 s) until <code>up</code> becomes 0, then 30 s of <code>for</code>, then up to one evaluation interval (15 s) until the rule notices, plus Alertmanager's <code>group_wait</code> (0 s for critical here).</p></div></details>
+  <details class="q"><summary>What is the difference between <code>group_wait</code>, <code>group_interval</code> and <code>repeat_interval</code>?</summary><div><p><code>group_wait</code>: delay before the first notification of a new group, to batch alerts. <code>group_interval</code>: minimum gap before sending changes (new or resolved alerts) to an existing group. <code>repeat_interval</code>: how often to re-send an unchanged, still-firing group.</p></div></details>
+  <details class="q"><summary>The API is down and you get two pages: ApiDown and HighErrorRate. How do you get only one?</summary><div><p>An Alertmanager <code>inhibit_rules</code> entry with <code>source_matchers: alertname="TaskBoardApiDown"</code>, <code>target_matchers</code> for the error and latency alerts, and <code>equal: ["job"]</code>.</p></div></details>
+  <details class="q"><summary>You edited a rule file. How do you apply it without restarting, and how do you know it worked?</summary><div><p><code>curl -X POST localhost:9090/-/reload</code> (needs <code>--web.enable-lifecycle</code>). A 200 means success; a 500 means Prometheus kept the old config, and <code>docker compose logs prometheus</code> shows the error. The Rules page shows the new rules.</p></div></details>
+  <details class="q"><summary>Why does the lab keep the Grafana data source and dashboard in files instead of creating them in the UI?</summary><div><p>Files survive container re-creation, can be reviewed in Git, and give every environment the same dashboards. The fixed data source <code>uid</code> keeps panel links stable.</p></div></details>
+  <details class="q"><summary>A target shows DOWN with "no such host". What is wrong?</summary><div><p>The target address can't be resolved. Inside Compose, use the service name (<code>api:8000</code>). <code>localhost</code> inside the Prometheus container means the Prometheus container itself.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://prometheus.io/docs/prometheus/latest/configuration/configuration/">Prometheus configuration</a><small>prometheus.io · official docs</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/">Alerting rules</a><small>prometheus.io · official docs</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/">Recording rules</a><small>prometheus.io · official docs</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/">Unit testing for rules</a><small>prometheus.io · official docs · promtool test rules</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/querying/functions/">PromQL functions</a><small>prometheus.io · rate, increase, histogram_quantile</small></li>
+    <li><a href="https://prometheus.io/docs/practices/histograms/">Histograms and summaries</a><small>prometheus.io · best practices</small></li>
+    <li><a href="https://prometheus.io/docs/practices/naming/">Metric and label naming</a><small>prometheus.io · best practices</small></li>
+    <li><a href="https://prometheus.io/docs/alerting/latest/configuration/">Alertmanager configuration</a><small>prometheus.io · official docs</small></li>
+    <li><a href="https://github.com/prometheus/node_exporter">node_exporter</a><small>GitHub · Prometheus project · flags and Docker notes</small></li>
+    <li><a href="https://prometheus.github.io/client_python/">Prometheus Python client</a><small>official docs</small></li>
+    <li><a href="https://grafana.com/docs/grafana/latest/administration/provisioning/">Provision Grafana</a><small>grafana.com · official docs</small></li>
+    <li><a href="https://grafana.com/docs/grafana/latest/datasources/prometheus/template-variables/">Prometheus template variables</a><small>grafana.com · label_values and $__rate_interval</small></li>
+    <li><a href="https://sre.google/workbook/alerting-on-slos/">Alerting on SLOs</a><small>Google SRE Workbook · burn-rate alerts</small></li>
+    <li><a href="https://docs.docker.com/compose/compose-file/">Compose file reference</a><small>docs.docker.com</small></li>
+    <li><a href="https://labex.io/playgrounds">LabEx playgrounds</a><small>free browser Linux/Docker sandboxes</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="real-setups.html"><small>← Previous</small><b>Real setups: Ubuntu, Kubernetes on AWS, vs Zabbix</b></a>
+  <a class="next" href="../terraform/index.html"><small>Next →</small><b>Topic 6 · Terraform</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Personal study notes built from the lessons of this topic and the official documentation listed under References. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

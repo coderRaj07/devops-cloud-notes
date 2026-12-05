@@ -1,0 +1,1639 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Resources, probes &amp; debugging · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Kubernetes resource control and debugging for complete beginners: metrics-server and kubectl top, CPU millicores and memory units, requests and limits, CPU throttling and OOMKilled, QoS classes, LimitRange, ResourceQuota, liveness, readiness and startup probes (HTTP, TCP, exec, gRPC) with every timing field, and hands-on debugging with kubectl run, port-forward, exec, cp, logs, describe, events and debug.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c2)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 2 · Kubernetes Core</a><span>/</span>Resources, probes &amp; debugging</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 2 · Lesson 4</div>
+  <h1>Budgets, health checks and <em>debugging</em></h1>
+  <p class="lede">A cluster is a shared pool of computers. If one container eats all the memory, everything else on that machine suffers. This lesson shows how to give every container a fair budget (requests and limits), how to set a budget for a whole team (LimitRange and ResourceQuota), how Kubernetes checks that your app is alive and ready (liveness, readiness and startup probes), and how to look inside a running pod when something goes wrong (top, logs, exec, cp, port-forward, describe, events). Every YAML file is complete and every line is explained.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">15 chapters</span><span class="chip">~100 min read</span><span class="chip">no experience needed</span><span class="chip">7 diagrams</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/MTHGoGUFpvE?t=2503"><img src="https://i.ytimg.com/vi/MTHGoGUFpvE/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes Zero to Hero: The Complete Beginner’s Guide (2025 Edition)</b><small>Alta3 Research · 2:50:08 · this page uses 41:43 – 1:05:34 (resource monitoring, requests and limits, probes, kubectl exec and cp)</small></span></a>
+    <a class="source" href="https://youtu.be/MTHGoGUFpvE?t=4876"><img src="https://i.ytimg.com/vi/MTHGoGUFpvE/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes Zero to Hero: The Complete Beginner’s Guide (2025 Edition)</b><small>Alta3 Research · 2:50:08 · this page also uses 1:21:16 – 1:28:11 (a Secret as an environment variable, viewing logs)</small></span></a>
+    <a class="source" href="https://youtu.be/W04brGNgxN4?t=16350"><img src="https://i.ytimg.com/vi/W04brGNgxN4/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 11:42:52 · Hindi/English, translated here · this page uses 4:32:30 – 4:48:55 (resource quotas and limits, probes)</small></span></a>
+    <a class="source" href="https://jhooq.com/kubernetes-liveness-readiness-startup-probes/"><span><b>Implementing Kubernetes liveness, Readiness and Startup probes with Spring Boot Microservice Application?</b><small>Rahul Wagh · jhooq.com · article · ~10 min · Spring Boot app, Dockerfile, Deployment and Service, all three probes, deploy and verify</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Why containers need a budget</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Seeing usage: kubectl top</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>CPU and memory units</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Requests and limits</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>At the limit: throttling, OOMKill, QoS</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>LimitRange: default budgets</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>ResourceQuota: the bouncer</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Probes: three health checks</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Probe timing fields</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>HTTP, TCP, exec and gRPC probes</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>A real app with all three probes</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Probe mistakes in production</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>Getting inside: run, port-forward, exec, cp</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch14"><span class="n">14</span>Reading logs</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch15"><span class="n">15</span>A debugging walkthrough</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The problem</div><h2>Why every container needs a budget</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A cluster is one big pool made of many machines</li><li>What goes wrong when one pod eats all the memory</li><li>The two answers: a minimum (request) and a maximum (limit)</li><li>A map of the whole lesson</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=2503">Alta3 · 41:43</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=16350">TrainWithShubham · 4:32:30</a></div>
+
+  <p>In the earlier lessons you learned that a <b>cluster</b> is a group of computers, called <b>nodes</b>, that Kubernetes treats as one big pool. You hand Kubernetes a <b>pod</b> (one or more containers that run together) and Kubernetes picks a node for it. The Alta3 video starts this part with a simple point: the cluster is the sum of all its nodes working together, and somebody has to keep an eye on how much of that pool is being used, and put up <b>guard rails</b> so nobody takes more than their share.</p>
+  <p>The TrainWithShubham video makes the problem concrete. Picture one node, an AWS server of type <code>t2.medium</code>. It has <b>2 virtual CPUs</b> and <b>4 GB of memory</b> (RAM). On it runs an nginx pod. Traffic arrives, the pod grows and grows, and in the end that one pod has eaten all 4 GB. Now a MySQL pod lands on the same node. What does MySQL get? Nothing. It is starved, it slows down or crashes, and the node itself can become unusable.</p>
+
+  <div class="story"><p>Shubham's picture: at dinner you tell your mother "just two rotis for me" or "only one bowl, please". You ask for what you need and you stop at a sensible maximum. Pods should behave the same. When you create a pod you say <b>how much it needs</b> to run (the minimum it asks for) and <b>how much it may take at most</b> (the cap). If it needs more than its cap, you don't let it grab more; you start more copies of the pod (replicas) and spread the load.</p></div>
+
+  <h3><span class="dot"></span>Two numbers per container</h3>
+  <p>The Alta3 presenter calls it a fine line: containers need resources to live (you don't want them to starve), but you also don't want them to be greedy. Kubernetes gives you two settings for each container:</p>
+  <div class="compare">
+    <div style="--hue:var(--c6)"><h4>Request = the guaranteed minimum</h4><p>"Reserve at least this much for me." Kubernetes only places the pod on a node that still has this much unreserved. Think of it as oxygen: the container needs it to breathe.</p></div>
+    <div style="--hue:var(--c1)"><h4>Limit = the hard cap</h4><p>"Never let me use more than this." Some containers go rogue and start eating huge amounts of resources. A limit stops them.</p></div>
+  </div>
+  <p>On top of those per-container numbers, Kubernetes has two objects that work on a whole <b>namespace</b> (a named folder inside the cluster, for one team or one app): a <b>LimitRange</b> fills in default numbers for containers that forgot them, and a <b>ResourceQuota</b> caps the total that all pods in the namespace may reserve.</p>
+
+  <div class="lstack">
+    <a class="layer" href="#ch2" style="--hue:var(--c2)"><span class="ln">1</span><span class="lt"><b>Measure</b><span>metrics-server and <code>kubectl top</code> show what is used right now</span></span><em>ch 2</em></a>
+    <a class="layer" href="#ch4" style="--hue:var(--c4)"><span class="ln">2</span><span class="lt"><b>Budget each container</b><span>requests (minimum) and limits (maximum) in the pod YAML</span></span><em>ch 3–5</em></a>
+    <a class="layer" href="#ch6" style="--hue:var(--c6)"><span class="ln">3</span><span class="lt"><b>Budget each namespace</b><span>LimitRange (defaults) and ResourceQuota (totals)</span></span><em>ch 6–7</em></a>
+    <a class="layer" href="#ch8" style="--hue:var(--c8)"><span class="ln">4</span><span class="lt"><b>Check health</b><span>liveness, readiness and startup probes</span></span><em>ch 8–12</em></a>
+    <a class="layer" href="#ch13" style="--hue:var(--c1)"><span class="ln">5</span><span class="lt"><b>Debug</b><span>run, port-forward, exec, cp, logs, describe, events, debug</span></span><em>ch 13–15</em></a>
+  </div>
+
+  <div class="note key"><span class="k">Remember this</span><p>Kubernetes exists to keep containers running. Resource settings stop one container from hurting its neighbours. Probes tell Kubernetes when a container is sick. The debugging commands let <i>you</i> see what Kubernetes sees.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Measure first</div><h2>Seeing usage: metrics-server and <code>kubectl top</code></h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why <code>kubectl top</code> says "Metrics API not available" on a fresh cluster</li><li>Installing metrics-server, and what that manifest creates</li><li><code>kubectl top nodes</code> and <code>kubectl top pods -A</code></li><li>How the numbers travel from the node to your terminal</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=2534">Alta3 · 42:14</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=2614">Alta3 · 43:34 top nodes</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=2640">Alta3 · 44:00 top pods</a></div>
+
+  <p>Before you set budgets you need to see what your containers really use. There are many third-party monitoring tools, some very pretty (Prometheus and Grafana come later in this course). But the simplest tool works on even the most basic cluster: <code>kubectl top</code>. ("Cube control" in the auto-captions is <code>kubectl</code>, the Kubernetes command-line tool.)</p>
+  <p>On a cluster you built from scratch, the first try fails:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Try it</span>Ask for CPU and memory use of every node, before metrics-server is installed.</p>
+    <div class="code"><pre><code>kubectl top nodes</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl top</dt><dd>show live resource usage (CPU and memory) instead of configuration</dd><dt>nodes</dt><dd>for each node in the cluster (the other choice is <code>pods</code>)</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>error: Metrics API not available</code>. Kubernetes itself does not keep usage numbers. A separate add-on, <b>metrics-server</b>, has to collect them.</p>
+  </div>
+
+  <h3><span class="dot"></span>Install metrics-server</h3>
+  <p>The presenter applies a manifest (a YAML file) published by the Kubernetes project on GitHub. One command creates a whole bunch of objects:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Install</span>Download the official metrics-server manifest and create everything in it.</p>
+    <div class="code"><pre><code>kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+
+<span class="c"># wait until the Metrics API reports Available = True</span>
+kubectl get apiservice v1beta1.metrics.k8s.io</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl apply -f URL</dt><dd>read the YAML at that address and create (or update) every object in it</dd><dt>components.yaml</dt><dd>the release file: a ServiceAccount, ClusterRoles, RoleBinding and ClusterRoleBindings, a Service, a Deployment and an APIService, all in <code>kube-system</code></dd><dt>get apiservice</dt><dd>show an <b>APIService</b>: a registration that tells the API server "requests for <code>metrics.k8s.io</code> go to the metrics-server pod"</dd></dl>
+    <p class="result"><b>You'll see</b> (after a minute or so):</p>
+    <div class="code"><pre><code>NAME                     SERVICE                      AVAILABLE   AGE
+v1beta1.metrics.k8s.io   kube-system/metrics-server   True        75s</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>What did that create? The <b>pods</b> gather and harvest usage figures about other pods and nodes. The <b>ClusterRoles</b>, <b>RoleBindings</b> and <b>ClusterRoleBindings</b> give those pods permission to read that information (permissions, called RBAC, and ServiceAccounts get their own lesson later). Give it a moment to start; once the APIService says <code>True</code>, <code>kubectl top</code> works.</p>
+  <div class="note tip"><span class="k">On a local cluster</span><ul><li><b>minikube:</b> <code>minikube addons enable metrics-server</code> does all of this for you.</li><li><b>KIND</b> and some kubeadm labs: the kubelet's certificate is self-signed, so metrics-server logs <code>x509: cannot validate certificate</code> and stays not ready. For a practice cluster only, add the flag <code>--kubelet-insecure-tls</code>:</li></ul><pre><code>kubectl -n kube-system patch deployment metrics-server --type=json \
+  -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'</code></pre></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Each node's kubelet, using cAdvisor, exposes resource numbers; metrics-server scrapes every kubelet about every 15 seconds and keeps the latest values in memory; the API server's aggregation layer forwards metrics.k8s.io requests to metrics-server; kubectl top and the HorizontalPodAutoscaler read from the API server">
+      <defs><marker id="rp-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="24" class="d-th">EVERY NODE</text>
+      <rect x="20" y="36" width="170" height="80" rx="10" class="d-box"/><text x="105" y="62" text-anchor="middle" class="d-tb">node 1</text><text x="105" y="84" text-anchor="middle" class="d-t">kubelet + cAdvisor</text><text x="105" y="104" text-anchor="middle" class="d-tm">/metrics/resource</text>
+      <rect x="20" y="132" width="170" height="80" rx="10" class="d-box"/><text x="105" y="158" text-anchor="middle" class="d-tb">node 2</text><text x="105" y="180" text-anchor="middle" class="d-t">kubelet + cAdvisor</text><text x="105" y="200" text-anchor="middle" class="d-tm">/metrics/resource</text>
+      <rect x="250" y="84" width="160" height="80" rx="10" class="d-soft"/><text x="330" y="112" text-anchor="middle" class="d-tb">metrics-server</text><text x="330" y="133" text-anchor="middle" class="d-ts">keeps only the latest</text><text x="330" y="150" text-anchor="middle" class="d-ts">values, in memory</text>
+      <line x1="248" y1="110" x2="194" y2="80" class="d-line" marker-end="url(#rp-ar1)"/>
+      <line x1="248" y1="140" x2="194" y2="170" class="d-line" marker-end="url(#rp-ar1)"/>
+      <text x="200" y="236" class="d-tm">scrape about every 15 s</text>
+      <rect x="470" y="84" width="200" height="80" rx="10" class="d-box"/><text x="570" y="112" text-anchor="middle" class="d-tb">API server</text><text x="570" y="133" text-anchor="middle" class="d-ts">aggregation layer: APIService</text><text x="570" y="150" text-anchor="middle" class="d-tm">v1beta1.metrics.k8s.io</text>
+      <line x1="468" y1="124" x2="414" y2="124" class="d-line" marker-end="url(#rp-ar1)"/><text x="441" y="116" text-anchor="middle" class="d-tm">proxy</text>
+      <rect x="430" y="210" width="110" height="56" rx="10" class="d-box"/><text x="485" y="235" text-anchor="middle" class="d-tb">kubectl top</text><text x="485" y="254" text-anchor="middle" class="d-ts">you</text>
+      <rect x="560" y="210" width="110" height="56" rx="10" class="d-box"/><text x="615" y="235" text-anchor="middle" class="d-tb">HPA</text><text x="615" y="254" text-anchor="middle" class="d-ts">autoscaler</text>
+      <line x1="485" y1="208" x2="540" y2="168" class="d-line" marker-end="url(#rp-ar1)"/>
+      <line x1="615" y1="208" x2="590" y2="168" class="d-line" marker-end="url(#rp-ar1)"/>
+      <text x="20" y="286" class="d-ts">No history is stored: metrics-server is a live snapshot, not a monitoring system (that is Prometheus).</text>
+    </svg>
+    <figcaption>How a <code>kubectl top</code> number is made. The kubelet on each node measures its containers; metrics-server collects those numbers; the API server forwards <code>metrics.k8s.io</code> requests to it.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Reading <code>kubectl top</code></h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Show live usage per node, then per pod in every namespace, biggest memory users first.</p>
+    <div class="code"><pre><code>kubectl top nodes
+kubectl top pods                         <span class="c"># current namespace only</span>
+kubectl top pods --all-namespaces        <span class="c"># or the short form: -A</span>
+kubectl top pods -A --sort-by=memory
+kubectl top pod counter --containers     <span class="c"># split a pod into its containers</span></code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>top nodes</dt><dd>CPU and memory each node is using, and what percentage of its allocatable capacity that is</dd><dt>top pods</dt><dd>like <code>kubectl get</code> and <code>describe</code>, it looks only in the <b>current namespace</b>; an empty namespace prints <code>No resources found</code></dd><dt>--all-namespaces / -A</dt><dd>look in every namespace ("if you want to look cool, dash capital A")</dd><dt>--sort-by=memory</dt><dd>sort by <code>memory</code> or <code>cpu</code>, biggest first</dd><dt>--containers</dt><dd>one line per container instead of one per pod</dd></dl>
+    <p class="result"><b>You'll see</b> something like this:</p>
+    <div class="code"><pre><code>NAME           CPU(cores)   CPU(%)   MEMORY(bytes)   MEMORY(%)
+controlplane   212m         10%      1432Mi          37%
+node01         96m          4%       890Mi           23%
+
+NAMESPACE     NAME                                      CPU(cores)   MEMORY(bytes)
+kube-system   calico-node-7xk2p                         31m          152Mi
+kube-system   calico-node-q9t4d                         28m          148Mi
+kube-system   kube-apiserver-controlplane               45m          290Mi
+kube-system   etcd-controlplane                         18m          60Mi</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>In the video, the hungriest pods are the two <b>Calico</b> pods. That is expected: Calico is the cluster's networking add-on (a CNI plugin), the thing that ties the nodes together. In real life, <code>kubectl top pods -A</code> is the fastest way to spot a pod that is out of control and consuming far more than the others, which tells you where to look first.</p>
+  <div class="note careful"><span class="k">Careful</span><p><code>kubectl top</code> shows a <b>live sample</b>, averaged over a short window. It has no history and it is not exact to the byte. Use it for a quick look; use Prometheus (Topic 5) for graphs over time and alerts.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"<code>kubectl top</code> errors out. Why?" Usually metrics-server is not installed, not ready yet (APIService <code>Available=False</code>), or cannot reach the kubelets (TLS or network). Check <code>kubectl get apiservice v1beta1.metrics.k8s.io</code> and <code>kubectl -n kube-system logs deploy/metrics-server</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Units</div><h2>How Kubernetes counts CPU and memory</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Millicores: 1 CPU = 1000m</li><li>Mi versus M: the 5% trap</li><li>What "CPU" means on a cloud server</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=2830">Alta3 · 47:10 millicores</a></div>
+
+  <h3><span class="dot"></span>CPU: cores and millicores</h3>
+  <p>The presenter calls this "something unique to Kubernetes". CPU is counted in <b>cores</b>. One core is split into 1,000 <b>millicores</b>, written with a small <code>m</code>. So <code>1000m</code> = <code>1</code> = one full core, <code>500m</code> = <code>0.5</code> = half a core, and <code>250m</code> = a quarter of a core. Millicores let you say "I don't want a whole core, just this slice of CPU time".</p>
+  <div class="story"><p>Imagine one CPU core as one minute of a cook's time, every minute. <code>250m</code> means "this container may have the cook for 15 seconds of every minute". It doesn't get a quarter of a cook; it gets a quarter of the cook's <i>time</i>.</p></div>
+  <p>What is "one core"? On AWS, Azure and GCP it is one <b>vCPU</b> (one hyper-thread). On your laptop it is one logical CPU as shown by <code>nproc</code>. The smallest value you can write is <code>1m</code>; Kubernetes rejects finer numbers like <code>0.0005</code>.</p>
+
+  <h3><span class="dot"></span>Memory: bytes, and the Mi versus M trap</h3>
+  <p>Memory is counted in <b>bytes</b>, with suffixes. There are two families, and they are not the same size:</p>
+  <div class="tbl"><table>
+    <tr><th>Write</th><th>Means</th><th>Bytes</th><th>Family</th></tr>
+    <tr><td><code>128Mi</code></td><td>128 mebibytes</td><td>128 × 1,048,576 = 134,217,728</td><td>powers of 2 (Ki, Mi, Gi, Ti)</td></tr>
+    <tr><td><code>128M</code></td><td>128 megabytes</td><td>128 × 1,000,000 = 128,000,000</td><td>powers of 10 (k, M, G, T)</td></tr>
+    <tr><td><code>1Gi</code></td><td>1 gibibyte</td><td>1,073,741,824</td><td>powers of 2</td></tr>
+    <tr><td><code>128m</code></td><td>0.128 bytes (!)</td><td>nonsense for memory</td><td>small m = milli</td></tr>
+  </table></div>
+  <div class="note careful"><span class="k">Careful</span><p>Always use <code>Mi</code> and <code>Gi</code> for memory, the way <code>free -m</code> and container runtimes count. And never write a small <code>m</code> after a memory number: <code>memory: 128m</code> is accepted but means 0.128 bytes, and the container cannot start. The videos say "megabytes"; in YAML they mean <code>Mi</code>.</p></div>
+  <div class="note key"><span class="k">Remember this</span><p>CPU: <code>m</code> = thousandths of a core. Memory: <code>Mi</code>/<code>Gi</code>. Quotes are optional: <code>cpu: 250m</code> and <code>cpu: "250m"</code> mean the same. A whole number of cores is safest quoted, <code>cpu: "1"</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Per container</div><h2>Requests and limits in the YAML</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Where <code>resources:</code> goes (it is per container, not per pod)</li><li>A complete pod with requests and limits, line by line</li><li>Shubham's Deployment with requests and limits, and the typos that broke it</li><li>Who reads the request (the scheduler) and who enforces the limit (the node)</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=2695">Alta3 · 44:55</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=2773">Alta3 · 46:13 the manifest</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=16480">TrainWithShubham · 4:34:40</a></div>
+
+  <p>Look at the level of indentation in the manifest, the Alta3 presenter says. The <code>resources:</code> section sits <b>inside one container</b>. Requests and limits are set container by container. A pod with two containers has two separate budgets, and the pod's total is the sum.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>resource-pod.yaml</code>: an nginx pod that asks for at least 65 MiB and a quarter core, and may use at most 130 MiB and half a core. These are the numbers from the Alta3 slide.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: resource-pod
+  namespace: demo
+spec:
+  containers:
+    - name: nginx
+      image: nginx:1.29
+      resources:
+        requests:
+          memory: "65Mi"
+          cpu: "250m"
+        limits:
+          memory: "130Mi"
+          cpu: "500m"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apiVersion: v1 / kind: Pod</dt><dd>a plain pod (the core API group, version 1)</dd><dt>namespace: demo</dt><dd>create it in the <code>demo</code> namespace (make it first with <code>kubectl create namespace demo</code>)</dd><dt>containers: - name: nginx</dt><dd>the first (and only) container in the pod</dd><dt>image: nginx:1.29</dt><dd>the container image; always pin a version tag instead of <code>latest</code></dd><dt>resources:</dt><dd>indented under the <i>container</i>: this budget belongs to this container only</dd><dt>requests.memory: 65Mi</dt><dd>reserve at least 65 MiB of RAM; the scheduler only picks a node with that much unreserved</dd><dt>requests.cpu: 250m</dt><dd>reserve a quarter of a core of CPU time</dd><dt>limits.memory: 130Mi</dt><dd>hard cap on RAM; going above it gets the container killed (OOMKilled, chapter 5)</dd><dt>limits.cpu: 500m</dt><dd>hard cap on CPU; going above it slows the container down (throttling), it is never killed for CPU</dd></dl>
+    <p class="result"><b>Try it:</b> <code>kubectl apply -f resource-pod.yaml</code>, then <code>kubectl describe pod resource-pod -n demo</code>. Under the container you'll see:</p>
+    <div class="code"><pre><code>    Limits:
+      cpu:     500m
+      memory:  130Mi
+    Requests:
+      cpu:        250m
+      memory:     65Mi
+...
+QoS Class:       Burstable</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <div class="note careful"><span class="k">Careful</span><p>A limit must be <b>at least as big</b> as its request. If you write <code>requests.cpu: 500m</code> and <code>limits.cpu: 250m</code>, the API server refuses the pod: <code>spec.<wbr>containers[0].<wbr>resources.<wbr>requests: Invalid value: "500m": must be less than or equal to cpu limit of 250m</code>. If you set only a limit, Kubernetes copies it into the request.</p></div>
+
+  <h3><span class="dot"></span>Shubham's version: a Deployment with requests and limits</h3>
+  <p>In the TrainWithShubham video the same idea is added to the nginx <b>Deployment</b> from earlier chapters (a Deployment is an object that keeps a set number of identical pods running; it gets its own lesson next). The rule he repeats: you always give requests and limits <i>to the container</i>, so you go to the container's section and say "this is what I need".</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>deployment.yml</code>: nginx with a request of 100m CPU and 128 MiB, and a limit of 200m CPU and 256 MiB. It also mounts the persistent volume claim from the storage chapter of the video.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx-deployment
+  namespace: nginx
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: nginx
+  template:
+    metadata:
+      labels:
+        app: nginx
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.29
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+          volumeMounts:
+            - name: nginx-data
+              mountPath: /usr/share/nginx/html
+      volumes:
+        - name: nginx-data
+          persistentVolumeClaim:
+            claimName: local-pvc</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apiVersion: apps/v1</dt><dd>Deployments live in the <code>apps</code> API group</dd><dt>replicas: 2</dt><dd>keep two identical pods running</dd><dt>selector / labels</dt><dd>the Deployment owns pods carrying the label <code>app: nginx</code></dd><dt>template.spec.containers</dt><dd>the pod blueprint; <code>resources</code> goes inside the container entry</dd><dt>requests: cpu 100m, memory 128Mi</dt><dd>"to run, this pod needs this much CPU and this much memory"</dd><dt>limits: cpu 200m, memory 256Mi</dt><dd>"while running, never go beyond this"</dd><dt>volumeMounts</dt><dd>also inside the container: mount the volume named <code>nginx-data</code> at nginx's web folder</dd><dt>volumes</dt><dd>at pod level, next to <code>containers</code>: the volume comes from the PVC <code>local-pvc</code> (Storage lesson)</dd></dl>
+    <p class="result"><b>Then:</b> <code>kubectl apply -f deployment.yml</code>, <code>kubectl get pods -n nginx -o wide</code>, and <code>kubectl describe pod &lt;pod-name&gt; -n nginx</code> shows "Limits: cpu 200m, memory 256Mi / Requests: cpu 100m, memory 128Mi".</p>
+  </div>
+  <p>The live demo hit three real errors, which are worth knowing because you will hit them too:</p>
+  <ol class="steps">
+    <li><b>A Released PersistentVolume.</b> The Deployment depends on a PV and PVC from an earlier chapter. <code>kubectl get pv</code> showed the old PV in status <code>Released</code> (its claim was deleted, so it can't be reused as is). He deleted it with <code>kubectl delete pv local-pv</code>, re-created the PV and PVC, then applied the Deployment. PVs belong to the whole cluster, not to a namespace.</li>
+    <li><b><code>request</code> instead of <code>requests</code>.</b> The fields are plural: <code>resources</code>, <code>requests</code>, <code>limits</code>. The API server replies: <code>strict decoding error: unknown field "spec.<wbr>template.<wbr>spec.<wbr>containers[0].<wbr>resources.<wbr>request"</code>.</li>
+    <li><b><code>volumeMounts</code> at the wrong level.</b> <code>unknown field "spec.<wbr>template.<wbr>spec.<wbr>volumeMounts"</code> means it slipped out of the container. <code>volumeMounts</code> belongs inside the container entry; <code>volumes</code> belongs at pod level. He was editing in Vim, where nothing warns you; in VS Code a YAML <b>linter</b> (with the Kubernetes schema) underlines this while you type.</li>
+  </ol>
+  <p>He finishes by saying the same <code>resources</code> block works in a <b>StatefulSet</b> (his MySQL example) and in <i>any</i> pod template: every pod can be given exactly the RAM and CPU it should have.</p>
+
+  <h3><span class="dot"></span>Who uses which number</h3>
+  <p>The two numbers are read by two different parts of Kubernetes, at two different times:</p>
+  <ul>
+    <li>The <b>scheduler</b> (the control-plane part that picks a node for each new pod) looks only at <b>requests</b>. It adds up the requests of pods already on each node and checks that the new pod's request still fits in the node's <b>allocatable</b> capacity (the node's size minus what is kept back for the operating system and Kubernetes itself). Actual usage doesn't matter to it.</li>
+    <li>The <b>kubelet</b> and the container runtime on the node enforce <b>limits</b> while the container runs, using Linux <b>cgroups</b> (a kernel feature that caps CPU and memory for a group of processes).</li>
+  </ul>
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="A node with 2 CPU allocatable. Pod A requests 0.75 CPU and pod B requests 0.75 CPU, leaving 0.5 CPU unreserved. A new pod C requesting 1 CPU does not fit and stays Pending, even though actual usage on the node is low">
+      <defs><marker id="rp-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="24" class="d-th">NODE: 2 CPU ALLOCATABLE (SCHEDULER VIEW = SUM OF REQUESTS)</text>
+      <rect x="20" y="40" width="600" height="56" rx="8" class="d-box"/>
+      <rect x="20" y="40" width="225" height="56" rx="8" class="d-soft"/><text x="132" y="64" text-anchor="middle" class="d-tb">pod A</text><text x="132" y="84" text-anchor="middle" class="d-tm">request 750m</text>
+      <rect x="245" y="40" width="225" height="56" class="d-soft"/><text x="357" y="64" text-anchor="middle" class="d-tb">pod B</text><text x="357" y="84" text-anchor="middle" class="d-tm">request 750m</text>
+      <text x="545" y="64" text-anchor="middle" class="d-t">free</text><text x="545" y="84" text-anchor="middle" class="d-tm">500m</text>
+      <text x="20" y="116" class="d-tm">0</text><text x="620" y="116" text-anchor="end" class="d-tm">2000m</text>
+      <text x="20" y="150" class="d-th">ACTUAL USAGE RIGHT NOW (kubectl top)</text>
+      <rect x="20" y="162" width="600" height="30" rx="6" class="d-box"/>
+      <rect x="20" y="162" width="90" height="30" rx="6" class="d-fill"/><text x="65" y="182" text-anchor="middle" class="d-tw">A 300m</text>
+      <rect x="110" y="162" width="60" height="30" class="d-fill"/><text x="140" y="182" text-anchor="middle" class="d-tw">B</text>
+      <text x="300" y="182" class="d-ts">mostly idle, but it doesn't matter</text>
+      <rect x="20" y="222" width="300" height="56" rx="8" class="d-box"/><text x="170" y="246" text-anchor="middle" class="d-tb">new pod C: request 1000m</text><text x="170" y="266" text-anchor="middle" class="d-tm">1000m &gt; 500m free</text>
+      <line x1="324" y1="250" x2="398" y2="250" class="d-bad" marker-end="url(#rp-ar2)"/>
+      <rect x="402" y="222" width="270" height="56" rx="8" class="d-box"/><text x="537" y="246" text-anchor="middle" class="d-tb">Pending</text><text x="537" y="266" text-anchor="middle" class="d-tm">0/1 nodes: Insufficient cpu</text>
+    </svg>
+    <figcaption>The scheduler books requests like seats on a plane. Pod C stays <code>Pending</code> because the reserved seats are full, even though the node is mostly idle. Over-large requests waste money; too-small requests overload nodes.</figcaption>
+  </figure>
+  <div class="note interview"><span class="k">Interview angle</span><p>"A pod is Pending with <code>Insufficient memory</code> but <code>kubectl top nodes</code> shows the nodes half empty. Why?" The scheduler compares <b>requests</b>, not usage. Other pods have reserved the memory with big requests. Lower the requests (based on measured usage), add nodes, or let the cluster autoscaler add them.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Going deeper</div><h2>At the limit: throttling, OOMKilled, QoS and eviction</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>CPU over the limit = slowed down; memory over the limit = killed</li><li>Exit code 137 and <code>OOMKilled</code></li><li>The three QoS classes and who is evicted first</li><li>How senior engineers pick the numbers</li></ul></div>
+
+  <p>The videos stop at "limits are a hard cap". In production you need to know exactly <i>what happens</i> at the cap, because the two resources behave very differently.</p>
+  <div class="compare">
+    <div style="--hue:var(--c4)"><h4>CPU is compressible</h4><p>A container that wants more CPU than its limit is <b>throttled</b>: the kernel pauses it for the rest of each 100 ms period. It keeps running, just slower. You see this as high latency, not as an error.</p></div>
+    <div style="--hue:var(--c1)"><h4>Memory is not compressible</h4><p>Memory can't be "slowed down". A container that tries to go over its memory limit is killed by the kernel's <b>OOM killer</b> (out of memory). The kubelet restarts it, and the status says <code>OOMKilled</code>.</p></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Demo</span><code>oom-demo.yaml</code>: a container with a 100 MiB limit that tries to allocate 250 MiB. Adapted from the official "Assign memory resources" task.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: oom-demo
+spec:
+  containers:
+    - name: stress
+      image: polinux/stress
+      resources:
+        requests:
+          memory: "50Mi"
+        limits:
+          memory: "100Mi"
+      command: ["stress"]
+      args: ["--vm", "1", "--vm-bytes", "250M", "--vm-hang", "1"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>image: polinux/stress</dt><dd>a tiny image containing the <code>stress</code> load-testing tool</dd><dt>limits.memory: 100Mi</dt><dd>the cap the kernel will enforce</dd><dt>--vm 1</dt><dd>start one worker that allocates memory</dd><dt>--vm-bytes 250M</dt><dd>each worker grabs 250 MB, well over the 100 MiB limit</dd><dt>--vm-hang 1</dt><dd>hold the memory for a second before freeing and re-allocating</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>kubectl get pod oom-demo</code> shows <code>OOMKilled</code>, then <code>CrashLoopBackOff</code> as restarts pile up. <code>kubectl describe pod oom-demo</code> shows:</p>
+    <div class="code"><pre><code>    Last State:     Terminated
+      Reason:       OOMKilled
+      Exit Code:    137
+    Restart Count:  3</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>Exit code <b>137</b> = 128 + 9: the process was ended by signal 9 (<code>SIGKILL</code>). When you see 137 together with <code>OOMKilled</code>, the fix is either a bigger memory limit or an app that uses less memory (for example, a Java app whose heap is not sized to the container).</p>
+
+  <h3><span class="dot"></span>QoS classes: who goes first when the node runs out</h3>
+  <p>Limits protect neighbours from one container. But a node can still run short when many pods use more than they requested at the same time. Then the kubelet must <b>evict</b> (stop and remove) some pods to save the node. It picks victims by <b>Quality of Service (QoS) class</b>, which Kubernetes works out from your numbers:</p>
+  <div class="tbl"><table>
+    <tr><th>QoS class</th><th>Rule</th><th>Evicted</th></tr>
+    <tr><td><b>Guaranteed</b></td><td>every container has CPU <i>and</i> memory requests and limits, and request = limit</td><td>last</td></tr>
+    <tr><td><b>Burstable</b></td><td>at least one request or limit set, but not Guaranteed (like <code>resource-pod</code> above)</td><td>in the middle, those furthest above their request first</td></tr>
+    <tr><td><b>BestEffort</b></td><td>no requests or limits at all</td><td>first</td></tr>
+  </table></div>
+  <p><code>kubectl get pod resource-pod -n demo -o jsonpath=<wbr>'{.<wbr>status.<wbr>qosClass}'</code> prints the class. An evicted pod shows status <code>Evicted</code> and a message such as <code>The node was low on resource: memory</code>.</p>
+
+  <h3><span class="dot"></span>How to pick the numbers</h3>
+  <ol class="steps">
+    <li><b>Measure.</b> Run the app under realistic load and watch <code>kubectl top pods --containers</code> (or Prometheus over a week).</li>
+    <li><b>Memory request = memory limit</b> for most services, set a bit above the measured peak (for example peak × 1.2). Memory surprises then show up as an OOMKill of <i>your</i> container, not as random evictions.</li>
+    <li><b>CPU request</b> = typical usage. Many teams leave <b>no CPU limit</b> on latency-sensitive services, because throttling causes slow requests while idle CPU sits unused. Others keep CPU limits for fairness in shared clusters. Either way, always set a CPU request.</li>
+    <li><b>Re-check after each release.</b> The Vertical Pod Autoscaler (Topic 3) can recommend values for you.</li>
+  </ol>
+  <div class="note tip"><span class="k">Newer Kubernetes</span><p>Since Kubernetes 1.33 (beta, switched on by default) you can change a running pod's CPU and memory without restarting it (<b>in-place pod resize</b>, via <code>kubectl patch ... --subresource resize</code>). Before that, changing resources always meant a new pod.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"What happens if a container goes over its CPU limit? Over its memory limit?" CPU: throttled, never killed. Memory: OOMKilled (exit 137) and restarted according to the pod's <code>restartPolicy</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Per namespace, part 1</div><h2>LimitRange: default budgets for forgetful containers</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a LimitRange does: defaults, minimums, maximums, ratios</li><li>A complete LimitRange, line by line</li><li>What happens to a pod with no <code>resources</code> at all</li></ul></div>
+
+  <p>Requests and limits only help if people write them. In a shared cluster somebody will always forget. A <b>LimitRange</b> is a namespace-wide rule sheet for single containers (and pods and storage claims). It can do three things:</p>
+  <ul>
+    <li><b>Fill in defaults</b>: a container with no request or limit gets the namespace's default values.</li>
+    <li><b>Refuse extremes</b>: a container asking for less than the minimum or more than the maximum is rejected.</li>
+    <li><b>Cap the ratio</b> between limit and request, so nobody asks for 10 MiB and sets a limit of 10 GiB.</li>
+  </ul>
+  <div class="story"><p>A LimitRange is the school's lunch rule: "If you don't say what you want, you get the standard plate. Nobody gets less than one scoop, nobody more than three." The ResourceQuota in the next chapter is the kitchen's total stock for the whole class.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>limitrange.yaml</code>: defaults and bounds for every container and storage claim in the <code>demo</code> namespace.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: LimitRange
+metadata:
+  name: demo-limits
+  namespace: demo
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      default:
+        cpu: 500m
+        memory: 256Mi
+      min:
+        cpu: 50m
+        memory: 32Mi
+      max:
+        cpu: "1"
+        memory: 512Mi
+      maxLimitRequestRatio:
+        memory: "2"
+    - type: PersistentVolumeClaim
+      min:
+        storage: 1Gi
+      max:
+        storage: 10Gi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: LimitRange</dt><dd>a policy object; it lives in one namespace and affects only new pods there</dd><dt>type: Container</dt><dd>these rules apply to each container (other types: <code>Pod</code>, <code>PersistentVolumeClaim</code>)</dd><dt>defaultRequest</dt><dd>request given to a container that has none</dd><dt>default</dt><dd>limit given to a container that has none (yes, the field for the default <i>limit</i> is just called <code>default</code>)</dd><dt>min</dt><dd>reject a container whose request is below this</dd><dt>max</dt><dd>reject a container whose limit is above this</dd><dt>maxLimitRequestRatio.memory: "2"</dt><dd>a container's memory limit may be at most 2 × its memory request</dd><dt>type: PersistentVolumeClaim</dt><dd>storage claims in this namespace must ask for 1–10 GiB</dd></dl>
+    <p class="result"><b>Check it:</b> <code>kubectl apply -f limitrange.yaml</code> then <code>kubectl describe limitrange demo-limits -n demo</code>:</p>
+    <div class="code"><pre><code>Type                   Resource  Min   Max    Default Request  Default Limit  Max Limit/Request Ratio
+----                   --------  ---   ---    ---------------  -------------  -----------------------
+Container              cpu       50m   1      100m             500m           -
+Container              memory    32Mi  512Mi  128Mi            256Mi          2
+PersistentVolumeClaim  storage   1Gi   10Gi   -                -              -</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Test</span>Create a pod with no resources, look at what it got, then try one that is too big.</p>
+    <div class="code"><pre><code>kubectl run plain --image=nginx:1.29 -n demo
+kubectl get pod plain -n demo -o jsonpath='{.spec.containers[0].resources}'; echo
+
+kubectl run big --image=nginx:1.29 -n demo \
+  --overrides='{"spec":{"containers":[{"name":"big","image":"nginx:1.29","resources":{"limits":{"cpu":"2"}}}]}}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl run plain</dt><dd>create a one-container pod quickly, with no resources written</dd><dt>-o jsonpath='{...}'</dt><dd>print only one field of the stored object</dd><dt>--overrides='{...}'</dt><dd>merge this JSON into the generated pod, here a CPU limit of 2 cores</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>{"limits":{"cpu":"500m",<wbr>"memory":"256Mi"},<wbr>"requests":{"cpu":"100m",<wbr>"memory":"128Mi"}}</code> for the first pod. The second is refused: <code>pods "big" is forbidden: maximum cpu usage per Container is 1, but limit is 2</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>A LimitRange is checked only when a pod is <b>created</b>. Existing pods are not changed or evicted. And the check happens when the pod is created, not when the Deployment is: a Deployment can be accepted while its ReplicaSet fails to create pods. Look at <code>kubectl describe rs</code> or <code>kubectl get events</code> when a Deployment shows 0 ready pods.</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Per namespace, part 2</div><h2>ResourceQuota: the bouncer at the door</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A quota caps the <i>total</i> a namespace may reserve</li><li>Watching the quota fill up as pods are created</li><li>The 500 Mi walk-through: why the third pod is denied</li><li>Object-count quotas and the "must specify" error</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=2881">Alta3 · 48:01</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=2962">Alta3 · 49:22 the bouncer</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=2990">Alta3 · 49:50 the walk-through</a></div>
+
+  <p>A <b>ResourceQuota</b> sets the total budget for a whole namespace: "all pods in <code>demo</code> together may request at most this much memory and CPU, and may set limits adding up to at most that much". Every new pod's numbers are added to what is already used. If the sum would go over the <b>hard</b> limit, the pod is refused at the door.</p>
+  <div class="story"><p>The Alta3 presenter's picture: a bouncer outside a nightclub. Fire-safety rules say only so many people may be inside. Once the club is full, the bouncer starts turning people away: "No more, we're full, go home." Pods that would push the namespace over its quota are the people turned away.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>quota.yaml</code>: the budget for the <code>demo</code> namespace used in the walk-through below.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: demo-quota
+  namespace: demo
+spec:
+  hard:
+    requests.cpu: "1"
+    requests.memory: 400Mi
+    limits.cpu: "2"
+    limits.memory: 500Mi
+    pods: "10"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: ResourceQuota</dt><dd>a total budget for one namespace (a namespace can have several quotas; all must pass)</dd><dt>hard:</dt><dd>the ceilings; the <code>used</code> side is tracked by Kubernetes</dd><dt>requests.cpu: "1"</dt><dd>the sum of all CPU requests in the namespace may not pass 1 core</dd><dt>requests.memory: 400Mi</dt><dd>the sum of all memory requests may not pass 400 MiB</dd><dt>limits.cpu: "2"</dt><dd>the sum of all CPU limits may not pass 2 cores</dd><dt>limits.memory: 500Mi</dt><dd>the sum of all memory limits may not pass 500 MiB</dd><dt>pods: "10"</dt><dd>at most 10 pods (not counting finished ones)</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Watching it fill up</h3>
+  <p>In the video, the presenter keeps a live view of the quota open and creates the <code>resource-pod</code> from chapter 4 in the <code>demo</code> namespace. The moment the pod is created, the quota's "used" column jumps: the namespace has now requested that much. You could keep making more pods like this one, but only until the quota is reached.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Watch the quota in one terminal, create the pod in another.</p>
+    <div class="code"><pre><code><span class="c"># terminal 1 (Linux has `watch`; on macOS: brew install watch)</span>
+watch kubectl describe resourcequota demo-quota -n demo
+
+<span class="c"># terminal 2</span>
+kubectl apply -f quota.yaml
+kubectl apply -f resource-pod.yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>watch</dt><dd>re-run the following command every 2 seconds and redraw the screen</dd><dt>describe resourcequota</dt><dd>show Used and Hard side by side</dd></dl>
+    <p class="result"><b>You'll see</b> the Used column change the instant the pod is created:</p>
+    <div class="code"><pre><code>Name:            demo-quota
+Namespace:       demo
+Resource         Used   Hard
+--------         ----   ----
+limits.cpu       500m   2
+limits.memory    130Mi  500Mi
+pods             1      10
+requests.cpu     250m   1
+requests.memory  65Mi   400Mi</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <h3><span class="dot"></span>The walk-through: why the third pod is turned away</h3>
+  <p>The presenter then draws it out with rounder numbers. The quota says memory requests may total 400 Mi and memory limits 500 Mi. Each new pod requests 100 Mi and has a limit of 200 Mi. He points out that a quota can be very granular, separately counting requests and limits, which can feel confusing, but lets you spell out exactly how high each total may go.</p>
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Quota limits.memory 500 Mi. Pod 1 adds 200 Mi of limits, pod 2 adds another 200 Mi for 400 Mi used. Pod 3 would add 200 Mi to reach 600 Mi, over the hard limit of 500 Mi, so the API server rejects it with Forbidden: exceeded quota">
+      <defs><marker id="rp-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="24" class="d-th">NAMESPACE demo · limits.memory HARD = 500Mi (each pod: request 100Mi, limit 200Mi)</text>
+      <rect x="20" y="44" width="500" height="44" rx="8" class="d-box"/>
+      <rect x="20" y="44" width="200" height="44" rx="8" class="d-soft"/><text x="120" y="71" text-anchor="middle" class="d-tb">pod 1 · 200Mi</text>
+      <rect x="220" y="44" width="200" height="44" class="d-soft"/><text x="320" y="71" text-anchor="middle" class="d-tb">pod 2 · 200Mi</text>
+      <text x="470" y="71" text-anchor="middle" class="d-tm">100 left</text>
+      <line x1="520" y1="36" x2="520" y2="98" class="d-bad"/><text x="526" y="112" class="d-tm">hard 500Mi</text>
+      <rect x="420" y="128" width="200" height="44" rx="8" class="d-box"/><text x="520" y="155" text-anchor="middle" class="d-tb">pod 3 · +200Mi</text>
+      <line x1="520" y1="126" x2="520" y2="100" class="d-bad d-dash"/>
+      <text x="20" y="150" class="d-t">used 400Mi + new 200Mi = 600Mi</text><text x="20" y="170" class="d-t">600Mi &gt; 500Mi hard</text>
+      <rect x="20" y="200" width="160" height="56" rx="8" class="d-box"/><text x="100" y="224" text-anchor="middle" class="d-tb">kubectl apply</text><text x="100" y="244" text-anchor="middle" class="d-ts">pod 3</text>
+      <line x1="184" y1="228" x2="236" y2="228" class="d-line" marker-end="url(#rp-ar3)"/>
+      <rect x="240" y="200" width="200" height="56" rx="8" class="d-soft"/><text x="340" y="224" text-anchor="middle" class="d-tb">API server admission</text><text x="340" y="244" text-anchor="middle" class="d-ts">LimitRange, then ResourceQuota</text>
+      <line x1="444" y1="228" x2="496" y2="228" class="d-bad" marker-end="url(#rp-ar3)"/>
+      <rect x="500" y="200" width="180" height="56" rx="8" class="d-box"/><text x="590" y="224" text-anchor="middle" class="d-tb">403 Forbidden</text><text x="590" y="244" text-anchor="middle" class="d-tm">exceeded quota</text>
+      <text x="20" y="286" class="d-ts">The pod is never stored, never scheduled. The check happens before it exists.</text>
+    </svg>
+    <figcaption>Two pods use 400 Mi of the 500 Mi limit budget. A third would make 600 Mi, so the quota (the bouncer) denies it. Requests are counted the same way against the 400 Mi request budget.</figcaption>
+  </figure>
+  <div class="term">
+    <p class="does"><span class="tag">Error</span>What the third pod's <code>kubectl apply</code> prints.</p>
+    <div class="code"><pre><code>Error from server (Forbidden): error when creating "pod3.yaml": pods "pod3" is forbidden:
+exceeded quota: demo-quota, requested: limits.memory=200Mi, used: limits.memory=400Mi,
+limited: limits.memory=500Mi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>requested</dt><dd>what this new pod adds</dd><dt>used</dt><dd>what the namespace already has</dd><dt>limited</dt><dd>the hard ceiling in the quota</dd></dl>
+    <p class="result"><b>Fix:</b> delete pods you don't need, lower this pod's numbers, or ask the cluster admin to raise the quota.</p>
+  </div>
+
+  <h3><span class="dot"></span>Two more things quotas do</h3>
+  <p><b>1. They force everybody to declare resources.</b> Once a quota covers <code>requests.memory</code> (or CPU), every new pod in that namespace <i>must</i> state that value. A pod without it is refused with <code>failed quota: demo-quota: must specify limits.cpu for: nginx; limits.memory for: nginx; requests.cpu for: nginx; requests.memory for: nginx</code>. That is why quotas and LimitRanges are used together: the LimitRange fills in defaults so forgetful pods still pass.</p>
+  <p><b>2. They can count objects</b>, not just CPU and memory:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>object-quota.yaml</code>: cap how many things a team can create, and how much disk they can claim.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: demo-objects
+  namespace: demo
+spec:
+  hard:
+    count/deployments.apps: "5"
+    count/jobs.batch: "10"
+    services: "5"
+    services.loadbalancers: "1"
+    services.nodeports: "0"
+    persistentvolumeclaims: "4"
+    requests.storage: 20Gi
+    secrets: "20"
+    configmaps: "20"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>count/deployments.apps</dt><dd>generic form <code>count/<wbr>&lt;resource&gt;.<wbr>&lt;group&gt;</code>: at most 5 Deployments</dd><dt>count/jobs.batch</dt><dd>at most 10 Jobs</dd><dt>services.loadbalancers: "1"</dt><dd>one cloud load balancer (they cost money)</dd><dt>services.nodeports: "0"</dt><dd>no NodePort services at all</dd><dt>persistentvolumeclaims / requests.storage</dt><dd>at most 4 claims and 20 GiB of requested disk in total</dd><dt>secrets / configmaps</dt><dd>stops a buggy script from creating thousands of objects</dd></dl>
+    <p class="result"><b>See all quotas at a glance:</b> <code>kubectl get resourcequota -n demo</code> prints each quota with used/hard pairs, for example <code>pods: 1/10, requests.cpu: 250m/1</code>.</p>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p><b>Request/limit</b> = one container. <b>LimitRange</b> = default and bounds per container in a namespace. <b>ResourceQuota</b> = the total for the namespace. All three are checked by the API server's <b>admission</b> step when a pod is created; LimitRange runs first (to fill defaults), then ResourceQuota.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How would you stop one team from starving a shared cluster?" Give each team a namespace with a ResourceQuota (CPU, memory, storage, object counts), a LimitRange with sensible defaults, and RBAC so they can't change either.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Health checks</div><h2>Probes: Kubernetes asking "are you OK?"</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a probe is and who sends it (the kubelet)</li><li>Liveness: no answer → restart the container</li><li>Readiness: no answer → stop sending it traffic</li><li>Startup: give slow apps time before the other two begin</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=3068">Alta3 · 51:08</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=16856">TrainWithShubham · 4:40:56</a><a class="watch" href="https://jhooq.com/kubernetes-liveness-readiness-startup-probes/">Read · jhooq · intro</a></div>
+
+  <p>A container can be "running" and still be useless: stuck in a deadlock, out of database connections, still loading its data. Kubernetes can't see that by itself. A <b>probe</b> is a small health check you attach to a container. Shubham's plain definition: a probe is a request that checks whether your pod is working properly or not. Suppose your Django app listens on port 8000. You want to be sure something is really answering on 8000, so you add a probe; Kubernetes then sends a request to port 8000 every few seconds and acts on the answer.</p>
+  <p>Who sends it? The jhooq article answers: the <b>kubelet</b>, the agent on every node that looks after the containers there, like a caretaker. Probes are how the caretaker talks to the containers.</p>
+
+  <div class="story"><p>The Alta3 picture: a little ghost (the probe) stands next to the container and pokes it with a stick every few seconds. "Hey, you OK?" "OMG, yes." Over and over, forever. What the ghost does when there's <i>no</i> answer depends on which kind of ghost it is.</p></div>
+
+  <div class="compare">
+    <div style="--hue:var(--c1)"><h4>Liveness probe</h4><p>No answer, or the answer comes too late: that's a strike. After a set number of strikes <b>in a row</b>, the kubelet <b>kills the container</b> and it is restarted. "Turning it off and on again" is a time-honoured fix, and sometimes it's exactly what a hung app needs. jhooq: it restarts your container if it senses a deadlock.</p></div>
+    <div style="--hue:var(--c6)"><h4>Readiness probe</h4><p>The gentle parent: "Little Timmy isn't awake yet, everybody leave him alone." It does <b>not</b> kill. It marks the pod <b>not ready</b> and removes it from every Service, so no traffic reaches it until it answers again. jhooq: it tells when the container is ready to accept traffic.</p></div>
+    <div style="--hue:var(--c4)"><h4>Startup probe</h4><p>Runs first, only while the app is starting. Until it succeeds, liveness and readiness are switched off. Shubham: when the pod is starting up, the startup probe checks that it started properly. jhooq: it tells when the application has started.</p></div>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Timeline of a container. First the startup probe runs until it succeeds. Then liveness and readiness probes run side by side every period. Three liveness failures in a row restart the container. A readiness failure removes the pod from Service endpoints until it passes again">
+      <defs><marker id="rp-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <line x1="20" y1="268" x2="680" y2="268" class="d-line" marker-end="url(#rp-ar4)"/><text x="680" y="288" text-anchor="end" class="d-tm">time</text>
+      <text x="20" y="288" class="d-tm">container starts</text>
+      <rect x="20" y="40" width="200" height="40" rx="8" class="d-soft"/><text x="120" y="65" text-anchor="middle" class="d-tb">startup probe</text>
+      <text x="20" y="100" class="d-ts">liveness + readiness are off</text>
+      <line x1="220" y1="30" x2="220" y2="268" class="d-line d-dash"/><text x="226" y="44" class="d-th">startup passed</text>
+      <text x="236" y="132" class="d-tb">liveness</text>
+      <circle cx="320" cy="128" r="7" class="d-fill"/><circle cx="370" cy="128" r="7" class="d-fill"/><circle cx="420" cy="128" r="7" class="d-fill"/>
+      <circle cx="470" cy="128" r="7" class="d-bad"/><circle cx="520" cy="128" r="7" class="d-bad"/><circle cx="570" cy="128" r="7" class="d-bad"/>
+      <line x1="590" y1="128" x2="636" y2="128" class="d-bad" marker-end="url(#rp-ar4)"/><text x="640" y="133" class="d-tb">restart</text>
+      <text x="440" y="156" class="d-ts">3 failures in a row (failureThreshold)</text>
+      <text x="236" y="206" class="d-tb">readiness</text>
+      <circle cx="320" cy="202" r="7" class="d-fill"/><circle cx="370" cy="202" r="7" class="d-bad"/><circle cx="420" cy="202" r="7" class="d-bad"/><circle cx="470" cy="202" r="7" class="d-bad"/><circle cx="520" cy="202" r="7" class="d-fill"/><circle cx="570" cy="202" r="7" class="d-fill"/>
+      <line x1="362" y1="226" x2="478" y2="226" class="d-bad"/><text x="420" y="244" text-anchor="middle" class="d-ts">not Ready: no traffic</text>
+      <text x="545" y="244" text-anchor="middle" class="d-ts">Ready again</text>
+    </svg>
+    <figcaption>One container's life with all three probes. Filled dots are passing checks, hollow red rings are failures. Liveness failures lead to a restart; readiness failures only switch traffic off and on.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>What "removed from traffic" means</h3>
+  <p>A <b>Service</b> (its own lesson later) is a stable address in front of a group of pods. Behind the scenes Kubernetes keeps a list of the pod IP addresses it should send traffic to, in objects called <b>EndpointSlices</b>. Only pods whose readiness probe passes are in the "ready" part of that list. The Alta3 presenter says it as: we remove the pod from whatever we set up to let other pods and resources talk to it.</p>
+  <figure class="figure">
+    <svg viewBox="0 0 700 260" role="img" aria-label="A client sends traffic to a Service. The EndpointSlice lists three pod IPs; pods 1 and 2 are ready and receive traffic; pod 3 failed its readiness probe, is marked not ready and receives nothing, but keeps running">
+      <defs><marker id="rp-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="100" width="110" height="56" rx="10" class="d-box"/><text x="75" y="133" text-anchor="middle" class="d-tb">client</text>
+      <line x1="134" y1="128" x2="186" y2="128" class="d-line" marker-end="url(#rp-ar5)"/>
+      <rect x="190" y="90" width="150" height="76" rx="10" class="d-soft"/><text x="265" y="118" text-anchor="middle" class="d-tb">Service</text><text x="265" y="138" text-anchor="middle" class="d-tm">my-app:80</text><text x="265" y="156" text-anchor="middle" class="d-ts">EndpointSlice</text>
+      <rect x="440" y="20" width="240" height="56" rx="10" class="d-box"/><text x="560" y="44" text-anchor="middle" class="d-tb">pod 1 · 10.244.1.4</text><text x="560" y="64" text-anchor="middle" class="d-tm">ready: true</text>
+      <rect x="440" y="100" width="240" height="56" rx="10" class="d-box"/><text x="560" y="124" text-anchor="middle" class="d-tb">pod 2 · 10.244.2.7</text><text x="560" y="144" text-anchor="middle" class="d-tm">ready: true</text>
+      <rect x="440" y="180" width="240" height="56" rx="10" class="d-box d-dash"/><text x="560" y="204" text-anchor="middle" class="d-tb">pod 3 · 10.244.1.9</text><text x="560" y="224" text-anchor="middle" class="d-tm">ready: false (readiness failing)</text>
+      <line x1="344" y1="112" x2="436" y2="52" class="d-good" marker-end="url(#rp-ar5)"/>
+      <line x1="344" y1="128" x2="436" y2="128" class="d-good" marker-end="url(#rp-ar5)"/>
+      <line x1="344" y1="146" x2="430" y2="200" class="d-bad d-dash"/><text x="330" y="218" class="d-tm">no traffic</text>
+    </svg>
+    <figcaption>Readiness decides who is in the Service's list. Pod 3 keeps running (nobody kills it); it just gets no requests until its readiness probe passes again.</figcaption>
+  </figure>
+  <div class="note key"><span class="k">Remember this</span><p>Probes are set <b>on a container</b>, not on a pod (both videos stress this). <b>Liveness</b> answers "should I restart you?", <b>readiness</b> answers "should I send you traffic?", <b>startup</b> answers "have you finished starting?". The kubelet runs all of them.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Probe settings</div><h2>The timing fields, one by one</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The Alta3 liveness example, line by line</li><li><code>initialDelaySeconds</code>, <code>periodSeconds</code>, <code>timeoutSeconds</code>, <code>failureThreshold</code>, <code>successThreshold</code></li><li>The defaults, and how long until a restart</li><li>Turning a liveness probe into a readiness probe</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=3235">Alta3 · 53:55 the manifest</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=3314">Alta3 · 55:14 timing fields</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=3450">Alta3 · 57:30 readiness</a></div>
+
+  <p>The Alta3 slide shows a pod running <b>simple service</b>, a small testing tool that is a web API, so it can answer HTTP requests. The presenter warns that probes are extremely granular: you get a lot of control, and that is where they get tricky. Here is the pod, reconstructed from what he reads out (the image is the well-known <code>mhausenblas/simpleservice</code> test API, which serves <code>/health</code> on port 9876):</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>liveness-pod.yaml</code>: probe <code>GET /health</code> on port 9876, first after 2 s, then every 5 s; 1 s to answer; restart after 3 failures in a row.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: hc
+spec:
+  containers:
+    - name: sise
+      image: mhausenblas/simpleservice:0.5.0
+      ports:
+        - containerPort: 9876
+      livenessProbe:
+        initialDelaySeconds: 2
+        periodSeconds: 5
+        timeoutSeconds: 1
+        failureThreshold: 3
+        httpGet:
+          path: /health
+          port: 9876</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>livenessProbe:</dt><dd>indented under the container: probes belong to a container, not to the pod</dd><dt>httpGet: path, port</dt><dd>the "stick" used to poke: an HTTP GET to <code>/health</code> on port 9876 inside the container (the slide's lines 17–19). Not every container can answer HTTP; chapter 10 shows the other methods</dd><dt>initialDelaySeconds: 2</dt><dd>how long after the container starts before the first poke: "let it get on its feet" for 2 seconds</dd><dt>periodSeconds: 5</dt><dd>how often after that: every 5 seconds, forever</dd><dt>timeoutSeconds: 1</dt><dd>how long the container has to reply to each poke; slower than 1 s counts as a failure</dd><dt>failureThreshold: 3</dt><dd>how many <b>consecutive</b> failures before acting. For liveness: kill the <i>container</i> (not the pod) so it restarts</dd></dl>
+    <p class="result"><b>Watch it:</b> <code>kubectl apply -f liveness-pod.yaml</code>, then <code>kubectl describe pod hc</code> shows the line <code>Liveness: http-get http://:9876/health delay=2s timeout=1s period=5s #success=1 #failure=3</code>.</p>
+  </div>
+  <p>The presenter adds a warning about the period: if you probe all the time, you have more chances to catch a short hiccup and treat it as an error. Too often wastes effort and can restart healthy containers; too rarely means a dead app keeps getting traffic for longer.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 250" role="img" aria-label="Timeline for initialDelaySeconds 2, periodSeconds 5, failureThreshold 3. Probes at 2, 7 and 12 seconds pass. The app hangs at 13 seconds. Probes at 17, 22 and 27 seconds fail. At 27 seconds the kubelet kills and restarts the container">
+      <defs><marker id="rp-ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <line x1="30" y1="150" x2="680" y2="150" class="d-line" marker-end="url(#rp-ar6)"/>
+      <text x="30" y="176" text-anchor="middle" class="d-tm">0 s</text>
+      <text x="30" y="128" text-anchor="middle" class="d-ts">created</text>
+      <circle cx="80" cy="150" r="9" class="d-fill"/><text x="80" y="176" text-anchor="middle" class="d-tm">2</text>
+      <circle cx="205" cy="150" r="9" class="d-fill"/><text x="205" y="176" text-anchor="middle" class="d-tm">7</text>
+      <circle cx="330" cy="150" r="9" class="d-fill"/><text x="330" y="176" text-anchor="middle" class="d-tm">12</text>
+      <line x1="355" y1="70" x2="355" y2="150" class="d-bad d-dash"/><text x="355" y="62" text-anchor="middle" class="d-tb">app hangs (13 s)</text>
+      <circle cx="455" cy="150" r="9" class="d-bad"/><text x="455" y="176" text-anchor="middle" class="d-tm">17</text><text x="455" y="128" text-anchor="middle" class="d-ts">strike 1</text>
+      <circle cx="580" cy="150" r="9" class="d-bad"/><text x="580" y="176" text-anchor="middle" class="d-tm">22</text><text x="580" y="128" text-anchor="middle" class="d-ts">strike 2</text>
+      <circle cx="660" cy="150" r="9" class="d-bad"/><text x="660" y="176" text-anchor="middle" class="d-tm">27</text><text x="660" y="128" text-anchor="middle" class="d-ts">strike 3</text>
+      <text x="80" y="104" text-anchor="middle" class="d-th">initialDelay</text>
+      <line x1="85" y1="200" x2="200" y2="200" class="d-hue" marker-start="url(#rp-ar6)" marker-end="url(#rp-ar6)"/><text x="142" y="222" text-anchor="middle" class="d-tm">periodSeconds 5</text>
+      <text x="520" y="222" text-anchor="middle" class="d-tb">27 s: kill + restart container</text>
+    </svg>
+    <figcaption>With these settings a hung app is restarted within about <code>periodSeconds × failureThreshold</code> = 15 seconds of the first missed check (each check also waits up to <code>timeoutSeconds</code>).</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>All the fields and their defaults</h3>
+  <div class="tbl"><table>
+    <tr><th>Field</th><th>Default</th><th>Meaning</th></tr>
+    <tr><td><code>initialDelaySeconds</code></td><td>0</td><td>wait this long after the container starts before the first check</td></tr>
+    <tr><td><code>periodSeconds</code></td><td>10</td><td>time between checks (minimum 1)</td></tr>
+    <tr><td><code>timeoutSeconds</code></td><td>1</td><td>how long one check may take before it counts as failed</td></tr>
+    <tr><td><code>failureThreshold</code></td><td>3</td><td>consecutive failures before acting (restart, or mark not ready)</td></tr>
+    <tr><td><code>successThreshold</code></td><td>1</td><td>consecutive successes to count as healthy again after failing; must be 1 for liveness and startup, can be higher for readiness</td></tr>
+    <tr><td><code>terminationGracePeriodSeconds</code></td><td>pod's value (30)</td><td>liveness/startup only: how long to wait between the polite stop signal and the hard kill after a failed probe</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Same YAML, different behaviour: readiness</h3>
+  <p>The difference between writing a liveness and a readiness probe is "virtually nil", the presenter says. Rename the key and leave everything else as is:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Snippet</span>The same probe as a readiness probe: after 3 failures traffic is switched off; it comes back as soon as a check passes again.</p>
+    <div class="code"><pre><code>      readinessProbe:
+        initialDelaySeconds: 2
+        periodSeconds: 5
+        timeoutSeconds: 1
+        failureThreshold: 3
+        httpGet:
+          path: /health
+          port: 9876</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>readinessProbe</dt><dd>same fields as liveness; on failure the pod is marked <b>not Ready</b> and taken out of Service endpoints, nothing is restarted</dd><dt>failureThreshold: 3</dt><dd>after 3 failures in a row, traffic stops</dd><dt>successThreshold (default 1)</dt><dd>one passing check later, traffic flows again</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>kubectl get pod hc</code> shows <code>READY 0/1</code> while the probe fails, but <code>STATUS Running</code> and the <code>RESTARTS</code> count stays the same.</p>
+  </div>
+  <div class="note tip"><span class="k">Tip</span><p>"Make sure you're reading the documentation when you are creating probes," says the presenter. <code>kubectl explain pod.<wbr>spec.<wbr>containers.<wbr>livenessProbe</code> prints every field with its description, right in your terminal.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Probe methods</div><h2>Four ways to poke: HTTP, TCP, exec and gRPC</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>httpGet</code>: success is a status code from 200 to 399</li><li><code>tcpSocket</code>: success is "the port accepts a connection"</li><li><code>exec</code>: success is "the command exits with 0"</li><li><code>grpc</code>: success is "SERVING" from the gRPC health service</li><li>A complete, runnable pod for each</li></ul></div>
+
+  <p>The Alta3 presenter mentions that not every container can answer HTTP, and there are other methods he leaves for later. Here they are. Every probe uses exactly <b>one</b> method; all the timing fields from chapter 9 work with every method. The four pods below are adapted from the official "Configure Liveness, Readiness and Startup Probes" task, so you can run them as they are.</p>
+
+  <h3><span class="dot"></span>1. HTTP: <code>httpGet</code></h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>probe-http.yaml</code>: a test server whose <code>/healthz</code> works for 10 seconds, then returns errors, so you can watch a liveness restart happen.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: liveness-http
+spec:
+  containers:
+    - name: liveness
+      image: registry.k8s.io/e2e-test-images/agnhost:2.40
+      args: ["liveness"]
+      ports:
+        - name: http
+          containerPort: 8080
+      livenessProbe:
+        httpGet:
+          path: /healthz
+          port: http
+          scheme: HTTP
+          httpHeaders:
+            - name: Custom-Header
+              value: Awesome
+        initialDelaySeconds: 3
+        periodSeconds: 3</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>agnhost ... args: ["liveness"]</dt><dd>a Kubernetes test image; in <code>liveness</code> mode its <code>/healthz</code> returns 200 for the first 10 s, then 500</dd><dt>ports: - name: http</dt><dd>give the port a name so probes can refer to it by name</dd><dt>httpGet.path</dt><dd>the URL path the kubelet requests</dd><dt>port: http</dt><dd>a port number or a named port</dd><dt>scheme: HTTP</dt><dd><code>HTTP</code> (default) or <code>HTTPS</code>; with HTTPS the certificate is not verified</dd><dt>httpHeaders</dt><dd>extra request headers, if your health endpoint needs them</dd><dt>(no host field)</dt><dd>the kubelet connects to the <b>pod's IP</b>; the app must listen on <code>0.0.0.0</code>, not only on <code>127.0.0.1</code></dd></dl>
+    <p class="result"><b>You'll see</b> after ~15 s in <code>kubectl describe pod liveness-http</code>: <code>Warning Unhealthy ... Liveness probe failed: HTTP probe failed with statuscode: 500</code>, then <code>Normal Killing ... Container liveness failed liveness probe, will be restarted</code>. <code>kubectl get pod</code> shows <code>RESTARTS</code> climbing. Any status from 200 to 399 is a pass; anything else (or no answer within the timeout) is a fail.</p>
+  </div>
+
+  <h3><span class="dot"></span>2. TCP: <code>tcpSocket</code></h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>probe-tcp.yaml</code>: for apps that don't speak HTTP (databases, Redis, raw TCP services). The kubelet only checks that the port accepts a connection.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: goproxy
+  labels:
+    app: goproxy
+spec:
+  containers:
+    - name: goproxy
+      image: registry.k8s.io/goproxy:0.1
+      ports:
+        - containerPort: 8080
+      readinessProbe:
+        tcpSocket:
+          port: 8080
+        initialDelaySeconds: 15
+        periodSeconds: 10
+      livenessProbe:
+        tcpSocket:
+          port: 8080
+        initialDelaySeconds: 15
+        periodSeconds: 10</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>tcpSocket.port</dt><dd>open a TCP connection to this port on the pod IP; if the connection is accepted, the check passes</dd><dt>readinessProbe and livenessProbe</dt><dd>a container can have both (and a startup probe); each runs on its own schedule</dd><dt>initialDelaySeconds: 15</dt><dd>both wait 15 s before the first check</dd></dl>
+    <p class="result"><b>Limit:</b> a TCP check only proves "something is listening". A hung app whose port still accepts connections passes. Prefer HTTP or exec checks when the app can do them.</p>
+  </div>
+
+  <h3><span class="dot"></span>3. Command: <code>exec</code></h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>probe-exec.yaml</code>: run a command inside the container; exit code 0 means healthy. This container deletes its own health file after 30 s, so the probe starts failing.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: liveness-exec
+spec:
+  containers:
+    - name: liveness
+      image: busybox:1.37
+      args:
+        - /bin/sh
+        - -c
+        - touch /tmp/healthy; sleep 30; rm -f /tmp/healthy; sleep 600
+      livenessProbe:
+        exec:
+          command:
+            - cat
+            - /tmp/healthy
+        initialDelaySeconds: 5
+        periodSeconds: 5</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>args: /bin/sh -c "..."</dt><dd>create <code>/tmp/healthy</code>, wait 30 s, delete it, then sleep for 10 minutes</dd><dt>exec.command</dt><dd>the probe command, as a list (no shell unless you call one: <code>["sh", "-c", "..."]</code>)</dd><dt>cat /tmp/healthy</dt><dd>exits 0 while the file exists, non-zero after it's deleted</dd></dl>
+    <p class="result"><b>You'll see</b> after ~35 s: <code>Liveness probe failed: cat: can't open '/tmp/healthy': No such file or directory</code>, then a restart (which creates the file again). Real uses: <code>pg_isready</code> for PostgreSQL, <code>redis-cli ping</code>, <code>mysqladmin ping</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>An exec probe starts a new process in your container every period. A heavy command every 2 seconds can use real CPU and count against your limit. Keep exec probes light and give them a sensible <code>timeoutSeconds</code>.</p></div>
+
+  <h3><span class="dot"></span>4. gRPC: <code>grpc</code></h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>probe-grpc.yaml</code>: for gRPC services that implement the standard gRPC Health Checking Protocol. Stable since Kubernetes 1.27. etcd implements it, so it is the docs' example.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: etcd-with-grpc
+spec:
+  containers:
+    - name: etcd
+      image: registry.k8s.io/etcd:3.5.1-0
+      command:
+        - /usr/local/bin/etcd
+        - --data-dir
+        - /var/lib/etcd
+        - --listen-client-urls
+        - http://0.0.0.0:2379
+        - --advertise-client-urls
+        - http://127.0.0.1:2379
+        - --log-level
+        - debug
+      ports:
+        - containerPort: 2379
+      livenessProbe:
+        grpc:
+          port: 2379
+        initialDelaySeconds: 10</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>command: etcd ...</dt><dd>start etcd listening for clients on all interfaces, port 2379</dd><dt>grpc.port</dt><dd>call the <code>grpc.health.v1.Health/Check</code> method on this port (must be a number, not a name)</dd><dt>grpc.service (optional)</dt><dd>a service name to ask about, e.g. <code>service: liveness</code>, so one server can report liveness and readiness differently</dd></dl>
+    <p class="result"><b>Pass</b> = the server answers <code>SERVING</code>. Before 1.27, people shipped a helper binary (<code>grpc_health_probe</code>) and called it with an exec probe; you will still see that in older charts.</p>
+  </div>
+  <div class="tbl"><table>
+    <tr><th>Method</th><th>Passes when</th><th>Use it for</th></tr>
+    <tr><td><code>httpGet</code></td><td>HTTP status 200–399 within the timeout</td><td>web apps and APIs (most common)</td></tr>
+    <tr><td><code>tcpSocket</code></td><td>the TCP connection is accepted</td><td>databases, caches, non-HTTP servers</td></tr>
+    <tr><td><code>exec</code></td><td>the command exits 0</td><td>custom checks, file markers, CLI health tools</td></tr>
+    <tr><td><code>grpc</code></td><td>Health/Check returns SERVING</td><td>gRPC services</td></tr>
+  </table></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Putting it together</div><h2>A real app with liveness, readiness and startup probes</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The jhooq walkthrough: a Spring Boot app from code to Kubernetes</li><li>Dockerfile, Deployment and Service, then the three probes added one at a time</li><li>Startup-probe arithmetic: <code>failureThreshold × periodSeconds</code></li><li>Shubham's Django notes-app probes, and why one readiness probe failed</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/kubernetes-liveness-readiness-startup-probes/">Read · jhooq · full walkthrough</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=16962">TrainWithShubham · 4:42:42 notes-app demo</a></div>
+
+  <p>The jhooq article builds a tiny Java web service and adds the probes step by step. Its plan has seven steps: create the app; write <code>deployment.yaml</code> and <code>service.yaml</code>; add a liveness probe; add a readiness probe; add a startup probe; deploy both files; verify. If your app is not Java, skip to step 4: the probe YAML is the same for any language.</p>
+
+  <ol class="steps">
+    <li><b>Create the project.</b> Go to <a href="https://start.spring.io">start.spring.io</a> (Spring Initializr), pick Gradle, Java and the "Spring Web" dependency, download the project and open it in your editor.</li>
+    <li><b>Write one endpoint.</b> A class that answers <code>GET /hello</code>.</li>
+    <li><b>Build, run, test locally</b>, then package it as a Docker image and push it to Docker Hub.</li>
+    <li><b>Write the Deployment and Service</b> (with requests and limits).</li>
+    <li><b>Add the three probes</b>, then <b>deploy and verify</b>.</li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>src/<wbr>main/<wbr>java/<wbr>com/<wbr>jhooq/<wbr>Jhooqk8s/<wbr>ws/<wbr>HelloWorldMicroservice.<wbr>java</code>: the whole web service, one endpoint.</p>
+    <div class="code"><pre><code>package com.jhooq.Jhooqk8s.ws;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+public class HelloWorldMicroservice {
+
+    @GetMapping("/hello")
+    public String hello() {
+        return "Hello - Foo Bar!";
+    }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>package ...</dt><dd>the Java package (folder) this class lives in</dd><dt>@RestController</dt><dd>tells Spring: methods in this class answer web requests and return the body directly</dd><dt>@GetMapping("/hello")</dt><dd>run this method for <code>GET /hello</code></dd><dt>return "Hello - Foo Bar!"</dt><dd>the response body, with status 200 (which a probe counts as healthy)</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Build the jar with Gradle, run it, and call the endpoint.</p>
+    <div class="code"><pre><code>./gradlew build
+java -jar build/libs/Jhooq-k8s-0.0.1-SNAPSHOT.jar
+curl http://localhost:8080/hello</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>./gradlew build</dt><dd>compile, run tests, and write the runnable jar to <code>build/libs/</code></dd><dt>java -jar ...</dt><dd>start the app; Spring Boot's built-in web server listens on port 8080</dd><dt>curl ...</dt><dd>call the endpoint from another terminal</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Hello - Foo Bar!</code></p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>Dockerfile</code>: copy the jar into a Java image and run it.</p>
+    <div class="code"><pre><code>FROM eclipse-temurin:21-jre-alpine
+ARG JAR_FILE=build/libs/*.jar
+COPY ${JAR_FILE} app.jar
+ENTRYPOINT ["java","-jar","/app.jar"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>FROM eclipse-temurin:21-jre-alpine</dt><dd>a small image with a Java 21 runtime. The 2021 article used <code>openjdk:8-jdk-alpine</code>; the <code>openjdk</code> images are deprecated, so use Eclipse Temurin today</dd><dt>ARG JAR_FILE=...</dt><dd>a build-time variable pointing at the jar Gradle produced</dd><dt>COPY ${JAR_FILE} app.jar</dt><dd>copy it into the image as <code>/app.jar</code></dd><dt>ENTRYPOINT [...]</dt><dd>the command the container runs on start</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Build, tag and push the image. Replace <code>rahulwagh17</code> with your own Docker Hub user name.</p>
+    <div class="code"><pre><code>docker build -t jhooq-k8s-springboot .
+docker tag jhooq-k8s-springboot rahulwagh17/kubernetes:jhooq-k8s-springboot
+docker login
+docker push rahulwagh17/kubernetes:jhooq-k8s-springboot</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker build -t NAME .</dt><dd>build an image from the Dockerfile in this folder and name it</dd><dt>docker tag SRC DEST</dt><dd>give it a second name in the form <code>user/repository:tag</code> so Docker Hub knows where it goes (the author uses one repository, <code>kubernetes</code>, with a tag per app)</dd><dt>docker push</dt><dd>upload it; the repository must exist on Docker Hub (create it there first)</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>The Deployment and the Service</h3>
+  <p>The article lists three things to get exactly right, because a mistake in any of them breaks the deployment: the <b>image name</b> (<code>rahulwagh17/<wbr>kubernetes:jhooq-k8s-springboot</code>; a wrong name gives <code>ImagePullBackOff</code>), the <b>port</b> (8080), and the <b>label</b> <code>app: jhooq-springboot</code>, which the Service uses to find the pods.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>service.yaml</code>: expose the pods on a port of every node.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Service
+metadata:
+  name: jhooq-springboot
+spec:
+  type: NodePort
+  selector:
+    app: jhooq-springboot
+  ports:
+    - port: 80
+      targetPort: 8080</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>type: NodePort</dt><dd>open a port (30000–32767) on every node that forwards to the pods</dd><dt>selector: app: jhooq-springboot</dt><dd>send traffic to ready pods with this label (it must match the Deployment's labels)</dd><dt>port: 80</dt><dd>the Service's own port inside the cluster</dd><dt>targetPort: 8080</dt><dd>the container port the traffic is sent on to</dd></dl>
+    <p class="result"><b>Note:</b> the article prints this file with all indentation lost (every line flush left). YAML depends on indentation, so that version would not apply; use the indented one above.</p>
+  </div>
+  <p>Now the Deployment with all three probes, which is where the article ends up after adding liveness (step 3), readiness (step 4) and startup (step 5):</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>deployment.yaml</code>: two replicas, a fixed budget, and liveness, readiness and startup probes on <code>/hello</code>.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jhooq-springboot
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: jhooq-springboot
+  template:
+    metadata:
+      labels:
+        app: jhooq-springboot
+    spec:
+      containers:
+        - name: springboot
+          image: rahulwagh17/kubernetes:jhooq-k8s-springboot
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "512m"
+            limits:
+              memory: "128Mi"
+              cpu: "512m"
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /hello
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /hello
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          startupProbe:
+            httpGet:
+              path: /hello
+              port: 8080
+            failureThreshold: 30
+            periodSeconds: 10
+          env:
+            - name: PORT
+              value: "8080"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>replicas: 2</dt><dd>two pods</dd><dt>requests = limits (128Mi, 512m)</dt><dd>request equals limit for both CPU and memory, so this pod's QoS class is <b>Guaranteed</b> (chapter 5). 128 MiB is tight for a JVM; watch for OOMKilled and raise it if needed</dd><dt>readinessProbe /hello :8080</dt><dd>first check after 15 s, then every 10 s; until it passes the pod gets no traffic from the Service</dd><dt>livenessProbe /hello :8080</dt><dd>same schedule; three failures in a row (the default) restart the container. jhooq: "the first liveness check after the first 15 seconds", then "every 10 seconds"</dd><dt>startupProbe</dt><dd>checked every 10 s, allowed 30 failures. Liveness and readiness don't start until it passes</dd><dt>failureThreshold: 30, periodSeconds: 10</dt><dd>the startup budget: 30 × 10 = <b>300 s</b> (5 minutes) to start before the container is killed</dd><dt>env: PORT</dt><dd>an environment variable the app could read for its port</dd></dl>
+    <p class="result"><b>Startup arithmetic:</b> the article's text uses <code>periodSeconds: 20</code>, which gives 30 × 20 = 600 s = 10 minutes, but its YAML says <code>periodSeconds: 10</code>, which is 5 minutes. Whichever you choose, the rule is the same: <code>failureThreshold × periodSeconds</code> must be longer than your slowest real start.</p>
+  </div>
+  <p>Why a startup probe at all? The article's example: an app takes about <b>10 minutes</b> to start. A liveness probe that begins after 15 seconds will see "no answer" long before the app is up, decide it is deadlocked, and kill it, over and over; the app never finishes starting. A startup probe holds liveness back until the first success, and only then does liveness take over with its short, strict schedule.</p>
+
+  <h3><span class="dot"></span>Deploy and verify</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Create both objects and check them.</p>
+    <div class="code"><pre><code>kubectl apply -f deployment.yaml
+kubectl get deployments
+kubectl apply -f service.yaml
+kubectl get service</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get deployments</dt><dd>READY shows ready/desired pods; with these probes it stays <code>0/2</code> for the first ~15 s</dd><dt>get service</dt><dd>shows the NodePort that was picked, e.g. <code>80:31901/TCP</code></dd></dl>
+    <p class="result"><b>You'll see</b> something like:</p>
+    <div class="code"><pre><code>NAME               READY   UP-TO-DATE   AVAILABLE   AGE
+jhooq-springboot   2/2     2            2           2m
+
+NAME               TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)        AGE
+jhooq-springboot   NodePort    10.233.5.144   &lt;none&gt;        80:31901/TCP   2s
+kubernetes         ClusterIP   10.233.0.1     &lt;none&gt;        443/TCP        28h</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Test</span>Call the app through the NodePort, or through a port-forward if you can't reach the nodes.</p>
+    <div class="code"><pre><code><span class="c"># from a machine that can reach a node</span>
+kubectl get nodes -o wide                 <span class="c"># note a node's INTERNAL-IP</span>
+curl http://NODE_IP:31901/hello
+
+<span class="c"># from anywhere kubectl works</span>
+kubectl port-forward service/jhooq-springboot 8080:80
+curl http://localhost:8080/hello</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>NODE_IP:31901</dt><dd>a NodePort is opened on the <i>node's</i> IP, not on the Service's cluster IP</dd><dt>port-forward service/... 8080:80</dt><dd>tunnel your local port 8080 to the Service's port 80 (chapter 13)</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Hello - Foo Bar!</code>. (The article curls the cluster IP together with the NodePort; that combination only works by luck on some setups. Use node IP + NodePort, or cluster IP + port 80 from inside the cluster.)</p>
+  </div>
+  <div class="note tip"><span class="k">Better health endpoints for Spring Boot</span><p>Using a business endpoint like <code>/hello</code> works for a demo. Real Spring Boot apps (2.3 and later) with Actuator expose <code>/actuator/health/liveness</code> and <code>/actuator/health/readiness</code>, and switch them on automatically when they detect Kubernetes. Point each probe at its own endpoint.</p></div>
+
+  <h3><span class="dot"></span>Shubham's demo: probes on the Django notes app</h3>
+  <p>The TrainWithShubham video adds probes to the <b>notes-app</b> from its earlier project chapter: a Django web app, running in the <code>nginx</code> namespace, whose container listens on port <b>8000</b>. He adds a liveness probe that sends <code>GET /</code> to port 8000 ("if the request comes back fine, well and good; if not, an error says the pod is not live yet"), and a readiness probe with the same target.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>deployment.yml</code> (notes-app, reconstructed): both probes hit <code>/</code> on port 8000. The video uses the presenter's own image on Docker Hub; put your image name in.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notes-app-deployment
+  namespace: nginx
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notes-app
+  template:
+    metadata:
+      labels:
+        app: notes-app
+    spec:
+      containers:
+        - name: notes-app
+          image: your-dockerhub-user/notes-app:latest
+          ports:
+            - containerPort: 8000
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>containerPort: 8000</dt><dd>the port Django is served on</dd><dt>livenessProbe httpGet / :8000</dt><dd>"is the app alive?" restart it if not</dd><dt>readinessProbe httpGet / :8000</dt><dd>"is the app ready?" keep it out of the Service until it is</dd><dt>initialDelaySeconds / periodSeconds</dt><dd>he notes you can add these to set the first delay and the interval ("you can put intervals here too")</dd></dl>
+  </div>
+  <p>He applies it (<code>kubectl apply -f deployment.yml</code>), waits while the pod sits in <code>ContainerCreating</code> (it's a big image being pulled from Docker Hub), then runs <code>kubectl describe pod notes-app-deployment-... -n nginx</code>. The events show:</p>
+  <pre><code>Warning  Unhealthy  ...  Readiness probe failed: Get "http://10.244.0.53:8000/": dial tcp 10.244.0.53:8000: connect: connection refused</code></pre>
+  <p>Later the pod is <code>Running</code>, the liveness probe passes, and opening the Service with a port-forward on 8000 shows the app. His explanation in the video is that the probe used the cluster's internal IP, where his setup did not allow the app, and that on a real cluster such as EKS it works fine.</p>
+  <div class="note careful"><span class="k">What "connection refused" really tells you</span><p>The kubelet <b>always</b> probes the pod's own IP (here <code>10.244.0.53</code>). "Connection refused" means nothing was listening on that IP and port <i>at that moment</i>. Two common causes:</p><ul><li><b>The app was still starting.</b> Events stay in <code>describe</code> for about an hour, so a failure from the first seconds still shows even after the pod became Ready. Check the <code>READY</code> column (<code>1/1</code> means readiness passes now) and the event's count and age. Fix: a startup probe or a longer <code>initialDelaySeconds</code>.</li><li><b>The app listens only on <code>127.0.0.1</code>.</b> Django's <code>manage.py runserver</code> does that by default. It works on your laptop (localhost) but every probe from outside the container is refused. Fix: <code>runserver 0.0.0.0:8000</code> or <code>gunicorn --bind 0.0.0.0:8000</code>.</li></ul></div>
+  <div class="note key"><span class="k">Remember this</span><p>Shubham's summary: a probe just checks whether your app is working, the same way you checked it yourself by opening the IP and port in a browser, only the kubelet does it from inside the cluster, automatically, forever.</p></div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Production</div><h2>Probe mistakes that cause outages</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Six mistakes seen in real clusters, and the fix for each</li><li>A production-ready probe and resource block for the TaskBoard API</li></ul></div>
+
+  <p>Probes are small, but a bad one can take down a healthy service. These are the mistakes senior engineers look for in a review:</p>
+  <div class="tbl"><table>
+    <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+    <tr><td>Liveness checks the <b>database</b> or another service</td><td>The database blips; every pod fails liveness at once; Kubernetes restarts all of them; the restart storm makes everything worse</td><td>Liveness checks only "is <i>this process</i> stuck?". Put dependency checks (if any) in readiness</td></tr>
+    <tr><td>No startup probe for a slow app; long <code>initialDelaySeconds</code> guesses instead</td><td>A slow start (cold cache, migrations) is killed by liveness, restarted, killed again: <code>CrashLoopBackOff</code></td><td>Add a startup probe with a generous <code>failureThreshold × periodSeconds</code></td></tr>
+    <tr><td>Liveness as strict as readiness</td><td>Under load the pod is restarted before it is even taken out of traffic</td><td>Make liveness more tolerant (e.g. <code>failureThreshold: 6</code>) than readiness</td></tr>
+    <tr><td><code>timeoutSeconds: 1</code> on a heavy endpoint</td><td>A GC pause or a busy CPU (especially when CPU-throttled) makes checks time out</td><td>Cheap health endpoint; timeout of 2–5 s</td></tr>
+    <tr><td>App listens on <code>127.0.0.1</code></td><td>Every probe gets "connection refused"</td><td>Bind to <code>0.0.0.0</code></td></tr>
+    <tr><td>No readiness probe at all</td><td>Traffic is sent to pods that are still starting; users see errors during every rollout</td><td>Every pod behind a Service gets a readiness probe</td></tr>
+  </table></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>taskboard-api.yaml</code>: the course's running project (FastAPI on port 8000, <code>GET /healthz</code>) with production-style resources and probes.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taskboard-api
+  namespace: taskboard
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: taskboard-api
+  template:
+    metadata:
+      labels:
+        app: taskboard-api
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: api
+          image: taskboard-api:1.0.0
+          ports:
+            - name: http
+              containerPort: 8000
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 128Mi
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>requests cpu 100m, memory 128Mi</dt><dd>what the API measured at under normal load</dd><dt>limits: memory only</dt><dd>memory limit = request (predictable OOM behaviour); no CPU limit, so short bursts aren't throttled (a team choice, see chapter 5)</dd><dt>startupProbe 2 s × 30</dt><dd>up to 60 s to start; checks often so a fast start is noticed fast</dd><dt>readinessProbe 5 s, threshold 2</dt><dd>out of traffic within ~10 s of trouble</dd><dt>livenessProbe 10 s, threshold 6</dt><dd>restart only after ~60 s of continuous failure: tolerant on purpose</dd><dt>port: http</dt><dd>refers to the named container port, so a port change is made in one place</dd><dt>terminationGracePeriodSeconds: 30</dt><dd>time to finish in-flight requests when the pod is stopped</dd></dl>
+    <p class="result"><b>Rule of thumb:</b> startup = generous, readiness = quick to react, liveness = slow to kill.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Readiness and liveness: what's the difference, and when would liveness make things worse?" Readiness controls traffic, liveness controls restarts. Liveness makes things worse when it depends on something outside the container (a database, an API): one outside failure then restarts every replica at once.</p></div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">Debugging, part 1</div><h2>Getting inside: run, port-forward, exec and cp</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>kubectl run</code>: a pod without a manifest</li><li><code>kubectl port-forward</code>: reach a pod from your laptop</li><li><code>kubectl exec</code>: run commands or a shell inside a container</li><li><code>kubectl cp</code>: copy files in and out</li><li>Why every change you made disappears when the pod is replaced</li><li>Using exec to check a Secret delivered as an environment variable</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=3500">Alta3 · 58:20</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=3629">Alta3 · 60:29 exec</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=3736">Alta3 · 62:16 cp</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=4876">Alta3 · 1:21:16 secret env</a></div>
+
+  <p>The Alta3 presenter calls the next demo "an exercise in futility": great for testing, something you would never do in production, and it teaches an important idea along the way. Follow it on any cluster.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Step 1</span>Make a pod quickly, without writing a manifest, and tunnel a local port to it.</p>
+    <div class="code"><pre><code>kubectl run demo-pod --image=nginx
+kubectl port-forward pod/demo-pod 2224:80</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl run NAME --image=IMAGE</dt><dd>"a quick and dirty way to create pods without using a manifest": one pod, one container</dd><dt>port-forward pod/demo-pod</dt><dd>open a tunnel from your machine, through the API server, to the pod</dd><dt>2224:80</dt><dd><code>LOCAL:REMOTE</code>. 80 is fixed: nginx serves HTTP on container port 80. 2224 can be any free TCP port on your machine</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Forwarding from 127.0.0.1:2224 -&gt; 80</code>. The command keeps running and "hogs" the terminal; open a second one (the presenter splits his screen with <b>tmux</b>, which is also installed in the CKA/CKAD exam environment).</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Step 2</span>In the second terminal, call nginx through the tunnel.</p>
+    <div class="code"><pre><code>curl localhost:2224</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>localhost:2224</dt><dd>your local end of the tunnel, connected to port 80 in the container in the pod in the cluster</dd></dl>
+    <p class="result"><b>You'll see</b> the HTML of nginx's welcome page, <code>&lt;title&gt;Welcome to nginx!&lt;/title&gt;</code>. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> in the first terminal to stop the forward; curl then says <code>Failed to connect to localhost port 2224</code>.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Step 3</span>Open an interactive shell inside the container and make a custom home page.</p>
+    <div class="code"><pre><code>kubectl exec -it demo-pod -- sh
+<span class="c"># now you are inside the container; the prompt changes to #</span>
+mkdir /var/www
+echo "Help! I'm stuck in a container and I can't get out" &gt; /var/www/index.html
+vim /var/www/index.html        <span class="c"># sh: vim: not found</span></code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>exec</dt><dd>run a command in a running container</dd><dt>-i</dt><dd>keep standard input open (so you can type)</dd><dt>-t</dt><dd>give it a terminal (a TTY), so the shell shows a prompt</dd><dt>--</dt><dd>everything after this is the command to run in the container, not a kubectl flag</dd><dt>sh</dt><dd>a basic shell; many images have <code>bash</code>, almost all have <code>sh</code></dd><dt>echo ... &gt; file</dt><dd>write the text into the file (no editor needed)</dd></dl>
+    <p class="result"><b>Lesson:</b> inside a container you only have the tools that image ships. Small images have no <code>vim</code>, <code>curl</code> or <code>ps</code>. Leave this shell open.</p>
+  </div>
+  <p>Next, a configuration file on the presenter's laptop, <code>nginx.conf</code>, tells nginx to serve that custom page. It has to get from the laptop into the container:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>nginx.conf</code> (on your machine): serve files from <code>/var/www</code>.</p>
+    <div class="code"><pre><code><span class="c"># custom nginx.conf copied in with kubectl cp</span>
+events {}
+
+http {
+    include       /etc/nginx/mime.types;
+    server {
+        listen 80;
+        root   /var/www;
+        index  index.html;
+    }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>events {}</dt><dd>required block; defaults are fine</dd><dt>include mime.types</dt><dd>so <code>.html</code> is sent as <code>text/html</code></dd><dt>listen 80</dt><dd>the same port the forward points at</dd><dt>root /var/www; index index.html</dt><dd>serve <code>/var/www/index.html</code> for <code>/</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Step 4</span>Copy the file in, check it, and tell nginx to reload its configuration.</p>
+    <div class="code"><pre><code>kubectl cp nginx.conf demo-pod:/etc/nginx/nginx.conf
+kubectl exec demo-pod -- cat /etc/nginx/nginx.conf
+kubectl exec demo-pod -- nginx -s reload
+
+kubectl port-forward pod/demo-pod 2224:80 &amp;
+curl localhost:2224</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl cp SRC DEST</dt><dd>copy files between your machine and a container; a pod path is written <code>POD:/path</code> (or <code>NAMESPACE/POD:/path</code>). It works in both directions</dd><dt>.../nginx.conf</dt><dd>replaces the file that was already there</dd><dt>exec ... cat</dt><dd>a one-off command: no <code>-it</code> needed when you don't type into it</dd><dt>nginx -s reload</dt><dd>send nginx the "reload configuration" signal, so the change takes effect without a restart</dd><dt>&amp;</dt><dd>run the port-forward in the background of the same terminal</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Help! I'm stuck in a container and I can't get out</code>: a custom page and a custom config, both made inside the running container.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p><code>kubectl cp</code> uses <code>tar</code> inside the container. If the image has no <code>tar</code> (distroless and scratch images), it fails with <code>exec: "tar": executable file not found</code>. And copying from a pod to your machine is <code>kubectl cp demo-pod:/<wbr>etc/<wbr>nginx/<wbr>nginx.<wbr>conf ./nginx.conf</code>.</p></div>
+
+  <h3><span class="dot"></span>Step 5: the twist</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Step 5</span>"Oops, I deleted my pod." Re-create it the same way and test again.</p>
+    <div class="code"><pre><code>kubectl delete pod demo-pod
+kubectl run demo-pod --image=nginx
+kubectl port-forward pod/demo-pod 2224:80 &amp;
+curl localhost:2224</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete, then run again</dt><dd>a new pod with the same name, from the same image</dd></dl>
+    <p class="result"><b>You'll see:</b> the default "Welcome to nginx!" page. All the work is gone.</p>
+  </div>
+  <div class="story"><p>Changing files inside a container is like writing on a hotel whiteboard. The next guest gets a clean board. The container's file system is built fresh from the image every time; the old container is dead, and the changes died with it. Containers are <b>stateless</b> and <b>ephemeral</b> (short-lived).</p></div>
+  <p>So how do you push configuration into things that die all the time? That is the next topic in the video and a later lesson here: <b>ConfigMaps</b> and <b>Secrets</b> mounted into pods, and <b>volumes</b> for data. Use <code>exec</code> and <code>cp</code> to <i>investigate</i>; never use them to <i>configure</i>.</p>
+
+  <h3><span class="dot"></span>Using exec to check what a container sees: a Secret in an environment variable</h3>
+  <p>The second Alta3 segment starts in the middle of the Secrets topic, and it is a good example of <code>exec</code> as a checking tool. A <b>Secret</b> named <code>mysql-secret</code> holds a key <code>password</code>. <code>kubectl describe secret mysql-secret</code> shows the key and its size but not the value. That is <i>not</i> security: Secret values are only base64-encoded, and anyone allowed to read the object can see them. Real protection needs encryption at rest and tight permissions (the presenter adds that the CKA/CKAD exams don't ask you to set up encryption).</p>
+  <p>The MySQL image reads its root password from an environment variable called <code>MYSQL_ROOT_PASSWORD</code>. You could write the password as plain text in the manifest ("said nobody ever", the presenter jokes, as security people faint). Instead, take the value from the Secret:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>mysql-pod.yaml</code>: set <code>MYSQL_ROOT_PASSWORD</code> from the <code>password</code> key of the Secret <code>mysql-secret</code>. The same pattern works with a ConfigMap (<code>configMapKeyRef</code>).</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: mysql
+spec:
+  containers:
+    - name: mysql
+      image: mysql:8.4
+      env:
+        - name: MYSQL_ROOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mysql-secret
+              key: password</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>env: - name</dt><dd>the variable the program inside expects; the MySQL image already defines what <code>MYSQL_ROOT_PASSWORD</code> does</dd><dt>valueFrom.secretKeyRef</dt><dd>"don't put the value here; look it up in a Secret"</dd><dt>name: mysql-secret</dt><dd>which Secret (find it with <code>kubectl get secrets</code>)</dd><dt>key: password</dt><dd>which key inside that Secret holds the value</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Create the Secret and the pod, wait for it, then prove the variable arrived.</p>
+    <div class="code"><pre><code>kubectl create secret generic mysql-secret --from-literal=password=alta3
+kubectl apply -f mysql-pod.yaml
+kubectl get pods -w
+kubectl exec mysql -- sh -c 'echo $MYSQL_ROOT_PASSWORD'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create secret generic ... --from-literal</dt><dd>make a Secret with one key/value pair from the command line</dd><dt>get pods -w</dt><dd><code>-w</code> = watch: keep printing updates as the status changes, until <kbd>Ctrl</kbd>+<kbd>C</kbd>. MySQL takes a while; containers don't always start instantly</dd><dt>sh -c '...'</dt><dd>run the echo through a shell <i>inside</i> the container. The single quotes stop <i>your</i> shell from replacing <code>$MYSQL_ROOT_PASSWORD</code> with your own (empty) variable first</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>alta3</code>. It works, and it also proves the point: anyone who can <code>exec</code> into the pod can read the secret. Permissions matter.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How do you reach a pod that has no Service, from your laptop?" <code>kubectl port-forward pod/NAME LOCAL:REMOTE</code> (also works with <code>deploy/NAME</code> and <code>svc/NAME</code>). "How do you get a file out of a container?" <code>kubectl cp POD:/path ./local</code>, which needs <code>tar</code> in the image.</p></div>
+</section>
+
+<!-- ============ CHAPTER 14 ============ -->
+<section class="chapter" id="ch14" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">14</div><div class="ch-label">Debugging, part 2</div><h2>Reading logs with <code>kubectl logs</code></h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Logs = what a container prints to standard output and standard error</li><li>A two-container pod, and which container you get by default</li><li><code>-c</code>, <code>--all-containers</code>, <code>-f</code>, <code>--since</code>, <code>--previous</code> and friends</li><li>Where logs live, and why they disappear</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=5085">Alta3 · 1:24:45</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=5163">Alta3 · 1:26:03 kubectl logs</a><a class="watch" href="https://youtu.be/MTHGoGUFpvE?t=5244">Alta3 · 1:27:24 flags</a></div>
+
+  <p>Logs are, in the presenter's words, super important for troubleshooting and for keeping your sanity. Every container in a pod produces its own log, and that log is simply whatever the program writes to <b>standard output</b> (stdout) and <b>standard error</b> (stderr). A program that writes only to a file inside the container shows nothing in <code>kubectl logs</code>; that's why container images send their logs to stdout.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>counter.yaml</code>: one pod, two busybox containers, each printing a counter and the date in an endless loop, one every second and one every 3 seconds.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: counter
+spec:
+  containers:
+    - name: count
+      image: busybox:1.37
+      args: [/bin/sh, -c, 'i=0; while true; do echo "$i: $(date)"; i=$((i+1)); sleep 1; done']
+    - name: count-by-3
+      image: busybox:1.37
+      args: [/bin/sh, -c, 'i=0; while true; do echo "$i: $(date)"; i=$((i+1)); sleep 3; done']</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>busybox</dt><dd>a tiny image full of basic Unix commands</dd><dt>args: [/bin/sh, -c, '...']</dt><dd>run this little shell script as the container's main process</dd><dt>while true; do ... done</dt><dd>loop forever (a pod's container must keep running, or it is restarted)</dd><dt>echo "$i: $(date)"</dt><dd>print the counter and the current date to stdout, which becomes the log</dd><dt>sleep 1 / sleep 3</dt><dd>the only difference between the two containers: their speed</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Read the logs of this pod in different ways.</p>
+    <div class="code"><pre><code>kubectl apply -f counter.yaml
+kubectl logs counter                        <span class="c"># which container?</span>
+kubectl logs counter -c count-by-3          <span class="c"># this one</span>
+kubectl logs counter --all-containers       <span class="c"># both, one after the other</span>
+kubectl logs counter -c count-by-3 -f       <span class="c"># follow live; Ctrl+C to stop</span>
+kubectl logs counter -c count --since=10s   <span class="c"># only the last 10 seconds</span></code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl logs NAME</dt><dd>logs work only on pod containers, so you don't type "pod"; <code>pod/NAME</code> also works, and <code>deploy/NAME</code> picks one of its pods</dd><dt>-c NAME</dt><dd>choose the container</dd><dt>--all-containers</dt><dd>logs of every container in the pod</dd><dt>-f</dt><dd>follow: keep streaming new lines as they are written</dd><dt>--since=10s</dt><dd>only lines from the last 10 seconds (also <code>5m</code>, <code>1h</code>)</dd></dl>
+    <p class="result"><b>You'll see</b> for the plain <code>kubectl logs counter</code>:</p>
+    <div class="code"><pre><code>Defaulted container "count" out of: count, count-by-3
+0: Sun Dec  6 10:02:11 UTC 2026
+1: Sun Dec  6 10:02:12 UTC 2026
+2: Sun Dec  6 10:02:13 UTC 2026</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>Look at the first line. With more than one container and no <code>-c</code>, kubectl picks the <b>first container listed</b> in the YAML. The presenter makes the point that order in the manifest matters: <code>count</code> was listed first, so it's the default. With <code>-c count-by-3</code> the lines are 3 seconds apart, which proves you are looking at the second container.</p>
+
+  <h3><span class="dot"></span>More flags you will use every day</h3>
+  <div class="tbl"><table>
+    <tr><th>Flag</th><th>What it does</th></tr>
+    <tr><td><code>--previous</code> / <code>-p</code></td><td>logs of the <b>last crashed</b> instance of the container. The single most useful flag for <code>CrashLoopBackOff</code></td></tr>
+    <tr><td><code>--tail=50</code></td><td>only the last 50 lines</td></tr>
+    <tr><td><code>--timestamps</code></td><td>prefix each line with the time it was written</td></tr>
+    <tr><td><code>-l app=web</code></td><td>logs from every pod with that label (add <code>--prefix</code> to see which pod each line came from)</td></tr>
+    <tr><td><code>-n NAMESPACE</code></td><td>look in another namespace</td></tr>
+    <tr><td><code>--since-time=<wbr>2026-12-06T10:00:00Z</code></td><td>lines after an exact time</td></tr>
+  </table></div>
+  <div class="note careful"><span class="k">Careful</span><p>The kubelet stores logs in files on the node (under <code>/var/log/pods/</code>), rotates them when they get big (10 MiB by default), and deletes them when the pod is deleted. <code>kubectl logs</code> is for <i>now</i>. For logs you can search next week, run a log collector on every node (Fluent Bit, Vector or the Grafana Alloy agent, usually as a DaemonSet, see lesson 2.6) that ships them to a central store.</p></div>
+</section>
+
+<!-- ============ CHAPTER 15 ============ -->
+<section class="chapter" id="ch15" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">15</div><div class="ch-label">Debugging, part 3</div><h2>A debugging walkthrough: from symptom to cause</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A fixed order of commands: get, describe, events, logs, top, exec, debug</li><li>What each pod status means and where to look</li><li><code>kubectl debug</code> for images with no shell</li><li>A practice run: three broken pods to diagnose</li></ul></div>
+
+  <p>The videos teach each command on its own. On the job you need them in an order. Senior engineers don't guess; they follow the same path every time, from the outside in:</p>
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Debugging decision tree. Start with kubectl get pods. Pending: describe pod, read events for Insufficient cpu or memory, exceeded quota, unbound PVC. ImagePullBackOff: wrong image name or tag or missing pull secret. CrashLoopBackOff: logs --previous and describe for OOMKilled exit 137 or app error. Running but not ready: describe for readiness probe failures. Running and ready but wrong: exec, port-forward, top">
+      <defs><marker id="rp-ar7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="250" y="14" width="200" height="40" rx="10" class="d-soft"/><text x="350" y="39" text-anchor="middle" class="d-tb">kubectl get pods</text>
+      <line x1="300" y1="56" x2="80" y2="96" class="d-line" marker-end="url(#rp-ar7)"/>
+      <line x1="325" y1="56" x2="215" y2="96" class="d-line" marker-end="url(#rp-ar7)"/>
+      <line x1="350" y1="56" x2="350" y2="96" class="d-line" marker-end="url(#rp-ar7)"/>
+      <line x1="375" y1="56" x2="485" y2="96" class="d-line" marker-end="url(#rp-ar7)"/>
+      <line x1="400" y1="56" x2="620" y2="96" class="d-line" marker-end="url(#rp-ar7)"/>
+      <rect x="14" y="100" width="128" height="40" rx="8" class="d-box"/><text x="78" y="125" text-anchor="middle" class="d-tb">Pending</text>
+      <rect x="150" y="100" width="128" height="40" rx="8" class="d-box"/><text x="214" y="118" text-anchor="middle" class="d-tb">ImagePull</text><text x="214" y="134" text-anchor="middle" class="d-tb">BackOff</text>
+      <rect x="286" y="100" width="128" height="40" rx="8" class="d-box"/><text x="350" y="118" text-anchor="middle" class="d-tb">CrashLoop</text><text x="350" y="134" text-anchor="middle" class="d-tb">BackOff</text>
+      <rect x="422" y="100" width="128" height="40" rx="8" class="d-box"/><text x="486" y="118" text-anchor="middle" class="d-tb">Running</text><text x="486" y="134" text-anchor="middle" class="d-tb">READY 0/1</text>
+      <rect x="558" y="100" width="128" height="40" rx="8" class="d-box"/><text x="622" y="118" text-anchor="middle" class="d-tb">Running 1/1</text><text x="622" y="134" text-anchor="middle" class="d-tb">but wrong</text>
+      <text x="78" y="166" text-anchor="middle" class="d-th">describe pod</text>
+      <text x="214" y="166" text-anchor="middle" class="d-th">describe pod</text>
+      <text x="350" y="166" text-anchor="middle" class="d-th">logs --previous</text>
+      <text x="486" y="166" text-anchor="middle" class="d-th">describe pod</text>
+      <text x="622" y="166" text-anchor="middle" class="d-th">exec / port-forward</text>
+      <text x="78" y="194" text-anchor="middle" class="d-ts">Insufficient cpu</text><text x="78" y="212" text-anchor="middle" class="d-ts">/ memory</text><text x="78" y="232" text-anchor="middle" class="d-ts">exceeded quota</text><text x="78" y="252" text-anchor="middle" class="d-ts">unbound PVC</text><text x="78" y="272" text-anchor="middle" class="d-ts">taints</text>
+      <text x="214" y="194" text-anchor="middle" class="d-ts">wrong image</text><text x="214" y="212" text-anchor="middle" class="d-ts">name or tag</text><text x="214" y="232" text-anchor="middle" class="d-ts">private registry:</text><text x="214" y="252" text-anchor="middle" class="d-ts">missing pull secret</text>
+      <text x="350" y="194" text-anchor="middle" class="d-ts">app error / stack</text><text x="350" y="212" text-anchor="middle" class="d-ts">OOMKilled, exit 137</text><text x="350" y="232" text-anchor="middle" class="d-ts">liveness kills a</text><text x="350" y="252" text-anchor="middle" class="d-ts">slow start</text>
+      <text x="486" y="194" text-anchor="middle" class="d-ts">Readiness probe</text><text x="486" y="212" text-anchor="middle" class="d-ts">failed: wrong path,</text><text x="486" y="232" text-anchor="middle" class="d-ts">port, 127.0.0.1,</text><text x="486" y="252" text-anchor="middle" class="d-ts">dependency down</text>
+      <text x="622" y="194" text-anchor="middle" class="d-ts">curl it yourself</text><text x="622" y="212" text-anchor="middle" class="d-ts">kubectl top:</text><text x="622" y="232" text-anchor="middle" class="d-ts">CPU throttled?</text><text x="622" y="252" text-anchor="middle" class="d-ts">logs -f</text>
+      <rect x="14" y="290" width="672" height="30" rx="8" class="d-box"/><text x="350" y="310" text-anchor="middle" class="d-t">Always also: kubectl get events -n NS --sort-by=.lastTimestamp</text>
+    </svg>
+    <figcaption>Start with the status column, and it tells you which command comes next. Most answers are in the <b>Events</b> at the bottom of <code>kubectl describe pod</code>.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Toolkit</span>The commands in the order you'd normally use them.</p>
+    <div class="code"><pre><code>kubectl get pods -n demo -o wide
+kubectl describe pod POD -n demo
+kubectl get events -n demo --sort-by=.lastTimestamp
+kubectl logs POD -n demo --previous
+kubectl top pod POD -n demo --containers
+kubectl exec -it POD -n demo -- sh
+kubectl debug -it POD -n demo --image=busybox:1.37 --target=CONTAINER
+kubectl get pod POD -n demo -o yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get pods -o wide</dt><dd>status, ready count, restarts, age, pod IP and node; the first clue</dd><dt>describe pod</dt><dd>everything about one pod: image, resources, probes, container states (with <code>Last State</code>, <code>Reason</code>, <code>Exit Code</code>), conditions and, at the bottom, <b>Events</b></dd><dt>get events --sort-by=.lastTimestamp</dt><dd>all recent events in the namespace, newest last (scheduling, pulls, probe failures, kills)</dd><dt>logs --previous</dt><dd>what the container said just before it died</dd><dt>top pod --containers</dt><dd>is it near its memory limit? Is it using its whole CPU limit (then probably throttled)?</dd><dt>exec -it ... sh</dt><dd>look around inside: config files, env vars, <code>wget -qO- localhost:8000/healthz</code></dd><dt>debug -it ... --target</dt><dd>add a temporary <b>ephemeral container</b> with your own tools to a running pod; <code>--target</code> shares the process view of that container, so you can see its processes even if its image has no shell</dd><dt>-o yaml</dt><dd>the full stored object, including <code>status</code></dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>What each status means</h3>
+  <div class="tbl"><table>
+    <tr><th>Status</th><th>Meaning</th><th>Look at</th></tr>
+    <tr><td><code>Pending</code></td><td>not placed on a node yet (or waiting for a volume)</td><td>Events: <code>0/3 nodes are available: 3 Insufficient cpu</code>, quota errors, PVC not bound</td></tr>
+    <tr><td><code>ContainerCreating</code></td><td>placed; pulling the image or mounting volumes</td><td>a big image takes time (as in Shubham's demo); stuck = mount or network problem in Events</td></tr>
+    <tr><td><code>ErrImagePull</code> / <code>ImagePullBackOff</code></td><td>can't download the image; retrying with growing delays</td><td>image name, tag, registry credentials (<code>imagePullSecrets</code>)</td></tr>
+    <tr><td><code>CreateContainerConfigError</code></td><td>a referenced ConfigMap or Secret (or key) doesn't exist</td><td>Events name the missing object</td></tr>
+    <tr><td><code>CrashLoopBackOff</code></td><td>the container keeps exiting; restarts are delayed 10 s, 20 s, 40 s … up to 5 minutes</td><td><code>logs --previous</code>; <code>describe</code> for <code>OOMKilled</code> / exit codes; liveness kills</td></tr>
+    <tr><td><code>Running</code>, READY <code>0/1</code></td><td>running, but readiness fails; no traffic</td><td>Events: <code>Readiness probe failed: ...</code></td></tr>
+    <tr><td><code>Completed</code></td><td>the main process exited with 0; normal for Jobs</td><td>for a web server it means the command is wrong</td></tr>
+    <tr><td><code>Evicted</code></td><td>the node ran low on memory or disk and removed the pod</td><td>QoS class and requests (chapter 5)</td></tr>
+    <tr><td><code>Terminating</code> (stuck)</td><td>waiting for the container to stop, or for a finalizer</td><td>grace period, node down; <code>--force --grace-period=0</code> only as a last resort</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Practice: three broken pods</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>broken.yaml</code>: three pods, each broken in a different way. Apply it and diagnose each one using only the toolkit above.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: broken-image
+spec:
+  containers:
+    - name: web
+      image: nginx:1.299
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: broken-probe
+spec:
+  containers:
+    - name: web
+      image: nginx:1.29
+      readinessProbe:
+        httpGet:
+          path: /
+          port: 8080
+        periodSeconds: 5
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: broken-greedy
+spec:
+  containers:
+    - name: web
+      image: nginx:1.29
+      resources:
+        requests:
+          cpu: "64"
+          memory: 64Mi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>---</dt><dd>separates several objects in one YAML file</dd><dt>nginx:1.299</dt><dd>a tag that doesn't exist</dd><dt>readinessProbe port 8080</dt><dd>nginx listens on 80, not 8080</dd><dt>requests.cpu: "64"</dt><dd>asks for 64 whole cores, more than any normal node has</dd></dl>
+    <p class="result"><b>Expected findings:</b> <code>broken-image</code> → <code>ImagePullBackOff</code>, Events say <code>manifest for nginx:1.299 not found</code>. <code>broken-probe</code> → <code>Running</code> but <code>0/1</code>, Events say <code>Readiness probe failed: ... connect: connection refused</code>. <code>broken-greedy</code> → <code>Pending</code>, Events say <code>Insufficient cpu</code>. Clean up with <code>kubectl delete -f broken.yaml</code>.</p>
+  </div>
+  <div class="note tip"><span class="k">More debug tricks</span><ul><li><code>kubectl debug pod/POD -it --copy-to=POD-debug --container=web -- sh</code> makes a <i>copy</i> of the pod where you can change the command, perfect for a container that crashes too fast to exec into.</li><li><code>kubectl debug node/NODE -it --image=busybox:1.37</code> starts a pod on that node with the node's file system at <code>/host</code>, to read kubelet logs or check disk space.</li><li><code>kubectl run tmp --rm -it --image=busybox:1.37 -- sh</code> gives you a throwaway shell inside the cluster network to test DNS and Services (<code>--rm</code> deletes it when you exit).</li></ul></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"A pod is in CrashLoopBackOff. Walk me through it." <code>kubectl describe pod</code> (Last State, Reason, Exit Code, Events) → <code>kubectl logs --previous</code> → if <code>OOMKilled</code>/137, raise the memory limit or fix the leak; if exit 1 with a stack trace, fix the app or its config; if liveness is killing it during start, add a startup probe; if it exits 0 immediately, the command doesn't run a long-lived process.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the video ranges this lesson uses, and every section of the article, in order, with the chapter that explains it. Tap a time to open the video there. The TrainWithShubham video is in Hindi and English; its lines are translated.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>2 videos · 3 ranges · ~48 min · 1 article</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Kubernetes Zero to Hero: The Complete Beginner’s Guide (2025 Edition)</b><small>Alta3 Research · 41:43 – 1:05:34 of 2:50:08 · English · chapters "Resource Monitoring", "Requests &amp; Limits", "Probes", "kubectl exec &amp; cp"</small></span></summary>
+    <div class="vbody">
+      <p>A CKA/CKAD-certified instructor installs metrics-server so <code>kubectl top</code> works, then explains requests (guaranteed minimum) and limits (hard cap) on a per-container basis, millicores, and how a namespace ResourceQuota counts every new pod, using a nightclub-bouncer analogy and a 500 Mi walk-through. He explains liveness and readiness probes with a "ghost poking the container" cartoon and walks through every timing field of an HTTP liveness probe. He ends with a deliberately throwaway demo (run, port-forward, exec, cp, nginx reload) to show that changes made inside a container are lost when the pod is replaced.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li><code>kubectl top</code> needs metrics-server; a scratch cluster says "Metrics API not available".</li><li><code>top pods</code> is per namespace; use <code>-A</code> for all.</li><li>Requests/limits are set per container; 1 core = 1000m; limit ≥ request.</li><li>A ResourceQuota adds every new pod to "used" and rejects pods that would pass "hard".</li><li>Liveness kills after consecutive failures; readiness only removes traffic.</li><li><code>exec</code>/<code>cp</code> changes vanish with the container: containers are stateless.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2503">41:43</a></td><td>Resource management: a cluster is the sum of its nodes; watch consumption and set guard rails (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2534">42:14</a></td><td>Many third-party tools; <code>kubectl top</code> is the simple one; on a scratch cluster: "Metrics API not available" (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2561">42:41</a></td><td>Apply the metrics-server manifest from the Kubernetes GitHub repo; it creates many objects (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2588">43:08</a></td><td>Those pods harvest metrics; ClusterRoles and bindings give permission; ServiceAccounts later (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2614">43:34</a></td><td>APIService reports True; <code>kubectl top nodes</code> shows CPU and memory use per node (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2640">44:00</a></td><td><code>kubectl top pods</code> only sees the current namespace; <code>--all-namespaces</code> or <code>-A</code> (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2669">44:29</a></td><td>The Calico networking pods use the most; great for spotting runaway pods (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2695">44:55</a></td><td>Resource control in pod manifests; the fine line between starving and greedy containers (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2721">45:21</a></td><td>Requests guarantee a pod a certain amount of resources (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2746">45:46</a></td><td>Limits put a hard cap on containers that go rogue (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2773">46:13</a></td><td>The manifest: look at the indentation; resources are added to one container (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2801">46:41</a></td><td>Requests and limits are per container, under <code>resources</code>; at least 65 Mi memory (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2830">47:10</a></td><td>CPU: 1 core = 1,000 millicores; request 250m (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2856">47:36</a></td><td>Limits must be at least the requests, or you get an error (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2881">48:01</a></td><td>Limits 500m and 130 Mi (double); recall the namespace's ResourceQuota (<a href="#ch4">ch 4</a>, <a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2910">48:30</a></td><td>Watch the quota live while creating the pod in the <code>demo</code> namespace (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2935">48:55</a></td><td>Used values jump immediately; more such pods fit only until the quota is reached (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2962">49:22</a></td><td>The nightclub bouncer analogy (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=2990">49:50</a></td><td>Illustration: quota of 400 Mi requests and 500 Mi limits; quotas can be very granular (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3016">50:16</a></td><td>Another pod with request 100, limit 200 brings limits to 400 of 500 Mi (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3041">50:41</a></td><td>One more pod would pass 500, so it is denied; Kubernetes serves the containers (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3068">51:08</a></td><td>Probes: watchdogs on containers; readiness and liveness are the two to know (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3107">51:47</a></td><td>The ghost poking the container with a stick (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3132">52:12</a></td><td>"Hey, you okay?" "OMG, yes", every few seconds, forever (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3157">52:37</a></td><td>Liveness: no or late answer = a strike; enough consecutive strikes kill the container (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3184">53:04</a></td><td>Restarting is a time-honoured fix; readiness does not kill (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3210">53:30</a></td><td>The gentle parent and "little Timmy": the pod is removed from traffic (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3235">53:55</a></td><td>Readiness ensures a pod is ready before it's accessed; the simple-service manifest (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3262">54:22</a></td><td>Probes are added per container; many granular settings (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3288">54:48</a></td><td>Lines 17–19: the method, an HTTP GET to an endpoint on a port (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3314">55:14</a></td><td>Not every container takes HTTP probes (<a href="#ch10">ch 10</a>); <code>initialDelaySeconds: 2</code> (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3343">55:43</a></td><td><code>periodSeconds: 5</code>: probe at 2 s, then every 5 s (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3370">56:10</a></td><td>Probing very often raises the chance of hitting an error (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3396">56:36</a></td><td><code>timeoutSeconds: 1</code>: one second to answer (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3423">57:03</a></td><td><code>failureThreshold</code>: consecutive failures before liveness kills the container (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3450">57:30</a></td><td>Read the docs; a readiness probe is the same YAML (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3476">57:56</a></td><td>Readiness: 3 failures switch traffic off until the probe passes again (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3501">58:21</a></td><td>"An exercise in futility"; <code>kubectl run demo-pod</code> with nginx (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3527">58:47</a></td><td><code>kubectl port-forward</code>: a local port to the container port (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3552">59:12</a></td><td>Container port 80 is fixed; local port 2224; the command hogs the terminal (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3578">59:38</a></td><td>tmux split (available in the exam); <code>curl localhost:2224</code> (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3603">60:03</a></td><td>"Welcome to nginx" HTML; Ctrl+C stops the forward; curl now fails (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3629">60:29</a></td><td><code>kubectl exec -it demo-pod -- sh</code> (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3654">60:54</a></td><td>The prompt changes: inside the container; <code>mkdir /var/www</code> (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3680">61:20</a></td><td>Echo a custom <code>index.html</code>; there is no Vim in the container (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3707">61:47</a></td><td>With exec you're limited to the tools in the image (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3736">62:16</a></td><td><code>kubectl cp</code> the local <code>nginx.conf</code> into <code>/etc/nginx</code> (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3789">63:09</a></td><td>Check the copied file; it points nginx at <code>/var/www</code> (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3817">63:37</a></td><td>Reload nginx, exit, port-forward again, curl shows the custom page (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3844">64:04</a></td><td>"Oops, I deleted my pod"; re-create it with <code>kubectl run</code> (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3871">64:31</a></td><td>Port-forward and curl again: all the work is lost (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3897">64:57</a></td><td>Containers are stateless; the changes died with the old container (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=3923">65:23</a></td><td>How to push configuration into ephemeral pods? Next topic, ConfigMaps (<a href="#ch13">ch 13</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Kubernetes Zero to Hero: The Complete Beginner’s Guide (2025 Edition)</b><small>Alta3 Research · 1:21:16 – 1:28:11 of 2:50:08 · English · end of "Secrets", chapter "Viewing Logs"</small></span></summary>
+    <div class="vbody">
+      <p>The range opens at the end of the Secrets topic: a Secret's value is hidden by <code>describe</code> but is not encrypted, and the presenter passes it into a MySQL container through <code>env.valueFrom.secretKeyRef</code>, then proves it arrived with <code>exec</code> and <code>echo</code>. Then logs: each container's stdout and stderr, shown with a two-container busybox "counter" pod, the default-container message, <code>-c</code>, <code>--all-containers</code> and <code>-f</code>.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Secrets are base64, not encrypted; anyone with access can read them.</li><li><code>secretKeyRef</code> (or <code>configMapKeyRef</code>) fills an env var from a key.</li><li><code>kubectl get pods -w</code> streams status changes.</li><li>Without <code>-c</code>, <code>kubectl logs</code> picks the first container in the YAML.</li><li><code>-f</code> follows logs live; <code>--all-containers</code> shows every container.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=4876">1:21:16</a></td><td><code>describe secret</code> shows the key <code>password</code> but not its value; still not secure (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=4903">1:21:43</a></td><td>Needs extra encryption; read the secret into a MySQL container; works the same with ConfigMaps (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=4929">1:22:09</a></td><td>The <code>env</code> keyword; the MySQL image already defines <code>MYSQL_ROOT_PASSWORD</code> (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=4955">1:22:35</a></td><td>Never put the password in plain text; take the value from a secret key (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=4982">1:23:02</a></td><td><code>kubectl get secrets</code>: the Secret is <code>mysql-secret</code> (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=5008">1:23:28</a></td><td>The key inside that Secret is literally <code>password</code> (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=5034">1:23:54</a></td><td>Create the pod; <code>kubectl get pods -w</code> for updating output (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=5059">1:24:19</a></td><td>Containers don't start instantly; exec and echo the variable: the password is visible (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=5085">1:24:45</a></td><td>Encryption isn't on the exam; logs are essential for troubleshooting (<a href="#ch14">ch 14</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=5111">1:25:11</a></td><td>Each container's logs are its stdout and stderr; a pod with two busybox containers (<a href="#ch14">ch 14</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=5136">1:25:36</a></td><td>Endless loops printing the date and <code>i</code>; one sleeps 1 s, the other 3 s (<a href="#ch14">ch 14</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=5163">1:26:03</a></td><td>Create the pod; <code>kubectl logs</code> only reads pod containers (<a href="#ch14">ch 14</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=5191">1:26:31</a></td><td>Logs of <code>counter</code>: which container? Lines every second (<a href="#ch14">ch 14</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=5217">1:26:57</a></td><td>"Defaulted container count out of count, count-by-3": the first-listed container is the default (<a href="#ch14">ch 14</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=5244">1:27:24</a></td><td><code>-c</code> picks a container: lines 3 s apart (<a href="#ch14">ch 14</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/MTHGoGUFpvE?t=5269">1:27:49</a></td><td><code>--all-containers</code> for both; <code>-f</code> to stream in real time (<a href="#ch14">ch 14</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c3)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 4:32:30 – 4:48:55 of 11:42:52 · Hindi/English, translated · chapters "Resource Quotas and Limits", "Probes"</small></span></summary>
+    <div class="vbody">
+      <p>Shubham explains why pods need resource budgets (a t2.medium node, an nginx pod eating all 4 GB, a starving MySQL pod; asking mom for only two rotis), adds requests (100m, 128Mi) and limits (200m, 256Mi) to his nginx Deployment, and fixes three live errors (a Released PV, <code>request</code> vs <code>requests</code>, misplaced <code>volumeMounts</code>). He then introduces liveness, readiness and startup probes and adds HTTP liveness and readiness probes on port 8000 to the Django notes-app Deployment; the readiness probe shows "connection refused" in <code>describe</code>, which he attributes to the cluster IP.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Requests = what a pod needs to run; limits = what it must never exceed.</li><li>Need more than the limit? Add replicas instead.</li><li>Field names are plural (<code>requests</code>, <code>limits</code>); indentation decides meaning; use an editor with a YAML linter.</li><li>The same <code>resources</code> block works in Deployments, StatefulSets, any pod.</li><li>A probe is a request that checks whether the app answers; liveness, readiness, startup.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16350">4:32:30</a></td><td>Topics ahead: node affinity, resource quota, limits, probes; start with resource quota (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16375">4:32:55</a></td><td>A pod runs on a host machine; his is a t2.medium with 4 GB RAM (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16401">4:33:21</a></td><td>2 vCPUs; an nginx pod under traffic keeps growing and eats all 4 GB (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16428">4:33:48</a></td><td>A MySQL pod on the same host would get nothing (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16453">4:34:13</a></td><td>Give each pod a quota: "Mom, only two rotis" (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16480">4:34:40</a></td><td>Containers get requests and limits; edit the nginx Deployment (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16507">4:35:07</a></td><td>Always set them in the container spec: "tell the container what I need" (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16533">4:35:33</a></td><td><code>resources: requests: cpu: 100m</code> (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16560">4:36:00</a></td><td><code>memory: 128Mi</code>; the request is the minimum, like dal and roti you will certainly eat (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16587">4:36:27</a></td><td><code>limits: cpu: 200m, memory: 256Mi</code>; need more → make replicas and share the load (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16613">4:36:53</a></td><td>The node doesn't collapse; apply the namespace (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16642">4:37:22</a></td><td>The Deployment needs a PV; the old PV is Released and must be deleted (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16669">4:37:49</a></td><td>Re-create PV and PVC, apply; error: it's <code>requests</code>, not <code>request</code> (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16697">4:38:17</a></td><td>Requests vs limits restated; next error: unknown field <code>volumeMounts</code> (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16722">4:38:42</a></td><td><code>volumeMounts</code> belongs inside the container; Vim vs VS Code's linter (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16747">4:39:07</a></td><td><code>kubectl get pods -n nginx -o wide</code>; <code>kubectl describe pod</code> (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16777">4:39:37</a></td><td>Describe shows the limits and requests; StatefulSets work the same (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16802">4:40:02</a></td><td>Edit the MySQL StatefulSet the same way; any pod can get its RAM and CPU (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16829">4:40:29</a></td><td>Next: probes, a big name for a small job (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16856">4:40:56</a></td><td>Three types: liveness, readiness and startup (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16881">4:41:21</a></td><td>A probe is a request that checks whether the pod is working (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16909">4:41:49</a></td><td>The Django app on port 8000; the probe sends a request there internally (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16935">4:42:15</a></td><td>Alive? → liveness. Ready? → readiness. Started properly? → startup (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=16962">4:42:42</a></td><td>Open the notes-app Deployment; container port 8000 (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17001">4:43:21</a></td><td>Liveness probe: HTTP GET <code>/</code> on 8000; a bad answer means "not live yet" (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17032">4:43:52</a></td><td>Readiness probe the same way; the ingress controller is off right now (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17058">4:44:18</a></td><td><code>kubectl apply</code>; the container is still creating (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17084">4:44:44</a></td><td>It's a big image from Docker Hub; now Running and ready (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17111">4:45:11</a></td><td><code>describe</code>: "Readiness probe failed ... dial tcp ... connection refused" (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17141">4:45:41</a></td><td>His reading: the app isn't allowed on that IP; on localhost it would work (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17166">4:46:06</a></td><td>Looking for the liveness probe in the output (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17201">4:46:41</a></td><td>Describe again: the liveness probe hit and was correct (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17228">4:47:08</a></td><td>Port-forward the notes-app Service on 8000; it should work (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17253">4:47:33</a></td><td>Probes check the app the way you just did; readiness failed because of the cluster IP (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17280">4:48:00</a></td><td>Liveness is in the Deployment; you can add intervals (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17306">4:48:26</a></td><td>Initial delay and period are optional; on EKS readiness works; next: taints and tolerations (<a href="#ch11">ch 11</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c4)">
+    <summary><span class="vnum">4</span><span class="vtitle"><b>Implementing Kubernetes liveness, Readiness and Startup probes with Spring Boot Microservice Application?</b><small>Rahul Wagh · jhooq.com · article · Oct 2021, updated Oct 2021 · ~10 min</small></span></summary>
+    <div class="vbody">
+      <p>A step-by-step article. It defines the three probes in one line each, names the kubelet as the caretaker that runs them, builds a one-endpoint Spring Boot service, packages it with Docker, writes a Deployment (with requests = limits) and a NodePort Service, then adds liveness, readiness and startup probes on <code>/hello</code>, deploys and verifies.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Liveness restarts on deadlock; readiness gates traffic; startup marks "app has started".</li><li>Image name, port and labels must match across Deployment and Service.</li><li>Startup budget = <code>failureThreshold × periodSeconds</code>; liveness takes over after it succeeds.</li><li>The article has small inconsistencies (startup period 20 vs 10, unindented service.yaml, output ports); this page corrects them.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Here</th></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-liveness-readiness-startup-probes/">Intro</a></td><td>Why probes matter; liveness, readiness, startup in one line each; the kubelet as caretaker; the 7-step plan</td><td><a href="#ch8">ch 8</a>, <a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-liveness-readiness-startup-probes/">1.1–1.2</a></td><td>Spring Initializr project; import into an IDE; the <code>HelloWorldMicroservice</code> class; <code>./gradlew build</code>; <code>java -jar</code>; <code>curl localhost:8080/hello</code></td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-liveness-readiness-startup-probes/">1.3</a></td><td>Dockerfile; <code>docker build</code>, <code>tag</code>, <code>push</code> to Docker Hub</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-liveness-readiness-startup-probes/">2.1–2.2</a></td><td>deployment.yaml (image, port 8080, label, requests/limits 128Mi and 512m); service.yaml (NodePort 80 → 8080)</td><td><a href="#ch11">ch 11</a>, <a href="#ch5">ch 5</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-liveness-readiness-startup-probes/">3</a></td><td>Liveness probe: <code>/hello</code>, 8080, <code>initialDelaySeconds: 15</code>, <code>periodSeconds: 10</code></td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-liveness-readiness-startup-probes/">4</a></td><td>Readiness probe with the same parameters</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-liveness-readiness-startup-probes/">5</a></td><td>Startup probe; the 10-minute-start example; <code>failureThreshold: 30</code> with a 20 s (text) or 10 s (YAML) period</td><td><a href="#ch11">ch 11</a>, <a href="#ch12">ch 12</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-liveness-readiness-startup-probes/">6.1–6.2</a></td><td><code>kubectl apply</code> both files; <code>kubectl get deployments</code>, <code>kubectl get service</code></td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/kubernetes-liveness-readiness-startup-probes/">7</a></td><td>Verify with curl; expected <code>Hello - Foo Bar!</code></td><td><a href="#ch11">ch 11</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Admission</dt><dd>The API server's check step before an object is stored; LimitRange and ResourceQuota run here.</dd>
+    <dt>Allocatable</dt><dd>A node's capacity minus what is reserved for the OS and Kubernetes; what pods can request.</dd>
+    <dt>APIService</dt><dd>A registration that sends one API group (e.g. <code>metrics.k8s.io</code>) to an add-on like metrics-server.</dd>
+    <dt>BestEffort / Burstable / Guaranteed</dt><dd>The three QoS classes; evicted first, middle, last.</dd>
+    <dt>cgroup</dt><dd>Linux kernel feature that caps CPU and memory for a group of processes; how limits are enforced.</dd>
+    <dt>CrashLoopBackOff</dt><dd>A container that keeps exiting; restarts are delayed longer each time, up to 5 minutes.</dd>
+    <dt>EndpointSlice</dt><dd>The list of pod IPs behind a Service, marked ready or not ready.</dd>
+    <dt>Ephemeral container</dt><dd>A temporary debug container added to a running pod with <code>kubectl debug</code>.</dd>
+    <dt>Eviction</dt><dd>The kubelet removing pods from a node that is short of memory or disk.</dd>
+    <dt>Events</dt><dd>Short records of what happened to an object (scheduled, pulled, probe failed, killed).</dd>
+    <dt>Exit code 137</dt><dd>128 + 9: killed by SIGKILL, usually OOMKilled.</dd>
+    <dt>failureThreshold</dt><dd>Consecutive probe failures before acting (default 3).</dd>
+    <dt>initialDelaySeconds</dt><dd>Wait before the first probe (default 0).</dd>
+    <dt>kubelet</dt><dd>The agent on each node that runs containers and their probes.</dd>
+    <dt>LimitRange</dt><dd>Per-namespace defaults, minimums, maximums and ratios for each container.</dd>
+    <dt>Limit</dt><dd>The most CPU or memory a container may use.</dd>
+    <dt>Liveness probe</dt><dd>Health check that restarts the container after repeated failures.</dd>
+    <dt>metrics-server</dt><dd>Add-on that collects live CPU/memory figures for <code>kubectl top</code> and the autoscaler.</dd>
+    <dt>Mi, Gi</dt><dd>Mebibytes (2<sup>20</sup> bytes), gibibytes (2<sup>30</sup>); use them for memory.</dd>
+    <dt>Millicore (m)</dt><dd>One thousandth of a CPU core; 250m = a quarter core.</dd>
+    <dt>OOMKilled</dt><dd>Killed by the kernel for going over its memory limit.</dd>
+    <dt>periodSeconds</dt><dd>Time between probes (default 10).</dd>
+    <dt>Port-forward</dt><dd>A tunnel from a local port, through the API server, to a pod port.</dd>
+    <dt>Probe</dt><dd>A periodic health check run by the kubelet: HTTP, TCP, exec or gRPC.</dd>
+    <dt>QoS class</dt><dd>Quality of Service class derived from requests and limits; decides eviction order.</dd>
+    <dt>Readiness probe</dt><dd>Health check that decides whether the pod receives Service traffic.</dd>
+    <dt>Request</dt><dd>The CPU or memory reserved for a container; used by the scheduler.</dd>
+    <dt>ResourceQuota</dt><dd>Total budget (CPU, memory, storage, object counts) for one namespace.</dd>
+    <dt>Scheduler</dt><dd>Control-plane part that picks a node for each new pod, based on requests.</dd>
+    <dt>Secret</dt><dd>An object holding sensitive values, base64-encoded (not encrypted by default).</dd>
+    <dt>Startup probe</dt><dd>Health check that holds back liveness and readiness until the app has started.</dd>
+    <dt>stdout / stderr</dt><dd>A program's standard output and error streams; they become the container log.</dd>
+    <dt>successThreshold</dt><dd>Consecutive successes needed after failing (default 1; only readiness can use more).</dd>
+    <dt>Throttling</dt><dd>Pausing a container that wants more CPU than its limit.</dd>
+    <dt>timeoutSeconds</dt><dd>How long one probe may take (default 1).</dd>
+    <dt>tmux</dt><dd>A terminal multiplexer: several shells in one window.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary><code>kubectl top nodes</code> prints "Metrics API not available". What do you run?</summary><div><p>Install metrics-server: <code>kubectl apply -f https:/<wbr>/<wbr>github.<wbr>com/<wbr>kubernetes-sigs/<wbr>metrics-server/<wbr>releases/<wbr>latest/<wbr>download/<wbr>components.<wbr>yaml</code> (on minikube: <code>minikube addons enable metrics-server</code>). Then wait until <code>kubectl get apiservice v1beta1.metrics.k8s.io</code> shows <code>True</code>. If it stays False, read <code>kubectl -n kube-system logs deploy/metrics-server</code> (on KIND, add <code>--kubelet-insecure-tls</code>).</p></div></details>
+  <details class="q"><summary>What is the difference between a request and a limit, and who uses each?</summary><div><p>The request is reserved capacity; the scheduler uses it to pick a node with that much unreserved. The limit is a hard cap enforced on the node by the kubelet and cgroups: CPU above it is throttled, memory above it is OOMKilled.</p></div></details>
+  <details class="q"><summary>How much is <code>750m</code> CPU, and what's wrong with <code>memory: 256m</code>?</summary><div><p>750m = 0.75 of a core. <code>256m</code> for memory means 0.256 bytes (small m = milli); write <code>256Mi</code>.</p></div></details>
+  <details class="q"><summary>A namespace quota has <code>limits.memory: 500Mi</code>. Two pods each have a 200Mi memory limit. Can you add a third identical pod?</summary><div><p>No. 400Mi is used; the third would make 600Mi &gt; 500Mi, so it's refused with <code>exceeded quota: ... requested: limits.memory=200Mi, used: limits.memory=400Mi, limited: limits.memory=500Mi</code>.</p></div></details>
+  <details class="q"><summary>After adding a ResourceQuota for CPU and memory, a plain <code>kubectl run nginx --image=nginx</code> fails with "must specify limits.cpu...". Why, and what's the fix?</summary><div><p>A quota on compute resources forces every new pod to declare them. Add a LimitRange with <code>default</code> and <code>defaultRequest</code> so containers without resources get values automatically, or write resources in the pod.</p></div></details>
+  <details class="q"><summary>What happens when a liveness probe fails 3 times in a row? And a readiness probe?</summary><div><p>Liveness: the kubelet kills the container and it is restarted (RESTARTS goes up). Readiness: the pod is marked not Ready (<code>0/1</code>) and removed from Service endpoints; nothing is restarted, and traffic returns when the probe passes again.</p></div></details>
+  <details class="q"><summary>With <code>initialDelaySeconds: 2</code>, <code>periodSeconds: 5</code>, <code>failureThreshold: 3</code>, when are the first three probes, and how long can a hung app go before it's restarted?</summary><div><p>At about 2, 7 and 12 seconds after the start. A hang is acted on after 3 missed checks, about 15 seconds (3 × 5) after the first missed one, plus up to the timeout.</p></div></details>
+  <details class="q"><summary>An app needs up to 4 minutes to start. Liveness checks every 10 s with the default threshold. What goes wrong, and what do you add?</summary><div><p>Liveness kills it after ~30 s, again and again: CrashLoopBackOff. Add a startup probe with <code>failureThreshold × periodSeconds</code> above 4 minutes, e.g. <code>periodSeconds: 10</code>, <code>failureThreshold: 30</code> (300 s).</p></div></details>
+  <details class="q"><summary>Name the four probe methods and when each passes.</summary><div><p><code>httpGet</code>: status 200–399. <code>tcpSocket</code>: connection accepted. <code>exec</code>: command exits 0. <code>grpc</code>: the health service returns SERVING (stable since 1.27).</p></div></details>
+  <details class="q"><summary>Which command shows the logs of the second container <code>sidecar</code> in pod <code>web</code>, live, starting from the last 5 minutes?</summary><div><p><code>kubectl logs web -c sidecar -f --since=5m</code>.</p></div></details>
+  <details class="q"><summary>A pod is in CrashLoopBackOff and <code>kubectl logs</code> shows nothing useful. What next?</summary><div><p><code>kubectl logs POD --previous</code> for the crashed instance, and <code>kubectl describe pod POD</code> for Last State / Reason / Exit Code (137 + OOMKilled → memory) and Events (liveness kills, missing ConfigMap). If it dies too fast, <code>kubectl debug pod/POD -it --copy-to=POD-debug --container=NAME -- sh</code>.</p></div></details>
+  <details class="q"><summary>You copied a fixed config into a running pod with <code>kubectl cp</code> and reloaded the app. Why is that not a real fix?</summary><div><p>Containers are ephemeral: the next restart, rollout or reschedule starts from the image again and the change is lost. Put configuration in a ConfigMap or Secret (or bake it into the image) and roll out new pods.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://www.youtube.com/watch?v=MTHGoGUFpvE">Kubernetes Zero to Hero: The Complete Beginner’s Guide (2025 Edition)</a><small>Alta3 Research · YouTube · 41:43 – 1:05:34 and 1:21:16 – 1:28:11 · a source of this page</small></li>
+    <li><a href="https://www.youtube.com/watch?v=W04brGNgxN4">Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</a><small>TrainWithShubham · YouTube · 4:32:30 – 4:48:55 · a source of this page</small></li>
+    <li><a href="https://jhooq.com/kubernetes-liveness-readiness-startup-probes/">Implementing Kubernetes liveness, Readiness and Startup probes with Spring Boot Microservice Application?</a><small>Rahul Wagh · jhooq.com · article · a source of this page</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Resource Management for Pods and Containers</a><small>Kubernetes docs · requests, limits, units</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/">Assign Memory Resources to Containers and Pods</a><small>Kubernetes docs · the OOM demo</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/quality-service-pod/">Configure Quality of Service for Pods</a><small>Kubernetes docs · QoS classes</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/">Node-pressure Eviction</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/resize-container-resources/">Resize CPU and Memory Resources assigned to Containers</a><small>Kubernetes docs · in-place resize</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/policy/limit-range/">Limit Ranges</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/policy/resource-quotas/">Resource Quotas</a><small>Kubernetes docs · compute, storage and object-count quotas</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/">Liveness, Readiness, and Startup Probes</a><small>Kubernetes docs · concepts</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/">Configure Liveness, Readiness and Startup Probes</a><small>Kubernetes docs · source of the HTTP, TCP, exec and gRPC examples</small></li>
+    <li><a href="https://github.com/grpc/grpc/blob/master/doc/health-checking.md">GRPC Health Checking Protocol</a><small>gRPC project · what a grpc probe calls</small></li>
+    <li><a href="https://github.com/mhausenblas/simpleservice">simpleservice</a><small>M. Hausenblas · GitHub · the test API with a /health endpoint</small></li>
+    <li><a href="https://github.com/kubernetes-sigs/metrics-server">metrics-server</a><small>Kubernetes SIGs · GitHub · install and flags</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/">Use Port Forwarding to Access Applications in a Cluster</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/">Debug Running Pods</a><small>Kubernetes docs · exec, ephemeral containers, kubectl debug</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/">Debug Pods</a><small>Kubernetes docs · Pending, waiting, crashing</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/cluster-administration/logging/">Logging Architecture</a><small>Kubernetes docs · the counter example, log rotation</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/">Distribute Credentials Securely Using Secrets</a><small>Kubernetes docs · secretKeyRef env vars</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/kubectl/quick-reference/">kubectl Quick Reference</a><small>Kubernetes docs</small></li>
+    <li><a href="https://docs.spring.io/spring-boot/reference/actuator/endpoints.html">Spring Boot Actuator Endpoints</a><small>Spring docs · Kubernetes liveness and readiness groups</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="yaml-pods-namespaces.html"><small>← Previous</small><b>YAML, manifests, pods &amp; namespaces</b></a>
+  <a class="next" href="deployments.html"><small>Next →</small><b>Deployments, ReplicaSets &amp; labels</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the videos and the article listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

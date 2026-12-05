@@ -1,0 +1,1487 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lab: containerize and ship an app · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Hands-on lab for complete beginners: write a naive Dockerfile, then a small multi-stage, non-root image with a healthcheck, a .dockerignore, networks and volumes, debugging with logs, exec and inspect, Docker Compose for a FastAPI + PostgreSQL + nginx app, image size comparison, and pushing to Docker Hub or GHCR.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c4)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 1 · Linux, Containers &amp; Docker</a><span>/</span>Lab: containerize and ship an app</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 1 · Lesson 5 · hands-on lab</div>
+  <h1>Containerize and <em>ship</em> an app</h1>
+  <p class="lede">In this lab you take a small to-do app called <b>TaskBoard</b> and put it into containers, the way a real team would. You start with a lazy Dockerfile that makes a 1.74 GB image running as the all-powerful root user. Step by step you make it small, safe and fast to rebuild, connect it to a database with networks and volumes, learn to debug it when it breaks, run all three parts with one Docker Compose command, and finally push the image to a registry so any server can download it. Every file is complete, every command is explained, and every output shown was produced on a real machine.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">12 chapters</span><span class="chip">~60 min read · ~2 h hands-on</span><span class="chip">no experience needed</span><span class="chip">3 diagrams</span><span class="chip">tested: Docker 29.5 · Compose 5.4</span></div>
+  <div class="sources">
+    <a class="source" href="docker-fundamentals.html"><span><b>Lesson 1.2 · Docker fundamentals</b><small>this course · images vs containers, the Docker architecture, everyday commands · used in steps 1, 4 and 5</small></span></a>
+    <a class="source" href="dockerize-a-project.html"><span><b>Lesson 1.3 · Dockerize a real project</b><small>this course · writing a Dockerfile, build, run, port mapping, pushing to a registry · used in steps 1, 4 and 7</small></span></a>
+    <a class="source" href="layers-multistage.html"><span><b>Lesson 1.4 · Image layers &amp; multi-stage builds</b><small>this course · layers, the build cache, multi-stage builds, image size · used in steps 2 and 3</small></span></a>
+    <a class="source" href="https://docs.docker.com/"><span><b>Docker documentation</b><small>official docs · Dockerfile reference, build best practices, networking, volumes, Compose file reference, push · used throughout</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>What you will build</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Install and check your tools</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Start from here: the TaskBoard code</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Step 1 · A naive Dockerfile</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Step 2 · .dockerignore and the cache</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Step 3 · Multi-stage, non-root, healthcheck</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Step 4 · Networks and volumes by hand</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Step 5 · Debug: logs, exec, inspect</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Step 6 · Docker Compose for all three</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Step 7 · Tag and push to a registry</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Troubleshooting</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Done when, clean-up, stretch goals</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The goal</div><h2>What you will build, and why it is built this way</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The three parts of TaskBoard: a web page, an API and a database</li><li>How a request travels from your browser to the database and back</li><li>The seven steps of the lab, and what each one teaches</li><li>What "done" looks like at the end</li></ul></div>
+  <div class="watchrow"><a class="watch" href="docker-fundamentals.html">Lesson 1.2 · images and containers</a><a class="watch" href="dockerize-a-project.html">Lesson 1.3 · dockerize a project</a></div>
+
+  <p>An app on a real server is rarely one program. Ours has three parts, and each part will live in its own <b>container</b>. A container is a running program packed together with everything it needs (its language runtime, its libraries, its settings), kept apart from other programs on the same machine. The packed, frozen recipe a container starts from is an <b>image</b>. You build images; you run containers from them.</p>
+  <ul>
+    <li><b>web</b>: a tiny web page (HTML and a little JavaScript) served by <b>nginx</b>, a fast web server. nginx also forwards every request that starts with <code>/api/</code> to the API. This trick is called a <b>reverse proxy</b>.</li>
+    <li><b>api</b>: a small Python program built with <b>FastAPI</b>. It answers <code>GET /tasks</code> (list tasks), <code>POST /tasks</code> (add a task), <code>GET /healthz</code> ("am I alive?"), <code>GET /readyz</code> ("can I reach the database?") and <code>GET /metrics</code> (numbers for monitoring, used in a later lab).</li>
+    <li><b>db</b>: a <b>PostgreSQL</b> database (Postgres for short) that stores the tasks on disk.</li>
+  </ul>
+
+  <div class="story"><p>Think of a small restaurant. The <b>web</b> container is the front counter: it hands out menus (the web page) and passes orders to the kitchen. The <b>api</b> is the kitchen: it does the real work. The <b>db</b> is the walk-in fridge: it keeps the ingredients safe even when the kitchen closes for the night. Customers never walk into the fridge. In the same way, your browser never talks to the database directly.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 360" role="img" aria-label="The finished TaskBoard stack. The browser on your laptop calls port 8080. The web container runs nginx on port 8080 and sits on the frontend network. The api container runs FastAPI on port 8000 and sits on both the frontend and the backend networks. The db container runs Postgres on port 5432 on the backend network and stores data in the pgdata volume. web and db share no network, so web cannot reach the database.">
+      <defs><marker id="ld-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="92" width="130" height="56" rx="10" class="d-box"/>
+      <text x="85" y="115" text-anchor="middle" class="d-tb">Your browser</text>
+      <text x="85" y="135" text-anchor="middle" class="d-tm">localhost:8080</text>
+      <rect x="170" y="20" width="510" height="326" rx="16" class="d-line d-dash"/>
+      <text x="186" y="42" class="d-th">DOCKER HOST (your laptop)</text>
+      <rect x="186" y="56" width="330" height="108" rx="12" class="d-line d-dash"/>
+      <text x="198" y="76" class="d-th">frontend network</text>
+      <rect x="340" y="180" width="330" height="108" rx="12" class="d-line d-dash"/>
+      <text x="352" y="278" class="d-th">backend network</text>
+      <rect x="202" y="92" width="120" height="56" rx="10" class="d-soft"/>
+      <text x="262" y="115" text-anchor="middle" class="d-tb">web</text>
+      <text x="262" y="135" text-anchor="middle" class="d-ts">nginx · port 8080</text>
+      <rect x="372" y="128" width="130" height="88" rx="10" class="d-soft"/>
+      <text x="437" y="156" text-anchor="middle" class="d-tb">api</text>
+      <text x="437" y="176" text-anchor="middle" class="d-ts">FastAPI · port 8000</text>
+      <text x="437" y="196" text-anchor="middle" class="d-ts">on both networks</text>
+      <rect x="530" y="204" width="124" height="56" rx="10" class="d-soft"/>
+      <text x="592" y="227" text-anchor="middle" class="d-tb">db</text>
+      <text x="592" y="247" text-anchor="middle" class="d-ts">Postgres · 5432</text>
+      <rect x="530" y="300" width="124" height="34" rx="8" class="d-box"/>
+      <text x="592" y="322" text-anchor="middle" class="d-tm">volume pgdata</text>
+      <line x1="150" y1="120" x2="198" y2="120" class="d-hue" marker-end="url(#ld-ar1)"/>
+      <text x="174" y="106" text-anchor="middle" class="d-tm">8080</text>
+      <line x1="322" y1="124" x2="368" y2="146" class="d-hue" marker-end="url(#ld-ar1)"/>
+      <text x="346" y="110" text-anchor="middle" class="d-tm">/api/*</text>
+      <line x1="502" y1="196" x2="527" y2="222" class="d-hue" marker-end="url(#ld-ar1)"/>
+      <text x="548" y="194" class="d-tm">SQL 5432</text>
+      <line x1="592" y1="260" x2="592" y2="297" class="d-line" marker-end="url(#ld-ar1)"/>
+      <path d="M85,148 L85,172 L368,172" class="d-line d-dash" marker-end="url(#ld-ar1)"/>
+      <text x="92" y="190" class="d-ts">port 8000, for testing only</text>
+      <text x="186" y="312" class="d-ts">web and db share no network:</text>
+      <text x="186" y="330" class="d-ts">the web tier cannot reach the database.</text>
+    </svg>
+    <figcaption>The finished stack. Your browser talks only to <b>web</b> on port 8080. nginx forwards <code>/api/…</code> to <b>api</b>. Only <b>api</b> can reach <b>db</b>, because only the api container is attached to both networks. The tasks live in a <b>volume</b>, so they survive when the database container is deleted.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The seven steps</h3>
+  <div class="lstack">
+    <a class="layer" href="#ch4" style="--hue:var(--c4)"><span class="ln">1</span><span class="lt"><b>A naive Dockerfile</b><span>it works, but the image is 1.74 GB and runs as root</span></span><em>build · run</em></a>
+    <a class="layer" href="#ch5" style="--hue:var(--c5)"><span class="ln">2</span><span class="lt"><b>.dockerignore and the layer cache</b><span>smaller build context, rebuilds in seconds</span></span><em>294 MB</em></a>
+    <a class="layer" href="#ch6" style="--hue:var(--c6)"><span class="ln">3</span><span class="lt"><b>Multi-stage, non-root, healthcheck</b><span>the production-style image</span></span><em>298 MB · 64.6 MB pull</em></a>
+    <a class="layer" href="#ch7" style="--hue:var(--c7)"><span class="ln">4</span><span class="lt"><b>Networks and volumes by hand</b><span>three containers that find each other by name</span></span><em>docker run</em></a>
+    <a class="layer" href="#ch8" style="--hue:var(--c8)"><span class="ln">5</span><span class="lt"><b>Debug</b><span>logs, exec, inspect, stats, and three broken setups to fix</span></span><em>troubleshoot</em></a>
+    <a class="layer" href="#ch9" style="--hue:var(--c9)"><span class="ln">6</span><span class="lt"><b>Docker Compose</b><span>the whole stack in one file and one command</span></span><em>compose up</em></a>
+    <a class="layer" href="#ch10" style="--hue:var(--c10)"><span class="ln">7</span><span class="lt"><b>Tag and push</b><span>Docker Hub, GitHub Container Registry, or a local registry</span></span><em>ship it</em></a>
+  </div>
+
+  <div class="note key"><span class="k">Remember this</span><p>Containers are not "small virtual machines". A container is an ordinary process on the host, fenced off with Linux features (<b>namespaces</b> decide what it can see, <b>cgroups</b> decide how much CPU and memory it can use). That is why a container starts in under a second and why one laptop can run dozens of them. Lesson 1.2 explains this in detail.</p></div>
+  <div class="note tip"><span class="k">Same app in later labs</span><p>TaskBoard returns in every lab of this course: the <a href="../kubernetes/lab-kubernetes.html">Kubernetes lab</a> deploys these exact images (<code>taskboard-api</code>, <code>taskboard-web</code>) into the namespace <code>taskboard</code>; later labs chart it with Helm, monitor its <code>/metrics</code> with Prometheus, and so on. Keep your folder.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Prerequisites</div><h2>Install and check your tools</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What you need: a terminal, Docker Engine with the Compose and Buildx plugins, and <code>curl</code></li><li>Exact install commands for macOS and Linux</li><li>A free browser playground if you can't install anything</li><li>A one-minute check that everything works</li></ul></div>
+  <div class="watchrow"><a class="watch" href="start-here.html">Lesson 1.1 · the terminal</a><a class="watch" href="https://docs.docker.com/engine/install/">Read · Docker install docs</a></div>
+
+  <p>You need a <b>terminal</b> (the text window where you type commands; on a Mac it is the app called Terminal, on Linux it is usually called Terminal too). If you have never used one, read <a href="start-here.html">Lesson 1.1</a> first. Everything else is installed below. You do <b>not</b> need Python, nginx or Postgres on your machine: Docker brings them inside the images.</p>
+
+  <h3><span class="dot"></span>macOS</h3>
+  <p>Docker containers need a Linux kernel. A Mac doesn't have one, so every Mac option runs a small, hidden Linux virtual machine for you. Pick <b>one</b> of these:</p>
+  <div class="compare">
+    <div style="--hue:var(--c4)"><h4>Docker Desktop</h4><p>The official app with a graphical window. Download it from docs.docker.com, drag it to Applications and open it. Free for personal use, education and small businesses (fewer than 250 employees and under $10 million revenue); larger companies need a paid plan.</p></div>
+    <div style="--hue:var(--c6)"><h4>Colima (free, command line)</h4><p>An open-source tool that runs the same Docker Engine in a lightweight VM. Install with Homebrew (the commands are below). This lab was tested on Colima with 6 CPUs and 10 GB of memory.</p></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Install</span>Install Docker with Colima on a Mac using Homebrew (skip this if you chose Docker Desktop).</p>
+    <div class="code"><pre><code>/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"   # only if you don't have Homebrew
+brew install colima docker docker-compose docker-buildx
+mkdir -p ~/.docker
+cat &gt; ~/.docker/config.json &lt;&lt;'EOF'
+{ "cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"] }
+EOF
+colima start --cpu 4 --memory 6 --disk 30</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>/bin/bash -c "$(curl …)"</dt><dd>the official Homebrew installer; Homebrew is the usual package manager for macOS</dd><dt>brew install colima docker …</dt><dd>installs Colima (the VM), the <code>docker</code> command, and the Compose and Buildx plugins</dd><dt>~/.docker/config.json</dt><dd>tells the <code>docker</code> command where Homebrew put the plugins, so <code>docker compose</code> and <code>docker buildx</code> work (if the file already exists, add the key instead of overwriting it)</dd><dt>cat &gt; file &lt;&lt;'EOF' … EOF</dt><dd>a "here document": writes the lines between the two <code>EOF</code> markers into the file</dd><dt>/opt/homebrew/…</dt><dd>Homebrew's folder on Apple Silicon Macs; on older Intel Macs it is <code>/usr/local/lib/docker/cli-plugins</code></dd><dt>colima start --cpu 4 --memory 6 --disk 30</dt><dd>starts the Linux VM with 4 CPUs, 6 GB memory and 30 GB disk; run it again after every reboot</dd></dl>
+    <p class="result"><b>You see</b> a few lines ending in <code>INFO[0030] done</code>. After that, <code>docker</code> commands talk to the Docker Engine inside the VM.</p>
+  </div>
+
+  <h3><span class="dot"></span>Linux (Ubuntu, Debian, Fedora and friends)</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Install</span>Install Docker Engine with Docker's official convenience script, then allow your user to run <code>docker</code> without <code>sudo</code>.</p>
+    <div class="code"><pre><code>curl -fsSL https://get.docker.com -o get-docker.sh
+sudo sh get-docker.sh
+sudo usermod -aG docker "$USER"
+newgrp docker</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>curl -fsSL URL -o file</dt><dd>download Docker's install script to a file (<code>-f</code> fail on HTTP errors, <code>-s</code> silent, <code>-S</code> still show errors, <code>-L</code> follow redirects). You can open the file and read it before running it</dd><dt>sudo sh get-docker.sh</dt><dd>adds Docker's package repository for your distribution and installs Docker Engine, the CLI, containerd, and the Compose and Buildx plugins</dd><dt>usermod -aG docker "$USER"</dt><dd>adds you to the <code>docker</code> group so you can use Docker without <code>sudo</code>. Being in this group is equivalent to having root on the machine, so only do it on your own computer</dd><dt>newgrp docker</dt><dd>applies the new group in this terminal right away (or log out and back in)</dd></dl>
+    <p class="result"><b>You see</b> the script print the Docker version it installed. For a production server, Docker recommends adding the repository by hand (the "Install using the apt repository" page in the install docs) instead of the convenience script.</p>
+  </div>
+
+  <h3><span class="dot"></span>No install at all: a browser playground</h3>
+  <p>If you're on a locked-down work laptop or a Chromebook, use a free online sandbox. <a href="https://labex.io/playgrounds">LabEx playgrounds</a> give you a Linux terminal with Docker in the browser, and <a href="https://labs.play-with-docker.com/">Play with Docker</a> gives you a 4-hour Docker session after signing in with a Docker account. Everything in this lab works there; you just open the web pages through the playground's port links instead of <code>localhost</code>.</p>
+
+  <h3><span class="dot"></span>Check that everything works</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Check</span>Ask Docker for its versions, then run the official test image.</p>
+    <div class="code"><pre><code>docker version --format 'client {{.Client.Version}}  server {{.Server.Version}}'
+docker compose version
+docker buildx version
+docker run --rm hello-world</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker version --format …</dt><dd>prints the version of the <b>client</b> (the <code>docker</code> command you type) and of the <b>server</b> (the Docker Engine daemon that really builds and runs containers). If the server part fails, the engine isn't running</dd><dt>{{.Client.Version}}</dt><dd>a Go template: picks one field from the full output</dd><dt>docker compose version</dt><dd>checks the Compose plugin (step 6)</dd><dt>docker buildx version</dt><dd>checks Buildx, the modern image builder (BuildKit) used by <code>docker build</code></dd><dt>docker run --rm hello-world</dt><dd>downloads a tiny test image, runs it, prints a greeting, and <code>--rm</code> deletes the stopped container afterwards</dd></dl>
+    <p class="result"><b>You see</b> (on the test machine): <code>client 29.6.2  server 29.5.2</code>, <code>Docker Compose version 5.4.0</code>, <code>github.com/docker/buildx v0.35.0 …</code>, then <code>Hello from Docker! This message shows that your installation appears to be working correctly.</code> Any Docker Engine 25 or newer and Compose v2.20 or newer work for this lab.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p><code>Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?</code> means the client is fine but the engine is not running. Start Docker Desktop, or run <code>colima start</code>, or on Linux <code>sudo systemctl start docker</code>.</p></div>
+  <p><b>Accounts (only for step 7):</b> a free <a href="https://hub.docker.com/signup">Docker Hub</a> account, or a GitHub account for the GitHub Container Registry. If you have neither, step 7 also shows a private registry on your own machine.</p>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Start from here</div><h2>The TaskBoard code: every file you need</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The folder layout of the finished lab</li><li>The complete API (<code>api/main.py</code>) and its pinned dependencies</li><li>The complete web page, its JavaScript, and the nginx configuration</li><li>Which files you will add in later steps</li></ul></div>
+  <div class="watchrow"><a class="watch" href="dockerize-a-project.html">Lesson 1.3 · a project to dockerize</a><a class="watch" href="https://fastapi.tiangolo.com/deployment/docker/">Read · FastAPI in containers</a></div>
+
+  <p>Create one folder for the lab and put the files below into it. You don't need to understand the Python or JavaScript in depth; this lab is about packaging. But read the comments: they explain why the code behaves the way it does when you break things in step 5.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Layout</span>The finished folder. Files marked "step N" are written later in this lab.</p>
+    <div class="code"><pre><code>taskboard/
+├── api/
+│   ├── main.py            # the FastAPI app (this chapter)
+│   ├── requirements.txt   # pinned Python packages (this chapter)
+│   ├── Dockerfile.naive   # step 1
+│   ├── .dockerignore      # step 2
+│   ├── Dockerfile.slim    # step 2
+│   └── Dockerfile         # step 3: the real one
+├── web/
+│   ├── index.html         # the page (this chapter)
+│   ├── app.js             # calls the API (this chapter)
+│   ├── nginx.conf         # static files + reverse proxy (this chapter)
+│   ├── .dockerignore      # step 3
+│   └── Dockerfile         # step 3
+├── .env.example           # step 6
+├── .env                   # step 6 (never commit this)
+└── compose.yaml           # step 6</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Create the folders:</b> <code>mkdir -p taskboard/api taskboard/web &amp;&amp; cd taskboard</code>. Every later command is run from inside <code>taskboard/</code> unless a step says otherwise. Use any text editor (VS Code, nano, TextEdit in plain-text mode) to create the files.</p>
+  </div>
+
+  <h3><span class="dot"></span>The API: <code>api/main.py</code></h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/main.py</code>: a FastAPI app with five endpoints. It reads the database address and password from <b>environment variables</b> (named settings handed to a program when it starts), so the same image works on your laptop, in Compose and in Kubernetes.</p>
+    <div class="code"><pre><code>"""TaskBoard API: a tiny to-do list backed by PostgreSQL."""
+import os
+import time
+from contextlib import asynccontextmanager
+
+import psycopg
+from fastapi import FastAPI, HTTPException, Request, Response
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from pydantic import BaseModel, Field
+
+REQUESTS = Counter("taskboard_http_requests_total", "HTTP requests",
+                   ["method", "path", "status"])
+LATENCY = Histogram("taskboard_http_request_duration_seconds", "Request latency",
+                    ["method", "path"])
+TASKS_CREATED = Counter("taskboard_tasks_created_total", "Tasks created")
+
+
+def db() -&gt; psycopg.Connection:
+    """Open a new database connection from environment variables."""
+    return psycopg.connect(
+        host=os.getenv("DB_HOST", "localhost"),
+        port=int(os.getenv("DB_PORT", "5432")),
+        dbname=os.getenv("DB_NAME", "taskboard"),
+        user=os.getenv("DB_USER", "taskboard"),
+        password=os.getenv("DB_PASSWORD", ""),
+        connect_timeout=3,
+    )
+
+
+def create_table() -&gt; None:
+    """Create the tasks table. Retry for ~30 s in case the database is still starting."""
+    for attempt in range(1, 16):
+        try:
+            with db() as conn:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS tasks ("
+                    " id SERIAL PRIMARY KEY,"
+                    " title TEXT NOT NULL,"
+                    " done BOOLEAN NOT NULL DEFAULT FALSE,"
+                    " created_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+                )
+            print("database ready", flush=True)
+            return
+        except psycopg.OperationalError as exc:
+            print(f"database not ready (attempt {attempt}/15): {exc}".strip(), flush=True)
+            time.sleep(2)
+    raise RuntimeError("could not reach the database after 15 attempts")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    create_table()  # runs once, before the first request is served
+    yield
+
+
+app = FastAPI(title="TaskBoard API", lifespan=lifespan)
+
+
+class TaskIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+def row_to_dict(row) -&gt; dict:
+    return {"id": row[0], "title": row[1], "done": row[2], "created_at": row[3].isoformat()}
+
+
+@app.middleware("http")
+async def record_metrics(request: Request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    route = request.scope.get("route")
+    path = route.path if route else "unmatched"  # route template keeps label count small
+    LATENCY.labels(request.method, path).observe(time.perf_counter() - start)
+    REQUESTS.labels(request.method, path, str(response.status_code)).inc()
+    return response
+
+
+@app.get("/healthz")
+def healthz():
+    """Liveness: the process answers. Deliberately does NOT touch the database."""
+    return {"status": "ok"}
+
+
+@app.get("/readyz")
+def readyz():
+    """Readiness: can this copy reach the database right now?"""
+    try:
+        with db() as conn:
+            conn.execute("SELECT 1")
+    except psycopg.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="database unreachable") from exc
+    return {"status": "ready"}
+
+
+@app.get("/tasks")
+def list_tasks():
+    try:
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT id, title, done, created_at FROM tasks ORDER BY id"
+            ).fetchall()
+    except psycopg.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="database unreachable") from exc
+    return [row_to_dict(r) for r in rows]
+
+
+@app.post("/tasks", status_code=201)
+def create_task(task: TaskIn):
+    try:
+        with db() as conn:
+            row = conn.execute(
+                "INSERT INTO tasks (title) VALUES (%s) RETURNING id, title, done, created_at",
+                (task.title,),
+            ).fetchone()
+    except psycopg.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="database unreachable") from exc
+    TASKS_CREATED.inc()
+    return row_to_dict(row)
+
+
+@app.get("/metrics")
+def metrics():
+    """Prometheus text format, scraped by Prometheus in the observability lab."""
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>import psycopg</dt><dd>psycopg 3, the standard PostgreSQL driver for Python</dd>
+      <dt>from fastapi import …</dt><dd>the web framework: <code>FastAPI</code> is the app, <code>HTTPException</code> returns error codes, <code>Request</code>/<code>Response</code> are raw HTTP objects</dd>
+      <dt>from prometheus_client import …</dt><dd>the official Prometheus library: counters, histograms and the text format for <code>/metrics</code></dd>
+      <dt>REQUESTS = Counter(…)</dt><dd>counts every request, labelled by method, path and status code</dd>
+      <dt>LATENCY = Histogram(…)</dt><dd>records how long each request took, in buckets</dd>
+      <dt>TASKS_CREATED = Counter(…)</dt><dd>a business metric: how many tasks were added</dd>
+      <dt>def db()</dt><dd>opens a new database connection using <code>DB_HOST</code>, <code>DB_PORT</code>, <code>DB_NAME</code>, <code>DB_USER</code>, <code>DB_PASSWORD</code>; the second argument of <code>os.getenv</code> is the default when the variable is missing</dd>
+      <dt>connect_timeout=3</dt><dd>give up after 3 seconds instead of hanging forever when the database is unreachable</dd>
+      <dt>def create_table()</dt><dd>creates the <code>tasks</code> table if it doesn't exist. It tries 15 times, 2 seconds apart (about 30 s), because the database may still be starting; then it gives up with an error and the program exits</dd>
+      <dt>CREATE TABLE IF NOT EXISTS tasks (…)</dt><dd>four columns: an auto-numbered <code>id</code>, the <code>title</code>, a <code>done</code> flag and a timestamp</dd>
+      <dt>print(…, flush=True)</dt><dd>writes to standard output immediately, so <code>docker logs</code> shows it right away</dd>
+      <dt>@asynccontextmanager async def lifespan</dt><dd>code that runs once when the server starts (before <code>yield</code>) and once when it stops (after it)</dd>
+      <dt>app = FastAPI(…, lifespan=lifespan)</dt><dd>creates the app and attaches the start-up code</dd>
+      <dt>class TaskIn(BaseModel)</dt><dd>the shape of a new task: a <code>title</code> of 1–200 characters. FastAPI rejects anything else with status 422</dd>
+      <dt>def row_to_dict(row)</dt><dd>turns a database row into JSON-friendly data</dd>
+      <dt>@app.middleware("http")</dt><dd>runs around every request: starts a timer, lets the request through, then records the metrics. It uses the route template (for example <code>/tasks</code>) so the number of label values stays small</dd>
+      <dt>@app.get("/healthz")</dt><dd><b>liveness</b>: answers <code>{"status":"ok"}</code> as long as the process works. It deliberately does not touch the database: if the database is down, restarting the API would not help</dd>
+      <dt>@app.get("/readyz")</dt><dd><b>readiness</b>: runs <code>SELECT 1</code>; answers 503 if the database is unreachable, so traffic can be held back from this copy</dd>
+      <dt>@app.get("/tasks")</dt><dd>reads all tasks, oldest first; 503 if the database is down</dd>
+      <dt>@app.post("/tasks", status_code=201)</dt><dd>inserts a task and returns it with status 201 Created. <code>%s</code> with a separate tuple is a <b>parameterised query</b>: psycopg escapes the title, which prevents SQL injection</dd>
+      <dt>@app.get("/metrics")</dt><dd>returns all metrics in the Prometheus text format</dd>
+    </dl>
+    <p class="result"><b>Endpoints:</b> <code>GET /healthz</code>, <code>GET /readyz</code>, <code>GET /tasks</code>, <code>POST /tasks</code> with body <code>{"title": "…"}</code>, <code>GET /metrics</code>. FastAPI also serves interactive docs at <code>/docs</code>.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/requirements.txt</code>: the Python packages, each pinned to an exact version so every build installs the same thing.</p>
+    <div class="code"><pre><code>fastapi==0.165.1
+uvicorn[standard]==0.55.0
+psycopg[binary]==3.3.9
+prometheus-client==0.26.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>fastapi==0.165.1</dt><dd>the web framework; <code>==</code> means "exactly this version"</dd><dt>uvicorn[standard]==0.55.0</dt><dd>the server that runs FastAPI; <code>[standard]</code> adds faster optional pieces (uvloop, httptools)</dd><dt>psycopg[binary]==3.3.9</dt><dd>the Postgres driver; <code>[binary]</code> installs a pre-compiled version that includes the <code>libpq</code> library, so no compiler is needed</dd><dt>prometheus-client==0.26.0</dt><dd>metrics for <code>/metrics</code></dd></dl>
+    <p class="result"><b>Why pin?</b> Without pins, a rebuild next month could silently pull a new major version and break the app. These were the current versions when the lab was tested (December 2026).</p>
+  </div>
+
+  <h3><span class="dot"></span>The web page: <code>web/index.html</code>, <code>web/app.js</code>, <code>web/nginx.conf</code></h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/index.html</code>: one page with a form and a list.</p>
+    <div class="code"><pre><code>&lt;!doctype html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width,initial-scale=1"&gt;
+  &lt;title&gt;TaskBoard&lt;/title&gt;
+  &lt;style&gt;
+    body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 3rem auto; padding: 0 1rem; }
+    form { display: flex; gap: .5rem; } input { flex: 1; padding: .5rem; } button { padding: .5rem 1rem; }
+    li { padding: .25rem 0; } #status { color: #666; font-size: .9rem; }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;h1&gt;TaskBoard&lt;/h1&gt;
+  &lt;form id="add"&gt;&lt;input id="title" placeholder="What needs doing?" required&gt;&lt;button&gt;Add&lt;/button&gt;&lt;/form&gt;
+  &lt;ul id="tasks"&gt;&lt;/ul&gt;
+  &lt;p id="status"&gt;loading…&lt;/p&gt;
+  &lt;script src="app.js"&gt;&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>&lt;form id="add"&gt;</dt><dd>the "add a task" box and button</dd><dt>&lt;ul id="tasks"&gt;</dt><dd>empty list that <code>app.js</code> fills in</dd><dt>&lt;p id="status"&gt;</dt><dd>shows "API OK" or the error</dd><dt>&lt;script src="app.js"&gt;</dt><dd>loads the JavaScript</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/app.js</code>: loads tasks from <code>/api/tasks</code> and sends new ones.</p>
+    <div class="code"><pre><code>// All API calls go to /api/... on the same host; nginx forwards them to the API.
+const list = document.getElementById("tasks");
+const statusLine = document.getElementById("status");
+
+async function load() {
+  try {
+    const res = await fetch("/api/tasks");
+    if (!res.ok) throw new Error(res.status);
+    const tasks = await res.json();
+    list.innerHTML = "";
+    for (const t of tasks) {
+      const li = document.createElement("li");
+      li.textContent = `#${t.id} ${t.title}`;
+      list.appendChild(li);
+    }
+    statusLine.textContent = `${tasks.length} task(s) · API OK`;
+  } catch (err) {
+    statusLine.textContent = `API error: ${err.message}`;
+  }
+}
+
+document.getElementById("add").addEventListener("submit", async (e) =&gt; {
+  e.preventDefault();
+  const input = document.getElementById("title");
+  await fetch("/api/tasks", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: input.value }),
+  });
+  input.value = "";
+  load();
+});
+
+load();</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>fetch("/api/tasks")</dt><dd>asks the <i>same</i> server that served the page; nginx forwards it to the API, so the browser never needs to know where the API lives</dd><dt>method: "POST" … JSON.stringify</dt><dd>sends the new title as JSON</dd><dt>statusLine.textContent</dt><dd>shows how many tasks were loaded, or the error</dd><dt>load()</dt><dd>runs once when the page opens and after every add</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/nginx.conf</code>: serve the two static files, forward <code>/api/</code> to the API, and offer a health URL.</p>
+    <div class="code"><pre><code>server {
+    listen 8080;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # Static files: the HTML page and app.js
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # API calls: strip the /api prefix and forward to the api service
+    location /api/ {
+        proxy_pass http://api:8000/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    # Cheap health endpoint for Docker and Kubernetes probes
+    location = /nginx-health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>listen 8080</dt><dd>port 8080, not 80: ports below 1024 need root, and our nginx runs as a normal user</dd><dt>server_name _</dt><dd>answer for any host name</dd><dt>root /usr/share/nginx/html</dt><dd>folder of the static files inside the image</dd><dt>try_files $uri $uri/ /index.html</dt><dd>serve the file if it exists, otherwise the page</dd><dt>location /api/</dt><dd>every URL starting with <code>/api/</code></dd><dt>proxy_pass http://api:8000/</dt><dd>forward to host <code>api</code> port 8000. The trailing <code>/</code> strips the prefix, so <code>/api/tasks</code> arrives as <code>/tasks</code>. The name <code>api</code> must resolve when nginx starts (you'll see what happens when it doesn't in step 5)</dd><dt>proxy_set_header …</dt><dd>pass the original host and client IP to the API</dd><dt>location = /nginx-health</dt><dd>exact URL that returns <code>ok</code> without touching the API; used by health checks</dd></dl>
+  </div>
+  <div class="note tip"><span class="k">Tip</span><p>Want to see the API run without Docker? You'd need Python 3.13, a virtual environment, the packages and a Postgres server. That "works on my machine" pile of setup is exactly what containers remove. You'll have it running in step 4 without installing any of it.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Step 1</div><h2>A naive Dockerfile: it works, and it's bad</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Your first Dockerfile, line by line</li><li><code>docker build</code>, tags and the build context</li><li>Measuring the image and finding out who it runs as</li><li>Five problems you will fix in steps 2 and 3</li></ul></div>
+  <div class="watchrow"><a class="watch" href="dockerize-a-project.html">Lesson 1.3 · writing a Dockerfile</a><a class="watch" href="https://docs.docker.com/reference/dockerfile/">Read · Dockerfile reference</a></div>
+
+  <p>A <b>Dockerfile</b> is a plain text recipe. Each line is an <b>instruction</b> (written in capitals) that adds something to the image. Docker reads it top to bottom. Here is the simplest recipe that works. Save it as <code>api/Dockerfile.naive</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/Dockerfile.naive</code>: start from the full Python image, copy everything, install, run.</p>
+    <div class="code"><pre><code>FROM python:3.13
+WORKDIR /app
+COPY . .
+RUN pip install -r requirements.txt
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>FROM python:3.13</dt><dd>start from the official Python 3.13 image on Docker Hub. This "full" variant is based on Debian and includes compilers and hundreds of tools</dd><dt>WORKDIR /app</dt><dd>create the folder <code>/app</code> inside the image and make it the current folder for the next lines</dd><dt>COPY . .</dt><dd>copy everything from the <b>build context</b> (the folder you build from) into <code>/app</code></dd><dt>RUN pip install -r requirements.txt</dt><dd>run a command while building: install the Python packages. Its result is saved in the image</dd><dt>CMD ["uvicorn", "main:app", …]</dt><dd>the default command when a container starts: run uvicorn, load <code>app</code> from <code>main.py</code>, listen on all interfaces (<code>0.0.0.0</code>) on port 8000. The JSON-array form (called <b>exec form</b>) runs the program directly, without a shell, so it receives stop signals properly</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Build the image from the <code>api</code> folder and give it a name and tag.</p>
+    <div class="code"><pre><code>cd api
+docker build -f Dockerfile.naive -t taskboard-api:naive .
+docker image ls taskboard-api
+docker run --rm taskboard-api:naive whoami
+cd ..</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker build</dt><dd>read a Dockerfile and produce an image</dd><dt>-f Dockerfile.naive</dt><dd>which recipe file to use (the default is <code>Dockerfile</code>)</dd><dt>-t taskboard-api:naive</dt><dd><b>tag</b> the result: repository name <code>taskboard-api</code>, tag <code>naive</code>. Without a tag after the colon, Docker uses <code>latest</code></dd><dt>. (the final dot)</dt><dd>the build context: "send this folder to the builder". Only files in it can be <code>COPY</code>-ed</dd><dt>docker image ls taskboard-api</dt><dd>list local images with that name</dd><dt>docker run --rm IMAGE whoami</dt><dd>start a container from the image but run <code>whoami</code> instead of the default <code>CMD</code>; prints which user the container runs as</dd></dl>
+    <p class="result"><b>You see</b> (abridged; the first build also downloads the 1.6 GB base image, which takes a few minutes; the <code>pip install</code> itself took 5.4 s on the test machine):</p>
+    <pre><code>#4 [1/4] FROM docker.io/library/python:3.13@sha256:0bb0e853c470…
+#5 [2/4] WORKDIR /app
+#7 [3/4] COPY . .
+#8 [4/4] RUN pip install -r requirements.txt
+#8 DONE 5.4s
+#9 naming to docker.io/library/taskboard-api:naive done
+
+IMAGE                 ID             DISK USAGE   CONTENT SIZE   EXTRA
+taskboard-api:naive   0065566e53f2       1.74GB          441MB
+
+root</code></pre>
+  </div>
+  <p>Two sizes appear because recent Docker versions (with the containerd image store) show both. <b>Disk usage</b> is the unpacked size on your disk. <b>Content size</b> is the compressed size, which is what a server downloads when it pulls the image. Older Docker versions show a single <code>SIZE</code> column with the unpacked size. Either way: <b>1.74 GB</b> to run a 120-line Python file, and it runs as <code>root</code>.</p>
+
+  <div class="story"><p>This is like moving to a new flat by loading the whole old house onto a truck, including the garage full of tools you used once to build a shelf. It arrives, but it's slow, expensive, and if a burglar gets in (an attacker breaks into the app), they find the master keys (root) on the kitchen table.</p></div>
+
+  <h3><span class="dot"></span>Five problems with this recipe</h3>
+  <ol class="steps">
+    <li><b>A huge base image.</b> <code>python:3.13</code> contains compilers, header files and many tools the running app never uses. More bytes means slower pulls, more disk, and more software that could have security holes (a bigger <b>attack surface</b>).</li>
+    <li><b>Bad line order for the cache.</b> <code>COPY . .</code> comes before <code>pip install</code>, so changing one character of <code>main.py</code> forces every package to be downloaded and installed again (step 2 shows why).</li>
+    <li><b>No <code>.dockerignore</code>.</b> Everything in the folder is sent to the builder and copied into the image: a local <code>.venv</code>, <code>.git</code> history, and worst of all any <code>.env</code> file with passwords.</li>
+    <li><b>Runs as root.</b> If someone exploits a bug in the app, they are root inside the container, which makes escaping to the host much easier.</li>
+    <li><b>No health check.</b> Docker only knows the process is running, not whether it can answer requests.</li>
+  </ol>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Your image is 1.7 GB. How do you shrink it?" Start with the base image (<code>-slim</code>, distroless or alpine where wheels allow), add a <code>.dockerignore</code>, order instructions for caching, combine and clean up in the same <code>RUN</code> (for example <code>pip install --no-cache-dir</code>), and use a multi-stage build so compilers and caches never reach the final image. Then measure with <code>docker image ls</code> and <code>docker history</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Step 2</div><h2>.dockerignore and the layer cache</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Keeping junk and secrets out of the build with <code>.dockerignore</code></li><li>Layers, and how the build cache decides what to rebuild</li><li>Reordering the Dockerfile so code changes rebuild in seconds</li><li>A slim base image: 1.74 GB → 294 MB</li></ul></div>
+  <div class="watchrow"><a class="watch" href="layers-multistage.html">Lesson 1.4 · layers and caching</a><a class="watch" href="https://docs.docker.com/build/cache/">Read · Docker build cache</a></div>
+
+  <h3><span class="dot"></span>The <code>.dockerignore</code> file</h3>
+  <p>Before building, the <code>docker</code> client packs up the build context and sends it to the builder. A <b><code>.dockerignore</code></b> file in the root of the context lists what to leave out, using patterns like <code>.gitignore</code>. Leaving files out makes builds faster and stops secrets from ending up in an image that you might push to the internet.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/.dockerignore</code>: files the builder should never see.</p>
+    <div class="code"><pre><code># Keep the build context small and secrets out of the image
+.git
+.venv
+venv
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+*.md
+Dockerfile*
+.dockerignore</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt># …</dt><dd>a comment</dd><dt>.git</dt><dd>the Git history: large, and may contain old secrets</dd><dt>.venv, venv</dt><dd>a local Python virtual environment, built for your laptop's OS, useless (and possibly broken) in Linux</dd><dt>__pycache__/, *.pyc</dt><dd>Python's compiled cache files</dd><dt>.pytest_cache/</dt><dd>test runner cache</dd><dt>.env</dt><dd>local secrets file: must never enter an image</dd><dt>*.md</dt><dd>documentation, not needed at run time</dd><dt>Dockerfile*, .dockerignore</dt><dd>the recipes themselves; the builder reads the Dockerfile separately, so it doesn't need to be copied</dd></dl>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Anything that reaches an image layer stays in the image forever, even if a later line deletes it. <code>RUN rm .env</code> hides the file from the final view, but anyone with the image can extract the earlier layer. Keep secrets out of the context (with <code>.dockerignore</code>) and pass them at run time as environment variables or mounted secrets.</p></div>
+
+  <h3><span class="dot"></span>Layers and the build cache</h3>
+  <p>An image is a stack of read-only <b>layers</b>. Instructions that change files (<code>COPY</code>, <code>RUN</code>, <code>ADD</code>) each create a layer; the others (<code>CMD</code>, <code>ENV</code>, <code>EXPOSE</code>, <code>USER</code>…) only change settings. When you rebuild, Docker checks each instruction in order. If the instruction and its inputs (for <code>COPY</code>, the checksums of the copied files) are the same as last time, it reuses the saved layer: a <b>cache hit</b>, shown as <code>CACHED</code>. At the first change, that layer and <b>every layer after it</b> are rebuilt.</p>
+  <div class="story"><p>Picture a stack of pancakes, each one cooked on top of the one below. If you want to change the third pancake, you must also re-cook every pancake above it, but the two at the bottom can stay. So put the things that rarely change (the operating system, the packages) at the bottom, and the thing you change ten times a day (your code) on top.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Two Dockerfiles after editing main.py. Left, naive order: FROM and WORKDIR are cached, COPY dot dot changes, so RUN pip install also reruns. Right, cache-friendly order: FROM, WORKDIR, COPY requirements.txt and RUN pip install are cached, only COPY main.py reruns.">
+      <text x="20" y="28" class="d-th">NAIVE ORDER</text>
+      <text x="360" y="28" class="d-th">CACHE-FRIENDLY ORDER</text>
+      <rect x="20" y="44" width="320" height="36" rx="8" class="d-box"/><text x="32" y="67" class="d-tm">FROM python:3.13</text><text x="328" y="67" text-anchor="end" class="d-ts">cached</text>
+      <rect x="20" y="88" width="320" height="36" rx="8" class="d-box"/><text x="32" y="111" class="d-tm">WORKDIR /app</text><text x="328" y="111" text-anchor="end" class="d-ts">cached</text>
+      <rect x="20" y="132" width="320" height="36" rx="8" class="d-soft"/><text x="32" y="155" class="d-tm">COPY . .</text><text x="328" y="155" text-anchor="end" class="d-tb">changed</text>
+      <rect x="20" y="176" width="320" height="36" rx="8" class="d-soft"/><text x="32" y="199" class="d-tm">RUN pip install …</text><text x="328" y="199" text-anchor="end" class="d-tb">rebuilt</text>
+      <rect x="360" y="44" width="320" height="36" rx="8" class="d-box"/><text x="372" y="67" class="d-tm">FROM python:3.13-slim</text><text x="668" y="67" text-anchor="end" class="d-ts">cached</text>
+      <rect x="360" y="88" width="320" height="36" rx="8" class="d-box"/><text x="372" y="111" class="d-tm">WORKDIR /app</text><text x="668" y="111" text-anchor="end" class="d-ts">cached</text>
+      <rect x="360" y="132" width="320" height="36" rx="8" class="d-box"/><text x="372" y="155" class="d-tm">COPY requirements.txt .</text><text x="668" y="155" text-anchor="end" class="d-ts">cached</text>
+      <rect x="360" y="176" width="320" height="36" rx="8" class="d-box"/><text x="372" y="199" class="d-tm">RUN pip install …</text><text x="668" y="199" text-anchor="end" class="d-ts">cached</text>
+      <rect x="360" y="220" width="320" height="36" rx="8" class="d-soft"/><text x="372" y="243" class="d-tm">COPY main.py .</text><text x="668" y="243" text-anchor="end" class="d-tb">rebuilt</text>
+      <line x1="20" y1="236" x2="340" y2="236" class="d-bad"/>
+      <text x="20" y="256" class="d-ts">all packages download and install again</text>
+      <line x1="360" y1="270" x2="680" y2="270" class="d-good"/>
+      <text x="360" y="290" class="d-ts">only one small file is copied</text>
+      <text x="20" y="318" class="d-t">You edited main.py. Everything from the first changed line downwards is rebuilt.</text>
+    </svg>
+    <figcaption>The cache works top to bottom. In the naive order, any code change invalidates <code>COPY . .</code> and therefore the slow <code>pip install</code> under it. Copying <code>requirements.txt</code> on its own first means packages are reinstalled only when the package list changes.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/Dockerfile.slim</code>: slim base image, dependencies first, code last, no pip cache.</p>
+    <div class="code"><pre><code>FROM python:3.13-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY main.py .
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>FROM python:3.13-slim</dt><dd>the <b>slim</b> variant: the same Debian base without compilers and extras. Our packages all ship pre-built <b>wheels</b> (ready-to-install archives), so no compiler is needed</dd><dt>WORKDIR /app</dt><dd>as before</dd><dt>COPY requirements.txt .</dt><dd>copy only the package list first; this layer changes only when you change the list</dd><dt>RUN pip install --no-cache-dir -r requirements.txt</dt><dd>install packages; <code>--no-cache-dir</code> stops pip keeping a download cache inside the layer (it would be dead weight)</dd><dt>COPY main.py .</dt><dd>the code last, because it changes most often</dd><dt>CMD […]</dt><dd>unchanged</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Build it, change the code, build again and watch the cache.</p>
+    <div class="code"><pre><code>docker build -f api/Dockerfile.slim -t taskboard-api:slim api
+echo "# a tiny change" &gt;&gt; api/main.py
+docker build --progress=plain -f api/Dockerfile.slim -t taskboard-api:slim api 2&gt;&amp;1 | grep -E 'CACHED|DONE|\[[0-9]/'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-f api/Dockerfile.slim … api</dt><dd>this time we stay in <code>taskboard/</code> and pass <code>api</code> as the build context</dd><dt>echo "…" &gt;&gt; api/main.py</dt><dd>appends a comment line to the code: a real change (remove it afterwards)</dd><dt>--progress=plain</dt><dd>print every build step as plain text instead of the animated view</dd><dt>2&gt;&amp;1 | grep …</dt><dd>BuildKit writes progress to the error stream; <code>2&gt;&amp;1</code> merges it into normal output so <code>grep</code> can filter it</dd></dl>
+    <p class="result"><b>You see</b> the first three steps reused and only the last one run:</p>
+    <pre><code>#5 [1/5] FROM docker.io/library/python:3.13-slim@sha256:168d3a5d10f2…
+#5 DONE 0.0s
+#6 [2/5] WORKDIR /app
+#6 CACHED
+#7 [3/5] COPY requirements.txt .
+#7 CACHED
+#8 [4/5] RUN pip install --no-cache-dir -r requirements.txt
+#8 CACHED
+#9 [5/5] COPY main.py .
+#9 DONE 0.0s</code></pre>
+  </div>
+  <p>Result: <b>294 MB</b> on disk and <b>64.3 MB</b> to download, down from 1.74 GB / 441 MB, and code-only rebuilds now take about a second. (Step numbers like <code>#7</code> vary between machines. Now delete the comment line you appended to <code>main.py</code>.)</p>
+  <div class="note tip"><span class="k">Tip</span><p>Want the cache even for <code>pip install</code> after the package list changes? BuildKit <b>cache mounts</b> keep pip's download cache between builds without putting it in the image (a stretch goal in chapter 12):</p><pre><code>RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install -r requirements.txt</code></pre></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Step 3</div><h2>Multi-stage, non-root, with a healthcheck</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a multi-stage build is, and when it really saves space</li><li>The production Dockerfile for the API, every line explained</li><li>Running as a normal user, and checking it</li><li>A <code>HEALTHCHECK</code> Docker can use to mark the container healthy or unhealthy</li><li>The web image, and a measured size comparison of five variants</li></ul></div>
+  <div class="watchrow"><a class="watch" href="layers-multistage.html">Lesson 1.4 · multi-stage builds</a><a class="watch" href="https://docs.docker.com/build/building/multi-stage/">Read · Docker multi-stage</a><a class="watch" href="https://docs.docker.com/reference/dockerfile/#healthcheck">Read · HEALTHCHECK</a></div>
+
+  <p>A <b>multi-stage build</b> is a Dockerfile with more than one <code>FROM</code> line. Each <code>FROM</code> starts a new, empty <b>stage</b>. Earlier stages are workshops: you install tools, compile, download. The last stage is the shop window: you copy in only the finished result with <code>COPY --from=&lt;stage&gt;</code>. Everything else in the workshop is thrown away and never reaches the final image.</p>
+  <div class="story"><p>A bakery bakes bread in a messy kitchen full of flour sacks, mixers and hot ovens. The customer only gets the loaf in a paper bag. Stage 1 is the kitchen; stage 2 is the paper bag. You don't ship the oven.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 310" role="img" aria-label="Multi-stage build. Stage 1, builder, based on python 3.13 slim, contains pip caches, optional compilers, requirements.txt and the virtual environment in /opt/venv. Only /opt/venv is copied with COPY --from=builder into stage 2, the runtime stage, which also contains main.py, the appuser account with uid 10001 and the healthcheck. The final image is stage 2 only.">
+      <defs><marker id="ld-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="20" width="260" height="226" rx="14" class="d-box"/>
+      <text x="36" y="44" class="d-th">STAGE 1 · builder</text>
+      <text x="36" y="62" class="d-ts">FROM python:3.13-slim AS builder</text>
+      <rect x="36" y="76" width="228" height="32" rx="8" class="d-box"/><text x="48" y="97" class="d-t">pip and its caches</text>
+      <rect x="36" y="116" width="228" height="32" rx="8" class="d-box"/><text x="48" y="137" class="d-t">compilers (only if needed)</text>
+      <rect x="36" y="156" width="228" height="32" rx="8" class="d-box"/><text x="48" y="177" class="d-t">requirements.txt</text>
+      <rect x="36" y="196" width="228" height="34" rx="8" class="d-soft"/><text x="48" y="218" class="d-tb">/opt/venv (all packages)</text>
+      <rect x="420" y="20" width="260" height="226" rx="14" class="d-box"/>
+      <text x="436" y="44" class="d-th">STAGE 2 · runtime</text>
+      <text x="436" y="62" class="d-ts">FROM python:3.13-slim</text>
+      <rect x="436" y="76" width="228" height="34" rx="8" class="d-soft"/><text x="448" y="98" class="d-tb">/opt/venv (copied)</text>
+      <rect x="436" y="118" width="228" height="32" rx="8" class="d-box"/><text x="448" y="139" class="d-t">main.py (owned by root)</text>
+      <rect x="436" y="158" width="228" height="32" rx="8" class="d-box"/><text x="448" y="179" class="d-t">USER 10001 (appuser)</text>
+      <rect x="436" y="198" width="228" height="32" rx="8" class="d-box"/><text x="448" y="219" class="d-t">HEALTHCHECK /healthz</text>
+      <path d="M264,213 C340,213 340,93 432,93" class="d-hue" marker-end="url(#ld-ar2)"/>
+      <text x="350" y="50" text-anchor="middle" class="d-tm">COPY</text>
+      <text x="350" y="66" text-anchor="middle" class="d-tm">--from=builder</text>
+      <text x="20" y="276" class="d-t">The final image is stage 2 only. Everything else in stage 1 is thrown away.</text>
+      <text x="20" y="298" class="d-ts">taskboard-api:1.0.0 · 298 MB on disk · 64.6 MB compressed download</text>
+    </svg>
+    <figcaption>Stage 1 creates a <b>virtual environment</b> (a self-contained folder of Python packages) at <code>/opt/venv</code>. Stage 2 starts again from a clean slim image and copies just that folder, then adds the code, a normal user and a health check.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/Dockerfile</code>: the production image for the API.</p>
+    <div class="code"><pre><code># syntax=docker/dockerfile:1
+
+# ---------- Stage 1: build the dependencies ----------
+FROM python:3.13-slim AS builder
+WORKDIR /build
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# ---------- Stage 2: the small runtime image ----------
+FROM python:3.13-slim
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH"
+RUN useradd --create-home --uid 10001 appuser
+WORKDIR /app
+COPY --from=builder /opt/venv /opt/venv
+COPY main.py .
+USER 10001
+EXPOSE 8000
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
+  CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status == 200 else 1)"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt># syntax=docker/dockerfile:1</dt><dd>a <b>parser directive</b> (must be the very first line): build with the latest stable 1.x Dockerfile syntax, so features like <code>--mount</code> work on any recent Docker</dd>
+      <dt>FROM python:3.13-slim AS builder</dt><dd>stage 1, named <code>builder</code> so later stages can refer to it</dd>
+      <dt>WORKDIR /build</dt><dd>a scratch folder for this stage</dd>
+      <dt>RUN python -m venv /opt/venv</dt><dd>create a virtual environment: one folder that will hold every package, easy to copy as a unit</dd>
+      <dt>ENV PATH="/opt/venv/bin:$PATH"</dt><dd>put the venv first on the <code>PATH</code>, so <code>pip</code> and <code>python</code> mean the venv's copies</dd>
+      <dt>COPY requirements.txt .</dt><dd>dependencies first, for the cache (step 2)</dd>
+      <dt>RUN pip install --no-cache-dir -r requirements.txt</dt><dd>install into <code>/opt/venv</code>; no download cache left behind</dd>
+      <dt>FROM python:3.13-slim</dt><dd>stage 2 starts from a fresh, clean image. Nothing from stage 1 comes along unless copied</dd>
+      <dt>ENV PYTHONDONTWRITEBYTECODE=1</dt><dd>don't write <code>.pyc</code> cache files (the code folder is read-only for our user anyway)</dd>
+      <dt>PYTHONUNBUFFERED=1</dt><dd>print log lines immediately instead of buffering them, so <code>docker logs</code> is live</dd>
+      <dt>PATH="/opt/venv/bin:$PATH"</dt><dd>so <code>uvicorn</code> and <code>python</code> resolve to the venv</dd>
+      <dt>RUN useradd --create-home --uid 10001 appuser</dt><dd>create a normal user with a fixed, high user ID. A fixed number matters: Kubernetes checks the number, not the name</dd>
+      <dt>WORKDIR /app</dt><dd>where the code goes</dd>
+      <dt>COPY --from=builder /opt/venv /opt/venv</dt><dd>the key line: take only the finished venv from stage 1</dd>
+      <dt>COPY main.py .</dt><dd>the code, owned by root and read-only for <code>appuser</code>: even if the app is hacked, it cannot rewrite itself</dd>
+      <dt>USER 10001</dt><dd>every following instruction, and the running container, use this user instead of root</dd>
+      <dt>EXPOSE 8000</dt><dd>documentation: "this image listens on 8000". It does <i>not</i> publish the port; <code>-p</code> does that</dd>
+      <dt>HEALTHCHECK --interval=10s</dt><dd>run the check every 10 seconds</dd>
+      <dt>--timeout=3s</dt><dd>a check taking longer than 3 s counts as failed</dd>
+      <dt>--start-period=20s</dt><dd>failures in the first 20 s don't count (the API waits for the database at start-up)</dd>
+      <dt>--retries=3</dt><dd>3 failures in a row mark the container <code>unhealthy</code></dd>
+      <dt>CMD ["python", "-c", "…urlopen('http://127.0.0.1:8000/healthz')…"]</dt><dd>the check itself. Slim images have no <code>curl</code>, so we use Python's built-in <code>urllib</code>: exit code 0 = healthy, 1 = unhealthy</dd>
+      <dt>CMD ["uvicorn", "main:app", …]</dt><dd>start the server, as before</dd>
+    </dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Build the real image, then check its user, its health check and its layers.</p>
+    <div class="code"><pre><code>docker build -t taskboard-api:1.0.0 api
+docker run --rm taskboard-api:1.0.0 id
+docker image inspect taskboard-api:1.0.0 --format 'user={{.Config.User}} healthcheck={{json .Config.Healthcheck.Interval}}'
+docker history taskboard-api:1.0.0 --format '{{.Size}}\t{{.CreatedBy}}' | head -8</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-t taskboard-api:1.0.0</dt><dd>a real version number. This exact name is used by Compose and by the Kubernetes lab</dd><dt>docker run --rm … id</dt><dd>prints the user and group IDs the container runs as</dd><dt>docker image inspect … --format</dt><dd>reads fields from the image's configuration (<code>{{json …}}</code> prints a value as JSON; durations are in nanoseconds)</dd><dt>docker history</dt><dd>lists the layers, newest first, with the size each one adds</dd></dl>
+    <p class="result"><b>You see</b> (real output, abridged):</p>
+    <pre><code>uid=10001(appuser) gid=10001(appuser) groups=10001(appuser)
+user=10001 healthcheck=10000000000
+0B      CMD ["uvicorn" "main:app" "--host" "0.0.0.0"…
+0B      HEALTHCHECK {Test:[CMD python -c import urll…
+0B      EXPOSE 8000/tcp
+0B      USER 10001
+16.4kB  COPY main.py . # buildkit
+74.7MB  COPY /opt/venv /opt/venv # buildkit
+8.19kB  WORKDIR /app
+69.6kB  RUN /bin/sh -c useradd --create-home --uid 1…</code></pre>
+  </div>
+  <p>Notice that <code>/opt/venv</code> is the one big layer we add (74.7 MB unpacked); everything below it is the slim base image.</p>
+
+  <h3><span class="dot"></span>The web image</h3>
+  <p>For nginx we use <code>nginxinc/nginx-unprivileged</code>, the nginx team's official variant that already runs as user <code>nginx</code> (UID 101) and listens on 8080 instead of 80. It is the easy way to get a non-root web server.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/Dockerfile</code>: nginx, our config, our two files, and a health check.</p>
+    <div class="code"><pre><code>FROM nginxinc/nginx-unprivileged:1.29-alpine
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY index.html app.js /usr/share/nginx/html/
+EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=3s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:8080/nginx-health || exit 1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>FROM nginxinc/nginx-unprivileged:1.29-alpine</dt><dd>nginx 1.29 on <b>Alpine Linux</b> (a tiny distribution), running as a normal user</dd><dt>COPY nginx.conf /etc/nginx/conf.d/default.conf</dt><dd>replace the default site with ours</dd><dt>COPY index.html app.js /usr/share/nginx/html/</dt><dd>the static files (the last argument, ending in <code>/</code>, is the destination folder)</dd><dt>EXPOSE 8080</dt><dd>documents the port</dd><dt>HEALTHCHECK … wget -qO- http://127.0.0.1:8080/nginx-health</dt><dd>Alpine has <code>wget</code>; <code>-q</code> quiet, <code>-O-</code> print to the screen; <code>|| exit 1</code> turns any failure into "unhealthy"</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/.dockerignore</code></p>
+    <div class="code"><pre><code>.git
+*.md
+Dockerfile
+.dockerignore</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>.git, *.md, Dockerfile, .dockerignore</dt><dd>nothing here is needed inside the image</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Build the web image.</p>
+    <div class="code"><pre><code>docker build -t taskboard-web:1.0.0 web
+docker run --rm taskboard-web:1.0.0 id</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-t taskboard-web:1.0.0</dt><dd>the name used by Compose and Kubernetes</dd><dt>id</dt><dd>should print <code>uid=101(nginx)</code></dd></dl>
+    <p class="result"><b>You see</b> <code>uid=101(nginx) gid=101(nginx) groups=101(nginx)</code>. The image is 81.6 MB on disk, 23 MB compressed.</p>
+  </div>
+
+  <h3><span class="dot"></span>Measured: how much did each change save?</h3>
+  <p>All five API variants were built on the same machine (Apple Silicon, Docker 29.5). "tools" is a single-stage slim image that also installs a C compiler and the Postgres headers, which is what you'd need if a package had no pre-built wheel. "multi-stage + tools" puts those tools only in the builder stage.</p>
+  <div class="tbl"><table>
+    <tr><th>Variant</th><th>Dockerfile</th><th>Disk usage</th><th>Download (compressed)</th><th>User</th></tr>
+    <tr><td>naive</td><td><code>FROM python:3.13</code>, <code>COPY . .</code> first</td><td><b>1.74 GB</b></td><td>441 MB</td><td>root</td></tr>
+    <tr><td>tools, single stage</td><td>slim + <code>build-essential libpq-dev</code></td><td>742 MB</td><td>173 MB</td><td>root</td></tr>
+    <tr><td>slim, single stage</td><td><code>Dockerfile.slim</code></td><td>294 MB</td><td>64.3 MB</td><td>root</td></tr>
+    <tr><td>multi-stage (ours)</td><td><code>Dockerfile</code></td><td><b>298 MB</b></td><td><b>64.6 MB</b></td><td>appuser (10001)</td></tr>
+    <tr><td>multi-stage + tools</td><td>compilers in the builder stage only</td><td>298 MB</td><td>64.6 MB</td><td>appuser (10001)</td></tr>
+  </table></div>
+  <div class="note key"><span class="k">Remember this</span><p>The biggest win came from the <b>base image</b> (full → slim). Multi-stage didn't shrink <i>our</i> image further, because every package ships a pre-built wheel. Its value shows in the last two rows: the moment you need a compiler, a single-stage image balloons to 742 MB, while the multi-stage image stays at 298 MB because the compiler stays behind in the builder. Use multi-stage by habit; it costs nothing and protects you when dependencies change.</p></div>
+  <div class="note careful"><span class="k">Careful</span><p>Alpine-based Python images look tempting (smaller base), but Alpine uses the <b>musl</b> C library. Many Python packages publish wheels mainly for glibc systems, and Alpine often ends up compiling from source: slower builds and sometimes bigger images. For Python, <code>-slim</code> is the safe default.</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Step 4</div><h2>Networks and volumes, by hand</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>User-defined networks: containers find each other by name</li><li>Named volumes: data that outlives the container</li><li>Starting Postgres, the API and nginx with <code>docker run</code>, every flag explained</li><li>Publishing ports, testing with <code>curl</code>, and proving the data survives</li></ul></div>
+  <div class="watchrow"><a class="watch" href="docker-fundamentals.html">Lesson 1.2 · docker run</a><a class="watch" href="https://docs.docker.com/engine/network/">Read · Docker networking</a><a class="watch" href="https://docs.docker.com/engine/storage/volumes/">Read · Volumes</a></div>
+
+  <p>Before Compose does it for you, do it by hand once. You'll understand every line of the Compose file in step 6 because of this.</p>
+  <ul>
+    <li>A <b>user-defined bridge network</b> is a private virtual network on your machine. Containers attached to it get an IP address and, crucially, Docker runs a small <b>DNS server</b> for it, so a container can reach another one by its name. The <i>default</i> network (called <code>bridge</code>) does not offer names, which is why we always create our own.</li>
+    <li>A <b>named volume</b> is a folder managed by Docker, outside any container. If you mount it into a container, files written there survive when the container is deleted. Without it, the database files would live in the container's own writable layer and vanish with it.</li>
+    <li><b>Publishing a port</b> (<code>-p 8080:8080</code>) connects a port on your machine (left number) to a port inside the container (right number). Without it, the container is only reachable from inside Docker networks.</li>
+  </ul>
+  <div class="story"><p>The network is an office's internal phone system: inside the building you dial "db" and the right desk rings. Publishing a port is giving one desk an outside line. The volume is the filing cabinet: employees (containers) come and go, the files stay.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Create a network and a volume, then start the three containers.</p>
+    <div class="code"><pre><code>docker network create taskboard-net
+docker volume create taskboard-pgdata
+
+docker run -d --name taskboard-db \
+  --network taskboard-net --network-alias db \
+  -e POSTGRES_DB=taskboard -e POSTGRES_USER=taskboard \
+  -e POSTGRES_PASSWORD=change-me-please \
+  -v taskboard-pgdata:/var/lib/postgresql/data \
+  postgres:17-alpine
+
+docker run -d --name taskboard-api \
+  --network taskboard-net --network-alias api \
+  -e DB_HOST=db -e DB_PASSWORD=change-me-please \
+  -p 8000:8000 \
+  taskboard-api:1.0.0
+
+docker run -d --name taskboard-web \
+  --network taskboard-net \
+  -p 8080:8080 \
+  taskboard-web:1.0.0
+
+docker ps</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>docker network create taskboard-net</dt><dd>a new user-defined bridge network (Docker picks a private subnet such as <code>172.21.0.0/16</code>)</dd>
+      <dt>docker volume create taskboard-pgdata</dt><dd>a new named volume</dd>
+      <dt>docker run -d</dt><dd>start a container in the background (<b>detached</b>) and print its ID</dd>
+      <dt>--name taskboard-db</dt><dd>a fixed name, so you can type <code>docker logs taskboard-db</code></dd>
+      <dt>--network taskboard-net</dt><dd>attach to our network</dd>
+      <dt>--network-alias db</dt><dd>an extra DNS name on that network. The API is told <code>DB_HOST=db</code>, so the database must answer to <code>db</code></dd>
+      <dt>-e POSTGRES_DB / POSTGRES_USER / POSTGRES_PASSWORD</dt><dd>settings read by the Postgres image <i>the first time it starts with an empty data folder</i>: create this database and this user with this password</dd>
+      <dt>-v taskboard-pgdata:/var/lib/postgresql/data</dt><dd>mount the volume at the folder where Postgres 17 keeps its data</dd>
+      <dt>postgres:17-alpine</dt><dd>the official image: PostgreSQL 17 (17.12 when tested) on Alpine</dd>
+      <dt>--network-alias api</dt><dd>nginx forwards to <code>http://api:8000</code>, so the API must answer to <code>api</code></dd>
+      <dt>-e DB_HOST=db -e DB_PASSWORD=…</dt><dd>tell the API where the database is; the other <code>DB_*</code> values use the defaults in <code>main.py</code> (<code>taskboard</code>)</dd>
+      <dt>-p 8000:8000</dt><dd>publish the API on your machine's port 8000, for testing</dd>
+      <dt>-p 8080:8080</dt><dd>publish the web page on port 8080</dd>
+      <dt>docker ps</dt><dd>list running containers</dd>
+    </dl>
+    <p class="result"><b>You see</b> three IDs, then (shape of the real output; IDs differ):</p>
+    <pre><code>CONTAINER ID   IMAGE                 STATUS                    PORTS                    NAMES
+3f1c…          taskboard-web:1.0.0   Up 8 seconds (healthy)    0.0.0.0:8080-&gt;8080/tcp   taskboard-web
+9a2e…          taskboard-api:1.0.0   Up 8 seconds (healthy)    0.0.0.0:8000-&gt;8000/tcp   taskboard-api
+c7d4…          postgres:17-alpine    Up 9 seconds              5432/tcp                 taskboard-db</code></pre>
+  </div>
+  <p>The order matters a little: nginx checks that the name <code>api</code> exists when it starts, so start the API before the web container. The database can be slower to start: the API retries for 30 seconds. In step 6, Compose handles the order for you.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Test</span>Talk to the API directly, then through nginx, then open the page.</p>
+    <div class="code"><pre><code>curl -s localhost:8000/healthz
+curl -s localhost:8000/readyz
+curl -s -X POST localhost:8000/tasks -H 'Content-Type: application/json' -d '{"title":"Write a Dockerfile"}'
+curl -s -X POST localhost:8080/api/tasks -H 'Content-Type: application/json' -d '{"title":"Ship it"}'
+curl -s localhost:8080/api/tasks
+open http://localhost:8080        # macOS; on Linux: xdg-open http://localhost:8080</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>curl -s URL</dt><dd>send a GET request and print the answer (<code>-s</code> hides the progress bar)</dd><dt>-X POST</dt><dd>use the POST method</dd><dt>-H 'Content-Type: application/json'</dt><dd>tell the API the body is JSON</dd><dt>-d '{"title": …}'</dt><dd>the request body</dd><dt>localhost:8080/api/tasks</dt><dd>through nginx: proves the reverse proxy and the network names work</dd><dt>open / xdg-open</dt><dd>open the page in your browser</dd></dl>
+    <p class="result"><b>You see</b> (real output):</p>
+    <pre><code>{"status":"ok"}
+{"status":"ready"}
+{"id":1,"title":"Write a Dockerfile","done":false,"created_at":"2026-12-05T01:17:40.931425+00:00"}
+{"id":2,"title":"Ship it","done":false,"created_at":"2026-12-05T01:17:40.944866+00:00"}
+[{"id":1,"title":"Write a Dockerfile",…},{"id":2,"title":"Ship it",…}]</code></pre>
+    <p class="result">The browser shows "TaskBoard", your two tasks and "2 task(s) · API OK". Add a third one in the page.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Test</span>Delete the database container and start a new one on the same volume. Are the tasks still there?</p>
+    <div class="code"><pre><code>docker rm -f taskboard-db
+docker run -d --name taskboard-db --network taskboard-net --network-alias db \
+  -e POSTGRES_DB=taskboard -e POSTGRES_USER=taskboard -e POSTGRES_PASSWORD=change-me-please \
+  -v taskboard-pgdata:/var/lib/postgresql/data postgres:17-alpine
+sleep 5; curl -s localhost:8080/api/tasks
+docker volume inspect taskboard-pgdata</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker rm -f</dt><dd>force-remove: stop and delete the container in one go</dd><dt>(the same docker run)</dt><dd>a brand-new container, same volume</dd><dt>sleep 5</dt><dd>wait 5 seconds for Postgres to start</dd><dt>docker volume inspect</dt><dd>shows where Docker keeps the volume</dd></dl>
+    <p class="result"><b>You see</b> all your tasks again, then:</p>
+    <pre><code>[
+    {
+        "CreatedAt": "2026-12-05T06:58:18+05:30",
+        "Driver": "local",
+        "Labels": null,
+        "Mountpoint": "/var/lib/docker/volumes/taskboard-pgdata/_data",
+        "Name": "taskboard-pgdata",
+        "Options": null,
+        "Scope": "local"
+    }
+]</code></pre>
+  </div>
+  <p>The <code>Mountpoint</code> is a path inside Docker's Linux VM on a Mac (or on the host on Linux). Don't edit files there by hand; go through a container.</p>
+  <div class="note tip"><span class="k">Bind mount vs volume</span><p>A <b>bind mount</b> (<code>-v "$PWD/web:/usr/share/nginx/html:ro"</code>) maps a folder of <i>your</i> machine into the container: great while developing (edit a file, refresh the page). A <b>named volume</b> is managed by Docker: better for database files, faster on macOS, and not tied to your folder layout. <code>:ro</code> makes a mount read-only inside the container.</p></div>
+  <div class="note careful"><span class="k">Careful</span><p><code>-p 8000:8000</code> listens on <b>all</b> network interfaces of your machine, so other computers on the same Wi-Fi can reach it. To keep a port private to your machine, publish it as <code>-p 127.0.0.1:8000:8000</code>. Never publish a database port this way on a server without a firewall.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Step 5</div><h2>Debug: logs, exec, inspect, and three things to break</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The seven commands you use to see inside a container</li><li>Liveness vs readiness, demonstrated by stopping the database</li><li>Two classic failures: "host not found in upstream" and "password authentication failed"</li><li>Why changing <code>POSTGRES_PASSWORD</code> later does nothing</li></ul></div>
+  <div class="watchrow"><a class="watch" href="docker-fundamentals.html">Lesson 1.2 · everyday commands</a><a class="watch" href="https://docs.docker.com/reference/cli/docker/container/logs/">Read · docker logs</a><a class="watch" href="https://docs.docker.com/reference/cli/docker/inspect/">Read · docker inspect</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Toolkit</span>Look inside running (or crashed) containers.</p>
+    <div class="code"><pre><code>docker ps -a
+docker logs --tail 20 -f taskboard-api          # Ctrl+C to stop following
+docker exec -it taskboard-db psql -U taskboard -d taskboard -c 'SELECT id, title FROM tasks;'
+docker exec -it taskboard-web sh                 # type exit to leave
+docker inspect taskboard-api --format '{{.State.Status}} exit={{.State.ExitCode}} health={{.State.Health.Status}}'
+docker inspect taskboard-api --format '{{json .State.Health}}'
+docker stats --no-stream
+docker port taskboard-web</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>docker ps -a</dt><dd>all containers, including stopped ones; the <code>STATUS</code> column shows <code>Exited (1)</code> for crashes</dd>
+      <dt>docker logs --tail 20 -f NAME</dt><dd>the container's standard output and error: last 20 lines, then keep following new lines. This is the first thing to check, always</dd>
+      <dt>docker exec -it NAME COMMAND</dt><dd>run an extra command inside a running container; <code>-i</code> keeps input open and <code>-t</code> gives a terminal, needed for interactive tools</dd>
+      <dt>psql -U taskboard -d taskboard -c '…'</dt><dd>Postgres's command-line client, already inside the image: run one SQL query</dd>
+      <dt>sh</dt><dd>a shell inside the web container (Alpine has <code>sh</code>, not <code>bash</code>); try <code>cat /etc/nginx/conf.d/default.conf</code> or <code>wget -qO- http://api:8000/healthz</code></dd>
+      <dt>docker inspect --format '{{.State…}}'</dt><dd>the container's full state as JSON, filtered: running or exited, exit code, health</dd>
+      <dt>{{json .State.Health}}</dt><dd>the last few health-check results with their output: why it is unhealthy</dd>
+      <dt>docker stats --no-stream</dt><dd>one snapshot of CPU and memory use per container</dd>
+      <dt>docker port NAME</dt><dd>which host ports map to which container ports</dd>
+    </dl>
+    <p class="result"><b>You see</b> (real values from the test machine): the SQL query prints a small table of your tasks; <code>running exit=0 health=healthy</code>; a JSON health log with <code>"Status":"healthy"</code> and each attempt's <code>"ExitCode":0</code>; and memory use of about <b>45 MiB</b> for the API, <b>23 MiB</b> for Postgres and <b>6 MiB</b> for nginx; <code>8080/tcp -&gt; 0.0.0.0:8080</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Break it 1: stop the database</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Drill</span>Stop Postgres and compare the two health endpoints.</p>
+    <div class="code"><pre><code>docker stop taskboard-db
+curl -s -w ' %{http_code}\n' localhost:8000/healthz
+curl -s -w ' %{http_code}\n' localhost:8000/readyz
+curl -s -w ' %{http_code}\n' localhost:8080/api/tasks
+docker start taskboard-db</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker stop</dt><dd>sends the process a polite stop signal (SIGTERM), then kills it after 10 s</dd><dt>-w ' %{http_code}\n'</dt><dd>also print the HTTP status code</dd><dt>docker start</dt><dd>starts the same stopped container again</dd></dl>
+    <p class="result"><b>You see</b> (real):</p>
+    <pre><code>{"status":"ok"} 200
+{"detail":"database unreachable"} 503
+{"detail":"database unreachable"} 503</code></pre>
+  </div>
+  <p>The process is alive (<b>liveness</b> OK) but can't do useful work (<b>readiness</b> failed). Restarting the API would not fix a dead database, which is why <code>/healthz</code> must not depend on it. In Kubernetes, the liveness check decides "restart me" and the readiness check decides "send me traffic"; you'll wire both in the Kubernetes lab.</p>
+
+  <h3><span class="dot"></span>Break it 2: start the web container without the API</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Drill</span>Remove the API and restart nginx.</p>
+    <div class="code"><pre><code>docker rm -f taskboard-api taskboard-web
+docker run -d --name taskboard-web --network taskboard-net -p 8080:8080 taskboard-web:1.0.0
+docker ps -a --filter name=taskboard-web --format '{{.Status}}'
+docker logs taskboard-web 2&gt;&amp;1 | tail -1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--filter name=…</dt><dd>only containers whose name matches</dd><dt>--format '{{.Status}}'</dt><dd>print just the status</dd><dt>2&gt;&amp;1 | tail -1</dt><dd>nginx logs to the error stream; show the last line</dd></dl>
+    <p class="result"><b>You see</b> (real):</p>
+    <pre><code>Exited (1) 1 second ago
+nginx: [emerg] host not found in upstream "api" in /etc/nginx/conf.d/default.conf:15</code></pre>
+  </div>
+  <p>nginx looks up <code>api</code> once, at start-up, and refuses to start if the name doesn't exist. <b>Fix:</b> start the API (with <code>--network-alias api</code> on the same network) first, then the web container again. In Compose, <code>depends_on</code> with a health condition does this ordering for you.</p>
+
+  <h3><span class="dot"></span>Break it 3: the wrong password</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Drill</span>Start the API with a wrong database password and read its logs.</p>
+    <div class="code"><pre><code>docker run -d --name taskboard-api --network taskboard-net --network-alias api \
+  -e DB_HOST=db -e DB_PASSWORD=wrong -p 8000:8000 taskboard-api:1.0.0
+sleep 5; docker logs taskboard-api 2&gt;&amp;1 | head -4
+docker rm -f taskboard-api</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-e DB_PASSWORD=wrong</dt><dd>deliberately wrong</dd><dt>head -4</dt><dd>first four log lines</dd></dl>
+    <p class="result"><b>You see</b> (real):</p>
+    <pre><code>INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+database not ready (attempt 1/15): connection failed: connection to server at "172.22.0.2", port 5432 failed: FATAL:  password authentication failed for user "taskboard"
+database not ready (attempt 2/15): connection failed: … password authentication failed for user "taskboard"</code></pre>
+  </div>
+  <p>After 15 attempts the app gives up with <code>RuntimeError: could not reach the database after 15 attempts</code>, uvicorn prints <code>Application startup failed. Exiting.</code> and the container stops with <code>Exited (3)</code>. Restart the API with the right password to continue (the command from step 4).</p>
+  <div class="note careful"><span class="k">The classic trap</span><p>The <code>POSTGRES_PASSWORD</code> variable is read <b>only when the data folder is empty</b>, the very first time. If you later change it and restart, Postgres keeps the old password stored in the volume, and the API fails with exactly the error above. Either change it inside the database (<code>docker exec -it taskboard-db psql -U taskboard -c "ALTER USER taskboard PASSWORD 'new';"</code>) or, if the data doesn't matter, delete the volume and start fresh.</p></div>
+  <div class="note tip"><span class="k">A debugging order that always works</span><p>1. <code>docker ps -a</code>: is it running, restarting, exited? 2. <code>docker logs</code>: what did it say last? 3. <code>docker inspect</code>: exit code, health log, environment, networks, mounts. 4. <code>docker exec</code>: look around from the inside (can it resolve the other name? is the file where I think?). 5. Change one thing, try again.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Step 6</div><h2>Docker Compose: the whole stack in one file</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Clean up the hand-made containers</li><li><code>compose.yaml</code> for db, api and web, every field explained</li><li>Keeping the password in a <code>.env</code> file</li><li>Start-up order with health conditions, two isolated networks, a named volume</li><li><code>up</code>, <code>ps</code>, <code>logs</code>, <code>exec</code>, <code>down</code> and <code>down -v</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://docs.docker.com/reference/compose-file/">Read · Compose file reference</a><a class="watch" href="https://docs.docker.com/compose/how-tos/startup-order/">Read · Startup order</a></div>
+
+  <p>Typing three long <code>docker run</code> commands, in the right order, every time, is error-prone. <b>Docker Compose</b> reads a YAML file that describes all the containers (called <b>services</b>), networks and volumes of an app, and creates them with one command. The file is the documentation, and you can commit it to Git.</p>
+  <div class="story"><p>Step 4 was cooking from memory, one pan at a time. Compose is a written recipe card the whole team shares: anyone can make the same dish with one instruction.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Remove everything from step 4 first (it uses the same ports).</p>
+    <div class="code"><pre><code>docker rm -f taskboard-web taskboard-api taskboard-db
+docker network rm taskboard-net
+docker volume rm taskboard-pgdata</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker rm -f …</dt><dd>stop and delete the three containers (errors for ones that are already gone are fine)</dd><dt>docker network rm</dt><dd>delete the network</dd><dt>docker volume rm</dt><dd>delete the volume and its data (Compose will make its own)</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>.env.example</code>: copy it to <code>.env</code> and set a real password. Compose reads <code>.env</code> automatically.</p>
+    <div class="code"><pre><code># Copy to .env and change the password. Never commit .env.
+POSTGRES_PASSWORD=change-me-please</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>POSTGRES_PASSWORD=…</dt><dd>one variable used twice in <code>compose.yaml</code></dd></dl>
+    <p class="result"><b>Then run:</b> <code>cp .env.example .env</code> and <code>echo ".env" &gt;&gt; .gitignore</code>. Commit <code>.env.example</code> (no real secret), never <code>.env</code>.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>compose.yaml</code>: the three services, two networks and one volume.</p>
+    <div class="code"><pre><code>name: taskboard
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: taskboard
+      POSTGRES_USER: taskboard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taskboard -d taskboard"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build: ./api
+    image: taskboard-api:1.0.0
+    environment:
+      DB_HOST: db
+      DB_NAME: taskboard
+      DB_USER: taskboard
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [backend, frontend]
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  web:
+    build: ./web
+    image: taskboard-web:1.0.0
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [frontend]
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+networks:
+  frontend:
+  backend:
+
+volumes:
+  pgdata:</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>name: taskboard</dt><dd>the <b>project name</b>; it prefixes everything Compose creates: containers <code>taskboard-api-1</code>, network <code>taskboard_backend</code>, volume <code>taskboard_pgdata</code></dd>
+      <dt>services:</dt><dd>one entry per container</dd>
+      <dt>db: image: postgres:17-alpine</dt><dd>use a ready-made image</dd>
+      <dt>environment:</dt><dd>environment variables, like <code>-e</code></dd>
+      <dt>${POSTGRES_PASSWORD:?set …}</dt><dd><b>interpolation</b>: take the value from <code>.env</code> (or your shell); <code>:?</code> stops with that error message if it's missing or empty</dd>
+      <dt>volumes: - pgdata:/var/lib/postgresql/data</dt><dd>mount the named volume <code>pgdata</code> (declared at the bottom)</dd>
+      <dt>networks: [backend]</dt><dd>db joins only the backend network</dd>
+      <dt>healthcheck: test: ["CMD-SHELL", "pg_isready …"]</dt><dd>a health check defined in Compose (the Postgres image has none). <code>pg_isready</code> exits 0 when the server accepts connections; <code>CMD-SHELL</code> runs it through a shell</dd>
+      <dt>interval: 5s / timeout: 3s / retries: 10</dt><dd>check every 5 s, 3 s limit, unhealthy after 10 failures</dd>
+      <dt>restart: unless-stopped</dt><dd>if the container crashes or Docker restarts, start it again, unless you stopped it yourself</dd>
+      <dt>api: build: ./api</dt><dd>build an image from <code>./api</code> (using <code>./api/Dockerfile</code>)</dd>
+      <dt>image: taskboard-api:1.0.0</dt><dd>with <code>build</code>, this is the name the built image gets</dd>
+      <dt>DB_HOST: db</dt><dd>Compose registers each service name in the network's DNS, so <code>db</code> just works (no alias needed)</dd>
+      <dt>DB_PASSWORD: ${POSTGRES_PASSWORD}</dt><dd>the same secret, from <code>.env</code></dd>
+      <dt>depends_on: db: condition: service_healthy</dt><dd>don't start the API until db's health check passes. Plain <code>depends_on: [db]</code> would only wait for the container to <i>start</i>, not for Postgres to be ready</dd>
+      <dt>networks: [backend, frontend]</dt><dd>the API is the only service on both networks</dd>
+      <dt>ports: - "8000:8000"</dt><dd>publish for testing; quote port mappings so YAML never misreads them</dd>
+      <dt>web: build: ./web</dt><dd>build the nginx image</dd>
+      <dt>depends_on: api: condition: service_healthy</dt><dd>uses the API image's own <code>HEALTHCHECK</code> from step 3; this also guarantees the name <code>api</code> exists when nginx starts</dd>
+      <dt>networks: [frontend]</dt><dd>web can reach api, but not db</dd>
+      <dt>ports: - "8080:8080"</dt><dd>the page on your machine's port 8080</dd>
+      <dt>networks: frontend: backend:</dt><dd>declare two networks (default driver: bridge)</dd>
+      <dt>volumes: pgdata:</dt><dd>declare the named volume; Compose creates it as <code>taskboard_pgdata</code></dd>
+    </dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Check the file, build and start everything, and look around.</p>
+    <div class="code"><pre><code>docker compose config --quiet &amp;&amp; echo "compose.yaml OK"
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail 5 api
+curl -s -X POST localhost:8080/api/tasks -H 'Content-Type: application/json' -d '{"title":"Hello Compose"}'
+docker compose exec db psql -U taskboard -d taskboard -c 'SELECT count(*) FROM tasks;'
+docker compose exec web sh -c 'getent hosts api; getent hosts db || echo "db: not reachable from web"'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>docker compose config --quiet</dt><dd>parse and validate the file (and <code>.env</code>) without running anything; without <code>--quiet</code> it prints the fully resolved file</dd>
+      <dt>up -d --build</dt><dd>create networks and volume, (re)build images, start containers in dependency order, in the background</dd>
+      <dt>ps</dt><dd>the project's containers and their health</dd>
+      <dt>logs --tail 5 api</dt><dd>last 5 log lines of one service (<code>-f</code> to follow)</dd>
+      <dt>exec db psql …</dt><dd>like <code>docker exec</code>, but by service name</dd>
+      <dt>getent hosts NAME</dt><dd>asks the container's DNS for a name: proves which services each one can see</dd>
+    </dl>
+    <p class="result"><b>You see</b> (real output from the test run, abridged; the test run used another project name, so only the prefix differed):</p>
+    <pre><code> Container taskboard-db-1 Healthy
+ Container taskboard-api-1 Healthy
+ Container taskboard-web-1 Started
+
+NAME              IMAGE                 SERVICE   STATUS                   PORTS
+taskboard-api-1   taskboard-api:1.0.0   api       Up 5 seconds (healthy)   0.0.0.0:8000-&gt;8000/tcp
+taskboard-db-1    postgres:17-alpine    db        Up 11 seconds (healthy)  5432/tcp
+taskboard-web-1   taskboard-web:1.0.0   web       Up 1 second (health: starting)   0.0.0.0:8080-&gt;8080/tcp
+
+database ready
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+
+{"id":1,"title":"Hello Compose","done":false,"created_at":"…"}
+ count
+-------
+     1
+172.24.0.2        api  api
+db: not reachable from web</code></pre>
+  </div>
+  <p>The last two lines prove the network design: from the web container, <code>api</code> resolves and <code>db</code> doesn't exist. Open <a href="http://localhost:8080">http://localhost:8080</a> in your browser.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Stop and start again (data kept), then remove everything including data.</p>
+    <div class="code"><pre><code>docker compose down
+docker compose up -d
+sleep 3; curl -s localhost:8080/api/tasks
+docker compose down -v</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>down</dt><dd>stop and remove the containers and networks. <b>Volumes are kept</b></dd><dt>up -d</dt><dd>start again from the existing images</dd><dt>down -v</dt><dd>also delete the named volumes: <b>all tasks are gone</b></dd></dl>
+    <p class="result"><b>You see</b> your task list after the restart (real: the tasks survived <code>down</code>/<code>up</code>), then <code>Volume taskboard_pgdata Removed</code> after <code>down -v</code>.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Is Docker Compose used in production?" On a single server it can be (with <code>restart</code> policies, health checks and a reverse proxy in front). It has no multi-machine scheduling, self-healing across nodes, rolling updates or autoscaling; that is what Kubernetes adds. Compose is the standard tool for local development and CI, and its concepts (services, networks, volumes, health checks, environment) map directly onto Kubernetes objects.</p></div>
+  <div class="note tip"><span class="k">Tip</span><p>After changing code, run <code>docker compose up -d --build</code>, not just <code>up -d</code>: without <code>--build</code>, Compose happily starts the old image. For live editing, look up <code>docker compose watch</code> (stretch goal).</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Step 7</div><h2>Tag and push to a registry</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a full image name looks like: registry, namespace, repository, tag, digest</li><li>A tagging strategy that keeps deployments reproducible</li><li>Pushing to Docker Hub and to GitHub Container Registry (GHCR) with access tokens</li><li>A private registry on your own machine, tested end to end</li><li>Multi-architecture images for Apple Silicon and Intel/AMD servers</li></ul></div>
+  <div class="watchrow"><a class="watch" href="dockerize-a-project.html">Lesson 1.3 · pushing an image</a><a class="watch" href="https://docs.docker.com/reference/cli/docker/image/push/">Read · docker push</a><a class="watch" href="https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry">Read · GHCR</a></div>
+
+  <p>So far the images exist only on your machine. A <b>registry</b> is a server that stores images so other machines (a teammate, a CI pipeline, a Kubernetes cluster) can <b>pull</b> them. You <b>push</b> to it. Docker Hub (<code>docker.io</code>) is the default public registry; GitHub Container Registry (<code>ghcr.io</code>) is GitHub's; every cloud has one (Amazon ECR, Google Artifact Registry, Azure Container Registry).</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Anatomy</span>The parts of a full image reference.</p>
+    <div class="code"><pre><code>ghcr.io/your-name/taskboard-api:1.0.0@sha256:62295875e4c7…
+└──┬──┘ └───┬───┘ └─────┬─────┘ └─┬─┘ └────────┬────────┘
+registry  namespace  repository   tag        digest</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>registry</dt><dd>the server's host name; if missing, Docker assumes <code>docker.io</code></dd><dt>namespace</dt><dd>your user or organisation name on that registry (official images like <code>postgres</code> live in <code>library</code>)</dd><dt>repository</dt><dd>the image's name</dd><dt>tag</dt><dd>a human-friendly, <i>movable</i> label; if missing, <code>latest</code></dd><dt>digest</dt><dd>the SHA-256 hash of the image manifest: an <i>immutable</i> ID. Same digest = byte-for-byte the same image</dd></dl>
+  </div>
+  <h3><span class="dot"></span>A tagging strategy</h3>
+  <ul>
+    <li>Tag every release with its version: <code>1.0.0</code>, and optionally the moving tags <code>1.0</code> and <code>1</code>.</li>
+    <li>In CI, also tag with the short Git commit (<code>git rev-parse --short HEAD</code>, e.g. <code>3f9c2ab</code>) so you can trace an image back to its code.</li>
+    <li><b>Never deploy <code>latest</code>.</b> It changes under your feet, and two servers pulling "latest" a minute apart can run different code. For maximum safety, deploy by digest.</li>
+    <li>Don't overwrite a pushed version tag with different contents. Many registries can make tags immutable.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Option A: Docker Hub</h3>
+  <ol class="steps">
+    <li>Sign in at <b>hub.docker.com</b>, click your avatar (top right) → <b>Account settings</b> → <b>Personal access tokens</b> → <b>Generate new token</b>.</li>
+    <li>Give it a description ("taskboard lab"), an expiry, and the access permission <b>Read &amp; Write</b>. Click <b>Generate</b> and copy the token now (it is shown only once).</li>
+    <li>Run the commands below. When <code>docker login</code> asks for a password, paste the <b>token</b>, not your account password.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Log in, tag both images with your Docker Hub namespace, push them.</p>
+    <div class="code"><pre><code>export DOCKERHUB_USER=your-dockerhub-username
+docker login -u "$DOCKERHUB_USER"
+docker tag taskboard-api:1.0.0 docker.io/$DOCKERHUB_USER/taskboard-api:1.0.0
+docker tag taskboard-web:1.0.0 docker.io/$DOCKERHUB_USER/taskboard-web:1.0.0
+docker push docker.io/$DOCKERHUB_USER/taskboard-api:1.0.0
+docker push docker.io/$DOCKERHUB_USER/taskboard-web:1.0.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>export DOCKERHUB_USER=…</dt><dd>a shell variable so you type your name once</dd><dt>docker login -u USER</dt><dd>log in to Docker Hub (the default registry); the credentials are stored by your OS keychain or in <code>~/.docker/config.json</code></dd><dt>docker tag SOURCE TARGET</dt><dd>give an existing image an extra name; no copy is made, both names point at the same image ID</dd><dt>docker push NAME</dt><dd>upload the layers the registry doesn't have yet, then the manifest</dd></dl>
+    <p class="result"><b>You see</b> one line per layer (<code>Pushed</code> or <code>Layer already exists</code>; base layers are often <code>Mounted from library/python</code>), then <code>1.0.0: digest: sha256:… size: 856</code>. New Docker Hub repositories are <b>public</b> by default on free accounts.</p>
+  </div>
+
+  <h3><span class="dot"></span>Option B: GitHub Container Registry</h3>
+  <ol class="steps">
+    <li>On GitHub: your avatar → <b>Settings</b> → <b>Developer settings</b> → <b>Personal access tokens</b> → <b>Tokens (classic)</b> → <b>Generate new token (classic)</b>.</li>
+    <li>Tick the scope <b>write:packages</b> (it includes <code>read:packages</code>), set an expiry, click <b>Generate token</b> and copy it. GitHub Packages accepts classic tokens for <code>docker login</code>.</li>
+    <li>Store it in a variable without it appearing in your shell history, for example <code>read -rs GHCR_TOKEN</code> and paste, then Enter.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Log in to ghcr.io with the token on standard input, tag and push.</p>
+    <div class="code"><pre><code>export GH_USER=your-github-username        # must be lowercase in image names
+read -rs GHCR_TOKEN                         # paste the token, press Enter
+echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GH_USER" --password-stdin
+docker tag taskboard-api:1.0.0 ghcr.io/$GH_USER/taskboard-api:1.0.0
+docker tag taskboard-web:1.0.0 ghcr.io/$GH_USER/taskboard-web:1.0.0
+docker push ghcr.io/$GH_USER/taskboard-api:1.0.0
+docker push ghcr.io/$GH_USER/taskboard-web:1.0.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>read -rs GHCR_TOKEN</dt><dd>read a line from the keyboard into a variable; <code>-s</code> hides what you type, <code>-r</code> keeps backslashes as they are</dd><dt>--password-stdin</dt><dd>read the password from the pipe instead of the command line, so it never appears in <code>ps</code> output or history</dd><dt>ghcr.io/$GH_USER/…</dt><dd>GHCR namespaces are GitHub user or organisation names, in lowercase</dd></dl>
+    <p class="result"><b>You see</b> the same push output. The package appears under your GitHub profile → <b>Packages</b>, <b>private</b> by default. To link it to a repository, add this line to the Dockerfile:</p>
+    <pre><code>LABEL org.opencontainers.image.source=https://github.com/OWNER/REPO</code></pre>
+  </div>
+
+  <h3><span class="dot"></span>Option C: a private registry on your machine (no account needed)</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Run the official registry image locally and push to it. This exact flow was tested.</p>
+    <div class="code"><pre><code>docker run -d --name registry -p 127.0.0.1:5001:5000 registry:3
+docker tag taskboard-api:1.0.0 localhost:5001/taskboard-api:1.0.0
+docker push localhost:5001/taskboard-api:1.0.0
+curl -s localhost:5001/v2/_catalog
+curl -s localhost:5001/v2/taskboard-api/tags/list</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>registry:3</dt><dd>the open-source Distribution registry, version 3, listening on port 5000 inside the container</dd><dt>-p 127.0.0.1:5001:5000</dt><dd>reachable only from your machine, on port 5001 (on macOS, port 5000 is often taken by AirPlay Receiver)</dd><dt>localhost:5001/…</dt><dd>a registry host name in the image name tells <code>docker push</code> where to send it; <code>localhost</code> registries are allowed without HTTPS</dd><dt>/v2/_catalog, /v2/&lt;repo&gt;/tags/list</dt><dd>the registry HTTP API: list repositories and tags</dd></dl>
+    <p class="result"><b>You see</b> (real):</p>
+    <pre><code>48fb00926fe4: Pushed
+48eb6c96e2e9: Pushed
+1.0.0: digest: sha256:62295875e4c77ad16aa201d40e421a49d1aac18af682bd9962562d248c07f626 size: 856
+{"repositories":["taskboard-api"]}
+{"name":"taskboard-api","tags":["1.0.0"]}</code></pre>
+  </div>
+
+  <h3><span class="dot"></span>Pull and run it somewhere else</h3>
+  <p>On any other machine with Docker: <code>docker pull docker.io/your-name/taskboard-api:1.0.0</code> (log in first if the repository is private), then use that full name in <code>compose.yaml</code> instead of <code>build:</code>. That is how servers and clusters get your code.</p>
+
+  <h3><span class="dot"></span>One image, two CPU types</h3>
+  <p>An Apple Silicon Mac builds <b>arm64</b> images; most cloud servers are <b>amd64</b> (x86-64). An arm64-only image on an amd64 server fails with <code>exec format error</code>. <b>Buildx</b> can build both and push them under one tag (a <b>multi-platform image</b>, also called a manifest list); each machine pulls the variant for its CPU.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Build for amd64 and arm64 and push in one step.</p>
+    <div class="code"><pre><code>docker buildx create --name multi --use
+docker buildx build --platform linux/amd64,linux/arm64 \
+  -t docker.io/$DOCKERHUB_USER/taskboard-api:1.0.0 --push api
+docker buildx imagetools inspect docker.io/$DOCKERHUB_USER/taskboard-api:1.0.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>buildx create --name multi --use</dt><dd>create a builder that can produce multi-platform images and make it the default (not needed if your Docker uses the containerd image store, the default in Docker Desktop and new Docker Engine 29 installs)</dd><dt>--platform linux/amd64,linux/arm64</dt><dd>build both variants; the foreign one runs under QEMU emulation, which Docker Desktop includes (on other setups install it once with <code>docker run --privileged --rm tonistiigi/binfmt --install all</code>)</dd><dt>--push</dt><dd>push straight to the registry (multi-platform results can't always be loaded into the local image list)</dd><dt>imagetools inspect</dt><dd>shows the manifest list with one entry per platform</dd></dl>
+    <p class="result"><b>You see</b> a manifest list with <code>Platform: linux/amd64</code> and <code>Platform: linux/arm64</code> entries. The emulated half builds noticeably slower.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Never put a token into a Dockerfile, a <code>compose.yaml</code> or a Git repository. Tokens belong in your OS keychain (where <code>docker login</code> stores them) or a CI secret store. Give tokens an expiry and the smallest scope that works, and revoke them when the lab is done.</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">When it breaks</div><h2>Troubleshooting table</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The error messages you are most likely to meet in this lab</li><li>What each one really means</li><li>The command or change that fixes it</li></ul></div>
+  <div class="watchrow"><a class="watch" href="#ch8">Step 5 · debugging toolkit</a><a class="watch" href="https://docs.docker.com/engine/daemon/troubleshoot/">Read · Docker troubleshooting</a></div>
+
+  <p>Find the message you see in the left column. Most fixes start with <code>docker ps -a</code> and <code>docker logs &lt;name&gt;</code>.</p>
+  <div class="tbl"><table>
+    <tr><th>You see</th><th>What it means</th><th>Fix</th></tr>
+    <tr><td><code>Cannot connect to the Docker daemon at unix:///var/run/docker.sock</code></td><td>The engine isn't running (or the client points at the wrong one)</td><td>Start Docker Desktop, <code>colima start</code>, or <code>sudo systemctl start docker</code>; check <code>docker context ls</code></td></tr>
+    <tr><td><code>permission denied while trying to connect to the docker API</code> (Linux)</td><td>Your user isn't in the <code>docker</code> group</td><td><code>sudo usermod -aG docker "$USER"</code>, then log out and in (or <code>newgrp docker</code>)</td></tr>
+    <tr><td><code>Bind for 0.0.0.0:8080 failed: port is already allocated</code></td><td>Another container or program already uses that host port</td><td><code>docker ps</code> to find it and stop it, or publish elsewhere: <code>-p 8081:8080</code> / <code>"8081:8080"</code></td></tr>
+    <tr><td><code>failed to compute cache key: "/requirements.txt": not found</code></td><td>The file isn't in the build context: wrong folder after the build command, or excluded by <code>.dockerignore</code></td><td>Check the last argument of <code>docker build</code> (the context) and your <code>.dockerignore</code></td></tr>
+    <tr><td><code>nginx: [emerg] host not found in upstream "api"</code>, web <code>Exited (1)</code></td><td>nginx started before any container answered to the name <code>api</code> on its network</td><td>Start the API first, on the same network, with <code>--network-alias api</code>; in Compose, <code>depends_on … service_healthy</code></td></tr>
+    <tr><td><code>502 Bad Gateway</code> from <code>localhost:8080/api/…</code></td><td>nginx is up, but the API isn't answering (still starting, crashed, or restarted with a new IP)</td><td><code>docker logs taskboard-api</code>; restart web after recreating the API</td></tr>
+    <tr><td><code>failed to resolve host 'db': Name or service not known</code></td><td>The API can't find the database name: different networks, a typo in <code>DB_HOST</code>, or containers on the default <code>bridge</code> network (no DNS there)</td><td>Put both on the same user-defined network; check with <code>docker inspect &lt;name&gt; --format '{{json .NetworkSettings.Networks}}'</code></td></tr>
+    <tr><td><code>FATAL:  password authentication failed for user "taskboard"</code></td><td>Password mismatch, very often because the volume was initialised earlier with another password</td><td>Use the original password, or <code>ALTER USER</code> inside Postgres, or delete the volume if the data doesn't matter</td></tr>
+    <tr><td>API <code>Exited (3)</code>, log ends with <code>Application startup failed. Exiting.</code></td><td>The database stayed unreachable for 30 s (see the lines above it for the reason)</td><td>Fix the database or its address/password, then <code>docker start taskboard-api</code>; Compose's <code>restart: unless-stopped</code> retries automatically</td></tr>
+    <tr><td>Status stuck at <code>(health: starting)</code> or <code>(unhealthy)</code></td><td>The <code>HEALTHCHECK</code> command fails</td><td><code>docker inspect &lt;name&gt; --format '{{json .State.Health}}'</code> shows each attempt's output and exit code</td></tr>
+    <tr><td>Code changes don't show up</td><td>You restarted the old image</td><td>Rebuild: <code>docker compose up -d --build</code> (or <code>docker build</code> again, then recreate the container)</td></tr>
+    <tr><td><code>exec /usr/local/bin/uvicorn: exec format error</code></td><td>The image was built for another CPU architecture (arm64 vs amd64)</td><td>Build with <code>docker buildx build --platform linux/amd64,linux/arm64 … --push</code></td></tr>
+    <tr><td><code>denied: requested access to the resource is denied</code> on push</td><td>Not logged in to that registry, wrong namespace, or the token lacks write permission</td><td><code>docker login</code> for that registry; the name must start with <i>your</i> namespace; token scope Read &amp; Write / <code>write:packages</code></td></tr>
+    <tr><td><code>unauthorized</code> or <code>toomanyrequests</code> on pull</td><td>Private image without login, or Docker Hub's pull rate limit for anonymous users</td><td><code>docker login</code> (authenticated pulls get a higher limit)</td></tr>
+    <tr><td><code>no space left on device</code></td><td>Old images, stopped containers and build cache filled the disk (or Colima's VM disk)</td><td><code>docker system df</code> to see usage; <code>docker system prune</code> and <code>docker builder prune</code> to reclaim it</td></tr>
+  </table></div>
+  <div class="note tip"><span class="k">Tip</span><p>When an error message is long, read it from the <b>bottom</b> up for Python tracebacks (the last line is the actual error) and from the <b>first</b> <code>ERROR</code> line for build output (later lines are often consequences).</p></div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Finish</div><h2>Done when, clean-up, and stretch goals</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A checklist to prove you finished</li><li>Commands to remove what the lab created (and what to keep for the next lab)</li><li>Eight stretch goals that take you towards production</li></ul></div>
+  <div class="watchrow"><a class="watch" href="../kubernetes/lab-kubernetes.html">Next lab · Kubernetes</a><a class="watch" href="https://docs.docker.com/build/building/best-practices/">Read · Build best practices</a></div>
+
+  <h3><span class="dot"></span>You are done when…</h3>
+  <ul>
+    <li>☐ <code>docker image ls taskboard-api</code> shows <code>naive</code> (≈1.74 GB) and <code>1.0.0</code> (≈298 MB), and you can explain where the difference comes from.</li>
+    <li>☐ <code>docker run --rm taskboard-api:1.0.0 id</code> prints <code>uid=10001(appuser)</code> and <code>docker run --rm taskboard-web:1.0.0 id</code> prints <code>uid=101(nginx)</code>.</li>
+    <li>☐ Editing only <code>main.py</code> and rebuilding shows <code>CACHED</code> for the <code>pip install</code> step.</li>
+    <li>☐ <code>docker compose ps</code> shows all three services <code>(healthy)</code>.</li>
+    <li>☐ <code>http://localhost:8080</code> lists tasks, and new tasks survive <code>docker compose down</code> + <code>up -d</code>.</li>
+    <li>☐ From the web container, <code>getent hosts db</code> finds nothing.</li>
+    <li>☐ Stopping the database makes <code>/readyz</code> return 503 while <code>/healthz</code> still returns 200, and you can say why.</li>
+    <li>☐ Your image is in a registry (Docker Hub, GHCR or the local one) and <code>docker pull</code> of the full name works.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Clean up</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Remove containers, networks, volumes and the throw-away images. Keep <code>taskboard-api:1.0.0</code> and <code>taskboard-web:1.0.0</code> for the Kubernetes lab.</p>
+    <div class="code"><pre><code>docker compose down -v
+docker rm -f taskboard-web taskboard-api taskboard-db registry 2&gt;/dev/null
+docker network rm taskboard-net 2&gt;/dev/null
+docker volume rm taskboard-pgdata 2&gt;/dev/null
+docker image rm taskboard-api:naive taskboard-api:slim localhost:5001/taskboard-api:1.0.0 2&gt;/dev/null
+docker builder prune -f
+docker system df
+docker logout; docker logout ghcr.io</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>compose down -v</dt><dd>the Compose project: containers, networks and the <code>taskboard_pgdata</code> volume</dd><dt>rm -f … 2&gt;/dev/null</dt><dd>anything left from steps 4, 5 and 7; <code>2&gt;/dev/null</code> hides "no such container" errors</dd><dt>network rm / volume rm</dt><dd>the hand-made network and volume from step 4</dd><dt>image rm</dt><dd>the experiment images and the local-registry tag</dd><dt>builder prune -f</dt><dd>delete the build cache (frees disk; the next build is slower)</dd><dt>system df</dt><dd>show what Docker still uses on disk</dd><dt>docker logout</dt><dd>remove stored registry credentials; also revoke the tokens on the websites</dd></dl>
+    <p class="result"><b>You see</b> a table of images, containers, local volumes and build cache with their sizes. If you're also done with Docker for now: <code>colima stop</code> (Mac) frees the VM's memory.</p>
+  </div>
+
+  <h3><span class="dot"></span>Stretch goals</h3>
+  <ol class="steps">
+    <li><b>Faster dependency rebuilds:</b> in the builder stage, replace the <code>pip install</code> line with a cache-mount version (shown in the tip in chapter 5) and compare build times after changing <code>requirements.txt</code>.</li>
+    <li><b>Lock it down further:</b> run the API with <code>docker run --read-only --cap-drop ALL --security-opt no-new-privileges …</code>, and the web container with the same flags plus <code>--tmpfs /tmp</code> (nginx writes its PID and cache files there). Both images were tested to work this way; the Kubernetes lab uses the same settings.</li>
+    <li><b>Resource limits:</b> start the API with <code>--memory 256m --cpus 0.5</code> and watch <code>docker stats</code>. In Compose: <code>deploy: resources: limits: { memory: 256M, cpus: "0.5" }</code>.</li>
+    <li><b>Scan for vulnerabilities:</b> <code>docker scout quickview taskboard-api:1.0.0</code> (Docker Desktop) or Trivy (<code>trivy image taskboard-api:1.0.0</code>); compare the naive and the multi-stage image.</li>
+    <li><b>Development mode:</b> add a <code>develop: watch:</code> section to the <code>api</code> service and run <code>docker compose watch</code>, so saving <code>main.py</code> syncs it into the container.</li>
+    <li><b>Smaller still:</b> try a distroless or hardened Python base for the runtime stage. Watch out: the Python version in the base must match the one the venv was built with.</li>
+    <li><b>Multi-platform:</b> push an amd64 + arm64 image and check it with <code>docker buildx imagetools inspect</code>.</li>
+    <li><b>Automate it:</b> write a GitHub Actions workflow that builds and pushes to GHCR on every tag, using the official <code>docker/login-action</code> and <code>docker/build-push-action</code>.</li>
+  </ol>
+  <div class="note key"><span class="k">Remember this</span><p>A good image is: built from a small, pinned base; ordered for the cache; free of build tools and secrets; running as a non-root user with a fixed UID; configured by environment variables; health-checked; tagged with a real version; and pushed to a registry. You just built one. Next, the <a href="../kubernetes/lab-kubernetes.html">Kubernetes lab</a> runs these same two images on a local cluster.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>This lab has no videos of its own. It puts the lessons of Topic 1 into practice, checked against the official documentation. Each card shows which part of a lesson or document each step relies on.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>3 lessons · 2 documentation sets · all commands tested</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Lesson 1.2 · Docker fundamentals</b><small>this course · lesson page</small></span></summary>
+    <div class="vbody">
+      <p>Why containers exist, how images and containers differ, how the Docker client talks to the engine, and the everyday commands. This lab uses those commands on a real three-part app.</p>
+      <p class="vk">Key takeaways used here</p>
+      <ul><li>An image is a read-only template; a container is a running instance of it.</li><li>The <code>docker</code> CLI is a client; the engine (daemon) does the work.</li><li><code>run</code>, <code>ps</code>, <code>logs</code>, <code>exec</code>, <code>stop</code>, <code>rm</code> are the daily toolkit.</li></ul>
+      <div class="tbl"><table><tr><th>Part of the lesson</th><th>What it covers</th><th>Where in this lab</th></tr>
+        <tr><td><a href="docker-fundamentals.html">Containers vs VMs</a></td><td>Processes, namespaces, cgroups</td><td><a href="#ch1">ch 1</a></td></tr>
+        <tr><td><a href="docker-fundamentals.html">Architecture</a></td><td>Client, daemon, registry</td><td><a href="#ch2">ch 2</a>, <a href="#ch10">ch 10</a></td></tr>
+        <tr><td><a href="docker-fundamentals.html">Everyday commands</a></td><td>run, ps, logs, exec, inspect, stop, rm</td><td><a href="#ch7">ch 7</a>, <a href="#ch8">ch 8</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c3)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Lesson 1.3 · Dockerize a real project</b><small>this course · lesson page</small></span></summary>
+    <div class="vbody">
+      <p>Writing a Dockerfile for an existing app, building and tagging it, running it with port mapping, and pushing it to a registry.</p>
+      <p class="vk">Key takeaways used here</p>
+      <ul><li>Each Dockerfile instruction adds to the image; <code>CMD</code> sets the start command.</li><li><code>-p host:container</code> publishes a port.</li><li>Images are shared through registries with <code>tag</code> + <code>push</code>.</li></ul>
+      <div class="tbl"><table><tr><th>Part of the lesson</th><th>What it covers</th><th>Where in this lab</th></tr>
+        <tr><td><a href="dockerize-a-project.html">Writing the Dockerfile</a></td><td>FROM, WORKDIR, COPY, RUN, CMD</td><td><a href="#ch4">ch 4</a></td></tr>
+        <tr><td><a href="dockerize-a-project.html">Build and run</a></td><td><code>docker build -t</code>, <code>docker run -p</code></td><td><a href="#ch4">ch 4</a>, <a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="dockerize-a-project.html">Push to a registry</a></td><td>login, tag, push</td><td><a href="#ch10">ch 10</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c4)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>Lesson 1.4 · Image layers &amp; multi-stage builds</b><small>this course · lesson page</small></span></summary>
+    <div class="vbody">
+      <p>How images are stacks of layers, how the build cache decides what to rebuild, and how multi-stage builds shrink images.</p>
+      <p class="vk">Key takeaways used here</p>
+      <ul><li>A changed layer invalidates every layer after it: put rarely-changing steps first.</li><li>Files deleted in a later layer still exist in the earlier one.</li><li>Multi-stage builds leave build tools behind.</li></ul>
+      <div class="tbl"><table><tr><th>Part of the lesson</th><th>What it covers</th><th>Where in this lab</th></tr>
+        <tr><td><a href="layers-multistage.html">Layers and cache</a></td><td>Instruction order, <code>CACHED</code> steps</td><td><a href="#ch5">ch 5</a></td></tr>
+        <tr><td><a href="layers-multistage.html">Multi-stage builds</a></td><td><code>FROM … AS</code>, <code>COPY --from</code></td><td><a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="layers-multistage.html">Image size</a></td><td>Base images, measuring size</td><td><a href="#ch6">ch 6</a> (size table)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c9)">
+    <summary><span class="vnum">4</span><span class="vtitle"><b>Docker documentation</b><small>docs.docker.com · official reference</small></span></summary>
+    <div class="vbody">
+      <p>The authoritative description of every instruction, flag and Compose field used in this lab.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li><code>HEALTHCHECK</code> options: interval, timeout, start period, retries.</li><li>User-defined bridge networks provide DNS by container name; the default bridge doesn't.</li><li><code>depends_on</code> with <code>condition: service_healthy</code> waits for health, not just start.</li></ul>
+      <div class="tbl"><table><tr><th>Document</th><th>What it covers</th><th>Where in this lab</th></tr>
+        <tr><td><a href="https://docs.docker.com/engine/install/">Install Docker Engine</a></td><td>Per-distribution install, convenience script</td><td><a href="#ch2">ch 2</a></td></tr>
+        <tr><td><a href="https://docs.docker.com/reference/dockerfile/">Dockerfile reference</a></td><td>Every instruction, parser directives, HEALTHCHECK</td><td><a href="#ch4">ch 4</a>–<a href="#ch6">6</a></td></tr>
+        <tr><td><a href="https://docs.docker.com/build/concepts/context/">Build context</a></td><td>Context, <code>.dockerignore</code> syntax</td><td><a href="#ch5">ch 5</a></td></tr>
+        <tr><td><a href="https://docs.docker.com/build/cache/">Build cache</a></td><td>Invalidation rules, cache mounts</td><td><a href="#ch5">ch 5</a>, <a href="#ch12">ch 12</a></td></tr>
+        <tr><td><a href="https://docs.docker.com/build/building/multi-stage/">Multi-stage builds</a></td><td>Named stages, <code>COPY --from</code></td><td><a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="https://docs.docker.com/engine/network/">Networking</a></td><td>Bridge networks, DNS, published ports</td><td><a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="https://docs.docker.com/engine/storage/volumes/">Volumes</a></td><td>Named volumes vs bind mounts</td><td><a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="https://docs.docker.com/reference/compose-file/">Compose file reference</a></td><td>services, networks, volumes, healthcheck, depends_on, interpolation</td><td><a href="#ch9">ch 9</a></td></tr>
+        <tr><td><a href="https://docs.docker.com/reference/cli/docker/image/push/">docker image push</a></td><td>Pushing, tags and digests</td><td><a href="#ch10">ch 10</a></td></tr>
+        <tr><td><a href="https://docs.docker.com/build/building/multi-platform/">Multi-platform builds</a></td><td>Buildx, QEMU, manifest lists</td><td><a href="#ch10">ch 10</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c6)">
+    <summary><span class="vnum">5</span><span class="vtitle"><b>Image and library documentation</b><small>Docker Hub image pages · FastAPI · psycopg · Prometheus client · GitHub Packages</small></span></summary>
+    <div class="vbody">
+      <p>Details specific to the images and libraries TaskBoard uses.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>The Postgres image reads <code>POSTGRES_*</code> variables only on first initialisation.</li><li><code>nginx-unprivileged</code> runs as UID 101 on port 8080.</li><li>GHCR authentication uses a classic personal access token.</li></ul>
+      <div class="tbl"><table><tr><th>Document</th><th>What it covers</th><th>Where in this lab</th></tr>
+        <tr><td><a href="https://hub.docker.com/_/python">python (Docker Official Image)</a></td><td>Full vs slim vs alpine variants</td><td><a href="#ch4">ch 4</a>–<a href="#ch6">6</a></td></tr>
+        <tr><td><a href="https://hub.docker.com/_/postgres">postgres (Docker Official Image)</a></td><td>Environment variables, data folder</td><td><a href="#ch7">ch 7</a>, <a href="#ch8">ch 8</a></td></tr>
+        <tr><td><a href="https://hub.docker.com/r/nginxinc/nginx-unprivileged">nginxinc/nginx-unprivileged</a></td><td>Non-root nginx on 8080</td><td><a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="https://fastapi.tiangolo.com/deployment/docker/">FastAPI in containers</a></td><td>Running FastAPI with uvicorn in Docker</td><td><a href="#ch3">ch 3</a></td></tr>
+        <tr><td><a href="https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry">Working with the Container registry</a></td><td>GHCR login, push, visibility, labels</td><td><a href="#ch10">ch 10</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Attack surface</dt><dd>All the software in an image that an attacker could try to exploit; smaller is safer.</dd>
+    <dt>Bind mount</dt><dd>A folder of the host mapped into a container.</dd>
+    <dt>Build context</dt><dd>The folder sent to the builder; the only files <code>COPY</code> can see.</dd>
+    <dt>Build cache</dt><dd>Saved layers reused when an instruction and its inputs haven't changed.</dd>
+    <dt>BuildKit / Buildx</dt><dd>Docker's modern build engine / the CLI plugin that drives it (multi-platform, cache mounts).</dd>
+    <dt>cgroups</dt><dd>Linux feature limiting a process's CPU, memory and I/O.</dd>
+    <dt>Compose (Docker Compose)</dt><dd>A tool that runs a multi-container app from one YAML file.</dd>
+    <dt>Container</dt><dd>A running, isolated process started from an image.</dd>
+    <dt>Content size</dt><dd>The compressed size of an image: what gets downloaded.</dd>
+    <dt>Detached (<code>-d</code>)</dt><dd>Running a container in the background.</dd>
+    <dt>Digest</dt><dd>The SHA-256 hash that identifies an exact image; immutable.</dd>
+    <dt>Disk usage</dt><dd>The unpacked size of an image on disk.</dd>
+    <dt>Dockerfile</dt><dd>The text recipe for building an image.</dd>
+    <dt>.dockerignore</dt><dd>File listing paths to leave out of the build context.</dd>
+    <dt>Environment variable</dt><dd>A named setting passed to a program at start (<code>-e</code>, <code>environment:</code>).</dd>
+    <dt>Exec form</dt><dd>The JSON-array form of <code>CMD</code>/<code>ENTRYPOINT</code>; runs the program without a shell.</dd>
+    <dt>GHCR</dt><dd>GitHub Container Registry, <code>ghcr.io</code>.</dd>
+    <dt>Healthcheck</dt><dd>A command Docker runs periodically to mark a container healthy or unhealthy.</dd>
+    <dt>Image</dt><dd>A read-only, layered template for containers.</dd>
+    <dt>Interpolation</dt><dd>Compose replacing <code>${VAR}</code> with a value from <code>.env</code> or the shell.</dd>
+    <dt>Layer</dt><dd>One read-only filesystem change in an image, created by <code>COPY</code>, <code>RUN</code> or <code>ADD</code>.</dd>
+    <dt>Liveness</dt><dd>"Is the process alive?" Failing it means "restart me".</dd>
+    <dt>Manifest list</dt><dd>One tag pointing at several platform-specific images (multi-platform image).</dd>
+    <dt>Multi-stage build</dt><dd>A Dockerfile with several <code>FROM</code> stages; only the last one becomes the image.</dd>
+    <dt>musl / glibc</dt><dd>Two C libraries; Alpine uses musl, Debian (slim) uses glibc.</dd>
+    <dt>Named volume</dt><dd>Docker-managed storage that outlives containers.</dd>
+    <dt>Namespaces (Linux)</dt><dd>Kernel feature that gives a process its own view of processes, network, files.</dd>
+    <dt>Network alias</dt><dd>An extra DNS name for a container on a network.</dd>
+    <dt>Non-root user</dt><dd>Running the container process as a normal user (here UID 10001 or 101).</dd>
+    <dt>Parameterised query</dt><dd>SQL where values are passed separately, preventing SQL injection.</dd>
+    <dt>Publish (a port)</dt><dd>Map a host port to a container port with <code>-p host:container</code>.</dd>
+    <dt>Pull / push</dt><dd>Download an image from / upload an image to a registry.</dd>
+    <dt>Readiness</dt><dd>"Can I do useful work right now?" Failing it means "don't send me traffic".</dd>
+    <dt>Registry</dt><dd>A server that stores and serves images (Docker Hub, GHCR, ECR…).</dd>
+    <dt>Restart policy</dt><dd>What Docker does when a container stops (<code>unless-stopped</code>, <code>always</code>, <code>on-failure</code>).</dd>
+    <dt>Reverse proxy</dt><dd>A server that forwards requests to another server (nginx → API).</dd>
+    <dt>Service (Compose)</dt><dd>One container definition in <code>compose.yaml</code>.</dd>
+    <dt>Slim image</dt><dd>A smaller variant of an official image without compilers and extras.</dd>
+    <dt>Tag</dt><dd>A movable, human-friendly name for an image version (<code>1.0.0</code>).</dd>
+    <dt>User-defined bridge network</dt><dd>A private Docker network with built-in DNS by container name.</dd>
+    <dt>Virtual environment (venv)</dt><dd>A self-contained folder of Python packages.</dd>
+    <dt>Wheel</dt><dd>A pre-built Python package archive; installs without compiling.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>What is the difference between an image and a container?</summary><div><p>An image is a read-only, layered template (code, runtime, libraries, settings). A container is a running process created from an image, with its own thin writable layer on top. One image can start many containers.</p></div></details>
+  <details class="q"><summary>Why do we copy <code>requirements.txt</code> and run <code>pip install</code> before copying <code>main.py</code>?</summary><div><p>The build cache is reused top-down until the first changed instruction. The package list rarely changes, the code changes constantly. With this order a code change only invalidates the last <code>COPY</code>, so the slow install stays <code>CACHED</code> and rebuilds take about a second.</p></div></details>
+  <details class="q"><summary>Your image is 1.7 GB. List what you'd do, in order.</summary><div><p>Switch to a slim base; add a <code>.dockerignore</code>; order instructions for caching; use <code>--no-cache-dir</code> and clean up in the same <code>RUN</code>; use a multi-stage build so compilers and caches stay in the builder; then measure with <code>docker image ls</code> and find big layers with <code>docker history</code>. In this lab: 1.74 GB → 298 MB (441 MB → 64.6 MB to download).</p></div></details>
+  <details class="q"><summary>Someone wrote <code>COPY . .</code> and then <code>RUN rm .env</code>. Is the secret gone?</summary><div><p>No. The file is in the layer created by <code>COPY</code>; the later layer only hides it. Anyone with the image can extract it. Keep it out of the context with <code>.dockerignore</code> and pass secrets at run time.</p></div></details>
+  <details class="q"><summary>What command shows which user an image runs as? Why use a numeric UID?</summary><div><p><code>docker run --rm IMAGE id</code> or <code>docker image inspect IMAGE --format '{{.Config.User}}'</code>. A numeric UID lets tools such as Kubernetes' <code>runAsNonRoot</code> verify that the user is not 0 without looking up names inside the image.</p></div></details>
+  <details class="q"><summary>A container keeps exiting. Which commands do you run first?</summary><div><p><code>docker ps -a</code> (status and exit code), <code>docker logs &lt;name&gt;</code> (the last thing it printed), <code>docker inspect &lt;name&gt; --format '{{.State.ExitCode}} {{json .State.Health}}'</code>. For the API in this lab, exit code 3 with "Application startup failed" means the database stayed unreachable.</p></div></details>
+  <details class="q"><summary>nginx exits with <code>host not found in upstream "api"</code>. Why, and how do you fix it?</summary><div><p>nginx resolves the upstream name once at start-up. No container answered to <code>api</code> on its network at that moment. Start the API first on the same user-defined network with <code>--network-alias api</code> (or service name <code>api</code> in Compose with <code>depends_on: condition: service_healthy</code>), then start web.</p></div></details>
+  <details class="q"><summary>You changed <code>POSTGRES_PASSWORD</code> in <code>.env</code> and restarted. Now the API says "password authentication failed". Why?</summary><div><p>The Postgres image applies <code>POSTGRES_*</code> only when initialising an empty data folder. The volume still holds the old password. Use the old password, run <code>ALTER USER … PASSWORD</code>, or delete the volume (losing the data).</p></div></details>
+  <details class="q"><summary>What is the difference between <code>docker compose down</code> and <code>docker compose down -v</code>?</summary><div><p><code>down</code> removes containers and networks but keeps named volumes, so data survives. <code>down -v</code> also deletes the volumes, so the data is gone.</p></div></details>
+  <details class="q"><summary>What does plain <code>depends_on: [db]</code> guarantee, and what does <code>condition: service_healthy</code> add?</summary><div><p>Plain <code>depends_on</code> only orders container start-up: db is <i>started</i> before api. It doesn't wait for Postgres to accept connections. <code>service_healthy</code> waits until db's health check passes.</p></div></details>
+  <details class="q"><summary>Why does <code>/healthz</code> not check the database while <code>/readyz</code> does?</summary><div><p><code>/healthz</code> is liveness: failing it should trigger a restart, and restarting the API cannot fix a database outage (it would just cause restart storms). <code>/readyz</code> is readiness: failing it should only stop traffic to this copy until the database is back.</p></div></details>
+  <details class="q"><summary>You built on an Apple Silicon Mac; the server says <code>exec format error</code>. What command fixes it?</summary><div><p>The image is arm64-only and the server is amd64. Build and push both: <code>docker buildx build --platform linux/amd64,linux/arm64 -t REGISTRY/NAME:TAG --push .</code></p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="docker-fundamentals.html">Lesson 1.2 · Docker fundamentals</a><small>this course · lesson this lab builds on</small></li>
+    <li><a href="dockerize-a-project.html">Lesson 1.3 · Dockerize a real project</a><small>this course · lesson this lab builds on</small></li>
+    <li><a href="layers-multistage.html">Lesson 1.4 · Image layers &amp; multi-stage builds</a><small>this course · lesson this lab builds on</small></li>
+    <li><a href="https://docs.docker.com/engine/install/">Install Docker Engine</a><small>Docker docs · install guides and the convenience script</small></li>
+    <li><a href="https://docs.docker.com/desktop/">Docker Desktop</a><small>Docker docs · Desktop install and licensing</small></li>
+    <li><a href="https://github.com/abiosoft/colima">Colima</a><small>GitHub · container runtime VM for macOS and Linux</small></li>
+    <li><a href="https://docs.docker.com/reference/dockerfile/">Dockerfile reference</a><small>Docker docs · every instruction, HEALTHCHECK, parser directives</small></li>
+    <li><a href="https://docs.docker.com/build/building/best-practices/">Building best practices</a><small>Docker docs · base images, cache, multi-stage, non-root</small></li>
+    <li><a href="https://docs.docker.com/build/building/multi-stage/">Multi-stage builds</a><small>Docker docs</small></li>
+    <li><a href="https://docs.docker.com/build/concepts/context/">Build context and .dockerignore</a><small>Docker docs</small></li>
+    <li><a href="https://docs.docker.com/build/cache/">Docker build cache</a><small>Docker docs · invalidation and cache mounts</small></li>
+    <li><a href="https://docs.docker.com/engine/network/">Networking overview</a><small>Docker docs · bridge networks, DNS, published ports</small></li>
+    <li><a href="https://docs.docker.com/engine/storage/volumes/">Volumes</a><small>Docker docs</small></li>
+    <li><a href="https://docs.docker.com/reference/compose-file/">Compose file reference</a><small>Docker docs · services, networks, volumes, interpolation</small></li>
+    <li><a href="https://docs.docker.com/compose/how-tos/startup-order/">Control startup order in Compose</a><small>Docker docs · depends_on conditions</small></li>
+    <li><a href="https://docs.docker.com/reference/cli/docker/image/push/">docker image push</a><small>Docker CLI reference</small></li>
+    <li><a href="https://docs.docker.com/build/building/multi-platform/">Multi-platform builds</a><small>Docker docs · Buildx, QEMU</small></li>
+    <li><a href="https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry">Working with the Container registry</a><small>GitHub Docs · GHCR</small></li>
+    <li><a href="https://hub.docker.com/_/python">python</a><small>Docker Official Image page</small></li>
+    <li><a href="https://hub.docker.com/_/postgres">postgres</a><small>Docker Official Image page</small></li>
+    <li><a href="https://hub.docker.com/r/nginxinc/nginx-unprivileged">nginxinc/nginx-unprivileged</a><small>Docker Hub · non-root nginx</small></li>
+    <li><a href="https://hub.docker.com/_/registry">registry</a><small>Docker Official Image page · Distribution registry</small></li>
+    <li><a href="https://fastapi.tiangolo.com/deployment/docker/">FastAPI in Containers - Docker</a><small>FastAPI docs</small></li>
+    <li><a href="https://www.psycopg.org/psycopg3/docs/">Psycopg 3 documentation</a><small>psycopg.org</small></li>
+    <li><a href="https://prometheus.github.io/client_python/">Prometheus Python client</a><small>prometheus.github.io</small></li>
+    <li><a href="https://labex.io/playgrounds">LabEx online playgrounds</a><small>free browser terminals with Docker</small></li>
+    <li><a href="https://labs.play-with-docker.com/">Play with Docker</a><small>free 4-hour Docker sandbox</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="layers-multistage.html"><small>← Previous</small><b>Image layers &amp; multi-stage builds</b></a>
+  <a class="next" href="../kubernetes/index.html"><small>Next →</small><b>Topic 2 · Kubernetes Core</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Personal study notes. The lab is built on the lessons of this topic and the official documentation listed under References; all credit for the original teaching goes to their creators. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

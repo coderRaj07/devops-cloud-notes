@@ -1,0 +1,1833 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>State: remote backends, locking, import &amp; repair · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="What terraform.tfstate is and what is inside it, local versus remote state, moving state to S3 with native locking (use_lockfile) or the older DynamoDB table, lock errors and force-unlock, credential errors, state pull and push, state list/show/mv/rm, moved and removed blocks, terraform import and import blocks, workspaces and terraform_remote_state. Written for complete beginners.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c7)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 6 · Terraform</a><span>/</span>State: remote backends, locking, import &amp; repair</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 6 · Lesson 5</div>
+  <h1>Terraform's <em>memory</em></h1>
+  <p class="lede">Terraform keeps a file that says "this block in your code is that real server in the cloud". That file is the <b>state</b>. Lose it, corrupt it, or let two people write it at once, and Terraform gets confused about what exists. This page starts from zero: what the state file is, what is inside it, how to move it from your laptop to an S3 bucket, how locking stops two people from colliding (including the new S3 lock file that replaced DynamoDB), and how to repair state by hand: pull, push, list, show, move, remove and import. Every command was run for real against Terraform 1.17.3 and the AWS provider 6.75.0 (on LocalStack, a local AWS emulator), and the outputs you see are the real ones.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">13 chapters</span><span class="chip">~85 min read</span><span class="chip">no experience needed</span><span class="chip">6 diagrams</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/OHzZ7KuioMA?t=7995"><img src="https://i.ytimg.com/vi/OHzZ7KuioMA/hqdefault.jpg" alt="" loading="lazy"><span><b>HashiCorp Terraform Associate Certification Course (003) - Full Course | Pass Exam</b><small>Rahul Wagh · 5:25:40 · part used: 2:13:15–2:31:15 (Chapter 7: Terraform state files)</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-manage-state/"><span><b>Terraform State File Explained: terraform.tfstate, Remote State on S3, Locking, Pull and Push</b><small>jhooq · Rahul Wagh · article · ~19 min · metadata, caching, terraform_remote_state, backends, pull/push, locking, S3 step by step, workspaces, common errors</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-state-file-locking/"><span><b>Terraform state locking using DynamoDB (aws_dynamodb_table)</b><small>jhooq · article · ~7 min · S3 backend, DynamoDB lock table, simulating a lock with two applies</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-conidtional-check-failed/"><span><b>How to fix Terraform Error acquiring the state lock ConditionalCheckFailedException</b><small>jhooq · article · ~3 min · root causes and four fixes</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-error-config-s3/"><span><b>How to fix error configuring S3 Backend: no valid credential sources found</b><small>jhooq · article · ~2 min · aws configure, provider keys, -backend-config</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-do-not-store-tfstate-in-git/"><span><b>Why you should not store the Terraform state file (.tfstate) in a Git repository</b><small>jhooq · article · ~5 min · ten reasons, GCS/S3/Azure backends, migrating with state push</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-remove-resource-from-state/"><span><b>How to remove a resource from Terraform state</b><small>jhooq · article · ~4 min · state rm, many at once, -backup, -state</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-import-resource/"><span><b>How to import an existing resource using terraform import</b><small>jhooq · article · ~8 min · EC2, S3 bucket, modules, when to import, drawbacks</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>What the state file is</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Demo: local state from birth to destroy</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Inside terraform.tfstate</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Why teams need remote state</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Moving state to S3, step by step</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Locking with the S3 lock file</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>The older DynamoDB lock table</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>"No valid credential sources"</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>state pull, push, lineage and serial</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>list, show, mv, rm, moved and removed</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Importing what was clicked by hand</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Workspaces and terraform_remote_state</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>Production rules, recovery and debugging</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The idea</div><h2>What the state file is, and who makes it</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Terraform, not you, creates <code>terraform.tfstate</code></li><li>When it is created and when it changes</li><li>The three jobs of state: mapping, dependency order, caching</li><li>Why a bucket you clicked by hand is invisible to Terraform</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=7995">Rahul Wagh · 2:13:15</a><a class="watch" href="https://jhooq.com/terraform-manage-state/">Read · jhooq · state explained</a></div>
+
+  <p>In earlier lessons you wrote <b>Terraform</b> files (<code>.tf</code> files written in a language called <b>HCL</b>) and ran three commands: <code>terraform init</code> (download what the project needs), <code>terraform plan</code> (show what would change) and <code>terraform apply</code> (make the change in the cloud). There is a fourth player you have not looked at yet.</p>
+  <p>When <code>terraform apply</code> creates a server, the cloud gives that server an ID such as <code>i-0abc123</code>. Your code never mentions that ID. Your code only says <code>resource "aws_instance" "ec2_example"</code>. Next week, when you change the server's size, how does Terraform know which of the hundreds of servers in your account is "ec2_example"? It writes the answer down in a file called <code>terraform.tfstate</code>. That file is the <b>state</b>.</p>
+
+  <div class="story"><p>Think of a valet parking desk. You hand over your car and get ticket number 42. The valet writes in a notebook: "ticket 42 = blue car, level 3, bay 17". When you come back, the valet doesn't search every car in the building; he reads the notebook. Your code is the ticket ("ec2_example"), the cloud is the car park, and the state file is the valet's notebook. Tear out the page and the valet no longer knows which car is yours, even though the car is still there.</p></div>
+
+  <h3><span class="dot"></span>You never create it; Terraform does</h3>
+  <p>The video opens with a question beginners often ask: "Do I need to create the state file?" No. Terraform creates it the first time you run <code>terraform apply</code> in a fresh project, in the same folder as your code (your <b>workspace</b> folder, also called the <b>working directory</b>). After that, every command that changes something (<code>apply</code>, <code>destroy</code>) updates it. The video calls it a <b>recorder</b> or <b>black box</b>: it keeps recording what Terraform did to your resources.</p>
+  <p>The order matters. On every run Terraform reads the state, compares it with your code and with the real cloud, and works out the difference. Then it changes the real cloud (AWS, Google Cloud or Azure, depending on your provider) and writes the new facts back into the state.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 320" role="img" aria-label="terraform plan and apply read the .tf code, the state file and the real cloud, compute a diff, then apply calls the cloud API and writes the result back to terraform.tfstate">
+      <defs><marker id="st-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="170" height="64" rx="10" class="d-box"/><text x="105" y="56" text-anchor="middle" class="d-tb">your code</text><text x="105" y="78" text-anchor="middle" class="d-tm">main.tf (desired)</text>
+      <rect x="20" y="128" width="170" height="64" rx="10" class="d-soft"/><text x="105" y="154" text-anchor="middle" class="d-tb">terraform.tfstate</text><text x="105" y="176" text-anchor="middle" class="d-tm">last known facts</text>
+      <rect x="20" y="226" width="170" height="64" rx="10" class="d-box"/><text x="105" y="252" text-anchor="middle" class="d-tb">real cloud</text><text x="105" y="274" text-anchor="middle" class="d-tm">AWS / GCP / Azure</text>
+      <rect x="270" y="110" width="170" height="100" rx="12" class="d-soft"/><text x="355" y="140" text-anchor="middle" class="d-tb">terraform plan</text><text x="355" y="162" text-anchor="middle" class="d-ts">1. refresh: read real</text><text x="355" y="180" text-anchor="middle" class="d-ts">2. diff code vs state</text><text x="355" y="198" text-anchor="middle" class="d-ts">→ "1 to add"</text>
+      <line x1="190" y1="62" x2="266" y2="130" class="d-line" marker-end="url(#st-ar1)"/>
+      <line x1="190" y1="160" x2="266" y2="160" class="d-line" marker-end="url(#st-ar1)"/>
+      <line x1="190" y1="258" x2="266" y2="192" class="d-line d-dash" marker-end="url(#st-ar1)"/><text x="232" y="252" text-anchor="middle" class="d-tm">read</text>
+      <rect x="510" y="110" width="170" height="100" rx="12" class="d-box"/><text x="595" y="140" text-anchor="middle" class="d-tb">terraform apply</text><text x="595" y="162" text-anchor="middle" class="d-ts">call the cloud API</text><text x="595" y="180" text-anchor="middle" class="d-ts">create / change / delete</text><text x="595" y="198" text-anchor="middle" class="d-ts">then save new facts</text>
+      <line x1="440" y1="160" x2="506" y2="160" class="d-line" marker-end="url(#st-ar1)"/><text x="473" y="150" text-anchor="middle" class="d-tm">yes</text>
+      <path d="M595,210 L595,300 L196,300" class="d-hue" marker-end="url(#st-ar1)"/><text x="400" y="292" text-anchor="middle" class="d-th">API calls change the cloud</text>
+      <path d="M680,160 L692,160 L692,16 L8,16 L8,160 L16,160" class="d-hue d-dash" marker-end="url(#st-ar1)"/><text x="400" y="12" text-anchor="middle" class="d-th">write IDs + attributes back into state</text>
+    </svg>
+    <figcaption>One Terraform run. Plan reads three things: your code (what you want), the state (what Terraform last recorded) and the real cloud (what exists now). Apply changes the cloud through its API, then records the result in the state file.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The three jobs of the state file</h3>
+  <ol class="steps">
+    <li><b>Mapping.</b> It links each block in your code, for example <code>aws_instance.ec2_example</code>, to the real object's ID in the cloud, for example <code>i-0abc123</code>. This is the valet's notebook. Inside the file every resource carries its own unique ID; that is how Terraform tells apart ten servers of the same type.</li>
+    <li><b>Dependency order.</b> It remembers which resources depend on which, so that <code>terraform destroy</code> can delete them in the reverse order (the server before the network it sits in), even after you have deleted the code that described them.</li>
+    <li><b>Performance (caching).</b> It keeps a copy of every resource's attributes. For a huge project, asking the cloud about every single resource each time would be slow, so Terraform starts from its cached copy. (Chapter 3 shows the <code>-refresh=false</code> switch that uses only the cache.)</li>
+  </ol>
+
+  <h3><span class="dot"></span>If it is not in the state, Terraform doesn't know it exists</h3>
+  <p>The article walks through a small story that explains a lot of beginner surprises:</p>
+  <ol class="steps">
+    <li>You write <code>resource "aws_instance" "ec2_example"</code> and apply. The state now records the EC2 instance.</li>
+    <li>A colleague creates an S3 bucket by clicking in the AWS web console. Nobody touches the <code>.tf</code> files.</li>
+    <li>You run <code>terraform destroy</code>.</li>
+    <li>Result: only the EC2 instance is deleted. The bucket survives, because the state has no record of it.</li>
+  </ol>
+  <p>Terraform only manages what it has in its notebook. Creating things by hand (people call it <b>ClickOps</b>) leaves objects Terraform can't see. The rule is: create and change infrastructure only through Terraform. If something was already made by hand, chapter 11 shows how to adopt it with <b>import</b>.</p>
+
+  <div class="note key"><span class="k">Remember this</span><p>Your <code>.tf</code> code says what you <i>want</i>. The cloud is what <i>exists</i>. The state is the link between the two: which block is which real object. Terraform creates and updates it for you; your job is to keep it safe, shared and never edited by hand.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Why does Terraform need state at all? Couldn't it just look at the cloud?" Three reasons: it needs to <b>map</b> code addresses to real IDs (many clouds have no reliable way to tag ownership), it needs to remember <b>dependencies</b> for deletes when the code is gone, and it needs a <b>cache</b> for speed on large estates.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Demo</div><h2>Local state from birth to destroy</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The small EC2 project the video uses, as complete files</li><li><code>terraform init</code> creates <code>.terraform/</code>, not the state</li><li><code>plan</code> doesn't create state; <code>apply</code> does</li><li><code>destroy</code> shrinks the state file</li><li>Why this is called <b>local state</b></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=8139">Rahul Wagh · 2:15:39</a><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=8217">init · 2:16:57</a><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=8298">apply · 2:18:18</a><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=8378">destroy · 2:19:38</a></div>
+
+  <p>The video's project is called <code>terraform-remote-state</code> and has two files: <code>main.tf</code> (a provider and one small EC2 instance in <code>eu-central-1</code>, Frankfurt) and <code>variable.tf</code> (the AWS access key and secret key). Below is the same project, updated to current versions. One change: instead of putting keys into variables, we let the AWS provider find your credentials the normal way (chapter 8 explains where it looks). Keys in <code>.tf</code> files end up in Git and in the state; avoid it.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File · versions.tf</span>Says which Terraform and which AWS provider version this project needs, and configures the provider.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.10"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terraform { }</dt><dd>settings for Terraform itself, not for any cloud</dd><dt>required_version = "&gt;= 1.10"</dt><dd>refuse to run with a Terraform CLI older than 1.10 (the first version with S3 lock files, used later)</dd><dt>required_providers</dt><dd>the plugins this project needs</dd><dt>source = "hashicorp/aws"</dt><dd>download the AWS provider from the public Terraform Registry</dd><dt>version = "~&gt; 6.0"</dt><dd>any 6.x version (6.0, 6.75…) but not 7.0; the <code>~&gt;</code> operator allows only the rightmost number to grow</dd><dt>provider "aws"</dt><dd>configures the AWS plugin</dd><dt>region = "eu-central-1"</dt><dd>create things in Frankfurt, like the video</dd></dl>
+    <p class="result"><b>Note:</b> no keys here. The provider reads them from <code>aws configure</code>, environment variables or an SSO login.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf</span>One small EC2 virtual machine, using the newest Amazon Linux 2023 image, and an output that prints its ID.</p>
+    <div class="code"><pre><code>data "aws_ami" "al2023" {
+  most_recent = true
+  owners      = ["amazon"]
+
+  filter {
+    name   = "name"
+    values = ["al2023-ami-2023.*-x86_64"]
+  }
+}
+
+resource "aws_instance" "ec2_example" {
+  ami           = data.aws_ami.al2023.id
+  instance_type = "t3.micro"
+
+  tags = {
+    Name = "state-demo"
+  }
+}
+
+output "instance_id" {
+  value = aws_instance.ec2_example.id
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>data "aws_ami" "al2023"</dt><dd>a <b>data source</b>: it only <i>reads</i> something that exists (here, the ID of an Amazon machine image); it creates nothing</dd><dt>most_recent = true</dt><dd>if several images match, take the newest</dd><dt>owners = ["amazon"]</dt><dd>only images published by Amazon (not random public images)</dd><dt>filter name / values</dt><dd>match image names like <code>al2023-ami-2023.6.20261110.0-kernel-6.1-x86_64</code></dd><dt>resource "aws_instance" "ec2_example"</dt><dd>the server. <code>aws_instance</code> is the type, <code>ec2_example</code> is your name for it; together they form the <b>address</b> <code>aws_instance.ec2_example</code></dd><dt>ami = data.aws_ami.al2023.id</dt><dd>boot from the image found above (image IDs differ per region, so looking it up beats hard-coding)</dd><dt>instance_type = "t3.micro"</dt><dd>a small, cheap size (2 vCPU, 1 GiB); the video used the older <code>t2.micro</code></dd><dt>tags</dt><dd>labels shown in the AWS console</dd><dt>output "instance_id"</dt><dd>print the server's ID after apply; outputs are stored in state too</dd></dl>
+  </div>
+
+  <div class="note careful"><span class="k">Careful: real money</span><p>Running this against real AWS starts a real server. <code>t3.micro</code> is free-tier eligible on most accounts, but check your account's free-tier status, and always finish with <code>terraform destroy</code>. If you want zero cost, the same commands work against <b>LocalStack</b> (the emulator used to produce the outputs on this page); the <a href="../aws/lab-aws.html">AWS lab</a> shows how to point the provider at it.</p></div>
+
+  <h3><span class="dot"></span>Step 1: <code>terraform init</code> creates <code>.terraform/</code>, not state</h3>
+  <p>In the video the presenter first shortens his terminal prompt (<code>export PS1='$ '</code>, purely cosmetic), then runs <code>terraform init</code>. It downloads the AWS provider into a hidden folder called <code>.terraform</code> and writes <code>.terraform.lock.hcl</code> (the exact provider version and its checksums). No state file yet.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Initialise, preview and create, then look at the folder.</p>
+    <div class="code"><pre><code>terraform init
+terraform plan
+terraform apply          # type yes when asked
+ls -a</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terraform init</dt><dd>download providers into <code>.terraform/</code>; set up the backend (where state lives)</dd><dt>terraform plan</dt><dd>compute and print the changes; <b>does not</b> write a state file</dd><dt>terraform apply</dt><dd>show the plan again, ask "Do you want to perform these actions?", then create the server and <b>write <code>terraform.tfstate</code></b></dd><dt>ls -a</dt><dd>list files including hidden ones (starting with a dot)</dd></dl>
+    <div class="result"><b>Real output (tail of apply, then ls):</b><pre><code>aws_instance.ec2_example: Creating...
+aws_instance.ec2_example: Still creating... [00m10s elapsed]
+aws_instance.ec2_example: Creation complete after 12s [id=i-efc673144e029128e]
+
+Apply complete! Resources: 1 added, 0 changed, 0 destroyed.
+
+Outputs:
+
+instance_id = "i-efc673144e029128e"
+
+.  ..  .terraform  .terraform.lock.hcl  main.tf  terraform.tfstate  versions.tf</code></pre></div>
+  </div>
+  <p>The state file appeared only after <code>apply</code>. Open it in an editor and you see the AMI ID and the region (<code>eu-central-1</code>) of the server, plus dozens of other attributes. The presenter copies the AMI ID from the state and finds the same value in <code>main.tf</code>: the state mirrors what the code asked for, plus everything the cloud filled in.</p>
+
+  <h3><span class="dot"></span>Step 2: <code>terraform destroy</code> shrinks the file</h3>
+  <p>Next he runs <code>terraform destroy</code>. The server is deleted, and the state file "shrinks quite a lot": the whole <code>resources</code> list is now empty, and only the header fields remain. Every apply or destroy rewrites the state. That is the "recorder" idea: the file always describes what Terraform believes exists right now.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Delete everything this project created, then peek at the state.</p>
+    <div class="code"><pre><code>terraform destroy        # type yes
+cat terraform.tfstate</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terraform destroy</dt><dd>plan the deletion of every resource in the state, ask, then delete them in reverse dependency order</dd><dt>cat terraform.tfstate</dt><dd>print the file (it is plain JSON text)</dd></dl>
+    <div class="result"><b>Shape you'll see:</b><pre><code>{
+  "version": 4,
+  "terraform_version": "1.17.3",
+  "serial": 4,
+  "lineage": "1692dbd6-a767-4efd-ba9a-5c6d68dd6f1f",
+  "outputs": {},
+  "resources": [],
+  "check_results": null
+}</code></pre></div>
+  </div>
+  <p>You will also find <code>terraform.tfstate.backup</code> next to it: Terraform keeps the previous version each time it writes the local file. That is your one-step undo if something goes badly wrong.</p>
+
+  <h3><span class="dot"></span>Why this is "local" state</h3>
+  <p>The file lives only on your disk. You have not shared it with any colleague, so it is called <b>local state</b>, and the place it is kept, your disk, is the <b>local backend</b>. A <b>backend</b> is simply "where Terraform stores state". With no backend block in your code, Terraform uses the local one.</p>
+  <div class="note tip"><span class="k">Tip</span><p>Local state is fine for learning and throwaway experiments. The moment there is a second person, a CI pipeline, or anything you can't afford to lose, move it to a remote backend (chapter 5). The article's author says nine of ten real Terraform problems he has seen were state problems: state committed to Git, two people applying at once, lost state, or state that no longer matches the cloud.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Under the hood</div><h2>Inside terraform.tfstate</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The header fields: <code>version</code>, <code>terraform_version</code>, <code>serial</code>, <code>lineage</code></li><li>A resource entry, including the new <code>identity</code> block</li><li>Why secrets in state are a real problem, and write-only arguments</li><li>Caching: <code>-refresh=false</code> and <code>-refresh-only</code></li><li>The other "tfstate" in <code>.terraform/</code> that confuses everyone</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=8324">Rahul Wagh · 2:18:44</a><a class="watch" href="https://jhooq.com/terraform-manage-state/">Read · jhooq · metadata &amp; caching</a></div>
+
+  <p>Everything inside the state file is called <b>metadata</b>: data about your infrastructure. It is a plain <b>JSON</b> file (a common text format of nested <code>{ }</code> objects and <code>[ ]</code> lists). You can read it; you should never edit it by hand. Here is the real file from the demo, trimmed in the middle:</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Real file</span>The state after creating one EC2 instance (Terraform 1.17.3, AWS provider 6.75.0).</p>
+    <div class="code"><pre><code>{
+  "version": 4,
+  "terraform_version": "1.17.3",
+  "serial": 2,
+  "lineage": "1692dbd6-a767-4efd-ba9a-5c6d68dd6f1f",
+  "outputs": {
+    "instance_id": { "value": "i-efc673144e029128e", "type": "string" }
+  },
+  "resources": [
+    {
+      "mode": "managed",
+      "type": "aws_instance",
+      "name": "ec2_example",
+      "provider": "provider[\"registry.terraform.io/hashicorp/aws\"]",
+      "instances": [
+        {
+          "schema_version": 2,
+          "attributes": {
+            "ami": "ami-0a1b2c3d4e5f67890",
+            "arn": "arn:aws:ec2:eu-central-1::instance/i-efc673144e029128e",
+            "availability_zone": "eu-central-1a",
+            "id": "i-efc673144e029128e",
+            "instance_type": "t3.micro"
+          },
+          "sensitive_attributes": [],
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": "",
+            "id": "i-efc673144e029128e",
+            "region": "eu-central-1"
+          }
+        }
+      ]
+    }
+  ],
+  "check_results": null
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>"version": 4</dt><dd>the format of the state file itself. It has been 4 for years; you never touch it</dd><dt>"terraform_version"</dt><dd>the Terraform CLI that last wrote this file. Terraform refuses a state written by a <i>newer</i> CLI than yours, so a team must agree on one version: pin it with <code>required_version</code> and a version manager, covered in the <a href="debugging-testing-upgrades.html">debugging &amp; upgrades lesson</a></dd><dt>"serial"</dt><dd>a counter that goes up by one every time the state is written. Used to stop old copies overwriting new ones (chapter 9)</dd><dt>"lineage"</dt><dd>a random ID created when this state was born. Two files with different lineage are two different infrastructures as far as Terraform is concerned</dd><dt>"outputs"</dt><dd>the values of your <code>output</code> blocks, readable by other projects (chapter 12)</dd><dt>"mode": "managed"</dt><dd>a <code>resource</code> Terraform owns. Data sources appear with <code>"mode": "data"</code></dd><dt>"type", "name"</dt><dd>together they are the address <code>aws_instance.ec2_example</code></dd><dt>"provider"</dt><dd>which plugin manages it</dd><dt>"instances"</dt><dd>a list, because one block can make many objects with <code>count</code> or <code>for_each</code></dd><dt>"schema_version"</dt><dd>the provider's internal format for this resource type</dd><dt>"attributes"</dt><dd>every attribute of the real object: your settings plus everything the cloud filled in (ARN, zone, IPs…). The real file has about 60 for an EC2 instance</dd><dt>"sensitive_attributes"</dt><dd>which attributes are marked sensitive. They are still stored in clear text in this file</dd><dt>"identity"</dt><dd>new since Terraform 1.12 with recent providers: the minimal set of values that uniquely identifies the object (ID, region, account). Import blocks can use it (chapter 11)</dd></dl>
+  </div>
+
+  <div class="note careful"><span class="k">Careful: state contains secrets</span><p>A database password, a generated private key, an access token: if a resource has it as an attribute, it is in the state <b>in plain text</b>. Marking a variable <code>sensitive = true</code> only hides it from the terminal output, not from the file. Treat the state file like a password file: encrypted storage, restricted access, never in Git.</p></div>
+
+  <h3><span class="dot"></span>Keeping secrets out of state: write-only arguments</h3>
+  <p>Terraform 1.10 added <b>ephemeral</b> values (they exist during a run and are never saved) and Terraform 1.11 added <b>write-only arguments</b>: an argument the provider sends to the cloud but never stores in state. The AWS provider offers them on resources such as databases (<code>password_wo</code>). Because Terraform can't compare a value it never saved, you bump a version number when you want to send a new password.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · db.tf</span>A database whose master password is never written into state.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.11"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+variable "db_password" {
+  type      = string
+  sensitive = true
+  ephemeral = true
+}
+
+resource "aws_db_instance" "app" {
+  identifier          = "taskboard-db"
+  engine              = "postgres"
+  instance_class      = "db.t4g.micro"
+  allocated_storage   = 20
+  username            = "taskboard"
+  password_wo         = var.db_password
+  password_wo_version = 1
+  skip_final_snapshot = true
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>required_version "&gt;= 1.11"</dt><dd>write-only arguments need Terraform 1.11 or newer</dd><dt>sensitive = true</dt><dd>hide the value in plan/apply output</dd><dt>ephemeral = true</dt><dd>this variable may only flow into places that are never persisted (write-only arguments, provider config, other ephemeral things)</dd><dt>aws_db_instance</dt><dd>an Amazon RDS database</dd><dt>engine / instance_class / allocated_storage</dt><dd>PostgreSQL on the smallest Graviton class with 20 GB of disk</dd><dt>password_wo</dt><dd>"write-only" password: sent to AWS on create/update, stored as <code>null</code> in state</dd><dt>password_wo_version = 1</dt><dd>change this to 2 to make Terraform send a new password</dd><dt>skip_final_snapshot = true</dt><dd>don't take a snapshot on destroy (fine for a demo, not for production)</dd></dl>
+    <p class="result"><b>So:</b> <code>terraform state show aws_db_instance.app</code> prints no password at all. Pass the value with <code>TF_VAR_db_password=… terraform apply</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Caching and refresh</h3>
+  <p>The article's "performance and caching" section: <code>terraform plan</code> reports three numbers (to add, to change, to destroy). By default, before comparing, plan <b>refreshes</b>: it asks the cloud for the current attributes of every resource in the state. On a very large project that is many API calls. Two switches change this:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Plan from the cache only, or update the cache only.</p>
+    <div class="code"><pre><code># fast plan from cached state, no cloud reads
+terraform plan -refresh=false
+
+# read the real cloud and update state, change nothing else
+terraform plan -refresh-only
+terraform apply -refresh-only</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-refresh=false</dt><dd>skip the refresh step; much faster on big projects, but blind to anything changed by hand in the console</dd><dt>plan -refresh-only</dt><dd>show only the differences between state and reality (called <b>drift</b>), without proposing code changes</dd><dt>apply -refresh-only</dt><dd>accept those differences into the state. This replaces the old <code>terraform refresh</code> command, which still exists but is deprecated because it wrote the state without asking</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>The other "terraform.tfstate" that confuses everybody</h3>
+  <p>Inside the hidden <code>.terraform/</code> folder there is another file called <code>terraform.tfstate</code>. It is <b>not</b> your infrastructure state. It only remembers which backend this folder was initialised with (for example <code>"type": "s3"</code> or <code>"type": "cloud"</code>). If you see <code>"type": "cloud"</code> there, it just means the folder was set up for HCP Terraform. If it is stale or you are switching backends, deleting the whole <code>.terraform/</code> folder and running <code>terraform init</code> again is safe; your real state lives in the backend.</p>
+  <div class="note interview"><span class="k">Interview angle</span><p>"What are serial and lineage?" Serial is a write counter; lineage is the birth ID of a state. Together they stop you pushing an older copy, or a copy of a different infrastructure, over the current state.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Teams</div><h2>Why teams need remote state, and never Git</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What goes wrong with two copies of one state</li><li>Remote backends: S3, GCS, Azure, Kubernetes, HCP Terraform</li><li>Why <code>.tfstate</code> must never be committed to Git</li><li>A <code>.gitignore</code> for Terraform projects</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=8826">Rahul Wagh · 2:27:06</a><a class="watch" href="https://jhooq.com/terraform-do-not-store-tfstate-in-git/">Read · jhooq · not in Git</a><a class="watch" href="https://jhooq.com/terraform-manage-state/">Read · jhooq · storage</a></div>
+
+  <p>The video asks the obvious question: if local state works, why store it remotely? Picture a company where several developers work on the same Terraform project. If each has their own <code>terraform.tfstate</code>, Alice's file says "server A exists" and Bob's file doesn't. When Bob applies, Terraform thinks server A is new and tries to create it again (or, worse, Bob's destroy misses it). "You cannot have two state files" for one infrastructure; you need <b>one single copy</b> that everybody reads and writes. That is <b>remote state</b>: the state file lives in shared storage, and every <code>plan</code>/<code>apply</code> reads it from there.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Left: two developers each with their own local state file disagree about what exists. Right: both developers and CI read and write one state file in an S3 bucket, guarded by a lock">
+      <defs><marker id="st-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="24" class="d-th">LOCAL STATE: TWO TRUTHS</text>
+      <rect x="20" y="40" width="140" height="76" rx="10" class="d-box"/><text x="90" y="64" text-anchor="middle" class="d-tb">Alice's laptop</text><text x="90" y="86" text-anchor="middle" class="d-tm">tfstate: A, B</text><text x="90" y="104" text-anchor="middle" class="d-ts">serial 7</text>
+      <rect x="20" y="140" width="140" height="76" rx="10" class="d-box"/><text x="90" y="164" text-anchor="middle" class="d-tb">Bob's laptop</text><text x="90" y="186" text-anchor="middle" class="d-tm">tfstate: B</text><text x="90" y="204" text-anchor="middle" class="d-ts">serial 3 (old)</text>
+      <rect x="200" y="90" width="110" height="76" rx="10" class="d-box"/><text x="255" y="120" text-anchor="middle" class="d-tb">cloud</text><text x="255" y="142" text-anchor="middle" class="d-tm">A, B exist</text>
+      <line x1="160" y1="78" x2="196" y2="110" class="d-line" marker-end="url(#st-ar2)"/>
+      <line x1="160" y1="178" x2="196" y2="148" class="d-bad" marker-end="url(#st-ar2)"/>
+      <text x="20" y="246" class="d-ts">Bob's apply: "A is missing, create it again"</text>
+      <text x="20" y="264" class="d-ts">→ duplicate servers or name clashes</text>
+      <line x1="345" y1="20" x2="345" y2="280" class="d-line d-dash"/>
+      <text x="370" y="24" class="d-th">REMOTE STATE: ONE TRUTH</text>
+      <rect x="370" y="40" width="90" height="50" rx="10" class="d-box"/><text x="415" y="70" text-anchor="middle" class="d-tb">Alice</text>
+      <rect x="480" y="40" width="90" height="50" rx="10" class="d-box"/><text x="525" y="70" text-anchor="middle" class="d-tb">Bob</text>
+      <rect x="590" y="40" width="90" height="50" rx="10" class="d-box"/><text x="635" y="70" text-anchor="middle" class="d-tb">CI job</text>
+      <rect x="420" y="150" width="210" height="90" rx="12" class="d-soft"/><text x="525" y="176" text-anchor="middle" class="d-tb">S3 bucket</text><text x="525" y="198" text-anchor="middle" class="d-tm">dev/terraform.tfstate</text><text x="525" y="220" text-anchor="middle" class="d-tm">+ .tflock while busy</text>
+      <line x1="415" y1="90" x2="470" y2="146" class="d-hue" marker-end="url(#st-ar2)"/>
+      <line x1="525" y1="90" x2="525" y2="146" class="d-hue" marker-end="url(#st-ar2)"/>
+      <line x1="635" y1="90" x2="580" y2="146" class="d-hue" marker-end="url(#st-ar2)"/>
+      <text x="525" y="268" text-anchor="middle" class="d-ts">versioned, encrypted, private, locked</text>
+    </svg>
+    <figcaption>With local state each person has their own, soon-different notebook. With remote state there is exactly one notebook in a shared bucket, and a lock lets only one writer in at a time.</figcaption>
+  </figure>
+
+  <div class="story"><p>A family shopping list on the fridge works because there is one list. If everyone kept their own paper list in their pocket, you'd come home with three cartons of milk and no bread. Remote state is the list on the fridge; locking (chapter 6) is the rule that only one person writes on it at a time.</p></div>
+
+  <h3><span class="dot"></span>Where remote state can live</h3>
+  <p>The storage is chosen by a <code>backend</code> block inside <code>terraform { }</code>. Without one you get <code>backend "local"</code>, which you can also write out explicitly:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · backend.tf (local, the default)</span>Store state in a file on this disk.</p>
+    <div class="code"><pre><code>terraform {
+  backend "local" {
+    path = "terraform.tfstate"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>backend "local"</dt><dd>keep state on the local disk; locking only protects against two processes on the same machine</dd><dt>path</dt><dd>file name, relative to the project folder</dd></dl>
+  </div>
+  <p>The popular remote backends:</p>
+  <div class="tbl"><table>
+    <tr><th>Backend</th><th>Where state goes</th><th>Locking</th></tr>
+    <tr><td><code>s3</code></td><td>An Amazon S3 bucket</td><td>S3 lock file (<code>use_lockfile</code>, 1.10+) or the older DynamoDB table</td></tr>
+    <tr><td><code>gcs</code></td><td>A Google Cloud Storage bucket</td><td>Built in</td></tr>
+    <tr><td><code>azurerm</code></td><td>An Azure Storage blob container</td><td>Built in (blob lease)</td></tr>
+    <tr><td><code>kubernetes</code></td><td>A Secret in a Kubernetes cluster</td><td>Built in (a Lease object)</td></tr>
+    <tr><td><code>cloud</code> block</td><td>HCP Terraform (formerly Terraform Cloud) or Terraform Enterprise</td><td>Built in, plus run history and access control</td></tr>
+  </table></div>
+  <p>The Git article shows the three cloud buckets side by side. These are complete, valid backend files (each bucket or account must exist first):</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · backend.tf (Google Cloud Storage)</span>Store state under a prefix in a GCS bucket.</p>
+    <div class="code"><pre><code>terraform {
+  backend "gcs" {
+    bucket = "my-state-bucket"
+    prefix = "taskboard/dev"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>bucket</dt><dd>the GCS bucket name</dd><dt>prefix</dt><dd>a "folder" inside the bucket; the state is saved as <code>taskboard/dev/default.tfstate</code> (the workspace name plus <code>.tfstate</code>)</dd></dl>
+    <p class="result"><b>Needs:</b> Google credentials, for example from <code>gcloud auth application-default login</code>.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File · backend.tf (Azure Storage)</span>Store state as a blob in an Azure storage container.</p>
+    <div class="code"><pre><code>terraform {
+  backend "azurerm" {
+    resource_group_name  = "myresourcegroup"
+    storage_account_name = "mystorageaccount"
+    container_name       = "tfstate"
+    key                  = "taskboard/dev.tfstate"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>resource_group_name</dt><dd>the Azure resource group that holds the storage account</dd><dt>storage_account_name</dt><dd>the storage account (globally unique, lowercase)</dd><dt>container_name</dt><dd>the blob container inside it</dd><dt>key</dt><dd>the blob name of the state file</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File · backend.tf (HCP Terraform)</span>Use HCP Terraform; this <code>cloud</code> block replaces the old <code>backend "remote"</code>.</p>
+    <div class="code"><pre><code>terraform {
+  cloud {
+    organization = "my-org"
+
+    workspaces {
+      name = "taskboard-dev"
+    }
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>cloud { }</dt><dd>connect this folder to HCP Terraform (log in first with <code>terraform login</code>)</dd><dt>organization</dt><dd>your organisation name there</dd><dt>workspaces { name }</dt><dd>the HCP Terraform workspace that owns this state (use <code>tags</code> instead of <code>name</code> to map several)</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Never put <code>.tfstate</code> in Git</h3>
+  <p>Committing the state file to Git feels natural ("it's a file in my project"), and people do it all the time, often to public repositories. The Git article lists ten reasons not to. The ones that matter most:</p>
+  <ul>
+    <li><b>Security.</b> The state contains IPs, ARNs and secrets in plain text. Anyone who can read the repo can read them, forever, because Git keeps history.</li>
+    <li><b>Collaboration.</b> Git doesn't lock. Two people pull, both apply, both push: one state silently wins and the other's resources become orphans.</li>
+    <li><b>Freshness.</b> State changes on every apply, not on every commit. A remote backend always serves the latest copy; Git serves whatever was last pushed.</li>
+    <li><b>Versioning and disaster recovery.</b> A versioned S3 bucket keeps every past state, so you can roll back (chapter 13) without mixing infrastructure history into code history.</li>
+    <li><b>Centralised management.</b> One place to back up, one place to control access, easy switching between environments.</li>
+  </ul>
+  <p>The article also claims "better performance and scalability"; in practice the gains are mostly about locking and having one fresh copy, not raw speed.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · .gitignore</span>The usual ignore list for a Terraform project.</p>
+    <div class="code"><pre><code># local state and its backups
+*.tfstate
+*.tfstate.*
+# provider downloads and backend settings
+.terraform/
+# plan files can contain secrets too
+*.tfplan
+# variable files with real values
+*.tfvars
+!example.tfvars
+# crash logs
+crash.log
+crash.*.log</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>*.tfstate, *.tfstate.*</dt><dd>the state and <code>terraform.tfstate.backup</code></dd><dt>.terraform/</dt><dd>downloaded providers (large, platform-specific)</dd><dt>*.tfplan</dt><dd>saved plans from <code>plan -out</code> contain full values</dd><dt>*.tfvars / !example.tfvars</dt><dd>ignore real variable files but keep a harmless example</dd><dt>crash logs</dt><dd>Terraform crash dumps</dd></dl>
+    <p class="result"><b>Do commit</b> <code>.terraform.lock.hcl</code>: it pins provider versions for everybody.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>If a state file was ever pushed to a shared or public repo, adding it to <code>.gitignore</code> now does not remove it from history. Move the state to a backend (chapter 5 or 9), rotate every secret that was in it, and then clean the history.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Hands on</div><h2>Moving state to S3, step by step</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Create the state bucket first (the chicken-and-egg problem)</li><li>The <code>backend "s3"</code> block, line by line; what a "key" is</li><li><code>terraform init -migrate-state</code> and its real prompt</li><li>"Backend initialization required" and how the video hit it</li><li>Partial configuration with <code>-backend-config</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=8536">Rahul Wagh · 2:22:16</a><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=8665">bucket in console · 2:24:25</a><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=8717">init error · 2:25:17</a><a class="watch" href="https://jhooq.com/terraform-manage-state/">Read · jhooq · S3 step by step</a></div>
+
+  <p>The plan: keep the same <code>main.tf</code>, add a backend block that points at an S3 bucket, and let Terraform move the state there. The video does nothing by hand except create the bucket.</p>
+
+  <h3><span class="dot"></span>Step 1: create the bucket (outside this project)</h3>
+  <p>The bucket must exist before Terraform can store state in it, and it can't be created by the same project whose state it will hold (that project has nowhere to keep state yet). This is the <b>chicken-and-egg problem</b>. The usual answers: create it with the AWS CLI or console (as below), or with a tiny separate "bootstrap" Terraform project that keeps local state.</p>
+  <p>The video uses the console. The click path:</p>
+  <ol class="steps">
+    <li>Sign in to the AWS console, type <b>S3</b> in the search bar and open it.</li>
+    <li>Click the orange <b>Create bucket</b> button.</li>
+    <li>Enter a globally unique name (bucket names are shared by all AWS customers) and pick the region, here <b>eu-central-1</b>.</li>
+    <li>Leave <b>Block all public access</b> on, turn <b>Bucket Versioning</b> to <i>Enable</i>, keep default encryption, and click <b>Create bucket</b>.</li>
+  </ol>
+  <p>The same with the AWS CLI, which the article prefers:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands · AWS CLI v2</span>Create a private, versioned bucket for state.</p>
+    <div class="code"><pre><code># 1. create the bucket (pick your own globally unique name)
+aws s3api create-bucket \
+  --bucket tb-terraform-state-demo \
+  --region eu-central-1 \
+  --create-bucket-configuration LocationConstraint=eu-central-1
+
+# 2. keep every old version of every object
+aws s3api put-bucket-versioning \
+  --bucket tb-terraform-state-demo \
+  --versioning-configuration Status=Enabled
+
+# 3. block all public access, the state can contain secrets
+aws s3api put-public-access-block \
+  --bucket tb-terraform-state-demo \
+  --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>s3api create-bucket</dt><dd>create an empty bucket</dd><dt>--bucket</dt><dd>the name; must be unique across all of AWS, 3–63 lowercase letters, digits, dots, hyphens</dd><dt>--region / LocationConstraint</dt><dd>where the bucket lives; outside <code>us-east-1</code> you must repeat the region in <code>LocationConstraint</code></dd><dt>put-bucket-versioning Status=Enabled</dt><dd>every overwrite keeps the old copy, so a broken state can be rolled back</dd><dt>put-public-access-block</dt><dd>four switches that together forbid any public access</dd></dl>
+    <div class="result"><b>Output of step 1 (real AWS shape):</b><pre><code>{
+    "Location": "http://tb-terraform-state-demo.s3.amazonaws.com/",
+    "BucketArn": "arn:aws:s3:::tb-terraform-state-demo"
+}</code></pre>Steps 2 and 3 print nothing when they succeed. New buckets are encrypted at rest (SSE-S3) by default since January 2023.</div>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>The name in your backend block must be <b>exactly</b> the bucket you created, and in the same account your credentials point at, "otherwise you might get into some error", as the video says (usually <code>NoSuchBucket</code> or <code>AccessDenied</code> at <code>terraform init</code>).</p></div>
+
+  <h3><span class="dot"></span>Step 2: add the backend block</h3>
+  <p>In the video the backend section already sat in <code>main.tf</code>, commented out, and he simply enables it. Many teams prefer a separate <code>backend.tf</code>. The current recommended form:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · backend.tf</span>Keep this project's state in S3, encrypted, with S3-native locking.</p>
+    <div class="code"><pre><code>terraform {
+  backend "s3" {
+    bucket       = "tb-terraform-state-demo"
+    key          = "dev/terraform.tfstate"
+    region       = "eu-central-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>backend "s3"</dt><dd>use the S3 backend (built into Terraform; it is not the AWS provider)</dd><dt>bucket</dt><dd>the bucket from step 1</dd><dt>key</dt><dd>the object name inside the bucket. The video says to think of it as a directory plus a file: here a "folder" <code>dev/</code> holding <code>terraform.tfstate</code>. S3 is actually flat (no real folders); the console just draws the slash-separated prefix as folders. Use a different key per project and environment</dd><dt>region</dt><dd>the bucket's region (the video uses eu-central-1)</dd><dt>encrypt = true</dt><dd>ask S3 to encrypt the object server-side. Add <code>kms_key_id</code> to use your own KMS key</dd><dt>use_lockfile = true</dt><dd>lock with a small <code>.tflock</code> object next to the state (chapter 6). Available since 1.10, the recommended option since 1.11</dd></dl>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>A backend block <b>can't use variables or locals</b>: <code>bucket = var.bucket</code> is an error, because the backend is set up before variables are evaluated. To vary it per environment, use partial configuration (below).</p></div>
+
+  <h3><span class="dot"></span>Step 3: <code>terraform init -migrate-state</code></h3>
+  <p>In the video, he runs <code>terraform apply</code> straight away and gets an error: <i>Backend initialization required, run "terraform init"</i>. He guesses it is because of the earlier destroy, but the real reason is simpler: any change to the backend block needs a new <code>init</code>. Here is the real message, then the real migration:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Try to plan (fails), then initialise the new backend and copy the local state into it.</p>
+    <div class="code"><pre><code>terraform plan
+terraform init -migrate-state</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terraform plan</dt><dd>refuses to run: the backend in the code differs from the one this folder was initialised with</dd><dt>init -migrate-state</dt><dd>set up the S3 backend and offer to copy the existing state into it</dd><dt>init -reconfigure</dt><dd>(the alternative) set up the new backend <i>without</i> copying, when you deliberately point at a different, already-existing state</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>Error: Backend initialization required, please run "terraform init"
+
+Reason: Initial configuration of the requested backend "s3"
+...
+Initializing the backend...
+Do you want to copy existing state to the new backend?
+  Pre-existing state was found while migrating the previous "local" backend to the
+  newly configured "s3" backend. No existing state was found in the newly
+  configured "s3" backend. Do you want to copy this state to the new "s3"
+  backend? Enter "yes" to copy and "no" to start with an empty state.
+
+  Enter a value: yes
+
+Successfully configured the backend "s3"! Terraform will automatically
+use this backend unless the backend configuration changes.</code></pre></div>
+  </div>
+  <p>Type <code>yes</code>. From now on the local <code>terraform.tfstate</code> is no longer used. In the video, after the apply, he opens the local file and is briefly surprised that it didn't change: of course, the state now lives in S3. Back in the console, refreshing the bucket shows the <code>dev/</code> "folder" (the key) and, inside it, <code>terraform.tfstate</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Check that the state really is in the bucket, then plan.</p>
+    <div class="code"><pre><code>aws s3 ls s3://tb-terraform-state-demo/dev/
+terraform plan</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws s3 ls</dt><dd>list objects under the <code>dev/</code> prefix</dd><dt>terraform plan</dt><dd>now reads state from S3; it should report no changes</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>2026-12-05 01:41:42       4694 terraform.tfstate
+
+No changes. Your infrastructure matches the configuration.</code></pre></div>
+  </div>
+  <p>Delete the old local <code>terraform.tfstate</code> and <code>.backup</code> once you've checked (they still contain secrets). From now on every teammate who runs <code>terraform init</code> with the same backend block reads and writes the same state.</p>
+
+  <h3><span class="dot"></span>Partial configuration: one code base, many environments</h3>
+  <p>Because backend blocks can't use variables, teams leave the changing values out of the code and pass them at <code>init</code> time:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Files · backend.tf + backend-dev.hcl</span>Keep only the fixed settings in code; put environment-specific ones in a small file.</p>
+    <div class="code"><pre><code># backend.tf
+terraform {
+  backend "s3" {
+    region       = "eu-central-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+}
+
+# backend-dev.hcl  (not a .tf file, just key = value lines)
+bucket = "tb-terraform-state-demo"
+key    = "dev/terraform.tfstate"
+
+# then:
+terraform init -backend-config=backend-dev.hcl</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>backend "s3" with missing keys</dt><dd>legal: it is a <b>partial configuration</b>, completed at init</dd><dt>backend-dev.hcl</dt><dd>the missing settings for the dev environment; make a <code>backend-prod.hcl</code> too</dd><dt>-backend-config=FILE</dt><dd>merge the file into the backend block. You can also pass single pairs: <code>-backend-config="key=prod/terraform.tfstate"</code></dd></dl>
+  </div>
+  <div class="note tip"><span class="k">Tip</span><p>Should the state bucket be shared by all projects? Usually yes, one bucket per account (or per team), with one key per project and environment: <code>network/prod/terraform.tfstate</code>, <code>taskboard/dev/terraform.tfstate</code>. Fewer buckets to secure, and IAM policies can still restrict who may touch which prefix (chapter 13).</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Safety</div><h2>Locking with the S3 lock file</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a lock is and when Terraform takes it</li><li>How <code>use_lockfile</code> works: a conditional write of a <code>.tflock</code> object</li><li>The real "Error acquiring the state lock" (HTTP 412)</li><li><code>-lock-timeout</code>, <code>-lock=false</code> and <code>force-unlock</code>, and what force-unlock does to the other person</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-manage-state/">Read · jhooq · locking</a></div>
+
+  <p>One shared state file solves "two truths". It creates a new risk: two people running <code>apply</code> at the same second. Both read serial 7, both change things, both write serial 8. One write silently overwrites the other, and the state no longer matches the cloud. A <b>lock</b> prevents this: before any operation that may write state (<code>plan</code>, <code>apply</code>, <code>destroy</code>, <code>import</code>, <code>state mv</code>…), Terraform takes the lock; when it finishes, it releases it. While one run holds the lock, every other run is refused.</p>
+  <div class="story"><p>A single-occupancy bathroom has a lock that shows "occupied". You don't barge in; you wait or come back later. If someone fainted inside and the door stays locked forever, a caretaker opens it with a master key, but only after knocking and checking. <code>force-unlock</code> is that master key.</p></div>
+
+  <h3><span class="dot"></span>How the S3 lock file works</h3>
+  <p>With <code>use_lockfile = true</code>, taking the lock means writing a small object called <code>&lt;key&gt;.tflock</code> next to the state, using an S3 feature called a <b>conditional write</b>: "create this object only if it doesn't exist yet" (the <code>If-None-Match: *</code> header). S3 guarantees that if two writers try at once, exactly one succeeds; the other gets HTTP <b>412 Precondition Failed</b>. When the run ends, Terraform deletes the object. AWS added conditional writes to S3 in August 2024, which is why Terraform could drop the separate DynamoDB table.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 340" role="img" aria-label="Sequence diagram: Alice's apply writes dev/terraform.tfstate.tflock with If-None-Match and gets 200 OK; Bob's plan tries the same write and gets 412 Precondition Failed and shows Error acquiring the state lock; Alice writes the new state and deletes the lock object">
+      <defs><marker id="st-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="30" y="16" width="140" height="40" rx="8" class="d-box"/><text x="100" y="41" text-anchor="middle" class="d-tb">Alice: apply</text>
+      <rect x="280" y="16" width="140" height="40" rx="8" class="d-soft"/><text x="350" y="41" text-anchor="middle" class="d-tb">S3 bucket</text>
+      <rect x="530" y="16" width="140" height="40" rx="8" class="d-box"/><text x="600" y="41" text-anchor="middle" class="d-tb">Bob: plan</text>
+      <line x1="100" y1="56" x2="100" y2="296" class="d-line d-dash"/><line x1="350" y1="56" x2="350" y2="296" class="d-line d-dash"/><line x1="600" y1="56" x2="600" y2="296" class="d-line d-dash"/>
+      <line x1="100" y1="86" x2="344" y2="86" class="d-hue" marker-end="url(#st-ar3)"/><text x="225" y="78" text-anchor="middle" class="d-tm">PUT .tflock (If-None-Match: *)</text>
+      <line x1="350" y1="110" x2="106" y2="110" class="d-good" marker-end="url(#st-ar3)"/><text x="225" y="104" text-anchor="middle" class="d-tm">200 OK: lock is yours</text>
+      <line x1="600" y1="146" x2="356" y2="146" class="d-line" marker-end="url(#st-ar3)"/><text x="475" y="138" text-anchor="middle" class="d-tm">PUT .tflock (If-None-Match: *)</text>
+      <line x1="350" y1="172" x2="594" y2="172" class="d-bad" marker-end="url(#st-ar3)"/><text x="475" y="166" text-anchor="middle" class="d-tm">412 Precondition Failed</text>
+      <text x="590" y="200" text-anchor="end" class="d-ts">"Error acquiring the</text><text x="590" y="216" text-anchor="end" class="d-ts">state lock" + Lock Info</text>
+      <line x1="100" y1="236" x2="344" y2="236" class="d-hue" marker-end="url(#st-ar3)"/><text x="225" y="228" text-anchor="middle" class="d-tm">PUT terraform.tfstate (serial+1)</text>
+      <line x1="100" y1="276" x2="344" y2="276" class="d-hue" marker-end="url(#st-ar3)"/><text x="225" y="268" text-anchor="middle" class="d-tm">DELETE .tflock</text>
+      <text x="350" y="314" text-anchor="middle" class="d-ts">now Bob (or anyone) can take the lock</text>
+    </svg>
+    <figcaption>S3-native locking. The lock is a tiny object created with a conditional write, so only one run can create it. The loser gets HTTP 412 and Terraform shows the lock's owner. The winner writes the new state and deletes the lock object.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Seeing a lock collision for real</h3>
+  <p>To reproduce it (the DynamoDB article does the same trick), start an <code>apply</code> and don't answer its "Do you want to perform these actions?" question. While it waits, it holds the lock. In a second terminal, in the same project (or another folder with the same backend block), run <code>plan</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands · two terminals</span>Hold the lock in terminal 1, collide in terminal 2, and look at the lock object.</p>
+    <div class="code"><pre><code># terminal 1: change something, start apply, do NOT type yes
+terraform apply
+
+# terminal 2:
+aws s3 ls s3://tb-terraform-state-demo/dev/
+aws s3 cp s3://tb-terraform-state-demo/dev/terraform.tfstate.tflock -
+terraform plan</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terraform apply (no answer)</dt><dd>the plan is shown and Terraform waits for input, holding the lock</dd><dt>aws s3 ls</dt><dd>shows the extra <code>.tflock</code> object</dd><dt>aws s3 cp … -</dt><dd>prints the lock object to the screen (<code>-</code> means standard output)</dd><dt>terraform plan</dt><dd>tries to take the same lock and fails</dd></dl>
+    <div class="result"><b>Real output in terminal 2:</b><pre><code>2026-12-05 01:41:42       4694 terraform.tfstate
+2026-12-05 01:41:51        231 terraform.tfstate.tflock
+
+{"ID":"06a0a3a3-ef87-a215-c27e-b6e1942ed774","Operation":"OperationTypeApply","Info":"",
+ "Who":"root@6b6ccb9d28d5","Version":"1.17.3","Created":"2026-12-05T01:41:51.921462568Z",
+ "Path":"tb-terraform-state-demo/dev/terraform.tfstate"}
+
+Error: Error acquiring the state lock
+
+Error message: operation error S3: PutObject, https response error
+StatusCode: 412, RequestID: 2909552e-a360-4d5a-bb7e-84a7eea29bb8, HostID: ...,
+api error PreconditionFailed: At least one of the pre-conditions you
+specified did not hold
+Lock Info:
+  ID:        06a0a3a3-ef87-a215-c27e-b6e1942ed774
+  Path:      tb-terraform-state-demo/dev/terraform.tfstate
+  Operation: OperationTypeApply
+  Who:       root@6b6ccb9d28d5
+  Version:   1.17.3
+  Created:   2026-12-05 01:41:51.921462568 +0000 UTC
+  Info:
+
+Terraform acquires a state lock to protect the state from being written
+by multiple users at the same time. Please resolve the issue above and try
+again. For most commands, you can disable locking with the "-lock=false"
+flag, but this is not recommended.</code></pre></div>
+  </div>
+  <p>Read the <b>Lock Info</b> before doing anything: <code>Who</code> is the user and machine holding the lock, <code>Operation</code> what it is doing, <code>Created</code> when it started. Usually the answer is "Alice is applying; wait two minutes".</p>
+
+  <h3><span class="dot"></span>Your four options</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Wait, skip locking (don't), or break the lock.</p>
+    <div class="code"><pre><code># 1. wait up to 5 minutes for the lock instead of failing at once
+terraform apply -lock-timeout=5m
+
+# 2. run without locking (dangerous, avoid)
+terraform plan -lock=false
+
+# 3. break a stale lock, using the ID from Lock Info
+terraform force-unlock 06a0a3a3-ef87-a215-c27e-b6e1942ed774
+
+# 3b. same, without the "are you sure?" question
+terraform force-unlock -force 06a0a3a3-ef87-a215-c27e-b6e1942ed774</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-lock-timeout=5m</dt><dd>keep retrying for up to 5 minutes; ideal in CI pipelines where runs queue behind each other</dd><dt>-lock=false</dt><dd>don't take the lock at all. Only for read-only situations where you are certain nobody else is writing; never with apply on a shared state</dd><dt>force-unlock LOCK_ID</dt><dd>delete someone else's lock. Use only when the holder is truly dead (a CI job killed half way, a laptop that lost Wi-Fi)</dd><dt>-force</dt><dd>skip the confirmation prompt</dd></dl>
+    <div class="result"><b>Real output of force-unlock:</b><pre><code>Terraform state has been successfully unlocked!
+
+The state has been unlocked, and Terraform commands should now be able to
+obtain a new lock on the remote state.</code></pre></div>
+  </div>
+  <p>What happened to the run in terminal 1 whose lock was stolen? When it ended, it tried to delete its lock and found it gone. This is the real message it printed, and it is a good reminder that force-unlock is a manual override of a safety system:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Real output · terminal 1</span>The original holder, after its lock was force-unlocked.</p>
+    <div class="code"><pre><code>Error: Error releasing the state lock
+
+Error message: unable to retrieve file from S3 bucket
+'tb-terraform-state-demo' with key 'dev/terraform.tfstate.tflock': operation
+error S3: GetObject, https response error StatusCode: 404, ...
+NoSuchKey: The specified key does not exist.
+...
+In this scenario, please call the "force-unlock" command to unlock the
+state manually. This is a very dangerous operation since if it is done
+erroneously it could result in two people modifying state at the same time.</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Error releasing the state lock</dt><dd>the lock object it created no longer exists</dd><dt>404 NoSuchKey</dt><dd>S3's "not found"</dd><dt>"two people modifying state"</dt><dd>the exact risk you take if the original run was still alive and writing</dd></dl>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Before force-unlock: ask in the team channel, check the CI system for a running job with that start time, and take a backup (<code>terraform state pull &gt; backup.tfstate</code>). If the other run really was still applying and you both write, the state can end up describing neither person's changes.</p></div>
+
+  <div class="note key"><span class="k">What changed in recent versions</span><p><b>Terraform 1.10</b> (November 2024) added <code>use_lockfile</code> to the S3 backend as an experiment. <b>Terraform 1.11</b> (early 2025) made it generally available and deprecated <code>dynamodb_table</code>. Older tutorials, including the video course and the DynamoDB article in this lesson, use DynamoDB; that still works but prints a deprecation warning (next chapter). Also since <b>1.6</b> the S3 backend's custom endpoints moved into an <code>endpoints = { s3 = "…" }</code> map, <code>force_path_style</code> became <code>use_path_style</code>, and role assumption moved into an <code>assume_role { }</code> block.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How does Terraform prevent two engineers corrupting shared state?" Remote backend plus locking. On S3: a <code>.tflock</code> object created with a conditional PUT (If-None-Match), so only one writer can hold it; the loser gets 412. Plus serial/lineage checks on writes, and bucket versioning for recovery.</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Legacy, still everywhere</div><h2>The older DynamoDB lock table, and ConditionalCheckFailedException</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The DynamoDB lock table: one key called <code>LockID</code></li><li>Creating it in the console and with Terraform</li><li>The real deprecation warning on Terraform 1.17</li><li>The real <code>ConditionalCheckFailedException</code> and the four fixes</li><li>Moving from DynamoDB to <code>use_lockfile</code> safely</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-state-file-locking/">Read · jhooq · DynamoDB locking</a><a class="watch" href="https://jhooq.com/terraform-conidtional-check-failed/">Read · jhooq · ConditionalCheckFailed</a></div>
+
+  <p>Before S3 had conditional writes, the S3 backend used a second AWS service for locking: <b>DynamoDB</b>, a key-value database. You create a table whose <b>partition key</b> (its primary key) is a string named exactly <code>LockID</code>. Taking the lock means "insert a row with <code>LockID = bucket/key</code>, but only if no such row exists" (a DynamoDB <b>conditional write</b>). If the row exists, DynamoDB refuses with <code>ConditionalCheckFailedException</code>. You will meet this setup in almost every existing company codebase.</p>
+
+  <h3><span class="dot"></span>Create the table</h3>
+  <p>The article's console click path:</p>
+  <ol class="steps">
+    <li>In the AWS console search bar type <b>DynamoDB</b> and open it.</li>
+    <li>In the left menu click <b>Tables</b>, then <b>Create table</b>.</li>
+    <li>Table name: <code>dynamodb-state-locking</code> (any name). Partition key: <code>LockID</code>, type <b>String</b>. The key name must be exactly <code>LockID</code>.</li>
+    <li>Choose <b>On-demand</b> capacity (you pay per request, pennies for locks) and click <b>Create table</b>.</li>
+  </ol>
+  <p>The article also creates the table with Terraform, in the same file as the EC2 instance. That works for a demo, but think about it: the table that protects a state shouldn't be managed by that same state. Put it in the bootstrap project together with the bucket. A complete bootstrap file:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · bootstrap/main.tf</span>Create the state bucket (versioned, private) and a DynamoDB lock table, with local state.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+resource "aws_s3_bucket" "state" {
+  bucket = "tb-terraform-state-demo"
+}
+
+resource "aws_s3_bucket_versioning" "state" {
+  bucket = aws_s3_bucket.state.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "state" {
+  bucket                  = aws_s3_bucket.state.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_dynamodb_table" "state_locking" {
+  name         = "dynamodb-state-locking"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "LockID"
+
+  attribute {
+    name = "LockID"
+    type = "S"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_s3_bucket "state"</dt><dd>the bucket. Since AWS provider v4, versioning, encryption and public-access settings are separate resources</dd><dt>aws_s3_bucket_versioning</dt><dd>turns on versioning for that bucket</dd><dt>aws_s3_bucket_public_access_block</dt><dd>the four "no public access" switches</dd><dt>aws_dynamodb_table "state_locking"</dt><dd>the lock table</dd><dt>billing_mode = "PAY_PER_REQUEST"</dt><dd>on-demand pricing; no capacity to plan</dd><dt>hash_key = "LockID"</dt><dd>the partition key; the S3 backend requires this exact name</dd><dt>attribute { name, type = "S" }</dt><dd>declare that <code>LockID</code> is a string (S = string)</dd></dl>
+    <p class="result"><b>Note:</b> you can skip the DynamoDB table entirely on Terraform 1.10+; it is shown because you'll meet it in existing code.</p>
+  </div>
+
+  <h3><span class="dot"></span>Point the backend at the table</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File · backend.tf (DynamoDB style)</span>The older way: state in S3, lock in DynamoDB.</p>
+    <div class="code"><pre><code>terraform {
+  backend "s3" {
+    bucket         = "tb-terraform-state-demo"
+    key            = "jhooq/terraform/remote/s3/terraform.tfstate"
+    region         = "eu-central-1"
+    encrypt        = true
+    dynamodb_table = "dynamodb-state-locking"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>key</dt><dd>the article's key: a deeper "folder" path; any path works</dd><dt>dynamodb_table</dt><dd>name of the lock table. Deprecated since 1.11 in favour of <code>use_lockfile</code></dd></dl>
+    <div class="result"><b>Real output of <code>terraform init -reconfigure</code> on 1.17.3:</b><pre><code>Initializing the backend...
+Successfully configured the backend "s3"! Terraform will automatically
+use this backend unless the backend configuration changes.
+
+Warning: Deprecated Parameter
+
+  on backend.tf line 8, in terraform:
+   8:     dynamodb_table = "dynamodb-state-locking"
+
+The parameter "dynamodb_table" is deprecated. Use parameter "use_lockfile"
+instead.</code></pre></div>
+  </div>
+
+  <h3><span class="dot"></span>The collision, DynamoDB flavour</h3>
+  <p>The article proves locking works with two folders holding the same <code>main.tf</code> and backend block. It runs <code>apply</code> in one and leaves the "yes" prompt unanswered, then runs <code>apply</code> in the other. While the first run waits, the lock row is visible in the table (DynamoDB → Tables → your table → <b>Explore table items</b>). The real item and the real error:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Look at the lock row, then collide.</p>
+    <div class="code"><pre><code>aws dynamodb scan --table-name dynamodb-state-locking --region eu-central-1
+terraform plan</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>dynamodb scan</dt><dd>list every item in the table</dd><dt>terraform plan</dt><dd>tries to insert the same <code>LockID</code> and is refused</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>"Items": [
+  {
+    "Info":   { "S": "{\"ID\":\"8a8410bb-773e-adfa-412a-977ea4e9a0fe\",\"Operation\":\"OperationTypeApply\",
+                      \"Who\":\"root@6b6ccb9d28d5\",\"Version\":\"1.17.3\",...}" },
+    "LockID": { "S": "tb-terraform-state-demo/dev/terraform.tfstate" }
+  }
+]
+
+Error: Error acquiring the state lock
+
+Error message: operation error DynamoDB: PutItem, https response error
+StatusCode: 400, RequestID: 2db90572-d8d3-434b-9ff4-f4ccd5e3b6b4,
+ConditionalCheckFailedException: The conditional request failed
+Lock Info:
+  ID:        8a8410bb-773e-adfa-412a-977ea4e9a0fe
+  Path:      tb-terraform-state-demo/dev/terraform.tfstate
+  Operation: OperationTypeApply
+  Who:       root@6b6ccb9d28d5</code></pre>Outside a lock, the table also holds a second row, <code>LockID = …/terraform.tfstate-md5</code>, with a checksum Terraform uses to detect a stale read of the state.</div>
+  </div>
+
+  <h3><span class="dot"></span>Why it happens, and the four fixes</h3>
+  <p>The ConditionalCheckFailed article lists the causes: another process genuinely holds the lock; a previous run died (network outage, laptop closed, CI job killed) before it could delete its lock row; or you are using the wrong AWS profile. Its four fixes, with honest notes:</p>
+  <div class="tbl"><table>
+    <tr><th>Fix</th><th>Command</th><th>When it is right</th></tr>
+    <tr><td>1. Force-unlock with the lock ID from the error</td><td><code>terraform force-unlock -force 8a8410bb-773e-adfa-412a-977ea4e9a0fe</code></td><td>The holder is confirmed dead. This is the normal fix</td></tr>
+    <tr><td>2. Skip locking</td><td><code>terraform plan -lock=false</code></td><td>A read-only plan when you can't wait and nobody is writing. Never for apply on shared state</td></tr>
+    <tr><td>3. Kill a stuck local process</td><td><code>ps aux | grep terraform</code> then <code>kill &lt;PID&gt;</code> (only <code>kill -9</code> if it ignores that)</td><td>A Terraform on <i>your</i> machine is hung and still holding the lock. Prefer a plain <code>kill</code> (SIGTERM) first: it lets Terraform release the lock; <code>-9</code> doesn't</td></tr>
+    <tr><td>4. Use the right AWS profile</td><td><code>export AWS_PROFILE=correct-profile</code></td><td>You have several profiles and the wrong one was active, so you're looking at a different account or lacking DynamoDB permissions</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Migrating from DynamoDB to the S3 lock file</h3>
+  <ol class="steps">
+    <li>Make sure everyone, including CI, runs Terraform 1.10 or newer (better 1.11+).</li>
+    <li>Set <b>both</b> <code>use_lockfile = true</code> and <code>dynamodb_table = "…"</code>. Terraform then takes both locks, so old and new clients still exclude each other.</li>
+    <li>Run <code>terraform init -reconfigure</code> in every working copy and pipeline.</li>
+    <li>When nobody uses old versions any more, remove <code>dynamodb_table</code>, re-init, and delete the table.</li>
+  </ol>
+  <p>Make sure the IAM role can also write and delete the <code>.tflock</code> object (chapter 13 has the policy).</p>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Common error</div><h2>"No valid credential sources for S3 Backend found"</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Where Terraform looks for AWS credentials, in order</li><li>Fix 1: <code>aws configure</code> or an SSO login</li><li>Fix 2: provider keys (and why the backend doesn't read them)</li><li>Fix 3: <code>-backend-config</code> at init</li><li>Checking who you are with <code>aws sts get-caller-identity</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-error-config-s3/">Read · jhooq · S3 backend credentials</a></div>
+
+  <p>You run <code>terraform init</code> with an S3 backend and get <i>error configuring S3 Backend: no valid credential sources for S3 Backend found</i>. It means: Terraform looked in every place it knows and found no usable AWS key, or found an expired or wrong one. The article's author had wrong keys configured in his AWS CLI.</p>
+  <p>A correction to the article: Terraform does not call the AWS CLI in the background. Both the AWS CLI and Terraform use AWS's own libraries (the AWS SDK), and those read the <b>same</b> places in the same order. That is why fixing your CLI setup also fixes Terraform.</p>
+
+  <h3><span class="dot"></span>Where credentials are looked for</h3>
+  <ol class="steps">
+    <li>Settings in the backend block itself (<code>access_key</code>, <code>secret_key</code>, <code>profile</code>, <code>assume_role</code>), including values passed with <code>-backend-config</code>.</li>
+    <li>Environment variables: <code>AWS_ACCESS_KEY_ID</code>, <code>AWS_SECRET_ACCESS_KEY</code>, <code>AWS_SESSION_TOKEN</code>, and <code>AWS_PROFILE</code> to choose a profile.</li>
+    <li>The shared files <code>~/.aws/credentials</code> and <code>~/.aws/config</code> (written by <code>aws configure</code> or <code>aws configure sso</code>).</li>
+    <li>On AWS machines: the EC2 instance role, ECS task role or EKS pod identity.</li>
+  </ol>
+  <p>Note that keys in your <code>provider "aws" { }</code> block are <b>not</b> used by the backend. The backend is set up during <code>init</code>, before providers are configured. That surprises people who hard-coded keys in the provider and wonder why <code>init</code> fails.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Fix 1: set correct keys for the CLI and SDK, then check who you are.</p>
+    <div class="code"><pre><code>aws configure
+aws sts get-caller-identity</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws configure</dt><dd>asks four questions and writes <code>~/.aws/credentials</code> and <code>~/.aws/config</code></dd><dt>AWS Access Key ID / Secret Access Key</dt><dd>an IAM user's key pair (from IAM → Users → Security credentials)</dd><dt>Default region name</dt><dd>for example <code>eu-central-1</code></dd><dt>Default output format</dt><dd><code>json</code></dd><dt>aws sts get-caller-identity</dt><dd>prints the account and identity your credentials belong to; the fastest "am I logged in as the right thing?" test</dd></dl>
+    <div class="result"><b>You see:</b><pre><code>AWS Access Key ID [None]: AKIA................
+AWS Secret Access Key [None]: ........................................
+Default region name [None]: eu-central-1
+Default output format [None]: json
+
+{
+    "UserId": "AIDA................",
+    "Account": "123456789012",
+    "Arn": "arn:aws:iam::123456789012:user/terraform"
+}</code></pre></div>
+  </div>
+  <div class="note tip"><span class="k">Tip</span><p>Long-lived access keys are the least safe option. If your organisation uses IAM Identity Center, run <code>aws configure sso</code> once and <code>aws sso login --profile myprofile</code> each day; then <code>export AWS_PROFILE=myprofile</code>. In CI, use OIDC role assumption instead of stored keys.</p></div>
+
+  <p><b>Fix 2</b> in the article is to check the keys written in the provider block. That fixes provider errors at plan time, but as explained above it doesn't help the backend, and keys in code end up in Git. If you must choose a profile explicitly, put <code>profile = "myprofile"</code> in both the provider and the backend block.</p>
+  <p><b>Fix 3</b>: pass credentials or other settings only at init, so they never sit in a file:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Give the backend a profile and region at init time.</p>
+    <div class="code"><pre><code>terraform init \
+  -backend-config="profile=myprofile" \
+  -backend-config="region=eu-central-1"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-backend-config="profile=…"</dt><dd>which profile from <code>~/.aws/config</code> the backend should use</dd><dt>-backend-config="region=…"</dt><dd>the bucket's region</dd><dt>access_key / secret_key</dt><dd>can also be passed this way, as in the article, but they then land in your shell history and in <code>.terraform/terraform.tfstate</code>; prefer profiles or environment variables</dd></dl>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Other errors that look similar: <code>ExpiredToken</code> (SSO or session expired: log in again), <code>AccessDenied</code> on <code>s3:ListBucket</code> (credentials fine, IAM permissions missing), <code>NoSuchBucket</code> (wrong name or account). <code>aws sts get-caller-identity</code> plus <code>TF_LOG=DEBUG terraform init</code> tells you which.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Manual state</div><h2>state pull, state push, lineage and serial</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>terraform state pull</code>: print or back up the current state</li><li><code>terraform state push</code>: overwrite the remote state (dangerous)</li><li>The two safety checks: lineage and serial, with a real refusal</li><li>Migrating a state that was committed to Git</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=8905">Rahul Wagh · 2:28:25</a><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=9009">push warning · 2:30:09</a><a class="watch" href="https://jhooq.com/terraform-manage-state/">Read · jhooq · pull/push</a></div>
+
+  <p>The video's next scenario: you took some days off; colleagues changed the infrastructure. How do you see the latest state? The presenter compares <code>terraform state pull</code> to <code>git pull</code>. A clarification: with a remote backend, Terraform <i>always</i> reads the latest state at the start of each command anyway, so you never need to "pull" before working. What <code>state pull</code> really does is <b>download the current remote state and print it as JSON</b>. In the video he runs it and finds the EC2 instance's AMI and region in the output, then searches <code>main.tf</code> for the same AMI to confirm they match.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Print the current state, and save a dated backup.</p>
+    <div class="code"><pre><code>terraform state pull | head -6
+terraform state pull &gt; backup-$(date +%F).tfstate</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terraform state pull</dt><dd>fetch the state from the backend and write it to standard output</dd><dt>| head -6</dt><dd>show only the first six lines</dd><dt>&gt; backup-$(date +%F).tfstate</dt><dd>save it to a file like <code>backup-2026-12-05.tfstate</code>; <code>$(date +%F)</code> is replaced by today's date</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>{
+  "version": 4,
+  "terraform_version": "1.17.3",
+  "serial": 1,
+  "lineage": "2a116951-6ad8-3c46-27b8-3065ee6ef359",
+  "outputs": {</code></pre></div>
+  </div>
+  <p>The most useful habit from the article: take a <code>state pull</code> backup before any risky state operation (<code>state mv</code>, <code>state rm</code>, <code>force-unlock</code>, <code>import</code> into production).</p>
+
+  <h3><span class="dot"></span><code>state push</code>: the dangerous one</h3>
+  <p><code>terraform state push FILE</code> uploads a local state file and makes it the remote state. The video warns clearly that it is "not a good practice": if you push a copy made before your colleagues' changes, you wipe their changes out of the state (their resources keep running, but Terraform forgets them). Terraform has two guards:</p>
+  <ol class="steps">
+    <li><b>Lineage.</b> If the file you push has a different <code>lineage</code> from the remote one, it is a different infrastructure. Refused.</li>
+    <li><b>Serial.</b> If the file's <code>serial</code> is lower than the remote one, it is older. Refused.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Try to push an old backup; then the override.</p>
+    <div class="code"><pre><code>terraform state push backup.tfstate
+
+# override both checks (only if you know exactly why)
+terraform state push -force backup.tfstate</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>state push FILE</dt><dd>replace the remote state with FILE, if lineage matches and serial is not lower</dd><dt>-force</dt><dd>skip both checks. Legitimate use: restoring a known-good backup after a broken change, when the team is told and nobody is applying</dd></dl>
+    <div class="result"><b>Real output (backup had serial 1, remote was at 5):</b><pre><code>Failed to write state: cannot import state with serial 1 over newer state with serial 5</code></pre></div>
+  </div>
+
+  <h3><span class="dot"></span>Rescuing a state that was committed to Git</h3>
+  <p>The Git article's recipe uses <code>state push</code>. A safer order:</p>
+  <ol class="steps">
+    <li>Copy the committed <code>terraform.tfstate</code> to a safe place outside the repo.</li>
+    <li>Add the S3 (or GCS or Azure) backend block and run <code>terraform init -migrate-state</code>. If the file is still in the folder, Terraform offers to copy it, exactly as in chapter 5. This is the normal path.</li>
+    <li>Only if the file is somewhere else: init the empty backend, then <code>terraform state push mystate.tfstate</code>. Pushing into an empty remote state works without <code>-force</code>.</li>
+    <li>Run <code>terraform plan</code>: it should say "No changes". Then <code>git rm --cached terraform.tfstate*</code>, add the <code>.gitignore</code> from chapter 4, and rotate the secrets that were exposed.</li>
+  </ol>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Repair</div><h2>list, show, mv, rm, and the moved and removed blocks</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Reading state safely: <code>state list</code>, <code>state show</code></li><li>Renaming without destroying: <code>state mv</code> and the <code>moved</code> block</li><li>Forgetting without destroying: <code>state rm</code> and the <code>removed</code> block</li><li>The trap: <code>state rm</code> then <code>apply</code> creates a duplicate</li><li>Removing many at once, backups, <code>-dry-run</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-remove-resource-from-state/">Read · jhooq · state rm</a><a class="watch" href="https://jhooq.com/terraform-manage-state/">Read · jhooq · other state commands</a></div>
+
+  <p>You never edit the JSON by hand. Terraform gives you commands that change the state safely: they take the lock, bump the serial and keep a backup.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>See what the state tracks, and every attribute of one resource.</p>
+    <div class="code"><pre><code>terraform state list
+terraform state show aws_instance.ec2_example
+terraform state list -id=i-efc673144e029128e</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>state list</dt><dd>one line per resource address in the state</dd><dt>state show ADDRESS</dt><dd>all attributes of that resource, printed like HCL</dd><dt>state list -id=…</dt><dd>find which address owns a given cloud ID</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>aws_instance.ec2_example
+
+# aws_instance.ec2_example:
+resource "aws_instance" "ec2_example" {
+    ami                                  = "ami-0a1b2c3d4e5f67890"
+    arn                                  = "arn:aws:ec2:eu-central-1::instance/i-efc673144e029128e"
+    associate_public_ip_address          = true
+    availability_zone                    = "eu-central-1a"
+    disable_api_stop                     = false
+    ...</code></pre></div>
+  </div>
+
+  <h3><span class="dot"></span>Renaming: <code>state mv</code> versus a <code>moved</code> block</h3>
+  <p>You rename <code>aws_instance.ec2_example</code> to <code>aws_instance.web</code> in your code. Terraform sees "ec2_example is gone (destroy it)" and "web is new (create it)": it would delete and recreate your server. You must tell it they are the same object. The old way changes the state directly:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Rename an address in the state (preview first).</p>
+    <div class="code"><pre><code>terraform state mv -dry-run aws_instance.ec2_example aws_instance.web
+terraform state mv aws_instance.ec2_example aws_instance.web
+terraform state mv aws_instance.ec2_example module.ec2.aws_instance.this</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-dry-run</dt><dd>print what would happen, change nothing</dd><dt>SOURCE DESTINATION</dt><dd>old address, new address</dd><dt>module.ec2.aws_instance.this</dt><dd>move a resource into a module (after refactoring code into <code>modules/ec2</code>)</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>Would move "aws_instance.ec2_example" to "aws_instance.web"</code></pre></div>
+  </div>
+  <p>The modern way (Terraform 1.1+) is a <b><code>moved</code> block</b> in the code. It is reviewed in a pull request like any change, it works for everyone who applies (not only the person who ran a command), and <code>plan</code> shows it:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf</span>Rename a resource in code and record the rename.</p>
+    <div class="code"><pre><code>resource "aws_instance" "web" {
+  ami           = "ami-0a1b2c3d4e5f67890"
+  instance_type = "t3.micro"
+
+  tags = {
+    Name = "state-demo"
+  }
+}
+
+moved {
+  from = aws_instance.ec2_example
+  to   = aws_instance.web
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>resource "aws_instance" "web"</dt><dd>the block with its new name</dd><dt>moved { }</dt><dd>"the object that state knows as <code>from</code> is now <code>to</code>"</dd><dt>from / to</dt><dd>old and new addresses (can include modules and <code>count</code>/<code>for_each</code> keys)</dd></dl>
+    <div class="result"><b>Real plan output:</b><pre><code>  # aws_instance.ec2_example has moved to aws_instance.web
+    resource "aws_instance" "web" {
+        id    = "i-efc673144e029128e"
+        ...
+    }
+
+Plan: 0 to add, 0 to change, 0 to destroy.</code></pre>Keep the <code>moved</code> block for a while (until every copy of the state has been applied), then you may delete it.</div>
+  </div>
+
+  <h3><span class="dot"></span>Forgetting: <code>state rm</code></h3>
+  <p><code>terraform state rm ADDRESS</code> deletes a resource from the state <b>without touching the real object</b>. Use it when something should no longer be managed by this project: it was handed to another team, or you are moving it to a different state.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>List, preview, back up, and remove.</p>
+    <div class="code"><pre><code>terraform state list
+terraform state rm -dry-run aws_instance.legacy
+terraform state rm aws_instance.legacy
+terraform state rm aws_s3_bucket.my_bucket aws_instance.my_instance</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>state list</dt><dd>check the exact address first</dd><dt>-dry-run</dt><dd>show what would be removed</dd><dt>state rm ADDRESS</dt><dd>forget the object; the EC2 instance or bucket keeps running</dd><dt>several addresses</dt><dd><code>state rm</code> accepts many addresses in one call (one lock, one backup)</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>Would remove aws_instance.legacy
+
+Removed aws_instance.legacy
+Successfully removed 1 resource instance(s).</code></pre></div>
+  </div>
+
+  <div class="note careful"><span class="k">The trap the article gets wrong</span><p>The article says that after <code>state rm</code> you run <code>terraform apply</code> "to remove the resource from your infrastructure". That is not what happens. If the <code>resource</code> block is still in your code, Terraform now thinks it has never created it, and <code>apply</code> creates a <b>second</b> one. Real plan right after <code>state rm aws_instance.legacy</code>:</p><pre><code>  # aws_instance.legacy will be created
+Plan: 1 to add, 0 to change, 0 to destroy.</code></pre><p>So: after <code>state rm</code>, also delete the block from the code. If you actually want the object gone, use <code>terraform destroy -target=ADDRESS</code> or delete the block and apply, instead of <code>state rm</code>.</p></div>
+
+  <h3><span class="dot"></span>Forgetting, the modern way: the <code>removed</code> block</h3>
+  <p>Terraform 1.7 added a <b><code>removed</code> block</b>: the code-reviewed version of <code>state rm</code>. Delete the resource block and add this:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · removed.tf</span>Stop managing an EC2 instance without destroying it.</p>
+    <div class="code"><pre><code>removed {
+  from = aws_instance.legacy
+
+  lifecycle {
+    destroy = false
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>removed { }</dt><dd>"the resource at <code>from</code> is intentionally gone from the code"</dd><dt>from</dt><dd>its address (a resource or a whole module, without instance keys)</dd><dt>lifecycle { destroy = false }</dt><dd>forget it, don't delete it. With <code>destroy = true</code> Terraform would destroy it, the same as just deleting the block</dd></dl>
+    <div class="result"><b>Real plan output:</b><pre><code>Plan: 0 to add, 0 to change, 0 to destroy.
+
+Warning: Some objects will no longer be managed by Terraform
+
+If you apply this plan, Terraform will discard its tracking information for
+the following objects, but it will not delete them:
+ - aws_instance.legacy
+
+After applying this plan, Terraform will no longer manage these objects. You
+will need to import them into Terraform to manage them again.</code></pre></div>
+  </div>
+
+  <h3><span class="dot"></span>Removing many resources, backups and other state files</h3>
+  <p>The article's shell tricks for bulk removal (one <code>state list</code>, filtered, fed into <code>state rm</code>):</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands · bash</span>Remove every EC2 instance from state, or everything, one by one.</p>
+    <div class="code"><pre><code># every address containing aws_instance, in one state rm call
+terraform state rm $(terraform state list | grep aws_instance)
+
+# every resource, one state rm per line, stripping [0] / ["key"] suffixes
+terraform state list | cut -f 1 -d '[' | sort -u | xargs -L 1 terraform state rm
+
+# keep your own backup copy (local state only)
+terraform state rm -backup=./state_backups/before-rm.tfstate aws_instance.my_instance
+
+# work on a different local state file
+terraform state rm -state=./my-project/terraform.tfstate aws_instance.my_instance</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>$(terraform state list | grep aws_instance)</dt><dd>shell substitution: the matching addresses become arguments</dd><dt>cut -f 1 -d '['</dt><dd>cut each line at the first <code>[</code>, so <code>aws_instance.web[0]</code> becomes <code>aws_instance.web</code> (removing the base address removes all instances)</dd><dt>sort -u</dt><dd>drop duplicate lines produced by that cut</dd><dt>xargs -L 1</dt><dd>run <code>terraform state rm</code> once per line (slower; takes the lock each time)</dd><dt>-backup=PATH</dt><dd>where to save the pre-change copy. The article's heading calls it "-path", but the flags are <code>-backup</code> and <code>-state</code></dd><dt>-state=PATH</dt><dd>operate on that local state file instead of the configured backend. Both flags are legacy options for local state; with a remote backend use <code>state pull</code> for backups and versioning for history</dd></dl>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"You split one big Terraform project into two. How do you move resources between them without downtime?" In the new project add <code>import</code> blocks (chapter 11) for the objects; in the old project add <code>removed</code> blocks with <code>destroy = false</code>. Apply the new one, then the old one. Nothing is recreated. (The older way is <code>terraform state mv -state-out=…</code> between local copies.)</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Adoption</div><h2>Importing what was clicked by hand</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The classic <code>terraform import ADDRESS ID</code> command, EC2 and S3 examples</li><li>Import blocks (Terraform 1.5+), reviewed in a plan</li><li>Generating the resource code, and the real mess it can produce</li><li>Importing by identity (1.12+), many at once with <code>for_each</code> (1.7+), and into modules</li><li>When to import, and its limits</li></ul></div>
+  <div class="watchrow"><a class="watch" href="debugging-testing-upgrades.html">Video import demo · Debugging &amp; upgrades lesson</a><a class="watch" href="https://jhooq.com/terraform-import-resource/">Read · jhooq · terraform import</a></div>
+
+  <p>Chapter 1 showed that Terraform ignores anything not in its state. <b>Import</b> fixes that: it takes an object that already exists in the cloud and records it in the state under an address of your choice. The course video has its own import demo (an EC2 instance created by hand in the console, imported, then its code rewritten); it is covered in the <a href="debugging-testing-upgrades.html">debugging, testing &amp; upgrades lesson</a>. This chapter follows the import article's EC2, S3 and module examples, plus the modern import blocks.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Import flow: an object created in the console has an ID; you write a resource block; an import (command or block) reads the object by ID and writes it into the state under the address; then plan compares code with state and must report no changes">
+      <defs><marker id="st-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="180" height="70" rx="10" class="d-box"/><text x="110" y="58" text-anchor="middle" class="d-tb">made by hand</text><text x="110" y="80" text-anchor="middle" class="d-tm">i-789e655e04651bf70</text>
+      <rect x="20" y="190" width="180" height="70" rx="10" class="d-box"/><text x="110" y="218" text-anchor="middle" class="d-tb">your code</text><text x="110" y="240" text-anchor="middle" class="d-tm">aws_instance.legacy</text>
+      <rect x="260" y="105" width="180" height="90" rx="12" class="d-soft"/><text x="350" y="135" text-anchor="middle" class="d-tb">import</text><text x="350" y="157" text-anchor="middle" class="d-ts">read object by ID,</text><text x="350" y="175" text-anchor="middle" class="d-ts">record it at the address</text>
+      <line x1="200" y1="72" x2="256" y2="124" class="d-line" marker-end="url(#st-ar4)"/><text x="214" y="112" class="d-tm">ID</text>
+      <line x1="200" y1="220" x2="256" y2="178" class="d-line" marker-end="url(#st-ar4)"/><text x="232" y="230" class="d-tm">address</text>
+      <rect x="500" y="40" width="180" height="70" rx="10" class="d-soft"/><text x="590" y="68" text-anchor="middle" class="d-tb">state</text><text x="590" y="90" text-anchor="middle" class="d-tm">legacy → i-789e…</text>
+      <line x1="440" y1="134" x2="530" y2="112" class="d-hue" marker-end="url(#st-ar4)"/>
+      <rect x="500" y="190" width="180" height="70" rx="10" class="d-box"/><text x="590" y="218" text-anchor="middle" class="d-tb">terraform plan</text><text x="590" y="240" text-anchor="middle" class="d-tm">goal: no changes</text>
+      <line x1="590" y1="110" x2="590" y2="186" class="d-line" marker-end="url(#st-ar4)"/>
+      <path d="M200,252 L330,280 L496,236" class="d-line d-dash" marker-end="url(#st-ar4)"/><text x="350" y="292" text-anchor="middle" class="d-ts">edit code until plan stops proposing changes</text>
+    </svg>
+    <figcaption>Import has two halves. The import itself only writes state. You still have to write code that matches the real object; <code>terraform plan</code> tells you when it does ("No changes", or only "to import").</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The classic command</h3>
+  <p>Syntax: <code>terraform import &lt;RESOURCE_TYPE&gt;.&lt;RESOURCE_NAME&gt; &lt;RESOURCE_ID&gt;</code>. What the ID is depends on the resource type: an instance ID for <code>aws_instance</code>, the bucket name for <code>aws_s3_bucket</code>. Each resource's page in the provider docs has an "Import" section at the bottom saying which ID to use.</p>
+  <p>A correction to the article: the classic command does <b>not</b> write any code for you. You must write the <code>resource</code> block first (it may start almost empty), import, then fill it in.</p>
+  <ol class="steps">
+    <li><b>Find the object.</b> In the EC2 console, note the instance ID (for example <code>i-097f1ec37854d01c2</code>), AMI, type and tags.</li>
+    <li><b>Write a resource block</b> for it. The article starts with an empty <code>resource "aws_instance" "ec2_example" {}</code>; that is enough for the import command, but plan will then complain about missing arguments, so it is quicker to write the obvious ones straight away.</li>
+    <li><b>Import:</b> <code>terraform import aws_instance.ec2_example i-097f1ec37854d01c2</code>.</li>
+    <li><b>Fill in</b> the block using <code>terraform state show aws_instance.ec2_example</code> as your guide.</li>
+    <li><b>Verify:</b> <code>terraform plan</code> must not want to create, replace or change anything.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf (EC2 import)</span>A provider and the code describing an instance someone created by hand.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+resource "aws_instance" "ec2_example" {
+  ami           = "ami-06ce824c157700cd2"
+  instance_type = "t2.micro"
+
+  tags = {
+    Name = "my-test-ec2"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>provider "aws"</dt><dd>the article also sets <code>shared_credentials_files = ["/Users/…/.aws/credentials"]</code>; that is the default location anyway, so you can leave it out</dd><dt>ami, instance_type, tags</dt><dd>copied from the real instance; they must match, or plan will propose changes (a different AMI even forces replacement)</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Import the instance, then try again to see the "already managed" guard.</p>
+    <div class="code"><pre><code>terraform import aws_instance.ec2_example i-097f1ec37854d01c2
+terraform import aws_instance.ec2_example i-097f1ec37854d01c2
+terraform plan</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>import ADDRESS ID</dt><dd>read the instance and store it in state at that address</dd><dt>(second time)</dt><dd>refused: one address can track only one object</dd><dt>plan</dt><dd>the check that your code matches</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>aws_instance.ec2_example: Importing from ID "i-097f1ec37854d01c2"...
+aws_instance.ec2_example: Import prepared!
+  Prepared aws_instance for import
+aws_instance.ec2_example: Refreshing state... [id=i-097f1ec37854d01c2]
+
+Import successful!
+
+The resources that were imported are shown above. These resources are now in
+your Terraform state and will henceforth be managed by Terraform.
+
+Error: Resource already managed by Terraform
+
+Terraform is already managing a remote object for aws_instance.ec2_example. To
+import to this address you must first remove the existing object from the
+state.
+
+No changes. Your infrastructure matches the configuration.</code></pre></div>
+  </div>
+
+  <h3><span class="dot"></span>Importing an S3 bucket (and why to skip the ACL part)</h3>
+  <p>The article imports a bucket <code>test-bucket-1-for-import</code> made in the console, plus an <code>aws_s3_bucket_acl</code> resource for it. Two updates: since April 2023 new buckets have <b>ACLs disabled</b> ("Bucket owner enforced" object ownership), so there is usually no ACL to manage; and if you do manage one, the resource needs an <code>acl</code> (or <code>access_control_policy</code>) argument, not an empty body. A complete, valid version:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · bucket.tf</span>Code for a hand-made bucket, plus an optional ACL resource for old buckets that still use ACLs.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+resource "aws_s3_bucket" "my_test_bucket" {
+  bucket = "test-bucket-1-for-import"
+
+  tags = {
+    name = "test-bucket"
+  }
+}
+
+# only for older buckets that still have ACLs enabled
+resource "aws_s3_bucket_acl" "example" {
+  bucket = aws_s3_bucket.my_test_bucket.id
+  acl    = "private"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_s3_bucket</dt><dd>the bucket itself; its import ID is the bucket name</dd><dt>tags</dt><dd>must match the real tags</dd><dt>aws_s3_bucket_acl</dt><dd>a separate resource for the bucket's ACL (since provider v4 each bucket setting has its own resource)</dd><dt>acl = "private"</dt><dd>a canned ACL; its import ID is then <code>bucket-name,private</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Import both resources and verify.</p>
+    <div class="code"><pre><code>terraform import aws_s3_bucket.my_test_bucket test-bucket-1-for-import
+terraform import aws_s3_bucket_acl.example test-bucket-1-for-import,private
+terraform plan</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>first import</dt><dd>bucket name as ID</dd><dt>second import</dt><dd>the ACL resource's ID is <code>bucket</code>, <code>bucket,owner-account-id</code>, <code>bucket,acl</code> or <code>bucket,owner-account-id,acl</code></dd><dt>plan</dt><dd>should end with "No changes. Your infrastructure matches the configuration."</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Import blocks: the modern way (Terraform 1.5+)</h3>
+  <p>The CLI command changes state immediately, one resource at a time, without a review. Since <b>Terraform 1.5</b> (June 2023) you can write the import in code instead. <code>terraform plan</code> shows it as "will be imported", a pull request can review it, CI can apply it, and many imports happen in one run.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · imports.tf</span>Import a bucket by ID and an EC2 instance by identity, with the code for both.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.12"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+import {
+  to = aws_s3_bucket.clickops
+  id = "tb-clickops-bucket"
+}
+
+import {
+  to = aws_instance.legacy
+  identity = {
+    id = "i-789e655e04651bf70"
+  }
+}
+
+resource "aws_s3_bucket" "clickops" {
+  bucket = "tb-clickops-bucket"
+
+  tags = {
+    team = "web"
+  }
+}
+
+resource "aws_instance" "legacy" {
+  ami           = "ami-0a1b2c3d4e5f67890"
+  instance_type = "t3.micro"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>import { to, id }</dt><dd>"the object with this ID belongs at this address". <code>id</code> is the same string the CLI command takes</dd><dt>identity = { id = … }</dt><dd>Terraform 1.12+ with providers that support <b>resource identity</b>: give the identifying attributes as a map instead of one opaque string. For <code>aws_instance</code> they are <code>id</code> plus optional <code>region</code> and <code>account_id</code>. Use either <code>id</code> or <code>identity</code>, not both</dd><dt>required_version "&gt;= 1.12"</dt><dd>needed because of <code>identity</code>; plain <code>id</code> imports need 1.5+</dd><dt>resource blocks</dt><dd>the code that must match the real objects</dd></dl>
+    <div class="result"><b>Real output of <code>terraform plan</code>, then <code>terraform apply</code>:</b><pre><code>aws_instance.legacy: Preparing import... [identity=account_id=&lt;null&gt;,id=i-789e655e04651bf70,region=&lt;null&gt;]
+aws_s3_bucket.clickops: Preparing import... [id=tb-clickops-bucket]
+  # aws_instance.legacy will be imported
+  # aws_s3_bucket.clickops will be imported
+Plan: 2 to import, 0 to add, 0 to change, 0 to destroy.
+
+aws_instance.legacy: Importing... [identity=account_id=&lt;null&gt;,id=i-789e655e04651bf70,region=&lt;null&gt;]
+aws_instance.legacy: Import complete [identity=account_id=&lt;null&gt;,id=i-789e655e04651bf70,region=&lt;null&gt;]
+aws_s3_bucket.clickops: Importing... [id=tb-clickops-bucket]
+aws_s3_bucket.clickops: Import complete [id=tb-clickops-bucket]
+
+Apply complete! Resources: 2 imported, 0 added, 0 changed, 0 destroyed.</code></pre>After a successful apply you can delete the <code>import</code> blocks (keeping them is harmless).</div>
+  </div>
+
+  <h3><span class="dot"></span>Letting Terraform write the code (and cleaning up after it)</h3>
+  <p>With import blocks you may leave out the <code>resource</code> blocks and ask Terraform to write a draft for you:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Plan the imports and write a draft of the missing resource blocks to a new file.</p>
+    <div class="code"><pre><code>terraform plan -generate-config-out=generated.tf</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-generate-config-out=FILE</dt><dd>for every <code>import</code> block whose target has no resource block, write one into FILE (which must not exist yet)</dd></dl>
+    <div class="result"><b>Real output on 1.17.3 / AWS 6.75.0 (trimmed):</b><pre><code>Warning: Config generation is experimental
+
+Generating configuration during import is currently experimental, and the
+generated configuration format may change in future versions.
+
+Error: Conflicting configuration arguments
+  with aws_instance.legacy, on generated.tf line 1:
+"primary_network_interface": conflicts with associate_public_ip_address
+
+Error: Value for unconfigurable attribute
+  with aws_s3_bucket.clickops, on generated.tf line 1:
+Can't configure a value for "arn": its value will be decided automatically
+based on the result of applying this configuration.
+
+Error: Conflicting configuration arguments
+  with aws_s3_bucket.clickops, on generated.tf line 2:
+"bucket": conflicts with bucket_prefix</code></pre>The file was written (116 lines for two resources) but planning failed.</div>
+  </div>
+  <p>This is normal. The generator copies every attribute it read, including read-only ones (<code>arn</code>, <code>id</code>) and pairs that exclude each other. Treat <code>generated.tf</code> as a draft: delete read-only attributes, remove one side of each conflict, delete arguments that just repeat defaults, replace hard-coded IDs with references, and plan again until it says only "N to import, 0 to add, 0 to change, 0 to destroy". Then move the blocks into your normal files.</p>
+
+  <h3><span class="dot"></span>Many objects at once, and objects inside modules</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File · buckets.tf</span>Import several existing buckets with one import block (Terraform 1.7+).</p>
+    <div class="code"><pre><code>locals {
+  buckets = {
+    logs   = "tb-logs-bucket"
+    assets = "tb-assets-bucket"
+  }
+}
+
+import {
+  for_each = local.buckets
+  to       = aws_s3_bucket.this[each.key]
+  id       = each.value
+}
+
+resource "aws_s3_bucket" "this" {
+  for_each = local.buckets
+  bucket   = each.value
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>locals.buckets</dt><dd>a map: key = name in code, value = real bucket name</dd><dt>import for_each</dt><dd>one import per map entry (added in Terraform 1.7)</dd><dt>to = aws_s3_bucket.this[each.key]</dt><dd>each bucket lands at its own instance address, e.g. <code>aws_s3_bucket.this["logs"]</code></dd><dt>resource for_each</dt><dd>the matching resource, one instance per entry</dd></dl>
+  </div>
+  <p>To import into a <b>module</b>, the address simply includes the module path. The article's module section mixes up module sources: a registry module is written as <code>namespace/name/provider</code> with a separate <code>version</code> argument (not a URL with the version on the end). For example, with the popular community S3 module, which creates its bucket as <code>aws_s3_bucket.this[0]</code>:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · module.tf</span>Adopt an existing bucket into a registry module.</p>
+    <div class="code"><pre><code>module "assets" {
+  source  = "terraform-aws-modules/s3-bucket/aws"
+  version = "~&gt; 5.0"
+
+  bucket = "tb-assets-bucket"
+}
+
+import {
+  to = module.assets.aws_s3_bucket.this[0]
+  id = "tb-assets-bucket"
+}
+
+output "assets_bucket_arn" {
+  value = module.assets.s3_bucket_arn
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>source = "terraform-aws-modules/s3-bucket/aws"</dt><dd>registry address: namespace / module name / provider</dd><dt>version = "~&gt; 5.0"</dt><dd>module version constraint, separate from <code>source</code></dd><dt>bucket</dt><dd>the module's input for the bucket name</dd><dt>to = module.assets.aws_s3_bucket.this[0]</dt><dd>the resource address <i>inside</i> the module (read the module's code or <code>terraform plan</code> output to find it)</dd><dt>output</dt><dd>the module's outputs are read as <code>module.NAME.OUTPUT</code></dd></dl>
+    <p class="result"><b>CLI equivalent:</b> <code>terraform import 'module.assets.aws_s3_bucket.this[0]' tb-assets-bucket</code> (quote the address so the shell leaves the brackets alone).</p>
+  </div>
+
+  <h3><span class="dot"></span>When to import, and its limits</h3>
+  <ul>
+    <li><b>Good uses</b> (from the article): bringing infrastructure built by hand under Terraform; switching a team from manual management to Terraform; recovering after a lost state; splitting or merging projects (with <code>removed</code> blocks on the other side). The article also suggests import for "moving infrastructure between environments", but import never copies anything: it only adopts an existing object into a state.</li>
+    <li><b>It is a one-time step.</b> After importing, all changes go through normal plan/apply.</li>
+    <li><b>Complex estates are hard.</b> Dozens of interdependent resources mean dozens of blocks to write and match. Sometimes recreating cleanly is cheaper.</li>
+    <li><b>No history.</b> Terraform records the object as it is now; nothing about how it got there.</li>
+    <li><b>Outputs help.</b> The article recommends adding <code>output</code> blocks for the attributes you need while reconstructing. In practice <code>terraform state show ADDRESS</code> prints everything at once and is the faster tool.</li>
+  </ul>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Import block or <code>terraform import</code>?" The block: it is planned and reviewed before it touches state, works in CI, can be bulk (<code>for_each</code>), can generate draft config, and is applied atomically with other changes. The CLI command mutates state immediately and only one resource at a time.</p></div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Many states</div><h2>Workspaces and terraform_remote_state</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Each workspace has its own state file: where it lives locally and in S3</li><li>Reading another project's outputs with <code>terraform_remote_state</code></li><li>Why reading a whole state is a security trade-off, and alternatives</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-manage-state/">Read · jhooq · workspaces &amp; remote_state</a></div>
+
+  <p>A <b>workspace</b> is a named, separate state for the same code. You start in a workspace called <code>default</code>. <code>terraform workspace new staging</code> creates an empty state for <code>staging</code>; applying there creates a second, independent copy of everything. (The workspace lesson in this topic goes deeper; here we only care where the state files go.)</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Create, list and switch workspaces.</p>
+    <div class="code"><pre><code>terraform workspace new staging
+terraform workspace list
+terraform workspace select default
+terraform workspace show</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>workspace new NAME</dt><dd>create a workspace with an empty state, and switch to it</dd><dt>workspace list</dt><dd>all workspaces; <code>*</code> marks the current one</dd><dt>workspace select NAME</dt><dd>switch</dd><dt>workspace show</dt><dd>print the current one. Inside code it is <code>terraform.workspace</code></dd></dl>
+    <div class="result"><b>You see (list):</b><pre><code>  default
+* staging</code></pre></div>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Where workspace state files live: locally the default workspace uses terraform.tfstate and others use terraform.tfstate.d/NAME/terraform.tfstate; in S3 the default uses the key and others use env:/NAME/key. A second project reads the network project's outputs through terraform_remote_state">
+      <defs><marker id="st-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="24" class="d-th">LOCAL BACKEND</text>
+      <rect x="20" y="36" width="300" height="110" rx="10" class="d-box"/>
+      <text x="36" y="62" class="d-tm">terraform.tfstate          ← default</text>
+      <text x="36" y="86" class="d-tm">terraform.tfstate.d/</text>
+      <text x="36" y="108" class="d-tm">  dev/terraform.tfstate    ← dev</text>
+      <text x="36" y="130" class="d-tm">  prod/terraform.tfstate   ← prod</text>
+      <text x="370" y="24" class="d-th">S3 BACKEND (key = network/terraform.tfstate)</text>
+      <rect x="370" y="36" width="310" height="110" rx="10" class="d-soft"/>
+      <text x="386" y="66" class="d-tm">network/terraform.tfstate</text><text x="386" y="84" class="d-ts">default workspace</text>
+      <text x="386" y="112" class="d-tm">env:/staging/network/terraform.tfstate</text><text x="386" y="130" class="d-ts">"staging" workspace (prefix env:)</text>
+      <rect x="20" y="190" width="200" height="80" rx="10" class="d-box"/><text x="120" y="218" text-anchor="middle" class="d-tb">network project</text><text x="120" y="240" text-anchor="middle" class="d-tm">output "subnet_id"</text><text x="120" y="258" text-anchor="middle" class="d-ts">writes its state</text>
+      <rect x="480" y="190" width="200" height="80" rx="10" class="d-box"/><text x="580" y="218" text-anchor="middle" class="d-tb">app project</text><text x="580" y="240" text-anchor="middle" class="d-tm">data.terraform_remote_state</text><text x="580" y="258" text-anchor="middle" class="d-ts">reads outputs only</text>
+      <path d="M220,215 L420,215 L436,152" class="d-hue" marker-end="url(#st-ar5)"/><text x="320" y="207" text-anchor="middle" class="d-tm">write</text>
+      <path d="M590,148 L590,186" class="d-hue d-dash" marker-end="url(#st-ar5)"/><text x="600" y="172" class="d-tm">read</text>
+    </svg>
+    <figcaption>Top: every workspace is a separate state file. Locally they live under <code>terraform.tfstate.d/</code>; on S3, non-default workspaces get an <code>env:/NAME/</code> prefix in front of your key. Bottom: one project's outputs can be read by another through the <code>terraform_remote_state</code> data source.</figcaption>
+  </figure>
+  <p>Locking, pull and push work the same in every workspace; each state has its own lock (<code>env:/staging/network/terraform.tfstate.tflock</code>).</p>
+
+  <h3><span class="dot"></span>Reading another project's outputs</h3>
+  <p>A very common split: the network team's project creates the VPC and subnets; the application team's project needs the subnet ID. The <code>terraform_remote_state</code> data source reads the network project's state and exposes its <b>outputs</b>:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · network/outputs.tf (the producer)</span>The value must be declared as an output, or nobody else can read it.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+resource "aws_vpc" "main" {
+  cidr_block = "10.0.0.0/16"
+}
+
+resource "aws_subnet" "app" {
+  vpc_id     = aws_vpc.main.id
+  cidr_block = "10.0.1.0/24"
+}
+
+output "subnet_id" {
+  value = aws_subnet.app.id
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_vpc / aws_subnet</dt><dd>a private network and one subnet inside it</dd><dt>output "subnet_id"</dt><dd>published in this project's state, readable from outside</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File · app/main.tf (the consumer)</span>Read the network project's state from S3 and put a server in its subnet.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+data "terraform_remote_state" "network" {
+  backend = "s3"
+
+  config = {
+    bucket = "tb-terraform-state-demo"
+    key    = "network/terraform.tfstate"
+    region = "eu-central-1"
+  }
+}
+
+resource "aws_instance" "app" {
+  ami           = "ami-0a1b2c3d4e5f67890"
+  instance_type = "t3.micro"
+  subnet_id     = data.terraform_remote_state.network.outputs.subnet_id
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>data "terraform_remote_state"</dt><dd>a built-in data source (no provider needed) that reads another state</dd><dt>backend = "s3"</dt><dd>which backend type the other state uses</dd><dt>config = { … }</dt><dd>the same settings that project has in its backend block</dd><dt>workspace</dt><dd>(optional argument) read a non-default workspace of the other project</dd><dt>.outputs.subnet_id</dt><dd>only outputs are visible, never resources</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File · app/local.tf (local variant)</span>The same, when the other state is a local file (the article's second example).</p>
+    <div class="code"><pre><code>data "terraform_remote_state" "local_state" {
+  backend = "local"
+
+  config = {
+    path = "../network/terraform.tfstate"
+  }
+}
+
+output "network_subnet" {
+  value = data.terraform_remote_state.local_state.outputs.subnet_id
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>backend = "local"</dt><dd>read a state file from disk</dd><dt>path</dt><dd>its location (the article uses an absolute path)</dd></dl>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>To read the outputs, the consumer needs read access to the <b>entire</b> state object, secrets included. In bigger organisations, publish the few values others need somewhere narrower: write them to <b>SSM Parameter Store</b> (<code>aws_ssm_parameter</code>) in the producer and read them with a data source in the consumer, or look the subnet up directly with <code>data "aws_subnet"</code> by tag.</p></div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">Production</div><h2>Production rules, recovery and debugging</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The rules teams actually enforce</li><li>An IAM policy for the state bucket</li><li>Rolling back a broken state with S3 versioning</li><li>A table of the errors you will meet, with fixes</li><li>Debug logging</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-manage-state/">Read · jhooq · errors &amp; best practices</a></div>
+
+  <div class="lstack">
+    <div class="layer" style="--hue:var(--c4)"><span class="ln">1</span><span class="lt"><b>Remote backend from day one</b><span>S3 + <code>use_lockfile</code>, GCS, Azure, or HCP Terraform; local only for experiments</span></span><em>one truth</em></div>
+    <div class="layer" style="--hue:var(--c6)"><span class="ln">2</span><span class="lt"><b>Versioned, encrypted, private bucket</b><span>versioning on, public access blocked, SSE (KMS for sensitive estates)</span></span><em>recoverable</em></div>
+    <div class="layer" style="--hue:var(--c8)"><span class="ln">3</span><span class="lt"><b>Least-privilege access</b><span>only CI and a few admins can write; split state per environment so prod has its own key and permissions</span></span><em>blast radius</em></div>
+    <div class="layer" style="--hue:var(--c10)"><span class="ln">4</span><span class="lt"><b>No state in Git, no hand edits</b><span>use state commands, <code>moved</code>/<code>removed</code>/<code>import</code> blocks</span></span><em>auditable</em></div>
+    <div class="layer" style="--hue:var(--c12)"><span class="ln">5</span><span class="lt"><b>Backup before surgery</b><span><code>state pull &gt; backup</code> before mv, rm, force-unlock, push</span></span><em>undo</em></div>
+    <div class="layer" style="--hue:var(--c2)"><span class="ln">6</span><span class="lt"><b>One Terraform version per project</b><span><code>required_version</code> in code and the same CLI in CI; never <code>state push -force</code> without understanding lineage and serial</span></span><em>no surprises</em></div>
+  </div>
+  <p>The article also recommends using workspaces and modules to keep state manageable. The deeper principle is to keep states <b>small</b>: one state per environment and per layer (network, data, app). A small state plans faster, locks less often, and a mistake breaks less.</p>
+
+  <h3><span class="dot"></span>IAM policy for the state bucket</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File · state-access-policy.json</span>The minimum permissions Terraform needs to use one state key with S3 locking.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListStateBucket",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::tb-terraform-state-demo"
+    },
+    {
+      "Sid": "ReadWriteState",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::tb-terraform-state-demo/dev/terraform.tfstate"
+    },
+    {
+      "Sid": "ManageLockFile",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::tb-terraform-state-demo/dev/terraform.tfstate.tflock"
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>s3:ListBucket on the bucket</dt><dd>needed to check whether the state exists (and to list workspaces)</dd><dt>GetObject, PutObject on the state key</dt><dd>read and write the state itself</dd><dt>Get/Put/DeleteObject on the .tflock key</dt><dd>create, read and remove the lock file</dd><dt>(KMS)</dt><dd>if the bucket uses a customer KMS key, also allow <code>kms:Encrypt</code>, <code>kms:Decrypt</code> and <code>kms:GenerateDataKey</code> on that key</dd><dt>(DynamoDB)</dt><dd>with the older table: <code>dynamodb:GetItem</code>, <code>PutItem</code>, <code>DeleteItem</code> on the table</dd></dl>
+    <p class="result"><b>Attach</b> it with <code>aws iam put-role-policy --role-name terraform-ci --policy-name tf-state --policy-document file://state-access-policy.json</code>. Use <code>dev/*</code> in the resource ARNs to cover a whole environment.</p>
+  </div>
+
+  <h3><span class="dot"></span>Rolling back a broken state</h3>
+  <p>Someone ran a bad <code>state rm</code>, or a pushed file wiped half the resources from state. Because the bucket is versioned, every previous state is still there.</p>
+  <figure class="figure">
+    <svg viewBox="0 0 700 260" role="img" aria-label="Recovery: S3 keeps versions v1 to v5 of terraform.tfstate; v5 is broken; download v4 by version ID, check its serial, push it back with force, then plan must show no changes">
+      <defs><marker id="st-ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="26" class="d-th">S3 OBJECT VERSIONS · dev/terraform.tfstate</text>
+      <rect x="20" y="40" width="100" height="50" rx="8" class="d-box"/><text x="70" y="70" text-anchor="middle" class="d-tm">v1 · s 1</text>
+      <rect x="135" y="40" width="100" height="50" rx="8" class="d-box"/><text x="185" y="70" text-anchor="middle" class="d-tm">v2 · s 2</text>
+      <rect x="250" y="40" width="100" height="50" rx="8" class="d-box"/><text x="300" y="70" text-anchor="middle" class="d-tm">v3 · s 3</text>
+      <rect x="365" y="40" width="100" height="50" rx="8" class="d-soft"/><text x="415" y="70" text-anchor="middle" class="d-tb">v4 · s 4</text>
+      <rect x="480" y="40" width="100" height="50" rx="8" class="d-box"/><text x="530" y="64" text-anchor="middle" class="d-tm">v5 · s 5</text><text x="530" y="82" text-anchor="middle" class="d-ts">broken</text>
+      <line x1="482" y1="42" x2="578" y2="88" class="d-bad"/>
+      <line x1="415" y1="90" x2="415" y2="136" class="d-hue" marker-end="url(#st-ar6)"/><text x="425" y="118" class="d-tm">get-object --version-id</text>
+      <rect x="300" y="140" width="230" height="44" rx="8" class="d-box"/><text x="415" y="167" text-anchor="middle" class="d-tm">restored.tfstate (serial 4)</text>
+      <line x1="530" y1="162" x2="586" y2="162" class="d-hue" marker-end="url(#st-ar6)"/>
+      <rect x="590" y="140" width="90" height="44" rx="8" class="d-soft"/><text x="635" y="167" text-anchor="middle" class="d-tm">push -force</text>
+      <text x="20" y="226" class="d-ts">push -force is needed because 4 &lt; 5 (serial check). It writes a new version v6 with the old content.</text>
+      <text x="20" y="246" class="d-ts">Then terraform plan should show only the changes you expect. Nothing is lost: v5 stays in history too.</text>
+    </svg>
+    <figcaption>S3 versioning turns "we broke the state" into "restore yesterday's version". The force push is a deliberate override of the serial check, done with the team informed and nobody else applying.</figcaption>
+  </figure>
+  <div class="term">
+    <p class="does"><span class="tag">Commands · bash + AWS CLI</span>Find old versions, download a good one, check it, push it back.</p>
+    <div class="code"><pre><code>aws s3api list-object-versions \
+  --bucket tb-terraform-state-demo \
+  --prefix dev/terraform.tfstate \
+  --query 'Versions[?Key==`dev/terraform.tfstate`].[VersionId,LastModified,Size]' \
+  --output table
+
+aws s3api get-object \
+  --bucket tb-terraform-state-demo \
+  --key dev/terraform.tfstate \
+  --version-id 3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY \
+  restored.tfstate
+
+grep -E '"(serial|lineage)"' restored.tfstate
+terraform state pull &gt; broken-$(date +%s).tfstate
+terraform state push -force restored.tfstate
+terraform plan</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>list-object-versions --prefix</dt><dd>all stored versions of objects starting with that key (the <code>.tflock</code> object also matches, so the query filters on the exact key)</dd><dt>--query '…'</dt><dd>a JMESPath filter: show version ID, time and size</dd><dt>get-object --version-id ID FILE</dt><dd>download that specific old version into <code>restored.tfstate</code></dd><dt>grep serial/lineage</dt><dd>check it is the same lineage and see its serial</dd><dt>state pull &gt; broken-…</dt><dd>keep a copy of the current, broken state too</dd><dt>state push -force</dt><dd>upload the old version (its serial is lower, so force is required)</dd><dt>terraform plan</dt><dd>review: it should only show differences that happened since that version</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Errors you will meet</h3>
+  <div class="tbl"><table>
+    <tr><th>Message</th><th>What it means</th><th>Fix</th></tr>
+    <tr><td>Backend initialization required / Backend configuration changed</td><td>The backend block differs from what this folder was initialised with</td><td><code>terraform init -migrate-state</code> to move state; <code>-reconfigure</code> to point at a different existing state</td></tr>
+    <tr><td>Error acquiring the state lock (S3 412 PreconditionFailed, or DynamoDB ConditionalCheckFailedException)</td><td>Someone or something holds the lock</td><td>Read Lock Info; wait or <code>-lock-timeout=5m</code>; <code>force-unlock ID</code> only if the holder is dead</td></tr>
+    <tr><td>Error releasing the state lock</td><td>The lock was removed by someone else (force-unlock) or a network failure</td><td>Check nobody else is applying; check the state with <code>plan</code></td></tr>
+    <tr><td>No valid credential sources for S3 Backend found</td><td>No or bad AWS credentials at init</td><td><code>aws sts get-caller-identity</code>; <code>aws configure</code> / SSO login; <code>AWS_PROFILE</code></td></tr>
+    <tr><td>S3 bucket "…" does not exist / NoSuchBucket</td><td>Wrong bucket name, region or account</td><td>Fix the backend block; check <code>aws s3 ls</code> with the same profile</td></tr>
+    <tr><td>state snapshot was created by Terraform v1.x, which is newer than current v1.y</td><td>A newer CLI wrote the state</td><td>Upgrade your Terraform CLI; never edit the state</td></tr>
+    <tr><td>cannot import state with serial N over newer state with serial M</td><td>You are pushing an older copy</td><td>Usually: don't. For a deliberate rollback: <code>push -force</code></td></tr>
+    <tr><td>Resource already managed by Terraform</td><td>That address already tracks an object</td><td>Import to a different address, or <code>state rm</code> first if the old entry is wrong</td></tr>
+    <tr><td>"already exists" (BucketAlreadyOwnedByYou, InvalidGroup.Duplicate…) on apply</td><td>The object exists but isn't in state (lost state, or <code>state rm</code> with the block still present)</td><td>Restore the state from versioning, or <code>import</code> it</td></tr>
+    <tr><td>Plan wants to destroy and recreate after a rename</td><td>Terraform sees a new address</td><td>Add a <code>moved</code> block</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Debugging</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>See exactly which API calls the backend makes.</p>
+    <div class="code"><pre><code>TF_LOG=DEBUG terraform init 2&gt; init-debug.log
+grep -iE 'error|denied|PreconditionFailed|NoSuchKey' init-debug.log | head
+TF_LOG_PATH=./tf.log TF_LOG=TRACE terraform plan</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>TF_LOG=DEBUG</dt><dd>turn on detailed logging for one command (levels: TRACE, DEBUG, INFO, WARN, ERROR)</dd><dt>2&gt; init-debug.log</dt><dd>logs go to standard error; save them to a file</dd><dt>grep -iE …</dt><dd>search the log for the interesting failures</dd><dt>TF_LOG_PATH</dt><dd>write the log to a file instead of the terminal</dd></dl>
+    <p class="result"><b>Careful:</b> debug logs can contain secrets and tokens. Don't paste them into public issues without cleaning them.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Your state file was deleted. What do you do?" First, stop all applies. Restore from S3 versioning (that's why it's on). If there is no backup, recreate the code-to-ID mapping with <code>import</code> blocks (generate draft config if the estate is large) until <code>plan</code> shows no changes. Never just run <code>apply</code>: it would try to create everything again.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the two video segments and every section of the seven articles, in order, and where this page explains it. Tap a time or a section name to open the original there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>1 video segment · 18 min · 7 articles</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Terraform Associate course · Chapter 7: Terraform state files</b><small>Rahul Wagh · 2:13:15–2:31:15 of 5:25:40</small></span></summary>
+    <div class="vbody">
+      <p>A slide-and-terminal walkthrough. The presenter shows that Terraform, not the user, creates <code>terraform.tfstate</code> on apply; runs init, plan, apply and destroy on a one-instance project to watch the file appear, fill with metadata and shrink; enables a commented-out <code>backend "s3"</code> block, hits "Backend initialization required", re-inits and finds the state in the bucket under the key; explains why teams need one shared copy; and demonstrates <code>terraform state pull</code> while warning against <code>state push</code>.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>The state is created by Terraform on the first apply and updated by every apply/destroy; think "recorder" or "black box".</li><li>Local state lives in your project folder and is shared with nobody.</li><li>The S3 backend needs an existing bucket, a key (think: folder + file name) and the region.</li><li>Changing the backend requires <code>terraform init</code> again.</li><li>Teams need a single remote copy; <code>state pull</code> prints it, <code>state push</code> can wipe colleagues' changes.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=7995">2:13:15</a></td><td>Topics: what state is, how to use and manage it, best practices, local vs remote, demo of pushing local state to S3 (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8036">2:13:56</a></td><td>Link to earlier sessions (skipped). "Do we create the state file?" Diagram with init, plan, apply (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8061">2:14:21</a></td><td>Terraform creates the state, holding resource metadata, in your local workspace (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8088">2:14:48</a></td><td>State written alongside the project, then changes applied to AWS, Google Cloud or Azure (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8113">2:15:13</a></td><td>This happens in the background; on to a demo (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8139">2:15:39</a></td><td>The GitHub project: provider with region and access/secret key variables (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8164">2:16:04</a></td><td>main.tf creates one t2.micro EC2 instance; only main.tf and variable.tf; fresh project (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8189">2:16:29</a></td><td>Open the terminal, go into the project, shorten the prompt with <code>export PS1</code> (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8217">2:16:57</a></td><td><code>terraform init</code> downloads dependencies (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8244">2:17:24</a></td><td>The AWS provider is downloaded into <code>.terraform</code>; still no state file (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8271">2:17:51</a></td><td><code>terraform plan</code>: 1 to add (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8298">2:18:18</a></td><td><code>terraform apply</code>, yes; instance started; the state file now exists (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8324">2:18:44</a></td><td>Inside the state: metadata matching main.tf, the AMI, the instance in eu-central-1 (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8350">2:19:10</a></td><td>Kept locally, not shared, hence "local state" (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8378">2:19:38</a></td><td><code>terraform destroy</code> also updates the state: a recorder or black box (<a href="#ch1">ch 1</a>, <a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8404">2:20:04</a></td><td>First apply creates it in a fresh project; later commands update it (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8429">2:20:29</a></td><td>Destroy updates the meta information; every step is recorded (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8455">2:20:55</a></td><td>Instance destroyed; open the state again to verify (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8482">2:21:22</a></td><td>The file has shrunk: the instance information is gone (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8509">2:21:49</a></td><td>Updated on every activity. Next: store the same file in S3 (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8536">2:22:16</a></td><td>Store state in S3 via the Terraform script, nothing manual except the bucket (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8561">2:22:41</a></td><td>Enable the commented-out remote section: backend s3 (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8587">2:23:07</a></td><td>terraform block → backend "s3" → bucket name → key (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8613">2:23:33</a></td><td>The key is like a directory holding the state file; region (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8639">2:23:59</a></td><td>Region eu-central-1; the bucket must be created before apply (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8665">2:24:25</a></td><td>Bucket already created in his account; the name must match (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8690">2:24:50</a></td><td>Console: search S3, orange Create bucket button (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8717">2:25:17</a></td><td><code>terraform apply</code> → "Backend initialization required"; re-run init (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8744">2:25:44</a></td><td>Plan: 1 to add; apply, yes; open the local state (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8770">2:26:10</a></td><td>The local file did not change, because state is remote now; refresh the bucket (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8798">2:26:38</a></td><td>The key "folder" and terraform.tfstate inside it (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8826">2:27:06</a></td><td>Why remote: many developers on one project; a messed-up state blocks everyone (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8851">2:27:31</a></td><td>You can't have two state files; you need one copy (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8879">2:27:59</a></td><td>S3 is well supported; sharing state keeps everyone in sync (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8905">2:28:25</a></td><td>Back from days off: <code>terraform state pull</code> (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8931">2:28:51</a></td><td>Compared to <code>git pull</code> / SVN update (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8959">2:29:19</a></td><td>Demo: state pull prints the remote state with the instance (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=8984">2:29:44</a></td><td>Copy the AMI from the output and find it in main.tf (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=9009">2:30:09</a></td><td><code>terraform state push</code> exists but is not good practice (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=9035">2:30:35</a></td><td>Push can destroy teammates' changes; not recommended (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=9061">2:31:01</a></td><td>Pointer to the written guide (the state article); end of the chapter</td></tr>
+      </table></div>
+    </div>
+  </details>
+
+
+  <details class="vdet" style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Terraform State File Explained: terraform.tfstate, Remote State on S3, Locking, Pull and Push</b><small>jhooq · article · ~19 min</small></span></summary>
+    <div class="vbody">
+      <p>The main written reference: what state is and does, its metadata fields, caching, <code>terraform_remote_state</code>, local versus remote storage, pull/push with lineage and serial, locking, a full S3 migration with <code>use_lockfile</code>, workspaces and the five most common errors.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Three jobs: mapping, dependency tracking, caching.</li><li>Since 1.10 the S3 backend locks natively; <code>dynamodb_table</code> is deprecated since 1.11.</li><li>Version, encrypt and block public access on the state bucket; back up before surgery.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-manage-state/">1. What is the state file</a></td><td>Recorder; plain JSON; local vs remote; "local only for experiments"</td><td><a href="#ch1">1</a>, <a href="#ch2">2</a></td></tr>
+        <tr><td>2. Purpose</td><td>Validate against state, unique IDs; mapping, dependency, performance</td><td><a href="#ch1">1</a></td></tr>
+        <tr><td>3. Metadata</td><td>Manual S3 bucket survives destroy; version/terraform_version/serial/lineage</td><td><a href="#ch1">1</a>, <a href="#ch3">3</a></td></tr>
+        <tr><td>4. Performance and caching</td><td>plan's add/change/destroy; <code>-refresh=false</code></td><td><a href="#ch3">3</a></td></tr>
+        <tr><td>5. terraform_remote_state</td><td>S3 and local examples; outputs only; whole-state access risk; SSM alternative</td><td><a href="#ch12">12</a></td></tr>
+        <tr><td>6.1 Storage</td><td>backend local, backend s3 with use_lockfile, other backends, cloud block</td><td><a href="#ch4">4</a>, <a href="#ch5">5</a></td></tr>
+        <tr><td>6.2 Pull/push</td><td>pull, backup, push, lineage/serial guards, -force; state list/show/mv/rm</td><td><a href="#ch9">9</a>, <a href="#ch10">10</a></td></tr>
+        <tr><td>6.3 Locking</td><td>412 lock error, -lock=false, -lock-timeout, force-unlock risk</td><td><a href="#ch6">6</a></td></tr>
+        <tr><td>7. S3 step by step</td><td>CLI bucket, versioning, public block; backend block; migrate-state; verify; dynamodb_table deprecated</td><td><a href="#ch5">5</a>, <a href="#ch7">7</a></td></tr>
+        <tr><td>8. Workspaces</td><td>terraform.tfstate.d; env:/ prefix in S3</td><td><a href="#ch12">12</a></td></tr>
+        <tr><td>9. Common errors</td><td>Backend changed, .terraform/terraform.tfstate "cloud", lock, newer version, already exists</td><td><a href="#ch3">3</a>, <a href="#ch13">14</a></td></tr>
+        <tr><td>10. Conclusion</td><td>Best-practice list</td><td><a href="#ch13">14</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" style="--hue:var(--c3)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>Terraform state locking using DynamoDB (aws_dynamodb_table)</b><small>jhooq · article · ~7 min</small></span></summary>
+    <div class="vbody">
+      <p>Builds an EC2 project with S3 remote state, adds a DynamoDB lock table (console and Terraform), references it with <code>dynamodb_table</code>, and proves locking by running two applies on the same state.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Partition key must be <code>LockID</code> (string).</li><li>An unanswered apply holds the lock; the second gets ConditionalCheckFailedException.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-state-file-locking/">Intro</a></td><td>Why concurrent updates to remote state need a lock</td><td><a href="#ch6">6</a></td></tr>
+        <tr><td>1. Store state on S3</td><td>Provider, aws_instance, backend s3 (with the table resource in the same file)</td><td><a href="#ch7">7</a></td></tr>
+        <tr><td>2. Create the DynamoDB table</td><td>Console click path, table name, partition key LockID</td><td><a href="#ch7">7</a></td></tr>
+        <tr><td>3. Reference the table</td><td><code>dynamodb_table</code> in the backend; init, plan, apply; LockID in the console</td><td><a href="#ch7">7</a></td></tr>
+        <tr><td>4. A second EC2 with the same state</td><td>Two folders, unanswered apply, lock error</td><td><a href="#ch7">7</a></td></tr>
+        <tr><td>5. Conclusion</td><td>Locking saves time and trouble</td><td><a href="#ch7">7</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" style="--hue:var(--c4)">
+    <summary><span class="vnum">4</span><span class="vtitle"><b>How to fix Terraform Error acquiring the state lock ConditionalCheckFailedException</b><small>jhooq · article · ~3 min</small></span></summary>
+    <div class="vbody">
+      <p>Causes of the DynamoDB lock error (a real concurrent run, a run killed by a network outage, a wrong AWS profile) and four fixes.</p>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-conidtional-check-failed/">1. Root cause</a></td><td>One lock per state; network outage; wrong profile</td><td><a href="#ch7">7</a></td></tr>
+        <tr><td>2. How to fix it</td><td>force-unlock -force ID; -lock=false; kill the process; export AWS_PROFILE</td><td><a href="#ch7">7</a></td></tr>
+        <tr><td>3. Conclusion</td><td>Links to the state and locking articles</td><td>—</td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" style="--hue:var(--c5)">
+    <summary><span class="vnum">5</span><span class="vtitle"><b>How to fix error configuring S3 Backend: no valid credential sources found</b><small>jhooq · article · ~2 min</small></span></summary>
+    <div class="vbody">
+      <p>Three fixes for the init-time credential error: reconfigure the AWS CLI, check provider keys, pass keys with <code>-backend-config</code>. This page corrects the claim that Terraform calls the AWS CLI (both share the SDK's credential chain) and notes that provider keys don't reach the backend.</p>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-error-config-s3/">1. Reconfigure the AWS CLI</a></td><td><code>aws configure</code> with correct keys and region</td><td><a href="#ch8">8</a></td></tr>
+        <tr><td>2. Keys in the Terraform manifest</td><td>provider block region/access_key/secret_key</td><td><a href="#ch8">8</a></td></tr>
+        <tr><td>3. -backend-config</td><td>access key, secret key, region at init</td><td><a href="#ch8">8</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" style="--hue:var(--c6)">
+    <summary><span class="vnum">6</span><span class="vtitle"><b>Why you should not store the Terraform state file in Git</b><small>jhooq · article · ~5 min</small></span></summary>
+    <div class="vbody">
+      <p>Ten reasons to use a backend instead of Git, backend blocks for GCS, S3 and Azure, and migrating a committed state with <code>state push</code>.</p>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-do-not-store-tfstate-in-git/">Intro</a></td><td>State holds sensitive data; use a remote backend</td><td><a href="#ch4">4</a></td></tr>
+        <tr><td>Top 10 reasons</td><td>Security, collaboration, versioning, recovery, reliability, ease, central management, performance, scalability, flexibility</td><td><a href="#ch4">4</a></td></tr>
+        <tr><td>Migrate from Git</td><td>gcs (bucket, prefix), s3 (bucket, key), azurerm (account, container, key, resource group); <code>state push</code></td><td><a href="#ch4">4</a>, <a href="#ch9">9</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" style="--hue:var(--c7)">
+    <summary><span class="vnum">7</span><span class="vtitle"><b>How to remove a resource from Terraform state</b><small>jhooq · article · ~4 min</small></span></summary>
+    <div class="vbody">
+      <p>Using <code>state list</code> and <code>state rm</code> for one or many resources, S3 and EC2 examples, <code>-backup</code> and <code>-state</code>. This page corrects the claim that a following apply removes the resource (it creates a duplicate if the block remains) and adds the <code>removed</code> block.</p>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-remove-resource-from-state/">1. A single resource</a></td><td>state list, state rm; rm doesn't destroy</td><td><a href="#ch10">10</a></td></tr>
+        <tr><td>2. Multiple resources</td><td>grep substitution; cut + xargs</td><td><a href="#ch10">10</a></td></tr>
+        <tr><td>3. S3 bucket / EC2</td><td><code>state rm aws_s3_bucket.…</code>, <code>aws_instance.…</code></td><td><a href="#ch10">10</a></td></tr>
+        <tr><td>4. -backup</td><td>Save a copy before removing</td><td><a href="#ch10">10</a></td></tr>
+        <tr><td>5. -state</td><td>Operate on another state file</td><td><a href="#ch10">10</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" style="--hue:var(--c8)">
+    <summary><span class="vnum">8</span><span class="vtitle"><b>How to import an existing resource using terraform import</b><small>jhooq · article · ~8 min</small></span></summary>
+    <div class="vbody">
+      <p>Import syntax, EC2 and S3 (with ACL) examples, modules, when to import, drawbacks, and using outputs to reconstruct code. This page corrects that the CLI writes code (it doesn't), the empty ACL resource and the module source format, and adds import blocks, generated config, identity and <code>for_each</code> imports.</p>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-import-resource/">Syntax</a></td><td><code>terraform import TYPE.NAME ID</code>; S3 example</td><td><a href="#ch11">11</a></td></tr>
+        <tr><td>Import EC2</td><td>Empty block, import by instance ID, fill in, verify with plan</td><td><a href="#ch11">11</a></td></tr>
+        <tr><td>Import S3 bucket</td><td>Bucket + aws_s3_bucket_acl, two imports, "No changes"</td><td><a href="#ch11">11</a></td></tr>
+        <tr><td>Import a module</td><td>Local and registry sources, outputs, <code>module.x.aws_s3_bucket.y</code> address</td><td><a href="#ch11">11</a></td></tr>
+        <tr><td>When to import</td><td>Adopt existing, move environments, switch from manual</td><td><a href="#ch11">11</a></td></tr>
+        <tr><td>Drawbacks</td><td>One-time, complex estates, no history</td><td><a href="#ch11">11</a></td></tr>
+        <tr><td>Use outputs</td><td>Outputs help reconstruct the block</td><td><a href="#ch11">11</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Address</dt><dd>The name of a resource in code and state, e.g. <code>aws_instance.web</code> or <code>module.assets.aws_s3_bucket.this[0]</code>.</dd>
+    <dt>Backend</dt><dd>Where Terraform stores state: <code>local</code> (default), <code>s3</code>, <code>gcs</code>, <code>azurerm</code>, <code>kubernetes</code>, or HCP Terraform via the <code>cloud</code> block.</dd>
+    <dt>Bootstrap project</dt><dd>A small separate project (often with local state) that creates the state bucket and lock table.</dd>
+    <dt>ClickOps</dt><dd>Creating infrastructure by clicking in a web console instead of with code.</dd>
+    <dt>Conditional write</dt><dd>A write that succeeds only if a condition holds (e.g. "object doesn't exist yet"). The basis of both S3 and DynamoDB locking.</dd>
+    <dt>Drift</dt><dd>A difference between the real cloud and what the state records, usually from manual changes.</dd>
+    <dt>DynamoDB lock table</dt><dd>The older S3-backend locking method: a table with partition key <code>LockID</code>. Deprecated since Terraform 1.11.</dd>
+    <dt>Ephemeral value</dt><dd>A value that exists during a run but is never written to state or plan files (Terraform 1.10+).</dd>
+    <dt>force-unlock</dt><dd>Command that deletes a lock someone else holds. For dead runs only.</dd>
+    <dt>HCP Terraform</dt><dd>HashiCorp's hosted service for state and runs, formerly called Terraform Cloud.</dd>
+    <dt>Identity (resource identity)</dt><dd>The set of attributes that uniquely identify a real object (e.g. instance ID + region), stored in state and usable in import blocks (Terraform 1.12+).</dd>
+    <dt>Import</dt><dd>Recording an existing cloud object in state under an address. CLI command or <code>import</code> block (1.5+).</dd>
+    <dt>Key (S3)</dt><dd>The object name inside a bucket, e.g. <code>dev/terraform.tfstate</code>. Slashes look like folders in the console.</dd>
+    <dt>Lineage</dt><dd>A random ID given to a state when it is first created; different lineage = different infrastructure.</dd>
+    <dt>Local state</dt><dd>State stored as <code>terraform.tfstate</code> in the project folder on one machine.</dd>
+    <dt>Lock</dt><dd>A marker that one run is using the state; others are refused until it is released.</dd>
+    <dt>Lock file (.tflock)</dt><dd>The S3 object <code>&lt;key&gt;.tflock</code> used by <code>use_lockfile = true</code>. Not the same as <code>.terraform.lock.hcl</code>, which pins provider versions.</dd>
+    <dt>Metadata</dt><dd>Data about your infrastructure: IDs, attributes, dependencies, as stored in state.</dd>
+    <dt>moved block</dt><dd>Code that tells Terraform an address was renamed, so it doesn't destroy and recreate (1.1+).</dd>
+    <dt>Partial configuration</dt><dd>A backend block with some settings left out and supplied with <code>-backend-config</code> at init.</dd>
+    <dt>Refresh</dt><dd>Reading the real attributes of every resource in state from the cloud. Done by plan unless <code>-refresh=false</code>.</dd>
+    <dt>Remote state</dt><dd>State stored in shared storage (a backend) so a team and CI use one copy.</dd>
+    <dt>removed block</dt><dd>Code that tells Terraform to stop managing a resource, optionally without destroying it (1.7+).</dd>
+    <dt>Serial</dt><dd>A counter in the state that goes up with every write; Terraform refuses to push a lower serial.</dd>
+    <dt>State</dt><dd>Terraform's record of which real objects belong to which code addresses, with their attributes.</dd>
+    <dt>terraform_remote_state</dt><dd>A data source that reads another state's outputs.</dd>
+    <dt>use_lockfile</dt><dd>S3 backend setting that enables native locking with a <code>.tflock</code> object (1.10+, recommended from 1.11).</dd>
+    <dt>Versioning (S3)</dt><dd>Bucket setting that keeps every past version of every object, so old states can be restored.</dd>
+    <dt>Workspace</dt><dd>A named, separate state for the same code (<code>default</code>, <code>staging</code>…).</dd>
+    <dt>Write-only argument</dt><dd>A resource argument sent to the cloud but never stored in state, e.g. <code>password_wo</code> (Terraform 1.11+).</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Which command first creates terraform.tfstate in a fresh project: init, plan or apply?</summary><div><p><code>terraform apply</code>. <code>init</code> creates <code>.terraform/</code> and the lock file; <code>plan</code> only computes changes. After the first apply, every apply and destroy rewrites the state.</p></div></details>
+  <details class="q"><summary>A colleague created an S3 bucket in the console. You run terraform destroy. What happens to the bucket, and why?</summary><div><p>Nothing. Terraform only destroys what is recorded in its state, and the bucket isn't. To manage it, import it.</p></div></details>
+  <details class="q"><summary>Name the three jobs of the state file.</summary><div><p>Mapping code addresses to real IDs; remembering dependencies (for delete order); caching attributes for performance.</p></div></details>
+  <details class="q"><summary>What command moves an existing local state into a newly added S3 backend, and what does it ask?</summary><div><p><code>terraform init -migrate-state</code>. It asks "Do you want to copy existing state to the new backend?"; answer yes.</p></div></details>
+  <details class="q"><summary>Why can't you write bucket = var.state_bucket in a backend block, and what do you do instead?</summary><div><p>The backend is configured before variables are evaluated. Leave the value out (partial configuration) and pass it with <code>terraform init -backend-config=backend-dev.hcl</code> or <code>-backend-config="bucket=…"</code>.</p></div></details>
+  <details class="q"><summary>How does use_lockfile = true lock, and what HTTP status does the loser get?</summary><div><p>Terraform creates <code>&lt;key&gt;.tflock</code> with a conditional PUT (If-None-Match: *). Only one writer can create it; the other gets 412 Precondition Failed and "Error acquiring the state lock". The object is deleted when the run ends.</p></div></details>
+  <details class="q"><summary>A CI job was killed mid-apply and now everyone gets a lock error. What exactly would you run, and what do you check first?</summary><div><p>Check the Lock Info (Who, Created) and confirm in CI that the job is really dead; take <code>terraform state pull &gt; backup.tfstate</code>; then <code>terraform force-unlock &lt;ID&gt;</code> with the ID from the error.</p></div></details>
+  <details class="q"><summary>You get "no valid credential sources for S3 Backend found" at init, but the provider block has keys. Why, and what's the first command to run?</summary><div><p>The backend is set up before the provider and doesn't use provider keys. Run <code>aws sts get-caller-identity</code> to see whether your environment, profile or SSO session gives valid credentials; fix with <code>aws configure</code>, <code>aws sso login</code> or <code>AWS_PROFILE</code>.</p></div></details>
+  <details class="q"><summary>You run terraform state rm aws_instance.web and then terraform apply without changing code. What happens?</summary><div><p>Terraform plans to <b>create</b> a new instance ("1 to add"), because it no longer knows the old one exists. Remove the block too, or use a <code>removed</code> block with <code>destroy = false</code>.</p></div></details>
+  <details class="q"><summary>You renamed aws_instance.ec2_example to aws_instance.web and plan wants to replace the server. What do you add?</summary><div><p>A <code>moved { from = aws_instance.ec2_example  to = aws_instance.web }</code> block (or run <code>terraform state mv</code>). Plan then shows "has moved to" and 0 changes.</p></div></details>
+  <details class="q"><summary>Write the import block for an existing bucket named logs-2026 into aws_s3_bucket.logs, and the command that drafts its code.</summary><div><p><code>import { to = aws_s3_bucket.logs  id = "logs-2026" }</code>, then <code>terraform plan -generate-config-out=generated.tf</code>. Clean the draft (remove read-only and conflicting attributes) until plan shows only "1 to import".</p></div></details>
+  <details class="q"><summary>terraform state push old.tfstate fails with "cannot import state with serial 3 over newer state with serial 9". What does it mean and when is -force acceptable?</summary><div><p>Your file is older than the remote state. Pushing it would erase six writes. <code>-force</code> is acceptable only for a deliberate rollback to a known-good version, with the team informed, a backup of the current state taken and nobody applying.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/OHzZ7KuioMA">HashiCorp Terraform Associate Certification Course (003) - Full Course | Pass Exam</a><small>Rahul Wagh · YouTube · part 2:13:15–2:31:15 · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-manage-state/">Terraform State File Explained: terraform.tfstate, Remote State on S3, Locking, Pull and Push</a><small>jhooq · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-state-file-locking/">Terraform state locking using DynamoDB (aws_dynamodb_table)</a><small>jhooq · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-conidtional-check-failed/">How to fix Terraform Error acquiring the state lock ConditionalCheckFailedException</a><small>jhooq · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-error-config-s3/">How to fix error configuring S3 Backend no valid credential sources found</a><small>jhooq · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-do-not-store-tfstate-in-git/">Why you should not store the Terraform state file in a Git repository</a><small>jhooq · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-remove-resource-from-state/">How to remove a resource from Terraform state</a><small>jhooq · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-import-resource/">How to import an existing resource using terraform import</a><small>jhooq · article · a source of this page</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/state">State</a><small>Terraform docs · purpose, format, sensitive data</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/backend/s3">Backend type: s3</a><small>Terraform docs · use_lockfile, dynamodb_table deprecation, endpoints, IAM permissions</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/state/locking">State locking</a><small>Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/cli/commands/force-unlock">Command: force-unlock</a><small>Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/cli/commands/state/push">Command: state push</a><small>Terraform docs · lineage and serial checks</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/cli/commands/state/rm">Command: state rm</a><small>Terraform docs · -dry-run, -backup, -state</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/modules/develop/refactoring">Refactoring (moved blocks)</a><small>Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/resources/syntax#removing-resources">Removing resources (removed blocks)</a><small>Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/import">Import</a><small>Terraform docs · import blocks, for_each, identity</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/import/generating-configuration">Generating configuration</a><small>Terraform docs · -generate-config-out (experimental)</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/state/remote-state-data">The terraform_remote_state data source</a><small>Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/state/workspaces">Workspaces</a><small>Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/resources/ephemeral/write-only">Write-only arguments</a><small>Terraform docs · Terraform 1.11+</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/backend#partial-configuration">Backend partial configuration</a><small>Terraform docs</small></li>
+    <li><a href="https://github.com/hashicorp/terraform/blob/main/CHANGELOG.md">Terraform CHANGELOG</a><small>HashiCorp · release notes for 1.10, 1.11, 1.12 and later</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html">Preventing object overwrites with conditional writes</a><small>Amazon S3 user guide · the mechanism behind use_lockfile</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/about-object-ownership.html">Controlling ownership of objects and disabling ACLs</a><small>Amazon S3 user guide · ACLs disabled by default since April 2023</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket_acl">aws_s3_bucket_acl</a><small>AWS provider docs · import ID formats</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs#authentication-and-configuration">AWS provider: authentication and configuration</a><small>AWS provider docs · credential order</small></li>
+    <li><a href="https://registry.terraform.io/modules/terraform-aws-modules/s3-bucket/aws/latest">terraform-aws-modules/s3-bucket</a><small>Terraform Registry · module used in the module import example</small></li>
+    <li><a href="https://docs.localstack.cloud/aws/integrations/infrastructure-as-code/terraform/">Terraform with LocalStack</a><small>LocalStack docs · how the outputs on this page were produced</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="loops-dynamic-blocks.html"><small>← Previous</small><b>count, for_each, for &amp; dynamic blocks</b></a>
+  <a class="next" href="provisioners-userdata-templates.html"><small>Next →</small><b>Provisioners, null_resource, user_data &amp; templates</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the video and articles listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

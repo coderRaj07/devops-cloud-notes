@@ -1,0 +1,1552 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>EBS volumes &amp; Spot instances · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Amazon EBS and EC2 Spot for complete beginners: volume types (gp3, gp2, io2, io1), creating and attaching a volume, lsblk, fdisk, mkfs, mount and fstab, growing a volume, snapshots and restoring them on another instance, then Spot instances with a launch template, a Spot Fleet with attribute-based instance types, mixing Spot with On-Demand behind an Application Load Balancer, and handling interruptions. Every console click-path also as AWS CLI commands.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c9)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 8 · AWS Core Services</a><span>/</span>EBS volumes &amp; Spot instances</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 8 · Lesson 9</div>
+  <h1>Disks, snapshots and <em>Spot</em></h1>
+  <p class="lede">A server in the cloud needs a disk, and that disk is a separate thing you can create, plug in, grow, copy and move. This lesson builds one from nothing: you create an EBS volume, attach it to a Linux server, format and mount it, make it bigger, back it up with a snapshot and open that backup on a second server. Then it turns to saving money: Spot instances are spare AWS servers sold at up to 90% off, with one catch, AWS can take them back with two minutes' warning. You launch four of them with a launch template and a Spot Fleet, put two normal On-Demand servers next to them behind one load balancer, and watch the site stay up when the Spot servers disappear. Every console click-path is also given as AWS CLI commands.</p>
+  <div class="meta"><span class="prio rec">Recommended</span><span class="chip">12 chapters</span><span class="chip">~95 min read</span><span class="chip">no experience needed</span><span class="chip">6 diagrams</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/4dscVzCaXCU?t=10876"><img src="https://i.ytimg.com/vi/4dscVzCaXCU/hqdefault.jpg" alt="" loading="lazy"><span><b>AWS EC2 Full Course | From Beginner to Expert | Deploy Real-Time Projects on AWS</b><small>Rahul Wagh · 5:53:35 · this page uses 3:01:16 – 4:13:14 (course chapters 9 "EC2 EBS Volume" and 10 "EC2 Spot Instances")</small></span></a>
+    <a class="source" href="https://youtu.be/b6oPVrDvV8E"><img src="https://i.ytimg.com/vi/b6oPVrDvV8E/hqdefault.jpg" alt="" loading="lazy"><span><b>Master EC2 Spot Instances: Ultimate Guide to Massive Savings - Part 21</b><small>Rahul Wagh · 38:50 · alternate source: AWS Solution Architect playlist, the same Spot recording as course chapter 10 (3:35:06 – 4:13:14)</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>What an EBS volume is</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Volume types: gp3, gp2, io2, io1</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Launch a server and look at its disk</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Create and attach a volume</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Format, mount and keep it mounted</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Make a volume bigger</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Snapshots: back up and restore</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Spot instances: the idea</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>A launch template for Spot</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Request a Spot Fleet</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Spot + On-Demand behind one ALB</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Interruptions and production rules</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The idea</div><h2>What an EBS volume is, and why it lives apart from the server</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What "block storage" means in plain words</li><li>The root volume every server gets, and extra volumes you add</li><li>The one rule that trips everyone: a volume lives in one Availability Zone</li><li>EBS next to instance store, S3 and EFS</li><li>The four things the video demonstrates</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=10876">Rahul Wagh · 3:01:16</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=10917">Rahul Wagh · 3:01:57 · what is EBS</a></div>
+
+  <p>An <b>EC2 instance</b> is a virtual computer you rent from AWS (the lessons <a href="ec2-launch.html">Launching EC2</a> and <a href="ec2-userdata-sg-templates.html">User data, security groups &amp; launch templates</a> built them). Like any computer it needs a disk to hold the operating system, programs and files. On AWS that disk is usually an <b>EBS volume</b>. EBS stands for <b>Elastic Block Store</b>.</p>
+  <p>"Block" means the disk is handed to the server as a raw row of numbered blocks, exactly like a brand-new hard drive. The server's operating system decides what to write where. It has to put a <b>file system</b> on it first (a filing scheme such as XFS or ext4), and then it can store files. That is different from <b>object storage</b> such as S3, where you upload whole files over the web and never see blocks.</p>
+
+  <div class="story"><p>Think of an EBS volume as an external USB drive. You can buy one (create), plug it into a laptop (attach), format it, copy files to it, unplug it and plug it into another laptop. The laptop can break and the drive keeps your files. There is one odd rule: the cable only reaches laptops <b>in the same room</b>. In AWS the "room" is an <b>Availability Zone</b>. To carry the files to another room, you take a photo of the whole drive (a <b>snapshot</b>) and make a new drive from the photo there.</p></div>
+
+  <h3><span class="dot"></span>Root volume and extra volumes</h3>
+  <p>Every instance you launch gets a <b>root volume</b>: the disk the operating system boots from. In the video it is the default <b>8 GiB gp3</b> volume of an Ubuntu server. When the server runs out of space, or you want data kept separately from the operating system, you add more volumes. The video calls these "additional storage or disk space we assign to our EC2 instance".</p>
+  <ul>
+    <li>The EBS volume is <b>network-attached</b>. It is not physically inside the server. It sits on AWS storage hardware in the same Availability Zone and reaches the server over a fast network. That is why you can detach it and attach it somewhere else.</li>
+    <li>It is <b>persistent</b>: stopping the server does not erase it. Whether <i>terminating</i> the server erases it depends on the flag <b>DeleteOnTermination</b>. By default the root volume has it set to <code>true</code> (it is deleted with the server) and volumes you attach later have it <code>false</code> (they survive).</li>
+    <li>It is <b>replicated inside its Availability Zone</b>, so one failed disk in AWS's hardware does not lose your data. It is <i>not</i> copied to other zones. Snapshots are how you protect against losing a whole zone.</li>
+    <li>You pay for the <b>size you provision</b> (GiB per month), whether the disk is full or empty, and for gp3/io1/io2 also for extra performance you ask for.</li>
+  </ul>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Inside one region there are two Availability Zones. In zone a an EC2 instance is attached over the network to a root volume and a data volume. A snapshot of the data volume goes to regional storage backed by S3. From the snapshot a new volume is created in zone b and attached to a second instance.">
+      <defs><marker id="es-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="10" width="680" height="310" rx="14" class="d-box"/>
+      <text x="26" y="34" class="d-th">REGION eu-north-1</text>
+      <rect x="26" y="46" width="300" height="190" rx="12" class="d-box"/>
+      <text x="40" y="68" class="d-th">AZ eu-north-1a</text>
+      <rect x="40" y="80" width="120" height="56" rx="10" class="d-soft"/>
+      <text x="100" y="104" text-anchor="middle" class="d-tb">EC2 #1</text>
+      <text x="100" y="124" text-anchor="middle" class="d-ts">t3.micro</text>
+      <rect x="196" y="76" width="116" height="44" rx="8" class="d-box"/>
+      <text x="254" y="96" text-anchor="middle" class="d-t">root 8 GiB</text>
+      <text x="254" y="112" text-anchor="middle" class="d-ts">gp3, boots OS</text>
+      <rect x="196" y="140" width="116" height="44" rx="8" class="d-soft"/>
+      <text x="254" y="160" text-anchor="middle" class="d-t">data 100 GiB</text>
+      <text x="254" y="176" text-anchor="middle" class="d-ts">gp3, /myebsvol</text>
+      <line x1="160" y1="100" x2="194" y2="98" class="d-line" marker-end="url(#es-ar1)"/>
+      <line x1="160" y1="120" x2="194" y2="158" class="d-line" marker-end="url(#es-ar1)"/>
+      <text x="40" y="212" class="d-ts">attached over the AWS network,</text>
+      <text x="40" y="228" class="d-ts">only to instances in this zone</text>
+      <rect x="374" y="46" width="300" height="190" rx="12" class="d-box"/>
+      <text x="388" y="68" class="d-th">AZ eu-north-1b</text>
+      <rect x="388" y="140" width="116" height="44" rx="8" class="d-soft"/>
+      <text x="446" y="160" text-anchor="middle" class="d-t">new volume</text>
+      <text x="446" y="176" text-anchor="middle" class="d-ts">from snapshot</text>
+      <rect x="540" y="134" width="120" height="56" rx="10" class="d-soft"/>
+      <text x="600" y="158" text-anchor="middle" class="d-tb">EC2 #2</text>
+      <text x="600" y="178" text-anchor="middle" class="d-ts">same files</text>
+      <line x1="504" y1="162" x2="538" y2="162" class="d-line" marker-end="url(#es-ar1)"/>
+      <rect x="196" y="256" width="308" height="50" rx="10" class="d-soft"/>
+      <text x="350" y="278" text-anchor="middle" class="d-tb">Snapshot (regional, stored in S3)</text>
+      <text x="350" y="296" text-anchor="middle" class="d-ts">point-in-time copy, incremental</text>
+      <line x1="254" y1="186" x2="290" y2="254" class="d-hue" marker-end="url(#es-ar1)"/>
+      <line x1="420" y1="254" x2="446" y2="188" class="d-hue" marker-end="url(#es-ar1)"/>
+      <text x="300" y="250" class="d-tm">create-snapshot</text>
+      <text x="436" y="226" class="d-tm">create-volume</text>
+    </svg>
+    <figcaption>A volume is tied to one Availability Zone and attaches over the network to instances in that zone. A snapshot belongs to the whole region, so it is the bridge to another zone (and, with a copy, to another region).</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>EBS next to the other storage you will meet</h3>
+  <div class="tbl"><table>
+    <tr><th>Storage</th><th>What it is</th><th>Survives a stop?</th><th>Typical use</th></tr>
+    <tr><td><b>EBS volume</b></td><td>Network block disk for one instance (io1/io2 can multi-attach), one AZ</td><td>Yes</td><td>OS disk, databases, app data</td></tr>
+    <tr><td><b>Instance store</b></td><td>Physical disk inside the host, only on some instance types</td><td>No, data is lost on stop or host failure</td><td>Caches, scratch space, temporary data</td></tr>
+    <tr><td><b>S3</b></td><td>Object storage over HTTPS, whole files, regional</td><td>Not tied to a server</td><td>Backups, static files, data lakes (<a href="s3.html">S3 lesson</a>)</td></tr>
+    <tr><td><b>EFS</b></td><td>Shared network file system (NFS) many instances mount at once</td><td>Not tied to a server</td><td>Shared folders across servers</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>What the video does with EBS</h3>
+  <ol class="steps">
+    <li><b>Create</b> an EBS volume and attach it to an EC2 instance (chapters 3–5).</li>
+    <li><b>Increase</b> the capacity of that volume (chapter 6).</li>
+    <li><b>Snapshot</b> the volume and attach a copy to another EC2 instance (chapter 7).</li>
+    <li>Along the way, the Linux <b>commands</b> that make a volume usable: <code>lsblk</code>, <code>fdisk -l</code>, <code>file -s</code>, <code>mkfs</code>, <code>mkdir</code>, <code>mount</code>, <code>df -h</code>.</li>
+  </ol>
+  <div class="note key"><span class="k">Remember this</span><p>An EBS volume is a <b>network disk in one Availability Zone</b>. Attaching it is not enough: Linux sees an empty block device until you put a file system on it and mount it. Snapshots are regional and are how data moves between zones.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Choosing a disk</div><h2>Volume types: gp3, gp2, io2 and io1</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>IOPS and throughput in plain words</li><li>The two families: General Purpose SSD and Provisioned IOPS SSD</li><li>The video's comparison slide, with today's numbers next to it</li><li>Which one to pick, and how to switch gp2 to gp3 without downtime</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=10944">Rahul Wagh · 3:02:24 · types</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=10970">Rahul Wagh · 3:02:50 · gp3 vs gp2</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=11023">Rahul Wagh · 3:03:43 · io2 vs io1</a></div>
+
+  <p>Two numbers describe how fast a disk is:</p>
+  <ul>
+    <li><b>IOPS</b> (input/output operations per second): how many separate reads or writes the disk can do each second. A database doing many small lookups needs many IOPS.</li>
+    <li><b>Throughput</b> (MiB/s): how many bytes per second can flow. Copying big files or streaming logs needs throughput.</li>
+  </ul>
+  <p>A volume hits whichever limit comes first. Many tiny operations run into the IOPS limit; a few huge ones run into the throughput limit.</p>
+  <div class="story"><p>Picture a supermarket. IOPS is how many customers the checkouts can serve per minute. Throughput is how many kilos of shopping pass over the belts per minute. A queue of people each buying one apple is limited by customers per minute; one family buying a month of food is limited by the belt.</p></div>
+
+  <p>The video splits EBS SSD volumes into two categories. <b>General Purpose</b> (<code>gp3</code>, <code>gp2</code>) suits most workloads. <b>Provisioned IOPS</b> (<code>io2</code>, <code>io1</code>) is for "IO intensive" servers with "a lot of transactions", such as busy databases. The slide compared them. AWS has raised several limits since then, so both are shown:</p>
+  <div class="tbl"><table>
+    <tr><th>Type</th><th>Max IOPS / volume</th><th>Max throughput / volume</th><th>Size range</th><th>Notes</th></tr>
+    <tr><td><b>gp3</b></td><td>80,000 (video slide: 16,000)</td><td>2,000 MiB/s (slide: 1,000)</td><td>1 GiB – 64 TiB</td><td>3,000 IOPS and 125 MiB/s included free at any size; buy more separately. Default for new volumes.</td></tr>
+    <tr><td><b>gp2</b></td><td>16,000</td><td>250 MiB/s</td><td>1 GiB – 16 TiB</td><td>Older. IOPS grow with size (3 IOPS per GiB, minimum 100) with burst credits for small volumes.</td></tr>
+    <tr><td><b>io2</b> (Block Express)</td><td>256,000</td><td>4,000 MiB/s</td><td>4 GiB – 64 TiB</td><td>99.999% durability, sub-millisecond latency, multi-attach. You pay per provisioned IOPS too.</td></tr>
+    <tr><td><b>io1</b></td><td>64,000</td><td>1,000 MiB/s</td><td>4 GiB – 16 TiB</td><td>Older Provisioned IOPS type; io2 is better at a similar price.</td></tr>
+    <tr><td>st1 / sc1 (HDD)</td><td>500 / 250</td><td>500 / 250 MiB/s</td><td>125 GiB – 16 TiB</td><td>Not in the video. Cheap spinning disks for big sequential data; cannot be a boot volume.</td></tr>
+  </table></div>
+  <p>The video's slide also listed an I/O size next to the IOPS (64 KB for gp3, 16 KB for gp2). The practical lesson is the one the speaker draws: <b>gp3 beats gp2</b> (higher limits and about 20% cheaper per GiB), and <b>io2 beats io1</b> (four times the IOPS, four times the throughput). io2/io1 "provide better performance than gp3 and gp2, but there will be pricing associated". His advice: a moderate application stays on gp3; a resource- or transaction-intensive one moves to io2.</p>
+  <div class="note careful"><span class="k">Numbers change</span><p>The limits above are from the AWS EBS volume types page at the time of writing (gp3 limits were raised in 2025). Prices are per Region; as a rough guide in us-east-1 gp3 is about $0.08 per GiB-month and gp2 about $0.10. Always check the <a href="https://aws.amazon.com/ebs/pricing/">EBS pricing page</a> for your Region.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Switch an existing gp2 volume to gp3 while it stays attached and in use. No downtime, no reformat.</p>
+    <div class="code"><pre><code>aws ec2 modify-volume \
+  --volume-id vol-0123456789abcdef0 \
+  --volume-type gp3 \
+  --iops 3000 \
+  --throughput 125</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws ec2 modify-volume</dt><dd>change type, size or performance of a volume in place (Elastic Volumes)</dd><dt>--volume-id</dt><dd>which volume; IDs start with <code>vol-</code></dd><dt>--volume-type gp3</dt><dd>the new type</dd><dt>--iops 3000</dt><dd>gp3 baseline; anything above 3,000 is billed extra</dd><dt>--throughput 125</dt><dd>gp3 baseline in MiB/s; up to 2,000 is possible</dd></dl>
+    <p class="result"><b>You'll see</b> JSON with <code>"ModificationState": "modifying"</code>, <code>"TargetVolumeType": "gp3"</code>. It moves to <code>optimizing</code> and then <code>completed</code>; the volume is usable the whole time.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"gp2 or gp3 for a new 200 GiB volume?" gp3: gp2 at 200 GiB gives only 600 IOPS baseline (3 × 200) while gp3 gives 3,000 IOPS and 125 MiB/s at any size, and costs less. gp2 only makes sense on old templates nobody has updated.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Demo, part 1</div><h2>Launch a server and look at its disk</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The console click-path for the demo instance</li><li>The same thing with the AWS CLI: key pair, security group, <code>run-instances</code></li><li>SSH in, and read <code>lsblk</code> line by line</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=11100">Rahul Wagh · 3:05:00 · launch</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=11286">Rahul Wagh · 3:08:06 · connect</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=11338">Rahul Wagh · 3:08:58 · lsblk</a></div>
+
+  <p>The plan on the video's diagram: first an EC2 instance, then an EBS volume, then attach the volume to the instance. The instance comes first.</p>
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>In the AWS console search box type <b>EC2</b> and open it. Click <b>Launch instances</b>.</li>
+    <li><b>Name</b>: <code>ec2-one-ebs-demo</code> (the video's "ec2 one EBS demo").</li>
+    <li><b>Application and OS Images</b>: choose <b>Ubuntu</b> (the default Ubuntu Server LTS image).</li>
+    <li><b>Instance type</b>: keep <code>t3.micro</code>.</li>
+    <li><b>Key pair</b>: <b>Create new key pair</b>, name <code>ebs</code>, click <b>Create key pair</b>. AWS keeps the <b>public key</b> and puts it on the instance; your browser downloads the <b>private key</b> (<code>ebs.pem</code>) to your laptop.</li>
+    <li><b>Network settings → Edit</b>: pick your VPC (the video uses <code>aws-demo-vpc</code>) and a <b>public subnet</b>. No VPC of your own? Use the <b>default VPC</b> and any default subnet in the dropdowns.</li>
+    <li><b>Auto-assign public IP</b>: <b>Enable</b>, so you can SSH in to mount and view the volume.</li>
+    <li><b>Security group</b>: allow <b>SSH on port 22</b>.</li>
+    <li><b>Configure storage</b>: look at the default <b>1 × 8 GiB gp3</b> root volume. This is attached to every instance. It is <i>not</i> the extra EBS volume we will create.</li>
+    <li>Click <b>Launch instance</b> and wait a couple of minutes for <b>Running</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <p>The CLI needs credentials set up first (lesson <a href="aws-account-cli.html">Your AWS account: CLI &amp; profiles</a>). These commands use AWS CLI v2 and the Region <code>eu-north-1</code> like the video; change it to yours.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the key pair, a security group that allows SSH only from your own IP, and launch an Ubuntu 24.04 <code>t3.micro</code> with an 8 GiB gp3 root disk.</p>
+    <div class="code"><pre><code>export AWS_REGION=eu-north-1
+VPC_ID=vpc-0aaa1111bbbb2222c        # your VPC (or the default VPC)
+SUBNET_ID=subnet-0ccc3333dddd4444e  # a public subnet in that VPC
+
+# 1. key pair: AWS keeps the public half, we save the private half
+aws ec2 create-key-pair --key-name ebs --key-type ed25519 \
+  --query KeyMaterial --output text &gt; ebs.pem
+chmod 400 ebs.pem
+
+# 2. security group: SSH from my IP only
+SG_ID=$(aws ec2 create-security-group --group-name ebs-demo-ssh \
+  --description "SSH for EBS demo" --vpc-id "$VPC_ID" \
+  --query GroupId --output text)
+MY_IP=$(curl -s https://checkip.amazonaws.com)
+aws ec2 authorize-security-group-ingress --group-id "$SG_ID" \
+  --protocol tcp --port 22 --cidr "$MY_IP/32"
+
+# 3. launch the instance
+aws ec2 run-instances \
+  --image-id resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
+  --instance-type t3.micro \
+  --key-name ebs \
+  --subnet-id "$SUBNET_ID" \
+  --security-group-ids "$SG_ID" \
+  --associate-public-ip-address \
+  --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":8,"VolumeType":"gp3","DeleteOnTermination":true}}]' \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=ec2-one-ebs-demo}]' \
+  --query 'Instances[0].InstanceId' --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>export AWS_REGION</dt><dd>every following <code>aws</code> command uses this Region</dd><dt>create-key-pair --key-type ed25519</dt><dd>a modern SSH key; <code>--query KeyMaterial --output text</code> prints only the private key, which we save to <code>ebs.pem</code></dd><dt>chmod 400</dt><dd>make the key readable only by you; SSH refuses keys that others can read</dd><dt>create-security-group</dt><dd>a firewall for the instance, inside the VPC; <code>--query GroupId</code> keeps only the new <code>sg-</code> ID</dd><dt>checkip.amazonaws.com</dt><dd>an AWS service that replies with your public IP</dd><dt>authorize-security-group-ingress</dt><dd>add an inbound rule: TCP 22 from <code>your-ip/32</code> (exactly one address)</dd><dt>--image-id resolve:ssm:…</dt><dd>look up the current Ubuntu 24.04 AMI ID for this Region from Canonical's public parameter, instead of pasting an ID that differs per Region</dd><dt>--instance-type t3.micro</dt><dd>2 vCPU, 1 GiB memory</dd><dt>--associate-public-ip-address</dt><dd>the console's "Auto-assign public IP: Enable"</dd><dt>--block-device-mappings</dt><dd>root disk settings: <code>/dev/sda1</code> is the root device name on Ubuntu AMIs, 8 GiB, gp3, deleted with the instance</dd><dt>--tag-specifications</dt><dd>the Name tag you see in the console</dd><dt>--query 'Instances[0].InstanceId'</dt><dd>print only the new <code>i-</code> ID</dd></dl>
+    <p class="result"><b>You'll see</b> one line such as <code>i-0f1e2d3c4b5a69788</code>. Run <code>aws ec2 wait instance-running --instance-ids i-0f1e…</code> to block until it is up.</p>
+  </div>
+
+  <h3><span class="dot"></span>Connect and list the disks</h3>
+  <p>In the console select the instance, click <b>Connect → SSH client</b> and copy the example command. In the terminal, go to the folder where the private key was downloaded, paste it, and type <code>yes</code> when asked to trust the host.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>SSH into the instance, then list every block device (disk) it can see.</p>
+    <div class="code"><pre><code>ssh -i ebs.pem ubuntu@13.48.10.20      # your instance's public IP or DNS name
+lsblk</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ssh</dt><dd>open a secure remote shell</dd><dt>-i ebs.pem</dt><dd>prove who you are with this private key</dd><dt>ubuntu@</dt><dd>the default user on Ubuntu AMIs (<code>ec2-user</code> on Amazon Linux)</dd><dt>lsblk</dt><dd>"list block devices": every disk and partition, its size and where it is mounted</dd></dl>
+    <div class="code"><pre><code>NAME         MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS
+nvme0n1      259:0    0    8G  0 disk
+├─nvme0n1p1  259:1    0    7G  0 part /
+├─nvme0n1p14 259:2    0    4M  0 part
+├─nvme0n1p15 259:3    0  106M  0 part /boot/efi
+└─nvme0n1p16 259:4    0  913M  0 part /boot</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> one disk, 8G, the root volume created at launch (<code>TYPE disk</code>), split into partitions (<code>part</code>) with <code>/</code> mounted on the first. The video's point: "there is only one volume, which is 8 gigs, the default one". After we attach a volume we run the same command and expect a second disk.</p>
+  </div>
+  <div class="note tip"><span class="k">Why "nvme"?</span><p>On modern <b>Nitro</b> instance types (t3, m5, c6g and newer) EBS volumes appear to Linux as <b>NVMe</b> devices: <code>/dev/nvme0n1</code>, <code>/dev/nvme1n1</code>… even if the console shows <code>/dev/sda1</code> or <code>/dev/sdk</code>. On older Xen types (t2, m4) they appear as <code>/dev/xvda</code>, <code>/dev/xvdk</code>. Chapter 4 shows how to tell which NVMe device is which volume.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Demo, part 2</div><h2>Create a volume and attach it, in the right zone</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Elastic Block Store → Volumes → Create volume, field by field</li><li>The Availability Zone rule, and how to check it properly</li><li>Attach volume and the device name (<code>/dev/sdf</code> to <code>/dev/sdp</code>)</li><li>CLI: <code>create-volume</code>, <code>wait</code>, <code>attach-volume</code>, <code>describe-volumes</code></li><li>Matching the NVMe device to the volume ID</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=11365">Rahul Wagh · 3:09:25 · create volume</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=11419">Rahul Wagh · 3:10:19 · same zone</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=11552">Rahul Wagh · 3:12:32 · attach</a></div>
+
+  <h3><span class="dot"></span>Console click-path: create</h3>
+  <ol class="steps">
+    <li>Console home → search <b>EC2</b> → left menu <b>Elastic Block Store → Volumes</b>. You already see one 8 GiB volume: the root volume of the instance you just launched.</li>
+    <li>Click <b>Create volume</b>.</li>
+    <li><b>Volume type</b>: the dropdown offers gp3, gp2, io1, io2 (and the HDD types). Keep <b>gp3</b>.</li>
+    <li><b>Size</b>: keep the default <b>100 GiB</b>. Keep the default IOPS (3000) and throughput (125).</li>
+    <li><b>Availability Zone</b>: choose <b>the same zone as your instance</b>, for example <code>eu-north-1a</code>. A volume in another zone cannot be attached.</li>
+    <li><b>Snapshot ID</b>: leave empty for now (chapter 7 uses it).</li>
+    <li>Click <b>Create volume</b>, then refresh. Edit the <b>Name</b>: <code>ebs1-100gb</code> ("a sortable name so I can identify my volume"). Save.</li>
+    <li>Wait until <b>Volume state</b> is <b>Available</b>: created, but not attached to anything yet.</li>
+  </ol>
+  <p>The video checks the location by opening the instance and finding <code>eu-north-1</code> in its host name. That confirms the <b>Region</b>; the attach rule is stricter, it is the <b>Availability Zone</b> (<code>eu-north-1a</code>, <code>-1b</code>, <code>-1c</code>). The instance's <b>Details</b> tab shows it as "Availability Zone". If the Attach dialog does not list your instance, a zone mismatch is the reason.</p>
+
+  <h3><span class="dot"></span>Console click-path: attach</h3>
+  <ol class="steps">
+    <li>Select the volume <code>ebs1-100gb</code> → <b>Actions → Attach volume</b>.</li>
+    <li><b>Instance</b>: open the dropdown and pick <code>ec2-one-ebs-demo</code>.</li>
+    <li><b>Device name</b>: choose a name such as <code>/dev/sdk</code>. The dialog's hint says to use <code>/dev/sdf</code> through <code>/dev/sdp</code> for data volumes. The video picks <code>k</code>, "just very optional".</li>
+    <li>Click <b>Attach volume</b>. The state becomes <b>In-use</b>; the status check shows "insufficient data" for a short while, then OK.</li>
+  </ol>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Find the instance's zone, create a 100 GiB gp3 volume there, wait until it's ready, then attach it as <code>/dev/sdk</code>.</p>
+    <div class="code"><pre><code>INSTANCE_ID=i-0f1e2d3c4b5a69788
+
+AZ=$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" \
+  --query 'Reservations[0].Instances[0].Placement.AvailabilityZone' --output text)
+echo "$AZ"                                    # eu-north-1a
+
+VOL_ID=$(aws ec2 create-volume \
+  --availability-zone "$AZ" \
+  --volume-type gp3 --size 100 \
+  --tag-specifications 'ResourceType=volume,Tags=[{Key=Name,Value=ebs1-100gb}]' \
+  --query VolumeId --output text)
+
+aws ec2 wait volume-available --volume-ids "$VOL_ID"
+
+aws ec2 attach-volume --volume-id "$VOL_ID" \
+  --instance-id "$INSTANCE_ID" --device /dev/sdk
+
+aws ec2 wait volume-in-use --volume-ids "$VOL_ID"
+aws ec2 describe-volumes --volume-ids "$VOL_ID" \
+  --query 'Volumes[0].{State:State,Size:Size,Type:VolumeType,AZ:AvailabilityZone,Attached:Attachments[0].State,Device:Attachments[0].Device}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>describe-instances … Placement.AvailabilityZone</dt><dd>read the instance's zone so the volume is created in the same one</dd><dt>create-volume</dt><dd>make a new, empty EBS volume</dd><dt>--availability-zone</dt><dd>required; a volume always lives in exactly one zone</dd><dt>--volume-type gp3 --size 100</dt><dd>type and size in GiB (gp3 gets 3,000 IOPS / 125 MiB/s by default)</dd><dt>--tag-specifications</dt><dd>sets the Name tag at creation time</dd><dt>wait volume-available</dt><dd>poll every 15 s until the state is <code>available</code></dd><dt>attach-volume</dt><dd>connect the volume to the instance</dd><dt>--device /dev/sdk</dt><dd>the name the instance is told; on Nitro it still shows up as <code>/dev/nvmeXn1</code></dd><dt>wait volume-in-use</dt><dd>block until the attachment finished</dd><dt>describe-volumes --query</dt><dd>show just the interesting fields as a small JSON object</dd></dl>
+    <div class="code"><pre><code>{
+    "State": "in-use",
+    "Size": 100,
+    "Type": "gp3",
+    "AZ": "eu-north-1a",
+    "Attached": "attached",
+    "Device": "/dev/sdk"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the volume is attached. If <code>attach-volume</code> fails with <code>InvalidVolume.ZoneMismatch</code>, the volume and instance are in different zones.</p>
+  </div>
+
+  <h3><span class="dot"></span>See it from inside the server</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>Run <code>lsblk</code> again, this time also printing each disk's serial number, which on EBS is the volume ID.</p>
+    <div class="code"><pre><code>lsblk -o NAME,SIZE,TYPE,MOUNTPOINTS,SERIAL</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-o</dt><dd>choose the output columns</dd><dt>SERIAL</dt><dd>for EBS NVMe devices this is the volume ID without the dash, e.g. <code>vol0a1b2c3d4e5f60718</code></dd></dl>
+    <div class="code"><pre><code>NAME          SIZE TYPE MOUNTPOINTS SERIAL
+nvme0n1         8G disk             vol0123456789abcdef1
+├─nvme0n1p1     7G part /
+├─nvme0n1p14    4M part
+├─nvme0n1p15  106M part /boot/efi
+└─nvme0n1p16  913M part /boot
+nvme1n1       100G disk             vol0a1b2c3d4e5f60718</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> a second disk, <code>nvme1n1</code>, 100G, with no partitions and no mount point. As the video says, it is "attached but not usable yet". <code>ls -l /<wbr>dev/<wbr>disk/<wbr>by-id/ | grep vol</code> gives the same mapping as stable symlinks.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>NVMe device numbers are given in the order the kernel discovers disks, and can change after a reboot or when you attach several volumes. Never hard-code <code>/dev/nvme1n1</code> in scripts or <code>/etc/fstab</code>; use the file system <b>UUID</b> (chapter 5) or <code>/dev/disk/by-id/…vol…</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Demo, part 3</div><h2>Format, mount, and keep it mounted after a reboot</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The layers between a raw disk and a folder you can save files in</li><li>The video's command sequence: <code>fdisk -l</code>, <code>file -s</code>, <code>mkfs -t xfs</code>, <code>mkdir</code>, <code>mount</code>, <code>ls</code>, <code>df -h</code></li><li>Why 100 GiB shows as 98G free</li><li>Making the mount permanent with <code>/etc/fstab</code> (not in the video, but needed)</li><li>Unmounting and detaching safely</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=11658">Rahul Wagh · 3:14:18 · fdisk</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=11736">Rahul Wagh · 3:15:36 · file -s</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=11789">Rahul Wagh · 3:16:29 · mkfs</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=11868">Rahul Wagh · 3:17:48 · mount</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=11923">Rahul Wagh · 3:18:43 · df -h</a></div>
+
+  <p>A fresh volume is a row of empty blocks. Linux can't store a file on it until two things happen. First a <b>file system</b> is written on it: the table of contents that says which blocks belong to which file. Then it is <b>mounted</b>: attached to a folder in Linux's single directory tree, so that saving into that folder writes to the volume.</p>
+  <div class="story"><p>A new notebook has blank pages (blocks). Before you use it as a diary, you write a contents page and number the pages (the file system). Then you put it on a labelled shelf in your room (the mount point), so everyone knows "the diary is on the shelf called /myebsvol".</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Four layers from bottom to top: the EBS volume, the block device nvme1n1 seen by Linux, the XFS file system created by mkfs, and the mount point folder /myebsvol created by mount. On the right the command that creates each layer, and fstab which repeats the mount at every boot.">
+      <defs><marker id="es-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="30" y="224" width="380" height="50" rx="10" class="d-box"/>
+      <text x="48" y="246" class="d-tb">EBS volume vol-0a1b…  (100 GiB gp3)</text>
+      <text x="48" y="264" class="d-ts">lives in the AZ, reached over the network</text>
+      <rect x="30" y="160" width="380" height="50" rx="10" class="d-box"/>
+      <text x="48" y="182" class="d-tb">Block device /dev/nvme1n1</text>
+      <text x="48" y="200" class="d-ts">raw numbered blocks; file -s says "data"</text>
+      <rect x="30" y="96" width="380" height="50" rx="10" class="d-soft"/>
+      <text x="48" y="118" class="d-tb">File system: XFS (has a UUID)</text>
+      <text x="48" y="136" class="d-ts">file -s now says "SGI XFS filesystem data"</text>
+      <rect x="30" y="32" width="380" height="50" rx="10" class="d-soft"/>
+      <text x="48" y="54" class="d-tb">Mount point /myebsvol</text>
+      <text x="48" y="72" class="d-ts">a normal folder; files saved here go to the volume</text>
+      <line x1="430" y1="249" x2="490" y2="249" class="d-line" marker-end="url(#es-ar2)"/>
+      <text x="500" y="254" class="d-tm">attach-volume</text>
+      <line x1="430" y1="185" x2="490" y2="185" class="d-line" marker-end="url(#es-ar2)"/>
+      <text x="500" y="190" class="d-tm">kernel detects it (lsblk)</text>
+      <line x1="430" y1="121" x2="490" y2="121" class="d-line" marker-end="url(#es-ar2)"/>
+      <text x="500" y="126" class="d-tm">sudo mkfs -t xfs</text>
+      <line x1="430" y1="57" x2="490" y2="57" class="d-line" marker-end="url(#es-ar2)"/>
+      <text x="500" y="52" class="d-tm">sudo mkdir + sudo mount</text>
+      <text x="500" y="70" class="d-tm">/etc/fstab: again at boot</text>
+    </svg>
+    <figcaption>From volume to folder. Attaching gives Linux a block device; <code>mkfs</code> writes a file system (once, it erases the disk); <code>mount</code> connects it to a folder (every boot, which <code>/etc/fstab</code> automates).</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The commands, in the video's order</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Step 1</span>List all disks and their partitions, to find the path of the new 100 GiB disk.</p>
+    <div class="code"><pre><code>sudo fdisk -l</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>sudo</dt><dd>run as the administrator (root); reading raw disks needs it</dd><dt>fdisk -l</dt><dd>"list": print every disk, its size and partition table</dd></dl>
+    <div class="code"><pre><code>Disk /dev/nvme1n1: 100 GiB, 107374182400 bytes, 209715200 sectors
+Disk model: Amazon Elastic Block Store
+Units: sectors of 1 * 512 = 512 bytes
+...
+Disk /dev/nvme0n1: 8 GiB, 8589934592 bytes, 16777216 sectors
+Disk model: Amazon Elastic Block Store
+...
+Device           Start      End  Sectors  Size Type
+/dev/nvme0n1p1 2099200 16777182 14677983    7G Linux filesystem</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> scroll to the 100 GiB entry and copy its path (here <code>/dev/nvme1n1</code>; on older instance types <code>/dev/xvdk</code>). "This path might differ in your case."</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Step 2</span>Ask whether the disk already has a file system.</p>
+    <div class="code"><pre><code>sudo file -s /dev/nvme1n1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>file</dt><dd>guess what kind of data something contains</dd><dt>-s</dt><dd>read a special file (a device) instead of only saying "block special"</dd></dl>
+    <div class="code"><pre><code>/dev/nvme1n1: data</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the answer <code>data</code> means "no file system here", so we must create one. If it printed something like <code>SGI XFS filesystem data</code> or <code>Linux rev 1.<wbr>0 ext4 filesystem data</code>, you must <b>not</b> run <code>mkfs</code>: that would wipe the data.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Step 3</span>Create an XFS file system on the whole disk. This erases anything on it.</p>
+    <div class="code"><pre><code>sudo mkfs -t xfs /dev/nvme1n1
+sudo file -s /dev/nvme1n1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mkfs</dt><dd>"make file system"</dd><dt>-t xfs</dt><dd>type XFS: fast with large files, the default on Amazon Linux and RHEL. <code>ext4</code> is the other common choice (<code>sudo mkfs -t ext4 …</code>)</dd><dt>/dev/nvme1n1</dt><dd>the path copied in step 1</dd><dt>file -s again</dt><dd>confirm the change</dd></dl>
+    <div class="code"><pre><code>meta-data=/dev/nvme1n1           isize=512    agcount=16, agsize=1638400 blks
+         =                       sectsz=512   attr=2, projid32bit=1
+data     =                       bsize=4096   blocks=26214400, imaxpct=25
+log      =internal log           bsize=4096   blocks=16384, version=2
+...
+/dev/nvme1n1: SGI XFS filesystem data (blksz 4096, inosz 512, v2 dirs)</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> "previously the output was only <code>data</code>, now it has changed to XFS". If you get <code>mkfs.xfs: command not found</code>, install the tools with <code>sudo apt-get install -y xfsprogs</code> (Amazon Linux: <code>sudo dnf install -y xfsprogs</code>).</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Step 4</span>Make a folder to be the mount point, mount the volume on it, then look inside and check the free space.</p>
+    <div class="code"><pre><code>sudo mkdir /myebsvol
+sudo mount /dev/nvme1n1 /myebsvol
+ls -lrt /myebsvol
+df -h</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mkdir /myebsvol</dt><dd>create an empty directory at the top of the tree (the video's "my EBS vol")</dd><dt>mount DEVICE DIR</dt><dd>attach the file system on the device to the directory</dd><dt>ls -lrt</dt><dd>long listing, sorted by time, oldest first; empty for now</dd><dt>df -h</dt><dd>"disk free", human-readable sizes, for every mounted file system</dd></dl>
+    <div class="code"><pre><code>Filesystem       Size  Used Avail Use% Mounted on
+/dev/root        6.8G  1.8G  5.0G  27% /
+/dev/nvme0n1p16  881M   76M  744M  10% /boot
+/dev/nvme0n1p15  105M  6.1M   99M   6% /boot/efi
+/dev/nvme1n1     100G  2.0G   98G   2% /myebsvol</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the volume is mounted on <code>/myebsvol</code> with about <b>98G available</b>. The roughly 2 GiB "used" on an empty disk is the file system's own bookkeeping: XFS's journal (the <b>log</b>) and its metadata structures. That is what the video means by "the system consumes some of the disk space".</p>
+  </div>
+
+  <h3><span class="dot"></span>Keep it mounted after a reboot (fstab)</h3>
+  <p>A <code>mount</code> typed by hand lasts until the next reboot. The video stops at the manual mount. On a real server you add a line to <b>/etc/fstab</b> (the "file systems table" Linux reads at boot), using the file system's <b>UUID</b>, a unique ID written by <code>mkfs</code>, so it still works if the device name changes.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>Find the UUID, add an fstab entry, and prove it works without rebooting.</p>
+    <div class="code"><pre><code>sudo blkid /dev/nvme1n1
+# /dev/nvme1n1: UUID="5f3c2a9e-7b1d-4e8a-9c0f-2d6b8a1e4c37" BLOCK_SIZE="512" TYPE="xfs"
+
+sudo cp /etc/fstab /etc/fstab.bak
+echo 'UUID=5f3c2a9e-7b1d-4e8a-9c0f-2d6b8a1e4c37  /myebsvol  xfs  defaults,nofail  0  2' | sudo tee -a /etc/fstab
+
+sudo umount /myebsvol
+sudo mount -a
+findmnt /myebsvol</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>blkid</dt><dd>print a device's UUID and file system type</dd><dt>cp /etc/fstab /etc/fstab.bak</dt><dd>backup first: a broken fstab can stop the server from booting</dd><dt>UUID=…</dt><dd>field 1, what to mount (by UUID, not by <code>/dev/nvme…</code>)</dd><dt>/myebsvol</dt><dd>field 2, where</dd><dt>xfs</dt><dd>field 3, file system type</dd><dt>defaults,nofail</dt><dd>field 4, options; <code>nofail</code> lets the server boot even if the volume is detached. AWS recommends it for every non-root EBS entry</dd><dt>0</dt><dd>field 5, old <code>dump</code> backup flag, always 0</dd><dt>2</dt><dd>field 6, check order at boot for non-root file systems (XFS skips the check anyway)</dd><dt>tee -a</dt><dd>append the line to the root-owned file</dd><dt>umount then mount -a</dt><dd>unmount, then mount everything in fstab; if this errors, fix the line before you reboot</dd><dt>findmnt</dt><dd>show what is mounted on that folder</dd></dl>
+    <div class="code"><pre><code>TARGET    SOURCE       FSTYPE OPTIONS
+/myebsvol /dev/nvme1n1 xfs    rw,relatime,attr2,inode64,logbufs=8,logbsize=32k,noquota</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the mount came back from fstab alone. It will also come back after <code>sudo reboot</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Unmount and detach safely</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal + AWS CLI</span>Stop using the volume inside Linux first, then detach it in AWS.</p>
+    <div class="code"><pre><code># on the instance
+sudo umount /myebsvol          # "target is busy"? run: sudo lsof +f -- /myebsvol
+
+# on your laptop
+aws ec2 detach-volume --volume-id "$VOL_ID"
+aws ec2 wait volume-available --volume-ids "$VOL_ID"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>umount</dt><dd>flush pending writes and disconnect the file system from the folder</dd><dt>lsof +f -- DIR</dt><dd>list processes holding files open there (a shell sitting inside the folder counts)</dd><dt>detach-volume</dt><dd>disconnect the volume from the instance; it returns to <code>available</code></dd></dl>
+    <p class="result"><b>So:</b> the volume is free to attach elsewhere. Detaching a mounted volume without <code>umount</code> risks a corrupted file system; remove its fstab line too, or rely on <code>nofail</code>.</p>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p><b>Attach → check (<code>file -s</code>) → mkfs once → mkdir → mount → fstab by UUID with nofail.</b> Only run <code>mkfs</code> when <code>file -s</code> says <code>data</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Demo, part 4</div><h2>Make a volume bigger (and why you can't make it smaller)</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Modify volume: 100 GiB → 105 GiB, in the console and the CLI</li><li>The states: modifying, optimizing, completed</li><li>The step the video skips: growing the file system so <code>df</code> shows the new space</li><li>Growing a partitioned root volume with <code>growpart</code></li><li>The rules: no shrinking, one change every 6 hours</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=11977">Rahul Wagh · 3:19:37 · increase size</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=12030">Rahul Wagh · 3:20:30 · can't reduce</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=12082">Rahul Wagh · 3:21:22 · 105 GB</a></div>
+
+  <p>EBS volumes are "elastic": you can raise the size, change the type or add performance while the volume is attached and in use. This feature is called <b>Elastic Volumes</b>.</p>
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li><b>EC2 → Elastic Block Store → Volumes</b>, click the volume ID of <code>ebs1-100gb</code>.</li>
+    <li>Click <b>Modify</b>.</li>
+    <li><b>Size</b>: change 100 to <b>105</b>. Click <b>Modify</b>, then confirm with <b>Modify</b> again.</li>
+    <li>The state shows <b>In-use – modifying</b>, then <b>optimizing</b>. After a few minutes it is green again. The new size can be used as soon as it reaches <i>optimizing</i>.</li>
+  </ol>
+  <div class="note careful"><span class="k">You can only grow</span><p>The video's warning: "you can increase the volume but you cannot reduce" it. Shrinking would cut off blocks that may hold data. To get a smaller disk, create a new smaller volume, copy the files over (<code>rsync</code>), and swap. Also: after a modification you must wait at least <b>6 hours</b> (and for the previous one to finish) before modifying the same volume again.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Grow the volume to 105 GiB and watch the modification progress.</p>
+    <div class="code"><pre><code>aws ec2 modify-volume --volume-id "$VOL_ID" --size 105
+
+aws ec2 describe-volumes-modifications --volume-ids "$VOL_ID" \
+  --query 'VolumesModifications[0].{State:ModificationState,From:OriginalSize,To:TargetSize,Progress:Progress}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>modify-volume --size 105</dt><dd>new size in GiB; must be larger than the current size</dd><dt>describe-volumes-modifications</dt><dd>show the running or last modification</dd><dt>ModificationState</dt><dd><code>modifying</code> → <code>optimizing</code> → <code>completed</code> (or <code>failed</code>)</dd><dt>Progress</dt><dd>percent done</dd></dl>
+    <div class="code"><pre><code>{
+    "State": "optimizing",
+    "From": 100,
+    "To": 105,
+    "Progress": 12
+}</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <h3><span class="dot"></span>Inside Linux: the disk grew, the file system didn't</h3>
+  <p>The video runs <code>sudo fdisk -l</code> and sees <b>105 GiB</b>, proving the volume changed. But notice what that checks: the size of the <i>disk</i>. The XFS file system on it was built for 100 GiB and still believes that. <code>df -h</code> would still show 100G total, 98G free. You have to tell the file system to use the new space:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>Confirm the bigger disk, grow the XFS file system to fill it, and check again.</p>
+    <div class="code"><pre><code>lsblk /dev/nvme1n1                 # disk now 105G
+df -h /myebsvol                    # still 100G
+sudo xfs_growfs -d /myebsvol       # XFS: give it the mount point
+df -h /myebsvol                    # now 105G
+
+# if the file system were ext4 instead:
+# sudo resize2fs /dev/nvme1n1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>lsblk DEVICE</dt><dd>the kernel's view of the disk size</dd><dt>df -h DIR</dt><dd>the file system's view</dd><dt>xfs_growfs -d</dt><dd>grow the XFS data section to the maximum the device allows; works while mounted, and needs the mount point</dd><dt>resize2fs</dt><dd>the ext4 equivalent; takes the device path</dd></dl>
+    <div class="code"><pre><code>data blocks changed from 26214400 to 27525120
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/nvme1n1    105G  2.1G  103G   2% /myebsvol</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> both the disk and the file system are 105G. Data is untouched throughout.</p>
+  </div>
+
+  <h3><span class="dot"></span>Growing the root volume</h3>
+  <p>Our data volume has no partitions (we formatted the whole disk). The root volume does: the file system sits inside partition 1. Growing it is three steps: modify the volume, grow the partition, grow the file system.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>After <code>modify-volume</code> on the root volume, stretch partition 1 to the end of the disk, then grow the root file system.</p>
+    <div class="code"><pre><code>sudo growpart /dev/nvme0n1 1        # disk, then partition number (note the space)
+lsblk /dev/nvme0n1                  # nvme0n1p1 is now bigger
+sudo resize2fs /dev/nvme0n1p1       # Ubuntu root is ext4
+# Amazon Linux root is XFS:  sudo xfs_growfs -d /</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>growpart DISK N</dt><dd>from the <code>cloud-guest-utils</code> package (preinstalled on Ubuntu and Amazon Linux); extends partition N into the free space</dd><dt>resize2fs PARTITION</dt><dd>grow the ext4 file system inside the partition</dd><dt>xfs_growfs -d /</dt><dd>same for an XFS root</dd></dl>
+    <p class="result"><b>You'll see</b> <code>CHANGED: partition=<wbr>1 start=<wbr>2099200 old: size=<wbr>14677983 end=<wbr>16777182 new: …</code> and then <code>df -h /</code> shows the extra space.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"We increased an EBS volume but the app still says disk full." Two likely answers: the file system was never grown (<code>xfs_growfs</code> / <code>resize2fs</code>, plus <code>growpart</code> if partitioned), or the modification is still in <code>modifying</code>. Check <code>lsblk</code> (disk), then <code>df -h</code> (file system), then <code>describe-volumes-modifications</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Demo, part 5</div><h2>Snapshots: copy a volume and open it on another server</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a snapshot is: point-in-time, incremental, regional</li><li>The video's experiment: files 1 and 2, a snapshot, then file 3</li><li>Every console step, and the matching CLI commands</li><li>Why the restored volume already has XFS and must not be formatted</li><li>Copy to another Region, automate with Data Lifecycle Manager, first-read slowness</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=12109">Rahul Wagh · 3:21:49 · snapshot idea</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=12510">Rahul Wagh · 3:28:30 · create snapshot</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=12589">Rahul Wagh · 3:29:49 · volume from snapshot</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=12826">Rahul Wagh · 3:33:46 · 1, 2 but not 3</a></div>
+
+  <p>A <b>snapshot</b> is a saved copy of a volume's blocks at one moment, a "backup disk" as the video puts it. AWS stores it in S3 (you don't see it in your buckets) at the <b>Region</b> level, so you can create new volumes from it in <b>any zone</b> of the Region, or copy it to another Region.</p>
+  <ul>
+    <li><b>Point in time.</b> It contains exactly what was on the volume when you started it. Later changes are not in it.</li>
+    <li><b>Incremental.</b> The first snapshot copies every used block. The next one copies only blocks that changed since. You pay for the stored changed data, not for full copies every time. Deleting an old snapshot is safe: blocks still needed by newer ones are kept.</li>
+    <li><b>Crash-consistent.</b> It captures blocks, not what an app still holds in memory. For databases, flush or briefly freeze writes (or use the database's own backup) for a clean copy.</li>
+  </ul>
+  <div class="story"><p>A snapshot is a photo of a whiteboard. After the photo, people keep writing on the board. The photo doesn't change. Print the photo onto a new whiteboard (create a volume from the snapshot) and that board starts with exactly what was in the photo, nothing written afterwards.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Timeline. On the volume of instance 1, files 1 and 2 are written. A snapshot is taken. Then file 3 is written on volume 1. A new volume is created from the snapshot and attached to instance 2, which sees files 1 and 2 but not file 3.">
+      <defs><marker id="es-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="28" class="d-th">EC2 #1 · ebs1 volume (/myebsvol)</text>
+      <line x1="20" y1="66" x2="680" y2="66" class="d-line" marker-end="url(#es-ar3)"/>
+      <text x="680" y="54" text-anchor="end" class="d-ts">time</text>
+      <rect x="40" y="44" width="110" height="44" rx="8" class="d-box"/>
+      <text x="95" y="71" text-anchor="middle" class="d-t">1.txt, 2.txt</text>
+      <rect x="260" y="40" width="130" height="52" rx="10" class="d-soft"/>
+      <text x="325" y="62" text-anchor="middle" class="d-tb">snapshot</text>
+      <text x="325" y="80" text-anchor="middle" class="d-ts">{1, 2} frozen</text>
+      <rect x="500" y="44" width="140" height="44" rx="8" class="d-box"/>
+      <text x="570" y="71" text-anchor="middle" class="d-t">1, 2, 3.txt</text>
+      <line x1="325" y1="94" x2="325" y2="160" class="d-hue" marker-end="url(#es-ar3)"/>
+      <text x="334" y="132" class="d-tm">create-volume --snapshot-id</text>
+      <text x="20" y="150" class="d-th">EC2 #2 · ebs2 volume (/myebs2vol)</text>
+      <rect x="250" y="164" width="150" height="52" rx="10" class="d-soft"/>
+      <text x="325" y="186" text-anchor="middle" class="d-tb">new volume</text>
+      <text x="325" y="204" text-anchor="middle" class="d-ts">already XFS</text>
+      <line x1="402" y1="190" x2="496" y2="190" class="d-line" marker-end="url(#es-ar3)"/>
+      <text x="412" y="182" class="d-tm">attach</text><text x="412" y="212" class="d-tm">+ mount</text>
+      <rect x="500" y="168" width="140" height="44" rx="8" class="d-box"/>
+      <text x="570" y="195" text-anchor="middle" class="d-t">ls → 1, 2 only</text>
+      <rect x="20" y="236" width="660" height="48" rx="10" class="d-box"/>
+      <text x="36" y="258" class="d-t">File 3 was written after the snapshot, so instance 2 never sees it.</text>
+      <text x="36" y="276" class="d-ts">Volume 1 keeps working normally the whole time.</text>
+    </svg>
+    <figcaption>The video's snapshot experiment. The copy holds exactly the blocks that existed when the snapshot started.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Step 1: write two files on the first volume</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal · EC2 #1</span>Go into the mounted volume and create two empty files. The folder is owned by root, so <code>sudo</code> is needed (the video forgets it once and gets "Permission denied").</p>
+    <div class="code"><pre><code>pwd                      # /home/ubuntu
+cd /myebsvol
+sudo touch 1.txt
+sudo touch 2.txt
+ls</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>pwd</dt><dd>print the current folder</dd><dt>cd /myebsvol</dt><dd>move into the mount point</dd><dt>touch</dt><dd>create an empty file (or update its time)</dd></dl>
+    <p class="result"><b>You'll see</b> <code>1.txt  2.txt</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 2: launch a second instance</h3>
+  <ol class="steps">
+    <li><b>EC2 → Instances → Launch instances</b>. Name: <code>ec2-two-ebs-demo</code>.</li>
+    <li><b>Ubuntu</b>, <b>t3.micro</b>, and the <b>same key pair</b> <code>ebs</code> (or a new one).</li>
+    <li><b>Network settings</b>: same VPC and the <b>same subnet</b> (so the same zone), <b>public IP enabled</b>, port 22 allowed. Default 8 GiB root disk.</li>
+    <li><b>Launch instance</b>, refresh until it's running, then <b>Connect → SSH client</b> and copy the command.</li>
+    <li>In the terminal, split the window (the video right-clicks and chooses "split pane vertically"): left is EC2 #1, right is EC2 #2. On the right, <code>cd</code> to the folder with the key (the video's <code>Downloads/aws-demo</code>) and paste the SSH command.</li>
+    <li>Run <code>lsblk</code> on both. EC2 #2 shows only the 8G root disk; EC2 #1 shows 8G and 105G.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Launch the second instance in the same subnet (and therefore the same zone).</p>
+    <div class="code"><pre><code>INSTANCE2_ID=$(aws ec2 run-instances \
+  --image-id resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
+  --instance-type t3.micro --key-name ebs \
+  --subnet-id "$SUBNET_ID" --security-group-ids "$SG_ID" \
+  --associate-public-ip-address \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=ec2-two-ebs-demo}]' \
+  --query 'Instances[0].InstanceId' --output text)
+aws ec2 wait instance-running --instance-ids "$INSTANCE2_ID"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>same --subnet-id</dt><dd>a subnet belongs to one zone, so this guarantees the same zone as the volume we will create</dd><dt>wait instance-running</dt><dd>block until the state is <code>running</code></dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Step 3: create the snapshot</h3>
+  <ol class="steps">
+    <li><b>EC2 → Volumes</b>, select <code>ebs1-100gb</code> → <b>Actions → Create snapshot</b>.</li>
+    <li><b>Description</b>: something you'll recognise, e.g. <code>ebs1-ec2-1-1/2-txt</code> ("from the first EC2 instance, with the 1 and 2 text files").</li>
+    <li>Click <b>Create snapshot</b>. It does not appear on the Volumes page: open <b>Elastic Block Store → Snapshots</b>, refresh until <b>Snapshot status</b> is <b>Completed</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Snapshot the volume and wait for it to finish.</p>
+    <div class="code"><pre><code>SNAP_ID=$(aws ec2 create-snapshot --volume-id "$VOL_ID" \
+  --description "ebs1-ec2-1-1/2-txt" \
+  --tag-specifications 'ResourceType=snapshot,Tags=[{Key=Name,Value=ebs1-files-1-2}]' \
+  --query SnapshotId --output text)
+aws ec2 wait snapshot-completed --snapshot-ids "$SNAP_ID"
+aws ec2 describe-snapshots --snapshot-ids "$SNAP_ID" \
+  --query 'Snapshots[0].[SnapshotId,State,Progress,VolumeSize]' --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-snapshot</dt><dd>start a point-in-time copy; the volume stays in use</dd><dt>--description / tags</dt><dd>labels to find it later</dd><dt>wait snapshot-completed</dt><dd>poll until <code>State</code> is <code>completed</code> (a large first snapshot can take a while)</dd></dl>
+    <p class="result"><b>You'll see</b> <code>snap-0b9c8d7e6f5a4b3c2  completed  100%  105</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 4: create a volume from the snapshot and attach it to EC2 #2</h3>
+  <ol class="steps">
+    <li>On <b>Snapshots</b>, select the snapshot → <b>Actions → Create volume from snapshot</b>.</li>
+    <li>The form is pre-filled like a normal volume: <b>gp3</b>, <b>105 GiB</b> (the snapshot's size; you may go larger, never smaller), default IOPS. <b>Availability Zone</b>: <code>eu-north-1a</code>, where the instances run.</li>
+    <li><b>Add tag</b>: Key <code>Name</code>, Value <code>ebs-from-snapshot-1</code>. Click <b>Create volume</b>. Copy the new volume ID.</li>
+    <li>Go to <b>Volumes</b>, find it (Ctrl+F the ID) and rename it <code>ebs2-105gb-from-snapshot</code>.</li>
+    <li>Select it → <b>Actions → Attach volume</b> → instance <code>ec2-two-ebs-demo</code> (at the bottom of the list), device name <code>/dev/sdk</code> again → <b>Attach volume</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Restore the snapshot into a new gp3 volume in the instance's zone and attach it.</p>
+    <div class="code"><pre><code>VOL2_ID=$(aws ec2 create-volume --snapshot-id "$SNAP_ID" \
+  --availability-zone "$AZ" --volume-type gp3 \
+  --tag-specifications 'ResourceType=volume,Tags=[{Key=Name,Value=ebs2-105gb-from-snapshot}]' \
+  --query VolumeId --output text)
+aws ec2 wait volume-available --volume-ids "$VOL2_ID"
+aws ec2 attach-volume --volume-id "$VOL2_ID" --instance-id "$INSTANCE2_ID" --device /dev/sdk</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--snapshot-id</dt><dd>fill the new volume with the snapshot's blocks; omit <code>--size</code> to get the snapshot's size</dd><dt>--availability-zone "$AZ"</dt><dd>any zone in the Region works; we pick the instance's zone</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Step 5: mount it on EC2 #2, without formatting</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal · EC2 #2</span>Find the disk, check its file system, mount it on a new folder and list the files.</p>
+    <div class="code"><pre><code>lsblk                                   # a new 105G disk, e.g. nvme1n1
+sudo file -s /dev/nvme1n1               # already XFS: do NOT run mkfs
+sudo mkdir /myebs2vol
+sudo mount /dev/nvme1n1 /myebs2vol
+cd /myebs2vol
+ls -lt</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>file -s</dt><dd>prints <code>SGI XFS filesystem data</code>: the file system was created on EC2 #1 before the snapshot, so it came along</dd><dt>mkdir /myebs2vol</dt><dd>the video's "my EBS 2 vol" mount point</dd><dt>mount</dt><dd>same as before</dd></dl>
+    <div class="code"><pre><code>total 0
+-rw-r--r-- 1 root root 0 Dec  5 10:41 2.txt
+-rw-r--r-- 1 root root 0 Dec  5 10:41 1.txt</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> "once you create a snapshot you are just copying the existing state of the volume as it is". Files 1 and 2 arrived on the second server.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 6: prove the copy is frozen</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal</span>Create file 3 on EC2 #1 and compare both sides.</p>
+    <div class="code"><pre><code># EC2 #1 (left pane)
+cd /myebsvol &amp;&amp; sudo touch 3.txt &amp;&amp; ls      # 1.txt 2.txt 3.txt
+
+# EC2 #2 (right pane)
+ls /myebs2vol                               # 1.txt 2.txt</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>&amp;&amp;</dt><dd>run the next command only if the previous one succeeded</dd></dl>
+    <p class="result"><b>So:</b> the original volume carries on; the snapshot copy only has what existed at snapshot time. "You can create multiple snapshots and attach them to your EC2 instances."</p>
+  </div>
+  <div class="note careful"><span class="k">Careful: same instance, duplicate UUID</span><p>Mounting a snapshot copy on the <i>same</i> instance as the original fails for XFS with "wrong fs type… duplicate UUID", because both file systems carry the same UUID. Mount with <code>sudo mount -o nouuid /<wbr>dev/<wbr>nvme2n1 /<wbr>restore</code>, or give the copy a new UUID with <code>sudo xfs_admin -U generate /<wbr>dev/<wbr>nvme2n1</code> (unmounted). Different instances, as in the video, are fine.</p></div>
+
+  <h3><span class="dot"></span>Beyond the video: copying, automating, and first-read speed</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Copy the snapshot to another Region (for disaster recovery), encrypted.</p>
+    <div class="code"><pre><code>aws ec2 copy-snapshot --region eu-west-1 \
+  --source-region eu-north-1 --source-snapshot-id "$SNAP_ID" \
+  --encrypted --description "DR copy of ebs1"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--region eu-west-1</dt><dd>the destination Region (the command runs there)</dd><dt>--source-region / --source-snapshot-id</dt><dd>what to copy</dd><dt>--encrypted</dt><dd>encrypt the copy with the default EBS KMS key of the destination (or pass <code>--kms-key-id</code>)</dd></dl>
+    <p class="result"><b>You'll see</b> <code>{"SnapshotId": "snap-0…"}</code>, the new ID in eu-west-1.</p>
+  </div>
+  <ul>
+    <li><b>Automate backups</b> with <b>Amazon Data Lifecycle Manager</b> (EC2 → Elastic Block Store → Lifecycle Manager): a policy like "every volume tagged <code>Backup=daily</code>, snapshot at 03:00 UTC, keep 7". Or use <b>AWS Backup</b> for a central plan across services.</li>
+    <li><b>First reads are slow.</b> A volume restored from a snapshot loads blocks from S3 lazily, the first time each is read. For a database restore, read the whole disk once first (<code>sudo fio --filename=<wbr>/<wbr>dev/<wbr>nvme1n1 --rw=<wbr>read --bs=<wbr>1M --iodepth=<wbr>32 --ioengine=<wbr>libaio --direct=<wbr>1 --name=<wbr>volume-initialize</code>), or pay for <b>Fast Snapshot Restore</b> on that snapshot.</li>
+    <li><b>Encrypt by default.</b> Turn on "EBS encryption by default" per Region (<code>aws ec2 enable-ebs-encryption-by-default</code>); every new volume and snapshot is then encrypted with KMS at no performance cost.</li>
+    <li><b>Recycle Bin</b> rules can keep deleted snapshots recoverable for a set number of days.</li>
+  </ul>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How do you move an EBS volume to another Availability Zone?" You can't move it. Snapshot it, create a new volume from the snapshot in the target zone, attach it there. For another Region, <code>copy-snapshot</code> first.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Saving money</div><h2>Spot instances: spare servers at a big discount</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What Spot is, how its price works today, and the two-minute catch</li><li>The video's plan: Spot Fleet, then Spot + On-Demand, using a launch template</li><li>The VPC the demo runs in: public and private subnets, internet gateway, route tables</li><li>Spot price history and placement scores from the CLI</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=12905">Rahul Wagh · 3:35:05 · plan</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=12956">Rahul Wagh · 3:35:56 · VPC setup</a><a class="watch" href="https://youtu.be/b6oPVrDvV8E">Part 21 · alternate source</a></div>
+
+  <p>AWS owns huge data centres and must keep spare servers ready for customers who suddenly want more. While those servers sit idle, AWS rents them out cheaply as <b>Spot instances</b>: the same machines as normal (<b>On-Demand</b>) instances, often <b>up to 90% cheaper</b>. The catch: when AWS needs the capacity back, it <b>interrupts</b> your Spot instance with a <b>two-minute warning</b>.</p>
+  <div class="story"><p>Spot is like standby seats on a flight. If the plane has empty seats, you fly for a fraction of the price. If paying passengers turn up, you are asked to leave before take-off. A smart traveller with an important meeting books one normal ticket as a backup.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 290" role="img" aria-label="A bar shows the capacity of one instance type in one zone, called a capacity pool. The left part is used by On-Demand and reserved customers. The right part is spare capacity sold as Spot. When On-Demand demand grows, the spare part shrinks and some Spot instances are interrupted with a two-minute warning.">
+      <defs><marker id="es-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="28" class="d-th">CAPACITY POOL = one instance type in one AZ (e.g. m5.large in eu-central-1a)</text>
+      <text x="20" y="62" class="d-tb">Quiet hour</text>
+      <rect x="140" y="44" width="300" height="32" rx="6" class="d-box"/>
+      <text x="290" y="65" text-anchor="middle" class="d-t">On-Demand / reserved in use</text>
+      <rect x="440" y="44" width="240" height="32" rx="6" class="d-soft"/>
+      <text x="560" y="65" text-anchor="middle" class="d-tb">spare → sold as Spot</text>
+      <text x="20" y="132" class="d-tb">Busy hour</text>
+      <rect x="140" y="114" width="440" height="32" rx="6" class="d-box"/>
+      <text x="360" y="135" text-anchor="middle" class="d-t">On-Demand demand grew</text>
+      <rect x="580" y="114" width="100" height="32" rx="6" class="d-soft"/>
+      <text x="630" y="135" text-anchor="middle" class="d-tb">Spot</text>
+      <line x1="510" y1="80" x2="510" y2="110" class="d-bad" marker-end="url(#es-ar4)"/>
+      <text x="520" y="100" class="d-tm">reclaimed</text>
+      <rect x="20" y="170" width="660" height="104" rx="10" class="d-box"/>
+      <text x="36" y="194" class="d-tb">What that means for you</text>
+      <text x="36" y="216" class="d-t">• Price moves slowly with long-term supply and demand per pool (no bidding since 2017).</text>
+      <text x="36" y="238" class="d-t">• Interruptions happen when EC2 needs the pool back: 2-minute warning, then stop/terminate.</text>
+      <text x="36" y="260" class="d-t">• Using many pools (types × zones) makes losing all your Spot at once unlikely.</text>
+    </svg>
+    <figcaption>Spot is the unused part of each capacity pool. Your instance is interrupted when that part shrinks, not because a stranger outbid you.</figcaption>
+  </figure>
+
+  <p>The video describes Spot as "a bid game": you bid for instances, and you lose them if someone pays more. That was how Spot worked <b>before November 2017</b>. Today there is no bidding. AWS sets a Spot price per pool that changes gradually, you pay that price, and you can optionally set a maximum price (default: the On-Demand price). Interruptions happen because <b>EC2 needs the capacity back</b> (or, rarely, the price rises above your maximum). The video's core message is still right: Spot is <b>not guaranteed</b>, AWS warns you "a couple of minutes" before it terminates, and you design so that losing Spot instances does not break your service.</p>
+
+  <h3><span class="dot"></span>The video's plan</h3>
+  <ol class="steps">
+    <li>Launch Spot instances with a <b>Spot Fleet</b> into a subnet of a VPC.</li>
+    <li>Combine them with <b>On-Demand</b> instances "to provide maximum availability and zero downtime", so service is never interrupted.</li>
+    <li>Use a <b>launch template</b> for both, so the same settings can be reused again and again.</li>
+  </ol>
+
+  <h3><span class="dot"></span>The network it runs in</h3>
+  <p>The demo reuses a VPC built in an earlier chapter of the course (see <a href="../aws-networking/vpc-internet-nat.html">VPC, internet gateway &amp; NAT</a>). In the console under <b>VPC</b> he shows:</p>
+  <ul>
+    <li>The <b>VPC</b> and its <b>CIDR range</b> (the block of private IP addresses it owns).</li>
+    <li><b>Four subnets</b>: two <b>public</b> and two <b>private</b>, in two zones.</li>
+    <li>An <b>internet gateway</b> ("dev-project internet gateway") attached to the VPC, which gives the public subnets internet access.</li>
+    <li>Two <b>route tables</b>. The public one is associated with the public subnets and has a route <code>0.0.0.0/0 → igw-…</code> (Edit routes shows it). The private one is associated with the private subnets and has no internet route.</li>
+  </ul>
+  <p>He works only in the <b>public subnet</b>. The same steps work in a private subnet; the only difference is that private-subnet instances have no direct internet access (and can't be reached from your browser without a load balancer or bastion).</p>
+
+  <h3><span class="dot"></span>Look before you buy: prices and placement scores</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>See the current Spot price of a few instance types per zone, and ask AWS how likely a request for 4 instances is to succeed.</p>
+    <div class="code"><pre><code>aws ec2 describe-spot-price-history --region eu-central-1 \
+  --instance-types t3.micro m5.large c5.large \
+  --product-descriptions "Linux/UNIX" \
+  --start-time "$(date -u +%Y-%m-%dT%H:%M:%S)" \
+  --query 'SpotPriceHistory[].[AvailabilityZone,InstanceType,SpotPrice]' --output table
+
+aws ec2 get-spot-placement-scores --region eu-central-1 \
+  --instance-types m5.large m4.large c5.large c4.large \
+  --target-capacity 4 --region-names eu-central-1 \
+  --single-availability-zone</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>describe-spot-price-history</dt><dd>Spot prices per pool; with <code>--start-time</code> = now you get the current price</dd><dt>--product-descriptions "Linux/UNIX"</dt><dd>operating system pricing to show</dd><dt>--query … --output table</dt><dd>print zone, type, hourly price as a table</dd><dt>get-spot-placement-scores</dt><dd>a 1–10 score: how likely this request is to be fulfilled now</dd><dt>--single-availability-zone</dt><dd>score each zone separately instead of the Region as a whole</dd></dl>
+    <div class="code"><pre><code>-------------------------------------------
+|        DescribeSpotPriceHistory          |
++----------------+------------+-----------+
+|  eu-central-1a |  m5.large  |  0.039100 |
+|  eu-central-1b |  m5.large  |  0.040200 |
+|  eu-central-1a |  t3.micro  |  0.004100 |
+...
+{ "SpotPlacementScores": [ { "Region": "eu-central-1", "AvailabilityZoneId": "euc1-az2", "Score": 9 }, ... ] }</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> prices are a fraction of On-Demand (illustrative output; real numbers vary). A high score means "likely to get it".</p>
+  </div>
+  <div class="tbl"><table>
+    <tr><th>Good fits for Spot</th><th>Bad fits for Spot</th></tr>
+    <tr><td>Stateless web servers behind a load balancer, CI build agents, batch and data jobs, rendering, test environments, containers on EKS/ECS that can be rescheduled</td><td>A single database server, anything holding the only copy of state on local disk, long jobs that can't checkpoint, licensed software pinned to one host</td></tr>
+  </table></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Spot demo, part 1</div><h2>A launch template for the Spot instances</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Spot Requests page and its two ways to launch</li><li>Creating the launch template field by field, with the SSH key pair explained</li><li>The security group rules: 22, 80, 443 and ICMP</li><li>The user data script that installs Apache and prints which server answered</li><li>The same template with <code>aws ec2 create-launch-template</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=13189">Rahul Wagh · 3:39:49 · Spot Requests</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=13243">Rahul Wagh · 3:40:43 · create template</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=13374">Rahul Wagh · 3:42:54 · key pairs</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=13606">Rahul Wagh · 3:46:46 · user data</a></div>
+
+  <p>In the EC2 console, the left menu has <b>Instances → Spot Requests</b>. There he shows old requests (already cancelled) and clicks <b>Request Spot Instances</b>. The form offers two ways: <b>manually configure launch parameters</b>, or <b>use a launch template</b>. His recommendation is the template, because one template can launch Spot instances again and again, and the same template can launch On-Demand instances too. So he first goes back and creates the template.</p>
+  <p>A <b>launch template</b> is a saved, versioned set of launch settings: image, instance type, key pair, network, security groups, disks, tags, user data. (Full lesson: <a href="ec2-userdata-sg-templates.html">User data, security groups &amp; launch templates</a>.)</p>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li><b>EC2 → Instances → Launch Templates → Create launch template</b>.</li>
+    <li><b>Launch template name</b>: <code>ec2-spot-instances-launch-template</code>. <b>Template version description</b>: <code>ec2 ubuntu spot instances</code>. Leave <b>Auto Scaling guidance</b> unticked.</li>
+    <li><b>Template tags</b>: add <code>Name</code> = <code>ec2-spot-instances</code> (optional).</li>
+    <li><b>Application and OS Images</b>: <b>Browse more AMIs</b>, search <code>Ubuntu</code>, select the Ubuntu Server LTS image.</li>
+    <li><b>Instance type</b>: <code>t3.micro</code>.</li>
+    <li><b>Key pair (login)</b>: <b>Create new key pair</b>, name <code>ec2-spot-instance-keypair</code>, <b>Create key pair</b>. The private key file downloads to your laptop.</li>
+    <li><b>Network settings → Subnet</b>: a <b>public subnet</b> (these can be changed again on the Spot form).</li>
+    <li><b>Security groups</b>: select the existing group that allows <b>443</b>, <b>22</b> (SSH), <b>80</b> (HTTP, for Apache) and <b>ICMP</b> (so you can <code>ping</code>).</li>
+    <li><b>Advanced network configuration → Auto-assign public IP</b>: <b>Enable</b>, so you can SSH, ping and browse the instances in the public subnet.</li>
+    <li><b>Storage (volumes)</b>: keep the default (raise the size here if you need more).</li>
+    <li><b>Resource tags</b>: optional.</li>
+    <li><b>Advanced details → User data</b>: paste the script below, with "spot instance" in the page text.</li>
+    <li>Click <b>Create launch template</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>The key pair, in plain words</h3>
+  <p>The video pauses to explain SSH keys. A <b>key pair</b> is two matching keys. The <b>public key</b> goes on every instance (Spot or On-Demand); the launch template takes care of putting it there. The <b>private key</b> stays on your laptop, is personal, and must never be shared. When you SSH in, your laptop proves it holds the private key that matches the public key on the server. Nobody needs a password.</p>
+  <div class="story"><p>The public key is a padlock you can hand out freely and fit on every door. The private key is the only key that opens those padlocks. Copy the padlock as often as you like; guard the key.</p></div>
+
+  <h3><span class="dot"></span>The security group</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Recreate the demo's security group: HTTP, HTTPS and ping from anywhere, SSH from your IP only (the video allowed 22 more widely; don't).</p>
+    <div class="code"><pre><code>WEB_SG=$(aws ec2 create-security-group --group-name spot-demo-web \
+  --description "HTTP, HTTPS, SSH, ICMP for the Spot demo" --vpc-id "$VPC_ID" \
+  --query GroupId --output text)
+
+aws ec2 authorize-security-group-ingress --group-id "$WEB_SG" --ip-permissions \
+  'IpProtocol=tcp,FromPort=80,ToPort=80,IpRanges=[{CidrIp=0.0.0.0/0}]' \
+  'IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=0.0.0.0/0}]' \
+  "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=$MY_IP/32}]" \
+  'IpProtocol=icmp,FromPort=-1,ToPort=-1,IpRanges=[{CidrIp=0.0.0.0/0}]'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--ip-permissions</dt><dd>several inbound rules in one call</dd><dt>IpProtocol=tcp,FromPort=80,ToPort=80</dt><dd>web traffic to Apache</dd><dt>443</dt><dd>HTTPS (unused in this demo, kept to match the video)</dd><dt>22 … $MY_IP/32</dt><dd>SSH only from your address (double quotes so the shell fills in the variable)</dd><dt>IpProtocol=icmp,FromPort=-1,ToPort=-1</dt><dd>all ICMP types, which includes ping</dd></dl>
+    <p class="result"><b>You'll see</b> JSON listing the four new <code>SecurityGroupRules</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>The user data script</h3>
+  <p><b>User data</b> is a script the instance runs once, as root, on first boot. The video's script updates the package manager, installs <b>Apache2</b> (a web server), writes an <code>index.html</code> that shows the host name and a hard-coded label, and restarts Apache. The label ("spot instance" here, "on demand ec2" later) shows in the browser which kind of server answered.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Bash · user data</span>Install Apache and write a page showing the label, host name and private IP. Uses IMDSv2 (token-based metadata), which new instances require by default.</p>
+    <div class="code"><pre><code>#!/bin/bash
+LABEL="Spot instance"          # use "On-Demand instance" for the On-Demand launch
+
+apt-get update -y
+apt-get install -y apache2
+
+TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" \
+  -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+PRIVATE_IP=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" \
+  http://169.254.169.254/latest/meta-data/local-ipv4)
+TYPE=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" \
+  http://169.254.169.254/latest/meta-data/instance-type)
+
+cat &gt; /var/www/html/index.html &lt;&lt;HTML
+&lt;h1&gt;Served by: $LABEL&lt;/h1&gt;
+&lt;p&gt;Host name: $(hostname -f)&lt;/p&gt;
+&lt;p&gt;Private IP: $PRIVATE_IP · type: $TYPE&lt;/p&gt;
+HTML
+
+systemctl restart apache2</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>#!/bin/bash</dt><dd>run this file with Bash (user data must start with <code>#!</code>)</dd><dt>LABEL=</dt><dd>the hard-coded text that tells Spot and On-Demand apart</dd><dt>apt-get update -y / install -y apache2</dt><dd>refresh the package list, install Apache without prompts</dd><dt>PUT …/api/token</dt><dd>IMDSv2: get a short-lived token for the instance metadata service at 169.254.169.254</dd><dt>meta-data/local-ipv4, instance-type</dt><dd>read this instance's private IP and type</dd><dt>cat &gt; … &lt;&lt;HTML … HTML</dt><dd>a here-document: write the lines up to <code>HTML</code> into <code>index.html</code>, filling in the variables</dd><dt>$(hostname -f)</dt><dd>the full host name, e.g. <code>ip-10-0-1-23.<wbr>eu-central-1.<wbr>compute.<wbr>internal</code></dd><dt>systemctl restart apache2</dt><dd>restart the web server (the video's last step)</dd></dl>
+    <p class="result"><b>You'll see</b> in a browser at the instance's public IP: "Served by: Spot instance", its host name and private IP. If not, SSH in and read <code>/var/log/cloud-init-output.log</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>The same template with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Save the script as <code>userdata-spot.sh</code>, base64-encode it into a JSON file of launch settings, and create the template.</p>
+    <div class="code"><pre><code>aws ec2 create-key-pair --key-name ec2-spot-instance-keypair --key-type ed25519 \
+  --query KeyMaterial --output text &gt; ec2-spot-instance-keypair.pem
+chmod 400 ec2-spot-instance-keypair.pem
+
+USERDATA=$(base64 &lt; userdata-spot.sh | tr -d '\n')
+
+cat &gt; lt-data.json &lt;&lt;JSON
+{
+  "ImageId": "resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id",
+  "InstanceType": "t3.micro",
+  "KeyName": "ec2-spot-instance-keypair",
+  "NetworkInterfaces": [
+    { "DeviceIndex": 0, "AssociatePublicIpAddress": true, "Groups": ["$WEB_SG"] }
+  ],
+  "MetadataOptions": { "HttpTokens": "required" },
+  "UserData": "$USERDATA",
+  "TagSpecifications": [
+    { "ResourceType": "instance", "Tags": [ { "Key": "Name", "Value": "ec2-spot-instance" } ] }
+  ]
+}
+JSON
+
+aws ec2 create-launch-template \
+  --launch-template-name ec2-spot-instances-launch-template \
+  --version-description "ec2 ubuntu spot instances" \
+  --launch-template-data file://lt-data.json \
+  --tag-specifications 'ResourceType=launch-template,Tags=[{Key=Name,Value=ec2-spot-instances}]'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>base64 … | tr -d '\n'</dt><dd>the API wants user data base64-encoded on one line (works on macOS and Linux)</dd><dt>"ImageId": "resolve:ssm:…"</dt><dd>launch templates can resolve the AMI from an SSM parameter at launch time, so the template never goes stale</dd><dt>"NetworkInterfaces"</dt><dd>device 0 gets a public IP and the security group; no subnet here, the fleet chooses subnets</dd><dt>"MetadataOptions": HttpTokens required</dt><dd>enforce IMDSv2</dd><dt>"UserData"</dt><dd>the encoded script</dd><dt>"TagSpecifications"</dt><dd>tags put on each instance launched from the template</dd><dt>--launch-template-data file://</dt><dd>read the settings from the JSON file</dd></dl>
+    <div class="code"><pre><code>{
+    "LaunchTemplate": {
+        "LaunchTemplateId": "lt-0d1c2b3a4f5e6d7c8",
+        "LaunchTemplateName": "ec2-spot-instances-launch-template",
+        "DefaultVersionNumber": 1,
+        "LatestVersionNumber": 1,
+        ...
+    }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Spot demo, part 2</div><h2>Request a Spot Fleet of four, by vCPU and memory</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The Request Spot Instances form, field by field</li><li>Target capacity, On-Demand base capacity, "maintain target capacity"</li><li>Attribute-based instance types: 2–4 vCPU, 2–8 GiB memory, 43 matches</li><li>Fleet strength and the 64% saving</li><li>The CLI today: EC2 Fleet (<code>create-fleet</code>), and a single Spot instance with <code>run-instances</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=13684">Rahul Wagh · 3:48:04 · request</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=13892">Rahul Wagh · 3:51:32 · requirements</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=14027">Rahul Wagh · 3:53:47 · fleet strength</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=14105">Rahul Wagh · 3:55:05 · launched</a></div>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li><b>EC2 → Instances → Spot Requests → Request Spot Instances</b>.</li>
+    <li><b>Launch parameters</b>: <b>Use a launch template</b>, choose <code>ec2-spot-instances-launch-template</code> from the dropdown. The AMI and other details fill in. Keep the rest default.</li>
+    <li><b>Target capacity</b>: <b>4</b> (the diagram shows four Spot instances). Two options below it are left unticked in the video:
+      <ul><li><b>Include On-Demand base capacity</b>: part of the fleet as On-Demand instances that are always available.</li><li><b>Maintain target capacity</b>: automatically replace interrupted Spot instances.</li></ul></li>
+    <li><b>Network</b>: choose the same <b>VPC</b>; under <b>Availability Zone</b> select the <b>public subnet</b> in each listed zone ("we can customise these settings in the Spot dashboard as well"). A private subnet works the same way.</li>
+    <li><b>Instance type requirements</b>: <b>Specify instance attributes</b>. <b>vCPUs</b>: minimum <b>2</b>, maximum <b>4</b>. <b>Memory (GiB)</b>: minimum <b>2</b>, maximum <b>8</b>. Any type in that range is acceptable.</li>
+    <li>Click <b>Preview matching instance types</b>: <b>43</b> types match (2 or 4 vCPU, memory like 3.75, 4 or 8 GiB, never outside 2–8). You could narrow down by ticking specific types (only <code>c4.large</code>, only <code>c5.large</code>); he doesn't.</li>
+    <li><b>Tags</b>: optional.</li>
+    <li>Check the <b>Your fleet request at a glance</b> panel: the vCPU/memory requirements, <b>Fleet strength: Strong</b> (a high chance the request is fulfilled), and the estimated price with <b>64% savings</b> compared with On-Demand.</li>
+    <li>Click <b>Launch</b>.</li>
+  </ol>
+  <p>The request appears as <b>submitted</b>, then <b>active</b>. Opening it shows <b>Total target capacity 4</b>, <b>fulfilled 0</b> at first; refresh until all four are fulfilled. On <b>Instances</b> the four are already <b>Running</b> with status checks initializing. One of them is an <b>m4.large</b> (2 vCPU, 8 GiB): AWS picked a type from the allowed range, not the template's <code>t3.micro</code>. The instance details show public and private IP, AMI ID and the key pair.</p>
+  <p>Copy one instance's public IP into a browser: the Apache page says "Served by: Spot instance" with that instance's private IP.</p>
+  <div class="note tip"><span class="k">Skipped in the video</span><p>At 3:54:13 the presenter pauses for a channel-subscription request (about 50 seconds); nothing technical is said.</p></div>
+
+  <h3><span class="dot"></span>The same with the AWS CLI: EC2 Fleet</h3>
+  <p>The console's "Request Spot Instances" creates a <b>Spot Fleet</b>. AWS now calls the Spot Fleet API (<code>request-spot-fleet</code>) a legacy API with no planned investment and recommends <b>EC2 Fleet</b> (<code>create-fleet</code>) or an <b>Auto Scaling group</b> (chapter 11). EC2 Fleet takes the same ideas: a launch template, a target capacity, attribute-based instance requirements, and subnets.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>A fleet that keeps 4 Spot instances running, choosing any type with 2–4 vCPU and 2–8 GiB memory, across two public subnets.</p>
+    <div class="code"><pre><code>cat &gt; fleet.json &lt;&lt;'JSON'
+{
+  "Type": "maintain",
+  "TargetCapacitySpecification": {
+    "TotalTargetCapacity": 4,
+    "OnDemandTargetCapacity": 0,
+    "SpotTargetCapacity": 4,
+    "DefaultTargetCapacityType": "spot"
+  },
+  "SpotOptions": {
+    "AllocationStrategy": "price-capacity-optimized",
+    "InstanceInterruptionBehavior": "terminate"
+  },
+  "LaunchTemplateConfigs": [
+    {
+      "LaunchTemplateSpecification": {
+        "LaunchTemplateName": "ec2-spot-instances-launch-template",
+        "Version": "$Latest"
+      },
+      "Overrides": [
+        { "SubnetId": "subnet-0public1aaaaaaaaa",
+          "InstanceRequirements": { "VCpuCount": { "Min": 2, "Max": 4 }, "MemoryMiB": { "Min": 2048, "Max": 8192 } } },
+        { "SubnetId": "subnet-0public2bbbbbbbbb",
+          "InstanceRequirements": { "VCpuCount": { "Min": 2, "Max": 4 }, "MemoryMiB": { "Min": 2048, "Max": 8192 } } }
+      ]
+    }
+  ],
+  "TagSpecifications": [
+    { "ResourceType": "fleet", "Tags": [ { "Key": "Name", "Value": "spot-demo-fleet" } ] }
+  ]
+}
+JSON
+
+FLEET_ID=$(aws ec2 create-fleet --cli-input-json file://fleet.json --query FleetId --output text)
+aws ec2 describe-fleets --fleet-ids "$FLEET_ID" \
+  --query 'Fleets[0].{State:FleetState,Fulfilled:FulfilledCapacity,Target:TargetCapacitySpecification.TotalTargetCapacity}'
+aws ec2 describe-fleet-instances --fleet-id "$FLEET_ID" \
+  --query 'ActiveInstances[].[InstanceId,InstanceType,SpotInstanceRequestId]' --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>"Type": "maintain"</dt><dd>keep the target: replace interrupted instances (the console's "maintain target capacity"). <code>request</code> = launch once, don't replace; <code>instant</code> = one synchronous launch</dd><dt>TotalTargetCapacity 4</dt><dd>how many instances (units) in total</dd><dt>OnDemandTargetCapacity 0</dt><dd>the console's "On-Demand base capacity"; set 1–2 to always keep some On-Demand</dd><dt>DefaultTargetCapacityType spot</dt><dd>fill the rest with Spot</dd><dt>AllocationStrategy price-capacity-optimized</dt><dd>pick pools that are both cheap and deep (least likely to be interrupted); AWS's recommended default</dd><dt>InstanceInterruptionBehavior terminate</dt><dd>what happens on interruption (<code>stop</code> and <code>hibernate</code> need persistent setups)</dd><dt>LaunchTemplateSpecification</dt><dd>use our template, latest version</dd><dt>Overrides[].SubnetId</dt><dd>one entry per public subnet, so the fleet can use both zones</dd><dt>InstanceRequirements</dt><dd>attribute-based selection: vCPU 2–4, memory 2,048–8,192 MiB; replaces the template's single instance type</dd><dt>--cli-input-json</dt><dd>pass the whole request as JSON</dd><dt>describe-fleets / describe-fleet-instances</dt><dd>see state, fulfilled capacity and which types were chosen</dd></dl>
+    <div class="code"><pre><code>{ "State": "active", "Fulfilled": 4.0, "Target": 4 }
+-----------------------------------------------------------
+|                 DescribeFleetInstances                  |
++----------------------+------------+---------------------+
+|  i-0a1b2c3d4e5f60711 |  m4.large  |  sir-8x7w6v5u       |
+|  i-0a1b2c3d4e5f60722 |  c5.large  |  sir-4t3s2r1q       |
+...</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> four Spot instances running, of whatever types were cheapest and most available. EC2 Fleet uses the service-linked role <code>AWSServiceRoleForEC2Fleet</code>, created automatically the first time.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>The simplest possible Spot launch: one instance from the template, bought as Spot.</p>
+    <div class="code"><pre><code>aws ec2 run-instances \
+  --launch-template 'LaunchTemplateName=ec2-spot-instances-launch-template,Version=$Latest' \
+  --subnet-id subnet-0public1aaaaaaaaa \
+  --instance-market-options 'MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}' \
+  --count 1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--launch-template</dt><dd>take settings from the template (single quotes keep <code>$Latest</code> literal)</dd><dt>--subnet-id</dt><dd>the template has no subnet, so give one here</dd><dt>MarketType=spot</dt><dd>buy at the Spot price instead of On-Demand</dd><dt>SpotInstanceType=one-time</dt><dd>if interrupted, don't relaunch (<code>persistent</code> would re-request)</dd></dl>
+    <p class="result"><b>You'll see</b> the usual run-instances JSON with <code>"InstanceLifecycle": "spot"</code> and a <code>SpotInstanceRequestId</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Spot demo, part 3</div><h2>Spot and On-Demand together behind one load balancer</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why mix: Spot for price, On-Demand as the floor that never disappears</li><li>Launching two On-Demand instances with the same settings</li><li>One target group with all six, and an internet-facing Application Load Balancer</li><li>The CLI: <code>elbv2 create-target-group</code>, <code>register-targets</code>, <code>create-load-balancer</code>, <code>create-listener</code></li><li>The production way: an Auto Scaling group with a mixed instances policy</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=14235">Rahul Wagh · 3:57:15 · why On-Demand</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=14629">Rahul Wagh · 4:03:49 · target group</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=14812">Rahul Wagh · 4:06:52 · load balancer</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=14996">Rahul Wagh · 4:09:56 · traffic alternates</a></div>
+
+  <p>Spot instances can be terminated based on AWS's demand and resource pool. If all your servers were Spot, a busy hour could leave you with none. So the video adds <b>On-Demand</b> instances to the same public subnet: if the Spot ones go, the On-Demand ones still serve incoming requests. A load balancer spreads users across all of them.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Users reach an internet-facing Application Load Balancer through the internet gateway. The ALB listener on port 80 forwards to one target group containing four Spot instances and two On-Demand instances in public subnets of a VPC. Health checks mark each target healthy.">
+      <defs><marker id="es-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="20" width="110" height="44" rx="10" class="d-box"/>
+      <text x="75" y="47" text-anchor="middle" class="d-tb">Users</text>
+      <line x1="130" y1="42" x2="186" y2="42" class="d-line" marker-end="url(#es-ar5)"/>
+      <rect x="150" y="80" width="530" height="236" rx="14" class="d-box"/>
+      <text x="290" y="102" class="d-th">VPC · public subnets in 2 AZs · route 0.0.0.0/0 → IGW</text>
+      <rect x="190" y="20" width="140" height="44" rx="10" class="d-soft"/>
+      <text x="260" y="40" text-anchor="middle" class="d-tb">ALB</text>
+      <text x="260" y="56" text-anchor="middle" class="d-ts">listener HTTP :80</text>
+      <line x1="260" y1="64" x2="260" y2="122" class="d-line" marker-end="url(#es-ar5)"/>
+      <rect x="170" y="124" width="490" height="44" rx="10" class="d-soft"/>
+      <text x="415" y="144" text-anchor="middle" class="d-tb">Target group "ec2-spot-and-on-demand-instances"</text>
+      <text x="415" y="160" text-anchor="middle" class="d-ts">HTTP :80 · health check GET / every 30 s · 6 targets</text>
+      <rect x="170" y="196" width="104" height="48" rx="8" class="d-box"/><text x="222" y="217" text-anchor="middle" class="d-tb">Spot</text><text x="222" y="234" text-anchor="middle" class="d-ts">m4.large</text>
+      <rect x="284" y="196" width="104" height="48" rx="8" class="d-box"/><text x="336" y="217" text-anchor="middle" class="d-tb">Spot</text><text x="336" y="234" text-anchor="middle" class="d-ts">any 2–4 vCPU</text>
+      <rect x="398" y="196" width="104" height="48" rx="8" class="d-box"/><text x="450" y="217" text-anchor="middle" class="d-tb">Spot</text><text x="450" y="234" text-anchor="middle" class="d-ts">any 2–8 GiB</text>
+      <rect x="512" y="196" width="104" height="48" rx="8" class="d-box"/><text x="564" y="217" text-anchor="middle" class="d-tb">Spot</text><text x="564" y="234" text-anchor="middle" class="d-ts">from fleet</text>
+      <rect x="284" y="256" width="104" height="48" rx="8" class="d-soft"/><text x="336" y="277" text-anchor="middle" class="d-tb">On-Demand</text><text x="336" y="294" text-anchor="middle" class="d-ts">t3.micro</text>
+      <rect x="398" y="256" width="104" height="48" rx="8" class="d-soft"/><text x="450" y="277" text-anchor="middle" class="d-tb">On-Demand</text><text x="450" y="294" text-anchor="middle" class="d-ts">t3.micro</text>
+      <line x1="300" y1="168" x2="222" y2="194" class="d-line" marker-end="url(#es-ar5)"/>
+      <line x1="380" y1="168" x2="336" y2="194" class="d-line" marker-end="url(#es-ar5)"/>
+      <line x1="450" y1="168" x2="450" y2="194" class="d-line" marker-end="url(#es-ar5)"/>
+      <line x1="530" y1="168" x2="564" y2="194" class="d-line" marker-end="url(#es-ar5)"/>
+      <text x="520" y="282" class="d-ts">floor that never</text>
+      <text x="520" y="298" class="d-ts">gets interrupted</text>
+    </svg>
+    <figcaption>The finished demo. One listener, one target group, two kinds of instance. Whichever instance answers writes its label into the page, so refreshing shows the traffic moving between Spot and On-Demand.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Step 1: two On-Demand instances</h3>
+  <ol class="steps">
+    <li><b>EC2 → Instances → Launch instances</b>. Name: <code>on-demand-ec2-instances</code>.</li>
+    <li><b>Ubuntu</b> AMI, instance type <b>t3.micro</b>. "Now I'm very specific": an On-Demand request gets exactly the type you ask for.</li>
+    <li><b>Key pair</b>: reuse <code>ec2-spot-instance-keypair</code> (a new one works too).</li>
+    <li><b>Network settings → Edit</b>: VPC <code>dev-project-eu-central-1-vpc</code>, the <b>public subnet</b>, <b>Auto-assign public IP: Enable</b>, <b>Select existing security group</b> → the same group as the Spot template.</li>
+    <li>Storage: default 8 GiB.</li>
+    <li><b>Advanced details → User data</b>: the same script with the label changed to <b>On-Demand instance</b>.</li>
+    <li><b>Number of instances</b> (Summary panel): <b>2</b>. Review: security group, public IP, public subnet, VPC, key pair. <b>Launch instance</b>.</li>
+    <li>On <b>Instances</b> you now see 4 Spot + 2 On-Demand. When the status checks turn green, browse an On-Demand public IP: "Served by: On-Demand instance".</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Launch two On-Demand <code>t3.micro</code> instances from the same template, overriding only the type and user data label.</p>
+    <div class="code"><pre><code>sed 's/LABEL="Spot instance"/LABEL="On-Demand instance"/' userdata-spot.sh &gt; userdata-ondemand.sh
+
+aws ec2 run-instances \
+  --launch-template 'LaunchTemplateName=ec2-spot-instances-launch-template,Version=$Latest' \
+  --instance-type t3.micro \
+  --subnet-id subnet-0public1aaaaaaaaa \
+  --user-data file://userdata-ondemand.sh \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=on-demand-ec2-instances}]' \
+  --count 2 \
+  --query 'Instances[].InstanceId' --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>sed 's/old/new/'</dt><dd>make a copy of the script with the other label</dd><dt>no --instance-market-options</dt><dd>so these are On-Demand</dd><dt>--instance-type / --user-data</dt><dd>parameters given on the command line override the template's values</dd><dt>file://</dt><dd>the CLI reads and base64-encodes the file for you</dd><dt>--count 2</dt><dd>two identical instances</dd></dl>
+    <p class="result"><b>You'll see</b> two IDs, e.g. <code>i-0e1f… i-0e2f…</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 2: one target group for all six</h3>
+  <p>A <b>target group</b> is a logical list of destinations a load balancer can send traffic to (lesson <a href="autoscaling-alb.html">Auto Scaling &amp; the ALB</a>). One group can hold Spot and On-Demand instances together.</p>
+  <ol class="steps">
+    <li><b>EC2 → Load Balancing → Target Groups → Create target group</b>.</li>
+    <li><b>Target type</b>: <b>Instances</b>. <b>Name</b>: <code>ec2-spot-and-on-demand-instances</code>.</li>
+    <li><b>Protocol : Port</b>: <b>HTTP : 80</b>, where Apache listens (with HTTPS set up you'd use 443). <b>VPC</b>: the demo VPC. <b>Protocol version</b>: HTTP1.</li>
+    <li><b>Health checks</b>: keep HTTP and path <code>/</code>; leave advanced settings default. (An app with its own health endpoint would put it here.) <b>Next</b>.</li>
+    <li><b>Register targets</b>: tick all six instances (2 On-Demand, 4 Spot) → <b>Include as pending below</b> → <b>Create target group</b>. Six targets, not healthy yet ("unused") because no load balancer uses the group.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Step 3: the Application Load Balancer</h3>
+  <ol class="steps">
+    <li><b>EC2 → Load Balancing → Load Balancers → Create load balancer → Application Load Balancer → Create</b>.</li>
+    <li><b>Name</b>: <code>ec2-spot-and-on-demand-lb</code>. <b>Scheme</b>: <b>Internet-facing</b>. <b>IP address type</b>: <b>IPv4</b>.</li>
+    <li><b>Network mapping</b>: the same VPC; tick <b>both zones</b> and choose the <b>public subnet</b> in each.</li>
+    <li><b>Security groups</b>: the same group as the instances (port 80 open).</li>
+    <li><b>Listeners and routing</b>: <b>HTTP : 80</b> → <b>Default action: Forward to</b> <code>ec2-spot-and-on-demand-instances</code>. This is how the load balancer knows which target group gets the traffic.</li>
+    <li>Skip tags, check the <b>Summary</b> (load balancer, security group, network mapping, listener and routing) → <b>Create load balancer</b>. State: <b>Provisioning</b>, a few minutes later <b>Active</b>.</li>
+    <li>Open the target group: all six targets are now <b>healthy</b>.</li>
+    <li>Copy the load balancer's <b>DNS name</b> into a browser and refresh repeatedly: the page alternates between "Spot instance" and "On-Demand instance", with changing private IPs.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Create the target group, register all six instances, create the ALB and its listener, then check health and watch the traffic spread.</p>
+    <div class="code"><pre><code>TG_ARN=$(aws elbv2 create-target-group --name ec2-spot-and-on-demand-instances \
+  --protocol HTTP --port 80 --vpc-id "$VPC_ID" --target-type instance \
+  --health-check-path / --query 'TargetGroups[0].TargetGroupArn' --output text)
+
+IDS=$(aws ec2 describe-instances \
+  --filters Name=instance-state-name,Values=running Name=vpc-id,Values="$VPC_ID" \
+            "Name=tag:Name,Values=ec2-spot-instance,on-demand-ec2-instances" \
+  --query 'Reservations[].Instances[].InstanceId' --output text)
+aws elbv2 register-targets --target-group-arn "$TG_ARN" \
+  --targets $(for i in $IDS; do printf 'Id=%s ' "$i"; done)
+
+LB_ARN=$(aws elbv2 create-load-balancer --name ec2-spot-and-on-demand-lb \
+  --type application --scheme internet-facing --ip-address-type ipv4 \
+  --subnets subnet-0public1aaaaaaaaa subnet-0public2bbbbbbbbb \
+  --security-groups "$WEB_SG" \
+  --query 'LoadBalancers[0].LoadBalancerArn' --output text)
+aws elbv2 wait load-balancer-available --load-balancer-arns "$LB_ARN"
+
+aws elbv2 create-listener --load-balancer-arn "$LB_ARN" --protocol HTTP --port 80 \
+  --default-actions Type=forward,TargetGroupArn="$TG_ARN"
+
+aws elbv2 describe-target-health --target-group-arn "$TG_ARN" \
+  --query 'TargetHealthDescriptions[].[Target.Id,TargetHealth.State]' --output table
+
+DNS=$(aws elbv2 describe-load-balancers --load-balancer-arns "$LB_ARN" \
+  --query 'LoadBalancers[0].DNSName' --output text)
+for i in 1 2 3 4 5 6; do curl -s "http://$DNS/" | grep -o 'Served by: [A-Za-z -]*'; done</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-target-group</dt><dd>HTTP on port 80, instance targets, health check on <code>/</code>; keep only the ARN</dd><dt>describe-instances --filters</dt><dd>find running instances in the VPC with either Name tag</dd><dt>register-targets --targets Id=… Id=…</dt><dd>add every instance to the group (the loop builds the <code>Id=</code> list)</dd><dt>create-load-balancer --type application</dt><dd>an ALB; <code>--scheme internet-facing</code> gives it a public DNS name</dd><dt>--subnets</dt><dd>at least two subnets in different zones</dd><dt>wait load-balancer-available</dt><dd>block until state is <code>active</code></dd><dt>create-listener … Type=forward</dt><dd>port 80 traffic goes to the target group</dd><dt>describe-target-health</dt><dd>each target's state: <code>initial</code>, <code>healthy</code>, <code>unhealthy</code>, <code>unused</code>, <code>draining</code></dd><dt>curl in a loop + grep</dt><dd>six requests, print only the label line</dd></dl>
+    <div class="code"><pre><code>Served by: Spot instance
+Served by: On-Demand instance
+Served by: Spot instance
+Served by: Spot instance
+Served by: On-Demand instance
+Served by: Spot instance</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> one URL, traffic spread across both kinds of instance, routing done automatically by the target group.</p>
+  </div>
+
+  <h3><span class="dot"></span>The production way: Auto Scaling with a mixed instances policy</h3>
+  <p>The video notes that Auto Scaling was not used here, and that combining it would be "a really good implementation" for maximum availability with millions of requests (lesson <a href="autoscaling-alb.html">Auto Scaling &amp; the ALB</a>). In practice you don't hand-register instances. One <b>Auto Scaling group</b> with a <b>mixed instances policy</b> keeps an On-Demand floor, fills the rest with Spot across many types, registers everything with the target group, and replaces interrupted Spot instances.</p>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>An Auto Scaling group of 6: always 2 On-Demand, the other 4 Spot of any type with 2–4 vCPU and 2–8 GiB, behind the same target group, with capacity rebalancing.</p>
+    <div class="code"><pre><code>cat &gt; mixed.json &lt;&lt;'JSON'
+{
+  "LaunchTemplate": {
+    "LaunchTemplateSpecification": {
+      "LaunchTemplateName": "ec2-spot-instances-launch-template",
+      "Version": "$Latest"
+    },
+    "Overrides": [
+      { "InstanceRequirements": { "VCpuCount": { "Min": 2, "Max": 4 }, "MemoryMiB": { "Min": 2048, "Max": 8192 } } }
+    ]
+  },
+  "InstancesDistribution": {
+    "OnDemandBaseCapacity": 2,
+    "OnDemandPercentageAboveBaseCapacity": 0,
+    "SpotAllocationStrategy": "price-capacity-optimized"
+  }
+}
+JSON
+
+aws autoscaling create-auto-scaling-group \
+  --auto-scaling-group-name web-spot-mixed \
+  --mixed-instances-policy file://mixed.json \
+  --min-size 2 --max-size 10 --desired-capacity 6 \
+  --vpc-zone-identifier "subnet-0public1aaaaaaaaa,subnet-0public2bbbbbbbbb" \
+  --target-group-arns "$TG_ARN" \
+  --health-check-type ELB --health-check-grace-period 120 \
+  --capacity-rebalance</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Overrides.InstanceRequirements</dt><dd>the same attribute-based selection as the fleet</dd><dt>OnDemandBaseCapacity 2</dt><dd>the first 2 instances are always On-Demand: the floor</dd><dt>OnDemandPercentageAboveBaseCapacity 0</dt><dd>everything above the floor is Spot</dd><dt>SpotAllocationStrategy price-capacity-optimized</dt><dd>prefer deep, cheap pools</dd><dt>--min/--max/--desired</dt><dd>scaling limits and starting size</dd><dt>--vpc-zone-identifier</dt><dd>subnets (zones) to spread across</dd><dt>--target-group-arns</dt><dd>new instances register themselves; no manual <code>register-targets</code></dd><dt>--health-check-type ELB</dt><dd>replace instances the load balancer marks unhealthy</dd><dt>--capacity-rebalance</dt><dd>launch a replacement as soon as AWS signals a Spot instance is at elevated risk, before it is interrupted</dd></dl>
+    <p class="result"><b>You'll see</b> no output on success. <code>aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names web-spot-mixed --query 'AutoScalingGroups[0].<wbr>Instances[].<wbr>[InstanceId,<wbr>InstanceType,<wbr>LifecycleState]'</code> lists 6 instances (2 On-Demand, 4 Spot).</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">When Spot goes away</div><h2>Interruptions, testing them, and production rules</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The video's simulation: why "Stop" fails, and cancelling the request instead</li><li>What a real interruption looks like, second by second</li><li>Reading the warning from inside the instance, and with EventBridge</li><li>Testing interruptions properly with AWS FIS</li><li>Best practices, debugging table, and clean-up</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=15049">Rahul Wagh · 4:10:49 · simulate</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=15075">Rahul Wagh · 4:11:15 · stop fails</a><a class="watch" href="https://youtu.be/4dscVzCaXCU?t=15128">Rahul Wagh · 4:12:08 · cancel request</a></div>
+
+  <h3><span class="dot"></span>The video's simulation</h3>
+  <ol class="steps">
+    <li>Keep the whole setup running. On <b>Instances</b>, select the four Spot instances → <b>Instance state → Stop instance</b>.</li>
+    <li>It fails: <i>"You can't stop the Spot Instance … because it is associated with a one-time Spot Instance request. You can only stop Spot Instances associated with a persistent Spot Instance request."</i> His reading: if you stop it, someone else would consume that capacity anyway.</li>
+    <li>Instead go to <b>Spot Requests</b>, select the fleet request → <b>Actions → Cancel request</b>, keep <b>Terminate instances</b> ticked → <b>Confirm</b>. This imitates AWS reclaiming the instances.</li>
+    <li>On <b>Instances</b> (remove the "running" filter) all four Spot instances are <b>shutting-down</b>.</li>
+    <li>Refresh the load balancer URL: every request now lands on the <b>On-Demand</b> instances. The service is still up.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>The same "cancel and terminate" for each way of launching Spot.</p>
+    <div class="code"><pre><code># EC2 Fleet (chapter 10)
+aws ec2 delete-fleets --fleet-ids "$FLEET_ID" --terminate-instances
+
+# legacy Spot Fleet created by the console's "Request Spot Instances"
+aws ec2 cancel-spot-fleet-requests --spot-fleet-request-ids sfr-1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d --terminate-instances
+
+# a single Spot request: cancelling does NOT terminate, so terminate too
+aws ec2 cancel-spot-instance-requests --spot-instance-request-ids sir-8x7w6v5u
+aws ec2 terminate-instances --instance-ids i-0a1b2c3d4e5f60711</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete-fleets --terminate-instances</dt><dd>remove the fleet and terminate its instances (without the flag they keep running)</dd><dt>cancel-spot-fleet-requests</dt><dd>the console's "Cancel request"; <code>sfr-</code> IDs are Spot Fleet requests</dd><dt>cancel-spot-instance-requests</dt><dd>stops the request from relaunching; the running instance stays until you terminate it</dd></dl>
+    <p class="result"><b>You'll see</b> <code>SuccessfulFleetDeletions</code> with <code>"CurrentFleetState": "deleted_terminating"</code>; the instances go to <code>shutting-down</code>, then <code>terminated</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>A real interruption, second by second</h3>
+  <figure class="figure">
+    <svg viewBox="0 0 700 280" role="img" aria-label="Timeline of a Spot interruption. Optionally a rebalance recommendation arrives early. At time zero AWS posts the interruption notice to instance metadata and EventBridge. The instance has two minutes to drain connections, deregister from the load balancer and save work. At two minutes the instance is stopped, hibernated or terminated. Auto Scaling or the fleet launches a replacement.">
+      <defs><marker id="es-ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <line x1="30" y1="110" x2="680" y2="110" class="d-line" marker-end="url(#es-ar6)"/>
+      <circle cx="90" cy="110" r="8" class="d-soft"/>
+      <text x="90" y="84" text-anchor="middle" class="d-tb">rebalance</text>
+      <text x="90" y="140" text-anchor="middle" class="d-ts">optional, early</text>
+      <text x="90" y="156" text-anchor="middle" class="d-ts">"elevated risk"</text>
+      <circle cx="270" cy="110" r="10" class="d-fill"/>
+      <text x="270" y="84" text-anchor="middle" class="d-tb">t = 0 · notice</text>
+      <text x="270" y="140" text-anchor="middle" class="d-ts">IMDS spot/instance-action</text>
+      <text x="270" y="156" text-anchor="middle" class="d-ts">+ EventBridge warning</text>
+      <rect x="282" y="98" width="296" height="24" rx="6" class="d-soft"/>
+      <text x="430" y="115" text-anchor="middle" class="d-tm">2 minutes to clean up</text>
+      <circle cx="590" cy="110" r="10" class="d-fill"/>
+      <text x="590" y="84" text-anchor="middle" class="d-tb">t = 2 min</text>
+      <text x="590" y="140" text-anchor="middle" class="d-ts">terminate / stop /</text>
+      <text x="590" y="156" text-anchor="middle" class="d-ts">hibernate</text>
+      <rect x="30" y="186" width="640" height="78" rx="10" class="d-box"/>
+      <text x="46" y="208" class="d-tb">Use the two minutes to:</text>
+      <text x="46" y="230" class="d-t">deregister from the target group (connection draining) · finish or checkpoint the job ·</text>
+      <text x="46" y="250" class="d-t">flush logs and uploads · let the ASG / fleet launch a replacement in another pool</text>
+    </svg>
+    <figcaption>The interruption sequence. A rebalance recommendation may arrive first; the interruption notice always gives two minutes.</figcaption>
+  </figure>
+  <div class="term">
+    <p class="does"><span class="tag">Bash · on the instance</span>Poll the metadata service every 5 seconds; when an interruption is scheduled, take the instance out of the load balancer and stop accepting work.</p>
+    <div class="code"><pre><code>#!/bin/bash
+# /usr/local/bin/spot-watch.sh  (run as a systemd service)
+while true; do
+  TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" \
+    -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
+  CODE=$(curl -s -o /tmp/spot-action -w '%{http_code}' \
+    -H "X-aws-ec2-metadata-token: $TOKEN" \
+    http://169.254.169.254/latest/meta-data/spot/instance-action)
+  if [ "$CODE" = "200" ]; then
+    echo "Interruption scheduled: $(cat /tmp/spot-action)" | systemd-cat -t spot-watch
+    systemctl stop apache2        # fail health checks fast; ALB stops sending traffic
+    break
+  fi
+  sleep 5
+done</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>meta-data/spot/instance-action</dt><dd>returns <code>404</code> normally; <code>200</code> with JSON once an interruption is scheduled</dd><dt>-w '%{http_code}'</dt><dd>make curl print only the HTTP status</dd><dt>systemd-cat -t spot-watch</dt><dd>write a line to the system journal (<code>journalctl -t spot-watch</code>)</dd><dt>systemctl stop apache2</dt><dd>the simplest drain: the target turns unhealthy and the ALB stops routing to it</dd></dl>
+    <div class="code"><pre><code>Interruption scheduled: {"action": "terminate", "time": "2026-12-05T10:17:00Z"}</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Catch the warnings for all instances centrally with an EventBridge rule, sent to an SNS topic you already have.</p>
+    <div class="code"><pre><code>aws events put-rule --name spot-interruption-warnings \
+  --event-pattern '{"source":["aws.ec2"],"detail-type":["EC2 Spot Instance Interruption Warning","EC2 Instance Rebalance Recommendation"]}'
+
+aws events put-targets --rule spot-interruption-warnings \
+  --targets Id=notify,Arn=arn:aws:sns:eu-central-1:111122223333:ops-alerts</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>put-rule --event-pattern</dt><dd>match EC2 events of these two types</dd><dt>put-targets</dt><dd>where matching events go (an SNS topic, a Lambda function, a queue…); the topic's access policy must allow <code>events.amazonaws.com</code> to publish</dd></dl>
+    <p class="result"><b>You'll see</b> <code>{"RuleArn": "arn:aws:events:…:rule/<wbr>spot-interruption-warnings"}</code>.</p>
+  </div>
+  <div class="note tip"><span class="k">Test interruptions for real</span><p>Cancelling the request terminates instantly, with no warning. To rehearse a true interruption (notice, two minutes, then termination) use <b>AWS Fault Injection Service</b>: in the console, <b>Spot Requests → select the request → Actions → Initiate interruption</b> creates an FIS experiment using the action <code>aws:ec2:send-spot-instance-interruptions</code>. Your watcher script and EventBridge rule should fire exactly as in production.</p></div>
+
+  <h3><span class="dot"></span>Best practices</h3>
+  <ul>
+    <li><b>Diversify.</b> Allow many instance types (attribute-based selection does this) and several zones. Each extra pool lowers the chance of losing everything at once.</li>
+    <li><b>Use <code>price-capacity-optimized</code>.</b> The cheapest pool is often the most interrupted; this strategy balances price and depth.</li>
+    <li><b>Keep an On-Demand floor</b> for the minimum you must always serve (the video's whole point), and Spot for the rest.</li>
+    <li><b>Be stateless.</b> Keep state in a database, S3 or EFS, never only on a Spot instance's disk.</li>
+    <li><b>Turn on capacity rebalancing</b> in Auto Scaling, and drain connections on the two-minute notice.</li>
+    <li><b>Checkpoint long jobs</b> so a replacement can continue where the interrupted one stopped.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Debugging</h3>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr>
+    <tr><td>Spot request stuck at "fulfilled 0", status <code>capacity-not-available</code></td><td>No spare capacity in the pools you allowed</td><td>Allow more instance types and zones; check <code>get-spot-placement-scores</code></td></tr>
+    <tr><td>Fleet error <code>MaxSpotInstanceCountExceeded</code> or vCPU limit errors</td><td>Your account's Spot vCPU quota is too low</td><td>Service Quotas → EC2 → "All Standard (A, C, D, H, I, M, R, T, Z) Spot Instance Requests" → request an increase</td></tr>
+    <tr><td>"You can't stop the Spot Instance…"</td><td>One-time request</td><td>Terminate instead, or use a persistent request if you really need stop/start</td></tr>
+    <tr><td>Targets stay <code>unhealthy</code></td><td>Apache not installed yet, or security group blocks port 80 from the ALB</td><td>Check <code>/var/log/cloud-init-output.log</code>; allow 80 from the ALB's security group</td></tr>
+    <tr><td>Browser shows nothing at the instance IP</td><td>No public IP, or subnet has no route to the internet gateway</td><td>Enable auto-assign public IP; check the subnet's route table</td></tr>
+    <tr><td>Instance types you didn't expect (m4.large instead of t3.micro)</td><td>Attribute-based selection overrides the template's type</td><td>Narrow the requirements or list allowed types</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Clean up everything from this lesson</h3>
+  <div class="note careful"><span class="k">Cost warning</span><p>An ALB costs money every hour it exists (about $0.0225/h plus usage in us-east-1), every public IPv4 address costs $0.005/h, the m4/c5-class Spot instances and On-Demand instances are billed while running, and EBS volumes and snapshots are billed per GiB-month even when detached. None of this demo is guaranteed free-tier. Delete it when you are done.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">AWS CLI</span>Tear down in dependency order: load balancer, target group, instances, fleet, volumes, snapshots, template, security groups, key pairs.</p>
+    <div class="code"><pre><code>aws autoscaling delete-auto-scaling-group --auto-scaling-group-name web-spot-mixed --force-delete
+aws elbv2 delete-load-balancer --load-balancer-arn "$LB_ARN"
+aws elbv2 wait load-balancers-deleted --load-balancer-arns "$LB_ARN"
+aws elbv2 delete-target-group --target-group-arn "$TG_ARN"
+aws ec2 delete-fleets --fleet-ids "$FLEET_ID" --terminate-instances
+aws ec2 terminate-instances --instance-ids $IDS "$INSTANCE_ID" "$INSTANCE2_ID"
+aws ec2 wait instance-terminated --instance-ids "$INSTANCE_ID" "$INSTANCE2_ID"
+aws ec2 delete-volume --volume-id "$VOL_ID"
+aws ec2 delete-volume --volume-id "$VOL2_ID"
+aws ec2 delete-snapshot --snapshot-id "$SNAP_ID"
+aws ec2 delete-launch-template --launch-template-name ec2-spot-instances-launch-template
+aws ec2 delete-security-group --group-id "$WEB_SG"
+aws ec2 delete-security-group --group-id "$SG_ID"
+aws ec2 delete-key-pair --key-name ebs
+aws ec2 delete-key-pair --key-name ec2-spot-instance-keypair</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--force-delete</dt><dd>delete the group and terminate its instances (only if you created it)</dd><dt>wait load-balancers-deleted</dt><dd>the target group can't be deleted while a listener uses it</dd><dt>terminate before delete-volume</dt><dd>attached volumes can't be deleted; data volumes survive termination (DeleteOnTermination false) so delete them explicitly</dd><dt>delete-snapshot</dt><dd>also remove any cross-Region copies in their Region</dd><dt>security groups last</dt><dd>a group in use by an instance or load balancer can't be deleted</dd></dl>
+    <p class="result"><b>Check</b> with <code>aws ec2 describe-volumes --filters Name=<wbr>status,<wbr>Values=<wbr>available</code> that no orphan volumes are left.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Design a web tier that is 70% cheaper but never goes down." Auto Scaling group with a mixed instances policy: On-Demand base capacity for the minimum load, Spot above it with price-capacity-optimized across 10+ instance types and 3 zones, capacity rebalancing on, ELB health checks, stateless instances, connection draining triggered by the interruption notice, and an FIS experiment to prove it.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the video range this page uses, in order, and where this page explains it. Tap a time to open the video there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>1 video range · 72 min · plus 1 alternate recording</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>AWS EC2 Full Course | From Beginner to Expert | Deploy Real-Time Projects on AWS</b><small>Rahul Wagh · 5:53:35 · range used 3:01:16 – 4:13:14 · chapters 9 (EBS) and 10 (Spot)</small></span></summary>
+    <div class="vbody">
+      <p>Two console-driven chapters. The EBS chapter explains volume types, then creates an Ubuntu instance, creates and attaches a 100 GiB gp3 volume, makes it usable with fdisk, file, mkfs, mkdir, mount and df, grows it to 105 GiB, and uses a snapshot to copy files 1 and 2 onto a second instance (file 3, written later, does not appear). The Spot chapter reviews the VPC, creates a launch template with an Apache user-data script, requests a Spot Fleet of four using vCPU/memory ranges, adds two On-Demand instances, puts all six behind one target group and ALB, and simulates losing the Spot instances by cancelling the request.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>An EBS volume must be in the same Availability Zone as the instance.</li><li><code>file -s</code> says <code>data</code> → create a file system; then mkdir and mount.</li><li>Volumes can grow, never shrink (and the file system must be grown too, see chapter 6).</li><li>Snapshots copy the volume's state at that moment; restored volumes already have the file system.</li><li>Use a launch template for Spot and On-Demand alike.</li><li>Mix Spot with On-Demand behind a load balancer so losing Spot doesn't cause downtime.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=10876">3:01:16</a></td><td>EBS session intro: create a volume, increase its size (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=10892">3:01:32</a></td><td>Plan: snapshot to another instance, mount commands (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=10917">3:01:57</a></td><td>EBS = additional storage for an instance; types come in two categories (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=10944">3:02:24</a></td><td>General purpose gp3/gp2 vs IO-intensive io2/io1 (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=10970">3:02:50</a></td><td>Throughput: gp3 1,000 MB/s vs gp2 250 MB/s (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=10996">3:03:16</a></td><td>Max IOPS 16,000 for both; 64 KB vs 16 KB note (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11023">3:03:43</a></td><td>io2 256,000 IOPS vs io1 64,000; throughput 4,000 vs 1,000 (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11049">3:04:09</a></td><td>io2/io1 cost more: moderate apps on gp3, transaction-heavy on io2 (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11075">3:04:35</a></td><td>Demo plan: instance, volume, attach (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11100">3:05:00</a></td><td>Launch instance "ec2 one EBS demo" (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11127">3:05:27</a></td><td>Ubuntu, t3.micro, new key pair "ebs"; private key stays on the laptop (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11155">3:05:55</a></td><td>Networking: existing aws-demo-vpc; pointer to the VPC tutorial (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11208">3:06:48</a></td><td>Default VPC/subnet also fine; public subnet; enable public IP (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11233">3:07:13</a></td><td>Security group SSH 22; default 8 GiB gp3 root volume (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11260">3:07:40</a></td><td>The root volume is not the EBS volume we'll create; launch (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11286">3:08:06</a></td><td>Connect → copy SSH command (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11312">3:08:32</a></td><td>SSH in from the key's folder (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11338">3:08:58</a></td><td><code>lsblk</code>: only the 8 GiB default volume (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11365">3:09:25</a></td><td>EC2 → Elastic Block Store → Volumes (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11391">3:09:51</a></td><td>Create volume; type options gp3/gp2/io1/io2 (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11419">3:10:19</a></td><td>gp3, default 100 GiB; same zone rule (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11445">3:10:45</a></td><td>Check the instance runs in eu-north-1 via its host name (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11499">3:11:39</a></td><td>Create, refresh, name it "ebs1 100gb" (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11526">3:12:06</a></td><td>Created but not attached; state Available (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11552">3:12:32</a></td><td>Actions → Attach volume, pick the instance (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11580">3:13:00</a></td><td>Device name /dev/sdk (sdf–sdp range) (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11606">3:13:26</a></td><td>Attached; status "insufficient data" briefly (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11631">3:13:51</a></td><td><code>lsblk</code> shows the new 100 GiB disk (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11658">3:14:18</a></td><td>Not usable yet; <code>sudo fdisk -l</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11685">3:14:45</a></td><td>Find and copy the 100 GiB device path (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11736">3:15:36</a></td><td><code>sudo file -s</code> → "data" = no file system (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11789">3:16:29</a></td><td><code>mkfs -t xfs</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11816">3:16:56</a></td><td><code>file -s</code> again → XFS (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11842">3:17:22</a></td><td><code>sudo mkdir /myebsvol</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11868">3:17:48</a></td><td><code>mount</code> device on the directory (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11895">3:18:15</a></td><td>Mounted; <code>ls -lrt</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11923">3:18:43</a></td><td><code>df -h</code>: 98G available (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11949">3:19:09</a></td><td>About 2 GiB used by the file system itself (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=11977">3:19:37</a></td><td>Next: increase the size; back to Volumes (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12003">3:20:03</a></td><td>Modify → 105 → Modify (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12030">3:20:30</a></td><td>You can increase but never reduce a volume (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12056">3:20:56</a></td><td>In-use – modifying, then ready (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12082">3:21:22</a></td><td><code>fdisk -l</code> shows 105 GB; snapshots next (<a href="#ch6">ch 6</a>, <a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12109">3:21:49</a></td><td>Snapshot = backup disk; the plan with files 1 and 2 (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12164">3:22:44</a></td><td>Diagram: snapshot used by a second instance (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12190">3:23:10</a></td><td>Files 3 and 4 written later won't be in the copy (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12241">3:24:01</a></td><td><code>cd /myebsvol</code>, <code>sudo touch 1.txt 2.txt</code> (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12270">3:24:30</a></td><td>Launch the second instance "ec2 two EBS demo" (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12323">3:25:23</a></td><td>Ubuntu, t3.micro, same key pair (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12348">3:25:48</a></td><td>Same VPC and subnet, public IP, port 22, 8 GiB (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12376">3:26:16</a></td><td>Connect; split the terminal pane (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12431">3:27:11</a></td><td>SSH into the second instance (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12456">3:27:36</a></td><td><code>lsblk</code> on both: 8G only vs 8G + 105G (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12510">3:28:30</a></td><td>Volumes → Actions → Create snapshot (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12539">3:28:59</a></td><td>Description; snapshot appears under Snapshots (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12564">3:29:24</a></td><td>Status completed; create a volume from it (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12589">3:29:49</a></td><td>Create volume from snapshot: gp3, 105 GiB, eu-north-1a (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12618">3:30:18</a></td><td>Tag "ebs from snapshot 1"; copy the volume ID (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12643">3:30:43</a></td><td>Rename to "ebs2 105gb from snapshot" (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12668">3:31:08</a></td><td>Attach volume to the second instance (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12721">3:32:01</a></td><td><code>lsblk</code> shows 105G on instance 2 (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12747">3:32:27</a></td><td><code>file -s</code>: already XFS, no mkfs needed (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12773">3:32:53</a></td><td><code>sudo mkdir /myebs2vol</code> (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12801">3:33:21</a></td><td>Mount and <code>ls -lt</code> (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12826">3:33:46</a></td><td>Files 1 and 2 are there (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12852">3:34:12</a></td><td>Snapshot copies state as-is; <code>touch 3.txt</code> on instance 1 (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12879">3:34:39</a></td><td>Instance 2 still has only 1 and 2 (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12905">3:35:05</a></td><td>Spot session plan: Spot Fleet in a subnet (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12931">3:35:31</a></td><td>Why combine Spot and On-Demand: zero downtime (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12956">3:35:56</a></td><td>Launch template for both; the VPC setup (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=12981">3:36:21</a></td><td>VPC page and its CIDR range (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13033">3:37:13</a></td><td>Two public and two private subnets (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13058">3:37:38</a></td><td>Internet gateway (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13084">3:38:04</a></td><td>Public and private route tables, associations (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13111">3:38:31</a></td><td>Public route table → internet gateway route (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13136">3:38:56</a></td><td>Working in the public subnet; private differs only by internet access (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13189">3:39:49</a></td><td>EC2 → Spot Requests → Request Spot Instances (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13217">3:40:17</a></td><td>Manual parameters vs launch template; template recommended (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13243">3:40:43</a></td><td>Launch Templates → Create (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13270">3:41:10</a></td><td>Name, version description, skip Auto Scaling guidance (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13296">3:41:36</a></td><td>Tags; choose the OS (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13321">3:42:01</a></td><td>Browse AMIs → Ubuntu (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13348">3:42:28</a></td><td>t3.micro; key pair login (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13374">3:42:54</a></td><td>SSH key pair concept: public on the instance, private with you (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13426">3:43:46</a></td><td>Create key pair "ec2 spot instance keypair" (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13476">3:44:36</a></td><td>Public subnet in the template (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13502">3:45:02</a></td><td>Security group selection (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13527">3:45:27</a></td><td>Rules: 443, 22, 80, ICMP (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13553">3:45:53</a></td><td>Enable public IP in advanced networking (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13579">3:46:19</a></td><td>Storage, resource tags, advanced details (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13606">3:46:46</a></td><td>User data: install Apache, index.html with host name (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13632">3:47:12</a></td><td>"spot instance" label; update, install, write page, restart (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13659">3:47:39</a></td><td>Create launch template (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13684">3:48:04</a></td><td>Request Spot Instances with the template (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13710">3:48:30</a></td><td>Target capacity 4 (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13735">3:48:55</a></td><td>On-Demand base capacity; maintain target capacity (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13760">3:49:20</a></td><td>"Bid game" explanation (corrected in <a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13786">3:49:46</a></td><td>Spot is not guaranteed (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13813">3:50:13</a></td><td>A couple of minutes' warning before termination (<a href="#ch8">ch 8</a>, <a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13840">3:50:40</a></td><td>Network: same VPC (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13866">3:51:06</a></td><td>Public subnet in each zone (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13892">3:51:32</a></td><td>Instance type requirements (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13919">3:51:59</a></td><td>vCPU 2–4 (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13946">3:52:26</a></td><td>Memory 2–8 GiB; 43 matching types (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=13973">3:52:53</a></td><td>Matches stay in range; narrowing to specific types (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14000">3:53:20</a></td><td>Tags; fleet summary (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14027">3:53:47</a></td><td>Fleet strength "strong"; pricing (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14053">3:54:13</a></td><td>64% savings; Launch. Then a subscription request (skipped) (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14105">3:55:05</a></td><td>Request active; capacity 4, fulfilled 0 (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14132">3:55:32</a></td><td>Four instances running (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14158">3:55:58</a></td><td>Details: IPs, m4.large, AMI, key (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14183">3:56:23</a></td><td>All four fulfilled; test Apache (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14209">3:56:49</a></td><td>Browser: page served from a Spot instance (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14235">3:57:15</a></td><td>Why add On-Demand in the same subnet (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14289">3:58:09</a></td><td>Launch "on demand ec2 instances": Ubuntu (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14314">3:58:34</a></td><td>Specifically t3.micro; reuse key pair (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14340">3:59:00</a></td><td>VPC, public subnet, public IP (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14366">3:59:26</a></td><td>Same security group; user data script (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14392">3:59:52</a></td><td>"on demand ec2" label; 2 instances (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14444">4:00:44</a></td><td>6 instances: 2 On-Demand, 4 Spot (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14470">4:01:10</a></td><td>On-Demand homepage works (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14522">4:02:02</a></td><td>Auto Scaling could be combined; link to that session (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14603">4:03:23</a></td><td>One target group for all six; how the LB uses it (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14629">4:03:49</a></td><td>Target Groups page; a group is a logical unit (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14654">4:04:14</a></td><td>Create: Instances, name, HTTP 80 (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14680">4:04:40</a></td><td>VPC, HTTP1, default health checks (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14706">4:05:06</a></td><td>Register all six; include as pending (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14759">4:05:59</a></td><td>Group created, not healthy yet; LB next (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14812">4:06:52</a></td><td>Create Application Load Balancer, name (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14840">4:07:20</a></td><td>Internet-facing, IPv4, both public subnets (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14866">4:07:46</a></td><td>Security group; listener → target group (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14918">4:08:38</a></td><td>Summary; create; provisioning (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14944">4:09:04</a></td><td>Active; DNS name (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14970">4:09:30</a></td><td>All six targets healthy (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=14996">4:09:56</a></td><td>Refresh: Spot, On-Demand, IPs change (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=15022">4:10:22</a></td><td>Without Auto Scaling; adding it is the better design (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=15049">4:10:49</a></td><td>Simulate AWS reclaiming Spot (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=15075">4:11:15</a></td><td>Stop fails: one-time Spot request (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=15128">4:12:08</a></td><td>Spot Requests → Actions → Cancel request (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=15154">4:12:34</a></td><td>Four Spot instances shutting down (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/4dscVzCaXCU?t=15181">4:13:01</a></td><td>Requests now served by On-Demand only. (After 4:13:14 the next lesson's project begins.) (<a href="#ch12">ch 12</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Master EC2 Spot Instances: Ultimate Guide to Massive Savings - Part 21</b><small>Rahul Wagh · 38:50 · AWS Solution Architect playlist · alternate source</small></span></summary>
+    <div class="vbody">
+      <p>The same Spot recording as the full course's chapter 10 (3:35:06 – 4:13:14 above), published on its own as Part 21 of the AWS Solution Architect playlist. Use it if you prefer to watch the Spot demo as a standalone video; the content and order match chapters 8–12 of this page, and the timeline above applies with an offset of about 3:35:05.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Same as video 1's Spot half: launch template, Spot Fleet with vCPU/memory ranges, On-Demand alongside, one target group and ALB, cancelling the request to simulate interruption.</li></ul>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Allocation strategy</dt><dd>How a fleet or Auto Scaling group chooses Spot pools; <code>price-capacity-optimized</code> is the recommended default.</dd>
+    <dt>Attribute-based instance selection</dt><dd>Asking for "any type with 2–4 vCPU and 2–8 GiB" instead of naming one type.</dd>
+    <dt>Availability Zone (AZ)</dt><dd>One or more data centres inside a Region; EBS volumes live in exactly one.</dd>
+    <dt>Block device</dt><dd>A disk as Linux sees it: raw numbered blocks, e.g. <code>/dev/nvme1n1</code>.</dd>
+    <dt>Capacity pool</dt><dd>All spare instances of one type in one AZ; Spot prices and interruptions are per pool.</dd>
+    <dt>Capacity rebalancing</dt><dd>Auto Scaling launching a replacement when AWS signals a Spot instance is at elevated risk.</dd>
+    <dt>DeleteOnTermination</dt><dd>Volume flag: delete it when the instance is terminated (root default true, extra volumes false).</dd>
+    <dt>EBS</dt><dd>Elastic Block Store: network-attached block storage for EC2.</dd>
+    <dt>EC2 Fleet</dt><dd>API (<code>create-fleet</code>) that launches a mix of On-Demand and Spot across many types and zones.</dd>
+    <dt>Elastic Volumes</dt><dd>Changing an EBS volume's size, type or performance while in use.</dd>
+    <dt>fstab</dt><dd><code>/etc/fstab</code>, the list of file systems Linux mounts at boot.</dd>
+    <dt>File system</dt><dd>The structure on a disk that organises blocks into files and folders (XFS, ext4).</dd>
+    <dt>FIS</dt><dd>AWS Fault Injection Service; can send real Spot interruption notices for testing.</dd>
+    <dt>gp2 / gp3</dt><dd>General Purpose SSD volume types; gp3 is newer, faster at small sizes and cheaper.</dd>
+    <dt>IMDS / IMDSv2</dt><dd>Instance metadata service at 169.254.169.254; v2 requires a session token.</dd>
+    <dt>Interruption notice</dt><dd>The two-minute warning before AWS stops, hibernates or terminates a Spot instance.</dd>
+    <dt>io1 / io2</dt><dd>Provisioned IOPS SSD types for IO-intensive workloads; io2 Block Express is the current one.</dd>
+    <dt>IOPS</dt><dd>Input/output operations per second: how many reads/writes a disk handles.</dd>
+    <dt>Key pair</dt><dd>Public key on the instance, private key on your laptop; used for SSH login.</dd>
+    <dt>Launch template</dt><dd>A saved, versioned set of instance launch settings.</dd>
+    <dt>lsblk</dt><dd>Command listing block devices, sizes and mount points.</dd>
+    <dt>Mixed instances policy</dt><dd>Auto Scaling setting that combines On-Demand base capacity with Spot across many types.</dd>
+    <dt>mkfs</dt><dd>Command that creates a file system (erases the device).</dd>
+    <dt>Mount / mount point</dt><dd>Connecting a file system to a folder / that folder.</dd>
+    <dt>Nitro</dt><dd>AWS's modern instance platform; EBS volumes appear as NVMe devices.</dd>
+    <dt>NVMe</dt><dd>Fast storage interface; device names like <code>/dev/nvme1n1</code>.</dd>
+    <dt>On-Demand instance</dt><dd>Normal pay-per-second instance, never interrupted by AWS.</dd>
+    <dt>Rebalance recommendation</dt><dd>Early signal that a Spot instance is at elevated risk of interruption.</dd>
+    <dt>Root volume</dt><dd>The boot disk created with every instance.</dd>
+    <dt>Snapshot</dt><dd>Point-in-time, incremental, regional copy of an EBS volume stored in S3.</dd>
+    <dt>Spot Fleet</dt><dd>Older (legacy) API behind the console's "Request Spot Instances".</dd>
+    <dt>Spot instance</dt><dd>Spare EC2 capacity at up to 90% off that AWS can reclaim with two minutes' notice.</dd>
+    <dt>Target group</dt><dd>A list of instances (or IPs) a load balancer forwards to, with health checks.</dd>
+    <dt>Throughput</dt><dd>Bytes per second a disk can move (MiB/s).</dd>
+    <dt>User data</dt><dd>A script an instance runs once at first boot.</dd>
+    <dt>UUID</dt><dd>Unique ID written into a file system by mkfs; use it in fstab.</dd>
+    <dt>XFS</dt><dd>A journaling file system; default on Amazon Linux and RHEL.</dd>
+    <dt>xfs_growfs / resize2fs / growpart</dt><dd>Grow an XFS file system / an ext4 file system / a partition after a volume gets bigger.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Your instance is in eu-north-1a. The Attach volume dialog doesn't list it for a volume you just created. Why, and what do you do?</summary><div><p>The volume is in a different Availability Zone. Volumes attach only within their zone. Delete it and create it in eu-north-1a, or, if it has data, snapshot it and create a new volume from the snapshot in eu-north-1a.</p></div></details>
+  <details class="q"><summary>What command tells you whether a newly attached disk already has a file system, and what output means "format it"?</summary><div><p><code>sudo file -s /dev/nvme1n1</code>. Output <code>data</code> means no file system: run <code>sudo mkfs -t xfs /dev/nvme1n1</code>. Anything like "XFS filesystem" or "ext4 filesystem" means don't format.</p></div></details>
+  <details class="q"><summary>Write the full sequence to make a new 100 GiB volume usable at /data and keep it mounted after reboots.</summary><div><p><code>lsblk</code> → <code>sudo file -s /dev/nvme1n1</code> → <code>sudo mkfs -t xfs /dev/nvme1n1</code> → <code>sudo mkdir /data</code> → <code>sudo mount /dev/nvme1n1 /data</code> → <code>sudo blkid</code> for the UUID → add <code>UUID=<wbr>… /<wbr>data xfs defaults,<wbr>nofail 0 2</code> to <code>/etc/fstab</code> → <code>sudo umount /<wbr>data &amp;&amp; sudo mount -a</code> to test.</p></div></details>
+  <details class="q"><summary>You grew a volume from 100 to 105 GiB. lsblk says 105G but df -h still says 100G. What's missing?</summary><div><p>Growing the file system: <code>sudo xfs_growfs -d /myebsvol</code> for XFS or <code>sudo resize2fs /dev/nvme1n1</code> for ext4 (and <code>sudo growpart DISK N</code> first if the file system is inside a partition).</p></div></details>
+  <details class="q"><summary>Can you shrink a 105 GiB volume back to 100 GiB? How would you get a smaller disk?</summary><div><p>No, EBS volumes can only grow. Create a new 100 GiB volume, make a file system, copy the data (e.g. <code>rsync -aHAX</code>), switch the mount, delete the old volume.</p></div></details>
+  <details class="q"><summary>You snapshot a volume with files 1 and 2, then write file 3. A volume created from that snapshot on another instance contains which files, and does it need mkfs?</summary><div><p>Only 1 and 2. It already has the file system that was on the source volume, so it needs <code>mkdir</code> and <code>mount</code>, never <code>mkfs</code> (that would erase the restored data).</p></div></details>
+  <details class="q"><summary>Which AWS CLI commands create a snapshot and restore it into a new volume in zone eu-north-1b?</summary><div><p><code>aws ec2 create-snapshot --volume-id vol-…</code>, <code>aws ec2 wait snapshot-completed --snapshot-ids snap-…</code>, then <code>aws ec2 create-volume --snapshot-id snap-… --availability-zone eu-north-1b --volume-type gp3</code>, then <code>attach-volume</code>.</p></div></details>
+  <details class="q"><summary>The video says Spot is a bidding game where you lose instances to higher bidders. What is accurate today?</summary><div><p>Since 2017 there is no bidding. The Spot price per pool changes slowly with long-term supply and demand; you pay that price. Instances are interrupted mainly when EC2 needs the capacity back, with a two-minute notice.</p></div></details>
+  <details class="q"><summary>Why did the video add On-Demand instances to a Spot fleet behind the same load balancer?</summary><div><p>Spot can disappear at any time. On-Demand instances are never reclaimed, so they keep serving traffic while Spot is gone. The load balancer and target group route around the missing instances automatically.</p></div></details>
+  <details class="q"><summary>What's the modern CLI replacement for the console's Spot Fleet request, and what does Type "maintain" do?</summary><div><p><code>aws ec2 create-fleet</code> (EC2 Fleet), or an Auto Scaling group with a mixed instances policy. <code>maintain</code> keeps the target capacity by replacing interrupted instances; <code>request</code> launches once and doesn't replace.</p></div></details>
+  <details class="q"><summary>From inside a Spot instance, how do you find out it's about to be interrupted?</summary><div><p>Poll <code>http:/<wbr>/<wbr>169.<wbr>254.<wbr>169.<wbr>254/<wbr>latest/<wbr>meta-data/<wbr>spot/<wbr>instance-action</code> with an IMDSv2 token. It returns 404 normally and 200 with JSON like <code>{"action":"terminate",<wbr>"time":"…"}</code> about two minutes before. Centrally, an EventBridge rule on "EC2 Spot Instance Interruption Warning".</p></div></details>
+  <details class="q"><summary>Why did "Stop instance" fail on the Spot instances in the video?</summary><div><p>They came from a one-time request. Only Spot instances from a persistent request can be stopped. He cancelled the fleet request (terminating the instances) instead to simulate the interruption; FIS is the realistic way to test.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/4dscVzCaXCU">AWS EC2 Full Course | From Beginner to Expert | Deploy Real-Time Projects on AWS</a><small>Rahul Wagh · YouTube · 3:01:16 – 4:13:14 · a source of this page</small></li>
+    <li><a href="https://youtu.be/b6oPVrDvV8E">Master EC2 Spot Instances: Ultimate Guide to Massive Savings - Part 21</a><small>Rahul Wagh · YouTube · alternate source (same Spot recording)</small></li>
+    <li><a href="https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volume-types.html">Amazon EBS volume types</a><small>AWS docs · IOPS, throughput and size limits</small></li>
+    <li><a href="https://docs.aws.amazon.com/ebs/latest/userguide/ebs-using-volumes.html">Make an Amazon EBS volume available for use</a><small>AWS docs · lsblk, file -s, mkfs, mount, fstab with nofail</small></li>
+    <li><a href="https://docs.aws.amazon.com/ebs/latest/userguide/ebs-modify-volume.html">Modify a volume using Amazon EBS Elastic Volumes</a><small>AWS docs · modification states and the 6-hour rule</small></li>
+    <li><a href="https://docs.aws.amazon.com/ebs/latest/userguide/recognize-expanded-volume-linux.html">Extend the file system after resizing a volume</a><small>AWS docs · growpart, xfs_growfs, resize2fs</small></li>
+    <li><a href="https://docs.aws.amazon.com/ebs/latest/userguide/nvme-ebs-volumes.html">Amazon EBS and NVMe</a><small>AWS docs · device naming on Nitro instances</small></li>
+    <li><a href="https://docs.aws.amazon.com/ebs/latest/userguide/ebs-snapshots.html">Amazon EBS snapshots</a><small>AWS docs · incremental snapshots, copy, restore</small></li>
+    <li><a href="https://docs.aws.amazon.com/ebs/latest/userguide/snapshot-lifecycle.html">Amazon Data Lifecycle Manager</a><small>AWS docs · automated snapshot policies</small></li>
+    <li><a href="https://docs.aws.amazon.com/ebs/latest/userguide/initalize-volume.html">Initialize Amazon EBS volumes</a><small>AWS docs · first-read latency, fio, Fast Snapshot Restore</small></li>
+    <li><a href="https://aws.amazon.com/ebs/pricing/">Amazon EBS pricing</a><small>AWS · per-Region prices</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/ec2/create-volume.html">aws ec2 create-volume</a><small>AWS CLI reference (also attach-volume, modify-volume, create-snapshot on the same site)</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-spot-instances.html">Spot Instances</a><small>AWS docs · how Spot works</small></li>
+    <li><a href="https://aws.amazon.com/blogs/compute/new-amazon-ec2-spot-pricing/">New Amazon EC2 Spot pricing model</a><small>AWS Compute Blog · 2017 end of bidding</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-interruptions.html">Spot Instance interruptions</a><small>AWS docs · two-minute notice, instance-action, rebalance</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-best-practices.html">Best practices for EC2 Spot</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-fleet.html">EC2 Fleet and Spot Fleet</a><small>AWS docs · fleet types, allocation strategies, legacy Spot Fleet</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-fleet-attribute-based-instance-type-selection.html">Attribute-based instance type selection</a><small>AWS docs · InstanceRequirements</small></li>
+    <li><a href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-mixed-instances-groups.html">Auto Scaling groups with multiple instance types and purchase options</a><small>AWS docs · mixed instances policy</small></li>
+    <li><a href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-capacity-rebalancing.html">Capacity Rebalancing</a><small>AWS docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/fis/latest/userguide/fis-actions-reference.html">AWS FIS actions reference</a><small>AWS docs · aws:ec2:send-spot-instance-interruptions</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/elbv2/create-load-balancer.html">aws elbv2 create-load-balancer</a><small>AWS CLI reference (target groups, listeners on the same site)</small></li>
+    <li><a href="https://aws.amazon.com/ec2/spot/pricing/">Amazon EC2 Spot pricing</a><small>AWS · current Spot prices</small></li>
+    <li><a href="https://man7.org/linux/man-pages/man5/fstab.5.html">fstab(5)</a><small>Linux man page · the six fields</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="nlb-gwlb.html"><small>← Previous</small><b>Network &amp; Gateway Load Balancers</b></a>
+  <a class="next" href="ec2-project.html"><small>Next →</small><b>Project: deploy a REST API on EC2</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the videos listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all tracks</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

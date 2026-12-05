@@ -1,0 +1,1526 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Real setups: Ubuntu, Kubernetes on AWS, vs Zabbix · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Install Prometheus, Node Exporter and Grafana on Ubuntu as systemd services, with Docker, and on Kubernetes on AWS (EKS) with Helm and kube-prometheus-stack; import Grafana dashboards; fix common errors; and compare Prometheus + Grafana with Zabbix. Written for complete beginners.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c6)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 5 · Monitoring with Prometheus &amp; Grafana</a><span>/</span>Real setups</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 5 · Lesson 6</div>
+  <h1>From one server to a whole <em>cluster</em></h1>
+  <p class="lede">The earlier lessons explained how Prometheus and Grafana work. This one builds them for real, three ways. First on a plain Ubuntu server: Prometheus, Node Exporter and Grafana as proper <b>systemd services</b>, plus the same thing with <b>Docker</b>. Then on <b>Kubernetes on AWS</b> (EKS) with <b>Helm</b>, both piece by piece and with the all-in-one <b>kube-prometheus-stack</b> chart. Finally, an honest comparison with <b>Zabbix</b>, the other big open-source monitoring tool, so you know when each one fits. Every unit file, command and values file is complete, and every error the articles mention comes with its fix.</p>
+  <div class="meta"><span class="prio rec">Recommended</span><span class="chip">18 chapters</span><span class="chip">~95 min read</span><span class="chip">no experience needed</span><span class="chip">5 diagrams</span></div>
+  <div class="sources">
+    <a class="source" href="https://jhooq.com/prometheous-grafan-setup/"><span><b>How to setup Prometheus, Node Exporter and Grafana on Ubuntu (step by step, with systemd services and the Node Exporter Full dashboard)</b><small>Rahul Wagh · jhooq · article · ~16 min · updated Oct 2026 · Prometheus 3.15, node_exporter 1.12.1, Grafana 13</small></span></a>
+    <a class="source" href="https://jhooq.com/prometheous-k8s-aws-setup/"><span><b>How to setup Prometheus, Grafana dashboard for Kubernetes monitoring on AWS</b><small>Rahul Wagh · jhooq · article · ~10 min · AWS CLI, eksctl, kubectl, Helm, EKS, metrics-server, dashboard 6417</small></span></a>
+    <a class="source" href="https://jhooq.com/prometheous-grafana-vs-zabbix/"><span><b>Prometheus + Grafana vs Zabbix: architecture, Kubernetes support, alerting, cost and how to choose</b><small>Rahul Wagh · jhooq · article · ~18 min · updated Oct 2026 · Prometheus 3, Zabbix 7</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>The stack on one server</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Install Prometheus from the binary</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Node Exporter and its collectors</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Scraping your servers</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>systemd services</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>The Docker way</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Install Grafana with apt</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Data source and dashboard 1860</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Common errors and fixes</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Why this stack</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>EKS: the tools</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Create the EKS cluster</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>Kubernetes Metrics Server</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch14"><span class="n">14</span>Prometheus and Grafana with Helm</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch15"><span class="n">15</span>kube-prometheus-stack</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch16"><span class="n">16</span>Zabbix and the two architectures</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch17"><span class="n">17</span>Comparing and choosing</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch18"><span class="n">18</span>A test run: what broke</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The picture</div><h2>The monitoring stack on one server</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What Prometheus, Node Exporter, Grafana and Alertmanager each do</li><li>Which port each one uses: 9090, 9100, 3000, 9093</li><li>The versions used on this page</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-grafan-setup/">Read · jhooq · Ubuntu setup · section 1</a></div>
+
+  <p>You need three programs to watch a Linux server, plus an optional fourth for notifications:</p>
+  <ul>
+    <li><b>Prometheus</b> is the collector and the database. Every few seconds it connects to each configured <b>target</b>, downloads a plain-text page called <code>/metrics</code>, and saves every number with a time stamp in its own local <b>TSDB</b> (time-series database). You query that data with <b>PromQL</b>. It is a graduated project of the <b>CNCF</b> (the foundation behind Kubernetes) and the standard for monitoring Kubernetes.</li>
+    <li><b>Node Exporter</b> is an <b>exporter</b>: a small program that translates a system's numbers into the Prometheus text format. Node Exporter does this for Linux machines: CPU, memory, disk, filesystems, network and hundreds of kernel numbers, on port <b>9100</b>. Exporters exist for MySQL, PostgreSQL, Redis, NGINX, HAProxy and many more; your own app can serve <code>/metrics</code> directly with a <b>client library</b>.</li>
+    <li><b>Grafana</b> is the user interface. It stores <b>no metrics</b> itself. You add Prometheus as a <b>data source</b> and build <b>dashboards</b> out of PromQL queries. Its best feature for beginners is the public dashboard library: you import a ready-made dashboard by typing its ID.</li>
+    <li><b>Alertmanager</b> (port <b>9093</b>) receives alerts from Prometheus's rules and sends them to Slack, email and so on (the <a href="pushgateway-alertmanager.html">Pushgateway &amp; Alertmanager</a> lesson covers it in depth).</li>
+  </ul>
+
+  <div class="story"><p>Think of a weather network. Node Exporter is the thermometer box on each roof: it just shows today's readings. Prometheus is the person who walks past every box every 15 seconds, writes the readings in a big ledger, and rings an alarm bell if a reading is dangerous. Grafana is the TV weather map: it reads the ledger and draws it nicely, but it doesn't keep any readings of its own.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 320" role="img" aria-label="Two servers each run node_exporter on port 9100. Prometheus on port 9090 scrapes both every 15 seconds, stores samples in its local TSDB and evaluates alert rules. Grafana on port 3000 queries Prometheus with PromQL. Prometheus sends alerts to Alertmanager on port 9093.">
+      <defs><marker id="rs-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="16" y="50" width="200" height="80" rx="10" class="d-box"/><text x="116" y="74" text-anchor="middle" class="d-tb">this server (localhost)</text><text x="116" y="98" text-anchor="middle" class="d-tm">node_exporter :9100</text><text x="116" y="118" text-anchor="middle" class="d-ts">CPU, memory, disk, network</text>
+      <rect x="16" y="180" width="200" height="80" rx="10" class="d-box"/><text x="116" y="204" text-anchor="middle" class="d-tb">second server 100.0.0.3</text><text x="116" y="228" text-anchor="middle" class="d-tm">node_exporter :9100</text><text x="116" y="248" text-anchor="middle" class="d-ts">same binary, no config</text>
+      <rect x="270" y="90" width="180" height="130" rx="12" class="d-soft"/><text x="360" y="116" text-anchor="middle" class="d-tb">Prometheus :9090</text><text x="360" y="140" text-anchor="middle" class="d-ts">pulls /metrics every 15 s</text><text x="360" y="160" text-anchor="middle" class="d-ts">stores in local TSDB</text><text x="360" y="180" text-anchor="middle" class="d-ts">evaluates alert rules</text><text x="360" y="200" text-anchor="middle" class="d-ts">answers PromQL queries</text>
+      <line x1="270" y1="128" x2="220" y2="96" class="d-line" marker-end="url(#rs-ar1)"/><line x1="270" y1="182" x2="220" y2="214" class="d-line" marker-end="url(#rs-ar1)"/>
+      <text x="243" y="160" text-anchor="middle" class="d-tm">scrape</text>
+      <rect x="500" y="50" width="184" height="70" rx="10" class="d-box"/><text x="592" y="78" text-anchor="middle" class="d-tb">Grafana :3000</text><text x="592" y="100" text-anchor="middle" class="d-ts">dashboards, stores no metrics</text>
+      <line x1="500" y1="96" x2="454" y2="124" class="d-line" marker-end="url(#rs-ar1)"/><text x="480" y="140" text-anchor="middle" class="d-tm">query</text>
+      <rect x="500" y="190" width="184" height="70" rx="10" class="d-box"/><text x="592" y="218" text-anchor="middle" class="d-tb">Alertmanager :9093</text><text x="592" y="240" text-anchor="middle" class="d-ts">routes to Slack, email</text>
+      <line x1="450" y1="196" x2="496" y2="218" class="d-line" marker-end="url(#rs-ar1)"/><text x="470" y="186" text-anchor="middle" class="d-tm">alerts</text>
+      <text x="16" y="300" class="d-t">You open Grafana in a browser. Prometheus collects and stores; Grafana only draws.</text>
+    </svg>
+    <figcaption>The single-server stack. Arrows point in the direction of the request: Prometheus asks each Node Exporter for its numbers (pull), Grafana asks Prometheus, Prometheus pushes alerts to Alertmanager.</figcaption>
+  </figure>
+
+  <p>The article runs everything on one <b>Ubuntu 24.04</b> machine to keep it simple, and adds a second server in chapter 4 to show remote targets. Versions in the updated article: <b>Prometheus 3.15.0</b> (the long-term-support line is 3.13), <b>node_exporter 1.12.1</b>, <b>Grafana 13</b>. Check the download pages for newer numbers and substitute them in the commands. The article was first written in 2022 for Prometheus 2.33; since then Prometheus 3 brought a new UI, Grafana changed how you install it (the old <code>apt-key</code> method no longer works), and the refresh runs everything as systemd services instead of leaving <code>./prometheus</code> running in a terminal.</p>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Ubuntu, part 1</div><h2>Install Prometheus from the official binary</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The four ways to install Prometheus, and why we use the binary here</li><li>Download, extract and start it</li><li>The expression browser at <code>/query</code> and the <code>up</code> query</li><li>Prometheus's own <code>/metrics</code> page</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-grafan-setup/">Read · jhooq · Ubuntu setup · section 2</a></div>
+
+  <p>Prometheus can be installed from <b>pre-compiled binaries</b> (a ready-to-run program file), from source code, with Docker, or on Kubernetes with the <b>kube-prometheus-stack</b> Helm chart. On a single Ubuntu machine the binary is simplest: one file, no dependencies.</p>
+  <ol class="steps">
+    <li>Open <code>https://prometheus.io/download/</code> and copy the link of <code>prometheus-x.xx.x.linux-amd64.tar.gz</code>, where <code>x.xx.x</code> is the version. For an ARM server (a Raspberry Pi or an AWS <b>Graviton</b> instance) pick <code>linux-arm64</code>.</li>
+    <li>Download and unpack it with the commands below.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Download Prometheus 3.15.0 for 64-bit Intel/AMD Linux, unpack it, and look inside.</p>
+    <div class="code"><pre><code>wget https://github.com/prometheus/prometheus/releases/download/v3.15.0/prometheus-3.15.0.linux-amd64.tar.gz
+tar xvfz prometheus-3.15.0.linux-amd64.tar.gz
+cd prometheus-3.15.0.linux-amd64
+ls</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>wget URL</dt><dd>download the file to the current folder</dd><dt>tar xvfz</dt><dd><b>x</b> extract, <b>v</b> list files as they come out, <b>f</b> from this file, <b>z</b> it is gzip-compressed</dd><dt>cd …</dt><dd>go into the new folder</dd><dt>ls</dt><dd>list what's in it</dd></dl>
+    <p class="result"><b>You see:</b> <code>LICENSE  NOTICE  prometheus  prometheus.yml  promtool</code>. <code>prometheus</code> is the server, <code>promtool</code> is the helper that checks configs, and <code>prometheus.yml</code> is a ready config that scrapes Prometheus itself.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Start the server in the foreground with the bundled config.</p>
+    <div class="code"><pre><code>./prometheus --config.file=prometheus.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>./prometheus</dt><dd>run the program in this folder (<code>./</code> = "here")</dd><dt>--config.file=</dt><dd>which configuration file to load</dd></dl>
+    <p class="result"><b>You see</b> log lines ending with <code>Server is ready to receive web requests.</code> Prometheus listens on port <b>9090</b>. Leave this terminal open for now; chapter 5 turns it into a service.</p>
+  </div>
+  <ol class="steps">
+    <li>Open <code>http://localhost:9090</code> (or <code>http://&lt;server-ip&gt;:9090</code> from another machine). In Prometheus 3 the <b>expression browser</b> is at <code>/query</code>; the old <code>/graph</code> URL redirects there.</li>
+    <li>Type <code>up</code> and press <b>Execute</b>. You see one series, <code>up{instance="localhost:9090", job="prometheus"}</code>, with value <code>1</code>: Prometheus is scraping itself.</li>
+    <li>Open <code>http://localhost:9090/metrics</code> to see the raw numbers Prometheus exposes about itself. Every exporter's page looks exactly like this: <code># HELP</code>, <code># TYPE</code>, then <code>name{labels} value</code> lines.</li>
+  </ol>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Ubuntu, part 2</div><h2>Node Exporter and its collectors</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Download and run Node Exporter</li><li>What its <code>/metrics</code> page contains</li><li>Turning collectors on and off with flags</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-grafan-setup/">Read · jhooq · Ubuntu setup · section 3</a></div>
+
+  <p>Node Exporter collects hardware and kernel statistics of a Linux machine and serves them on port 9100. Out of the box you get the four things everyone looks at first: <b>CPU usage</b>, <b>memory usage</b>, <b>disk usage and I/O</b>, and <b>network usage</b>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Download node_exporter 1.12.1 for <code>linux-amd64</code>, unpack, run.</p>
+    <div class="code"><pre><code>wget https://github.com/prometheus/node_exporter/releases/download/v1.12.1/node_exporter-1.12.1.linux-amd64.tar.gz
+tar xvfz node_exporter-1.12.1.linux-amd64.tar.gz
+cd node_exporter-1.12.1.linux-amd64
+./node_exporter</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>wget / tar / cd</dt><dd>same pattern as chapter 2</dd><dt>./node_exporter</dt><dd>start it; it logs <code>Listening on</code> <code>[::]:9100</code></dd></dl>
+    <p class="result"><b>Check:</b> open <code>http://localhost:9100</code> and click <b>Metrics</b>, or go straight to <code>http://localhost:9100/metrics</code>. You see hundreds of lines such as <code>node_cpu_seconds_total{<wbr>cpu="0",<wbr>mode="idle"} 12345.<wbr>67</code> (seconds CPU 0 has spent idle since boot).</p>
+  </div>
+  <p>Repeat the same three commands on <b>every</b> server you want to monitor. Node Exporter needs no configuration; the only thing that changes per server is the firewall rule that lets Prometheus reach port 9100.</p>
+
+  <h3><span class="dot"></span>Collectors: choose what it measures</h3>
+  <p>Node Exporter is built from <b>collectors</b>, one per area: <code>cpu</code>, <code>meminfo</code>, <code>diskstats</code>, <code>filesystem</code>, <code>netdev</code>, <code>systemd</code> and many more. Most are on by default. You switch them with start-up flags:</p>
+  <div class="tbl"><table>
+    <tr><th>Flag</th><th>What it does</th></tr>
+    <tr><td><code>--collector.&lt;name&gt;</code></td><td>Turn on a collector that is off by default, e.g. <code>--collector.systemd</code></td></tr>
+    <tr><td><code>--no-collector.&lt;name&gt;</code></td><td>Turn off a default collector, e.g. <code>--no-collector.hwmon</code></td></tr>
+    <tr><td><code>--collector.disable-defaults --collector.cpu --collector.meminfo</code></td><td>Turn everything off, then turn on only the listed ones</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Add the systemd collector (so you can alert when a service dies) and drop the noisy hardware-sensor collector.</p>
+    <div class="code"><pre><code>./node_exporter --collector.systemd --no-collector.hwmon</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--collector.systemd</dt><dd>exposes <code>node_systemd_unit_state{name="nginx.service",<wbr>state="active"} 1</code> and similar</dd><dt>--no-collector.hwmon</dt><dd>stop reading hardware monitoring chips (temperatures, fans)</dd></dl>
+    <p class="result"><b>Check:</b> <code>curl -s localhost:9100/metrics | grep node_systemd_unit_state | head -3</code>. The full list of collectors is in the node_exporter README.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Ubuntu, part 3</div><h2>Scraping your servers: <code>scrape_configs</code></h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A complete <code>prometheus.yml</code> with a local and a remote Node Exporter</li><li>How <code>job</code> and <code>instance</code> labels are made</li><li>Validating with <code>promtool</code>, then three ways to reload</li><li>The targets page and a first real CPU query</li><li>Opening the firewall, and when to switch to service discovery</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-grafan-setup/">Read · jhooq · Ubuntu setup · section 4</a></div>
+
+  <p>Right now Prometheus only scrapes itself. To make it scrape Node Exporter, on this machine and on a second server, add a <b>job</b> to the <code>scrape_configs</code> section of <code>prometheus.yml</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>prometheus.yml</code>: the complete file. Replace <code>100.0.0.3</code> with your second server's IP or host name.</p>
+    <div class="code"><pre><code>global:
+  scrape_interval: 15s        # how often to scrape every target (default 1m)
+  evaluation_interval: 15s    # how often to evaluate alerting rules
+
+scrape_configs:
+  # Prometheus monitoring itself
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Linux servers running node_exporter
+  - job_name: "node"
+    static_configs:
+      - targets: ["localhost:9100", "100.0.0.3:9100"]
+        labels:
+          env: "lab"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>global.scrape_interval: 15s</dt><dd>scrape every target every 15 s; without this line the default is 1 minute</dd><dt>evaluation_interval: 15s</dt><dd>check alert and recording rules every 15 s (default 1 minute)</dd><dt>scrape_configs</dt><dd>the list of scrape jobs</dd><dt>job_name</dt><dd>becomes the <code>job</code> label on every sample from these targets</dd><dt>static_configs</dt><dd>targets written by hand (as opposed to discovered)</dd><dt>targets</dt><dd>host:port list; each entry becomes the <code>instance</code> label, which is how you tell servers apart in PromQL and Grafana</dd><dt>labels: env: "lab"</dt><dd>extra labels added to every sample from these targets: handy for <code>env="prod"</code> vs <code>env="lab"</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Check the file before (re)starting. <code>promtool</code> catches indentation mistakes that would stop Prometheus from starting.</p>
+    <div class="code"><pre><code>./promtool check config prometheus.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>check config</dt><dd>parse the main config and any rule files it lists</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>Checking prometheus.yml
+  SUCCESS: prometheus.yml is valid prometheus config file syntax</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>Then make Prometheus read the new file. Any one of these works:</p>
+  <ul>
+    <li>Foreground: press <kbd>Ctrl</kbd>+<kbd>C</kbd> and run <code>./prometheus --config.file=prometheus.yml</code> again.</li>
+    <li>As a service (chapter 5): <code>sudo systemctl restart prometheus</code>.</li>
+    <li>Without a restart: send the <b>SIGHUP</b> signal (<code>sudo kill -HUP $(pidof prometheus)</code>), or, if started with <code>--web.enable-lifecycle</code>, <code>curl -X POST http://localhost:9090/-/reload</code>.</li>
+  </ul>
+  <p>Now open <code>http://localhost:9090/targets</code>: both <code>node</code> endpoints should show state <b>UP</b>. Try a real query in the expression browser:</p>
+  <div class="term">
+    <p class="does"><span class="tag">PromQL</span>CPU usage in percent, per server.</p>
+    <div class="code"><pre><code>100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>node_cpu_seconds_total{mode="idle"}</dt><dd>seconds each CPU core spent idle, a counter</dd><dt>rate(…[5m])</dt><dd>idle seconds per second over the last 5 minutes: 0.93 means 93 % idle</dd><dt>avg by (instance)</dt><dd>average over all cores of each server</dd><dt>* 100</dt><dd>turn into percent</dd><dt>100 - …</dt><dd>busy = 100 minus idle</dd></dl>
+    <p class="result"><b>You see</b> one line per server, for example <code>{instance="localhost:9100"} 6.8</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Open the firewall for the remote server</h3>
+  <figure class="figure">
+    <svg viewBox="0 0 700 260" role="img" aria-label="The Prometheus host at 10.0.0.2 reaches the remote server 100.0.0.3 on TCP port 9100 through a firewall that allows only the Prometheus host. Any other machine is blocked at the firewall.">
+      <defs><marker id="rs-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="16" y="50" width="200" height="80" rx="10" class="d-soft"/><text x="116" y="80" text-anchor="middle" class="d-tb">Prometheus host</text><text x="116" y="104" text-anchor="middle" class="d-tm">10.0.0.2</text>
+      <rect x="16" y="160" width="200" height="50" rx="10" class="d-box"/><text x="116" y="190" text-anchor="middle" class="d-t">any other machine</text>
+      <rect x="300" y="36" width="90" height="184" rx="10" class="d-box"/><text x="345" y="122" text-anchor="middle" class="d-tb">firewall</text><text x="345" y="142" text-anchor="middle" class="d-ts">ufw / SG</text>
+      <rect x="470" y="50" width="214" height="80" rx="10" class="d-box"/><text x="577" y="80" text-anchor="middle" class="d-tb">server 100.0.0.3</text><text x="577" y="104" text-anchor="middle" class="d-tm">node_exporter :9100</text>
+      <line x1="216" y1="90" x2="466" y2="90" class="d-hue" marker-end="url(#rs-ar2)"/><text x="258" y="80" text-anchor="middle" class="d-tm">allowed</text><text x="430" y="80" text-anchor="middle" class="d-tm">9100/tcp</text>
+      <line x1="216" y1="185" x2="296" y2="185" class="d-bad"/><line x1="282" y1="175" x2="298" y2="195" class="d-bad"/><line x1="298" y1="175" x2="282" y2="195" class="d-bad"/><text x="250" y="176" text-anchor="middle" class="d-tm">blocked</text>
+      <text x="16" y="246" class="d-tm">sudo ufw allow from 10.0.0.2 to any port 9100 proto tcp</text>
+    </svg>
+    <figcaption>Node Exporter has no login. Only the Prometheus server should be able to reach port 9100. On Ubuntu that is a <code>ufw</code> rule; on AWS it is an inbound rule in the server's security group that allows TCP 9100 from the Prometheus server's security group.</figcaption>
+  </figure>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>On the remote server: allow Prometheus in, then check from the Prometheus server.</p>
+    <div class="code"><pre><code># on 100.0.0.3
+sudo ufw allow from 10.0.0.2 to any port 9100 proto tcp
+sudo ufw status
+
+# on the Prometheus server
+curl -s http://100.0.0.3:9100/metrics | head -5</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ufw allow from IP to any port 9100 proto tcp</dt><dd>accept TCP connections to port 9100 only from the Prometheus server's IP</dd><dt>ufw status</dt><dd>list the active rules</dd><dt>curl … | head -5</dt><dd>fetch the metrics page and show the first 5 lines: proves the network path works</dd></dl>
+    <p class="result"><b>You see</b> <code># HELP go_gc_duration_seconds …</code> lines. If curl hangs, the firewall drops the packets; if it says "connection refused", Node Exporter isn't running.</p>
+  </div>
+  <p>For a handful of servers, <code>static_configs</code> is fine. When servers come and go, switch to <b>service discovery</b>: <code>ec2_sd_configs</code>, <code>gce_sd_configs</code>, <code>kubernetes_sd_configs</code> or <code>file_sd_configs</code>. It is a config-only change in the same file:</p>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>Find every running EC2 instance tagged <code>monitoring=node</code> and scrape its private IP on 9100.</p>
+    <div class="code"><pre><code>  - job_name: "node-ec2"
+    ec2_sd_configs:
+      - region: eu-central-1
+        port: 9100
+        filters:
+          - name: tag:monitoring
+            values: ["node"]
+    relabel_configs:
+      - source_labels: [__meta_ec2_tag_Name]
+        target_label: instance</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ec2_sd_configs</dt><dd>ask the AWS EC2 API for instances (Prometheus needs IAM permission <code>ec2:DescribeInstances</code>, usually via an instance role)</dd><dt>port: 9100</dt><dd>port to scrape on each found instance</dd><dt>filters</dt><dd>only instances with this tag</dd><dt>relabel_configs</dt><dd>use the instance's Name tag as the <code>instance</code> label instead of its IP</dd></dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Ubuntu, part 4</div><h2>Running Prometheus and Node Exporter as systemd services</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why a terminal process isn't good enough</li><li>A dedicated user and the standard folders</li><li>Complete unit files for Prometheus and Node Exporter, every line explained</li><li>Starting, enabling and reading logs</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-grafan-setup/">Read · jhooq · Ubuntu setup · section 5</a></div>
+
+  <p>A program started in a terminal dies when you log out, and doesn't come back after a reboot. On a real server you run it as a <b>systemd service</b>. <b>systemd</b> is the program that starts everything on modern Linux; a <b>unit file</b> tells it how to run your program, as which user, and when. The layout below is what the Prometheus community and the distribution packages use.</p>
+  <div class="story"><p>Running <code>./prometheus</code> in a terminal is like a shop that's open only while the owner stands at the door. A systemd service is hiring staff with a contract: they open at boot, they come back if they trip and fall (<code>Restart=on-failure</code>), and they only get the keys they need (their own user).</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Create a locked-down <code>prometheus</code> user, the config and data folders, and copy the binaries into place. Run from the unpacked Prometheus folder.</p>
+    <div class="code"><pre><code>sudo useradd --no-create-home --shell /usr/sbin/nologin prometheus
+sudo mkdir -p /etc/prometheus /var/lib/prometheus
+sudo cp prometheus promtool /usr/local/bin/
+sudo cp prometheus.yml /etc/prometheus/
+sudo chown -R prometheus:prometheus /etc/prometheus /var/lib/prometheus</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>useradd --no-create-home</dt><dd>a system user without a home folder</dd><dt>--shell /usr/sbin/nologin</dt><dd>nobody can log in as this user</dd><dt>mkdir -p /etc/prometheus /var/lib/prometheus</dt><dd>config goes in <code>/etc</code>, data in <code>/var/lib</code>; <code>-p</code> creates parents and doesn't fail if they exist</dd><dt>cp … /usr/local/bin/</dt><dd>put the programs on the system path</dd><dt>chown -R prometheus:prometheus</dt><dd>make the user the owner of both folders, recursively; otherwise Prometheus can't write its data</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>/etc/systemd/system/prometheus.service</code></p>
+    <div class="code"><pre><code>[Unit]
+Description=Prometheus
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=prometheus
+Group=prometheus
+Type=simple
+ExecStart=/usr/local/bin/prometheus \
+  --config.file=/etc/prometheus/prometheus.yml \
+  --storage.tsdb.path=/var/lib/prometheus \
+  --storage.tsdb.retention.time=30d \
+  --web.enable-lifecycle
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>[Unit]</dt><dd>metadata and ordering</dd><dt>Description</dt><dd>the name shown by <code>systemctl status</code></dd><dt>Wants= / After=network-online.target</dt><dd>start after the network is really up, so remote targets resolve</dd><dt>[Service]</dt><dd>how to run it</dd><dt>User= / Group=</dt><dd>run as the unprivileged <code>prometheus</code> user, not root</dd><dt>Type=simple</dt><dd>the process started by ExecStart is the service itself</dd><dt>ExecStart=</dt><dd>the command; <code>\</code> continues the line</dd><dt>--config.file</dt><dd>the config's new home</dd><dt>--storage.tsdb.path</dt><dd>where the TSDB keeps its data</dd><dt>--storage.tsdb.retention.time=30d</dt><dd>keep 30 days (default 15 days)</dd><dt>--web.enable-lifecycle</dt><dd>allow <code>POST /-/reload</code> (and <code>/-/quit</code>), so config changes don't need a restart</dd><dt>Restart=on-failure</dt><dd>restart automatically if it crashes</dd><dt>[Install] WantedBy=multi-user.target</dt><dd>start at boot in the normal multi-user mode when enabled</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Load the new unit, start it now and at every boot, check it.</p>
+    <div class="code"><pre><code>sudo systemctl daemon-reload
+sudo systemctl enable --now prometheus
+sudo systemctl status prometheus</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>daemon-reload</dt><dd>make systemd re-read unit files after you add or change one</dd><dt>enable --now</dt><dd>enable at boot and start immediately</dd><dt>status</dt><dd>state, main PID and the last log lines</dd></dl>
+    <p class="result"><b>You see:</b> <code>Active: active (running) since …</code> and <code>Server is ready to receive web requests.</code> in the log excerpt.</p>
+  </div>
+
+  <h3><span class="dot"></span>Node Exporter: same pattern, on every monitored server</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>User and binary (from the unpacked node_exporter folder).</p>
+    <div class="code"><pre><code>sudo useradd --no-create-home --shell /usr/sbin/nologin node_exporter
+sudo cp node_exporter /usr/local/bin/</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>node_exporter user</dt><dd>its own unprivileged user</dd><dt>cp</dt><dd>binary onto the path; no config files needed</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>/<wbr>etc/<wbr>systemd/<wbr>system/<wbr>node_exporter.<wbr>service</code></p>
+    <div class="code"><pre><code>[Unit]
+Description=Prometheus Node Exporter
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=node_exporter
+Group=node_exporter
+Type=simple
+ExecStart=/usr/local/bin/node_exporter
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ExecStart=/usr/local/bin/node_exporter</dt><dd>start with default collectors; append flags such as <code>--collector.systemd</code> here</dd><dt>everything else</dt><dd>identical in meaning to the Prometheus unit</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Start it, then the two checks the article recommends if anything refuses to start.</p>
+    <div class="code"><pre><code>sudo systemctl daemon-reload
+sudo systemctl enable --now node_exporter
+curl -s localhost:9100/metrics | head
+journalctl -u prometheus -f</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>curl … | head</dt><dd>prove the exporter answers</dd><dt>journalctl -u prometheus</dt><dd>read the logs of the <code>prometheus</code> unit</dd><dt>-f</dt><dd>follow: keep printing new lines (<kbd>Ctrl</kbd>+<kbd>C</kbd> to stop)</dd></dl>
+    <p class="result"><b>You see</b> metric lines from curl, and Prometheus's log stream; errors such as <code>opening storage failed: … permission denied</code> show up here (fix in chapter 9).</p>
+  </div>
+  <div class="note tip"><span class="k">Tip: hardening options</span><p>systemd can sandbox the services further. Adding <code>NoNewPrivileges=true</code>, <code>ProtectSystem=strict</code>, <code>ProtectHome=true</code> and <code>ReadWritePaths=/var/lib/prometheus</code> to the Prometheus <code>[Service]</code> section makes the rest of the filesystem read-only for it. Test after each change with <code>systemctl restart</code> and <code>journalctl</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Ubuntu, part 5</div><h2>The Docker way: the same stack in containers</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The official images: <code>prom/prometheus</code>, <code>quay.io/prometheus/node-exporter</code>, <code>grafana/grafana</code></li><li><code>docker run</code> commands for each</li><li>A complete Docker Compose file with Grafana already connected to Prometheus</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-grafan-setup/">Read · jhooq · Ubuntu setup · section 5 (Docker note)</a></div>
+
+  <p>The article notes that if you prefer <b>Docker</b> (a tool that runs programs in isolated packages called <b>containers</b>), the equivalents are the <code>prom/prometheus</code> and <code>quay.io/prometheus/node-exporter</code> images. Here are the commands from the official installation docs, adapted to the versions on this page.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Run Node Exporter and Prometheus as single containers on a Linux host.</p>
+    <div class="code"><pre><code># Node Exporter: sees the host, not the container
+docker run -d --name node-exporter \
+  --net="host" --pid="host" \
+  -v "/:/host:ro,rslave" \
+  quay.io/prometheus/node-exporter:v1.12.1 \
+  --path.rootfs=/host
+
+# Prometheus with your prometheus.yml and a named volume for data
+docker run -d --name prometheus \
+  -p 9090:9090 \
+  -v "$PWD/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+  -v prometheus-data:/prometheus \
+  prom/prometheus:v3.15.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--net="host"</dt><dd>use the host's network directly, so the exporter reports the host's network cards and listens on host port 9100</dd><dt>--pid="host"</dt><dd>see the host's processes</dd><dt>-v "/:/host:ro,rslave"</dt><dd>mount the host's whole filesystem read-only at <code>/host</code></dd><dt>--path.rootfs=/host</dt><dd>tell Node Exporter where the host's filesystem is</dd><dt>-p 9090:9090</dt><dd>publish Prometheus's port</dd><dt>-v "$PWD/prometheus.yml:…:ro"</dt><dd>mount your config file read-only at the path the image expects</dd><dt>-v prometheus-data:/prometheus</dt><dd>a named Docker volume, so data survives container re-creation</dd></dl>
+    <p class="result"><b>Check:</b> <code>docker ps</code> lists both; <code>curl -s localhost:9100/metrics | head -3</code> and <code>http://localhost:9090/targets</code> work. In <code>prometheus.yml</code>, scrape the exporter at the host's IP (from inside the Prometheus container, <code>localhost</code> means the container itself).</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>docker-compose.yml</code>: Prometheus, Node Exporter and Grafana together on one network, with Grafana's data source created automatically.</p>
+    <div class="code"><pre><code>services:
+  prometheus:
+    image: prom/prometheus:v3.15.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --web.enable-lifecycle
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    restart: unless-stopped
+
+  node-exporter:
+    image: quay.io/prometheus/node-exporter:v1.12.1
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    ports:
+      - "9100:9100"
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.0.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: change-me-now
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  grafana-data:</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>services</dt><dd>one entry per container; Compose puts them on a shared network where each is reachable by its service name</dd><dt>image</dt><dd>exact versions (Grafana's tag: pick the current 13.x from Docker Hub)</dd><dt>command</dt><dd>the program's flags; same meaning as in the systemd unit</dd><dt>ports "9090:9090"</dt><dd>host port : container port</dd><dt>--path.procfs / sysfs / rootfs</dt><dd>read the host's <code>/proc</code>, <code>/sys</code> and <code>/</code> through the mounts below</dd><dt>mount-points-exclude=…($$|/)</dt><dd>skip pseudo-filesystems; <code>$$</code> is how Compose writes a literal <code>$</code></dd><dt>restart: unless-stopped</dt><dd>come back after crashes and reboots unless you stopped it</dd><dt>GF_SECURITY_ADMIN_*</dt><dd>Grafana settings as environment variables: the first admin login</dd><dt>provisioning/datasources</dt><dd>Grafana reads data-source files from here at start-up (next card)</dd><dt>depends_on</dt><dd>start Prometheus first</dd><dt>volumes:</dt><dd>named volumes for persistent data</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Files</span>The two config files Compose mounts. Create them next to <code>docker-compose.yml</code>.</p>
+    <div class="code"><pre><code># ./prometheus.yml
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+scrape_configs:
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+  - job_name: "node"
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+# ./grafana/provisioning/datasources/prometheus.yml
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>node-exporter:9100</dt><dd>the service name works as a host name inside the Compose network</dd><dt>apiVersion: 1</dt><dd>the provisioning file format version</dd><dt>access: proxy</dt><dd>Grafana's server talks to Prometheus (the browser never does)</dd><dt>url: http://prometheus:9090</dt><dd>the Prometheus service by name</dd><dt>isDefault: true</dt><dd>new panels use this data source</dd></dl>
+    <p class="result"><b>Run</b> <code>docker compose up -d</code>, then <code>docker compose ps</code>. Grafana at <code>http://localhost:3000</code> already has a working <b>Prometheus</b> data source. On macOS or Windows, Node Exporter reports the Docker Desktop virtual machine, not your laptop. Stop everything with <code>docker compose down</code> (add <code>-v</code> to delete the data volumes).</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Ubuntu, part 6</div><h2>Install Grafana from its apt repository</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Adding Grafana's signed apt repository the modern way (no <code>apt-key</code>)</li><li>Enterprise or OSS edition</li><li>Starting the service and the first login</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-grafan-setup/">Read · jhooq · Ubuntu setup · section 6</a></div>
+
+  <p>Grafana publishes an <b>apt repository</b> (a server that Ubuntu's package manager, <b>apt</b>, can install from). Two things changed since the article's 2022 version: the repository moved to <code>apt.grafana.com</code>, and the signing key goes into <code>/etc/apt/keyrings/</code> because the old <code>apt-key</code> command has been removed from current Ubuntu releases.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Install prerequisites, import Grafana's GPG key, add the stable repository, install.</p>
+    <div class="code"><pre><code>sudo apt-get install -y apt-transport-https software-properties-common wget
+sudo mkdir -p /etc/apt/keyrings/
+wget -q -O - https://apt.grafana.com/gpg.key | gpg --dearmor | sudo tee /etc/apt/keyrings/grafana.gpg &gt; /dev/null
+echo "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main" | sudo tee -a /etc/apt/sources.list.d/grafana.list
+sudo apt-get update
+sudo apt-get install grafana-enterprise</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apt-get install -y …</dt><dd>helper packages for HTTPS repositories; <code>-y</code> answers "yes"</dd><dt>mkdir -p /etc/apt/keyrings/</dt><dd>the standard folder for repository keys</dd><dt>wget -q -O - URL</dt><dd>download quietly (<code>-q</code>) and write to the screen (<code>-O -</code>) instead of a file</dd><dt>gpg --dearmor</dt><dd>convert the text key into the binary format apt expects</dd><dt>sudo tee FILE &gt; /dev/null</dt><dd>write it to a root-owned file (plain <code>&gt;</code> can't use sudo) and hide the echo</dd><dt>deb [signed-by=…] URL stable main</dt><dd>the repository line: only trust packages signed by that key</dd><dt>tee -a</dt><dd>append to the list file</dd><dt>apt-get update</dt><dd>download the new package index</dd><dt>grafana-enterprise</dt><dd>Grafana's recommended build: free, includes everything in OSS, and unlocks paid features only with a licence. For the pure open-source build install <code>grafana</code> instead</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Start Grafana, check it, and start it at boot.</p>
+    <div class="code"><pre><code>sudo systemctl daemon-reload
+sudo systemctl start grafana-server
+sudo systemctl status grafana-server
+sudo systemctl enable grafana-server.service</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>grafana-server</dt><dd>the unit the package installed</dd><dt>enable</dt><dd>start at boot (the article does start and enable separately; <code>enable --now</code> does both)</dd></dl>
+    <p class="result"><b>You see</b> <code>Active: active (running)</code>. Open <code>http://localhost:3000/login</code>.</p>
+  </div>
+  <ol class="steps">
+    <li>Log in with the default <b>admin</b> / <b>admin</b>.</li>
+    <li>Grafana forces you to set a new admin password at first login. Do it.</li>
+    <li>If the server is reachable from the internet, put Grafana behind HTTPS: a reverse proxy (nginx, Caddy) or Grafana's own setting <code>protocol = https</code> (with <code>cert_file</code> and <code>cert_key</code>) in the <code>[server]</code> section of <code>/etc/grafana/grafana.ini</code>.</li>
+  </ol>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Ubuntu, part 7</div><h2>Connect Grafana to Prometheus and import "Node Exporter Full"</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Adding the Prometheus data source, click by click (Grafana 11+ menus)</li><li>Importing dashboard ID <b>1860</b></li><li>Doing both as code: provisioning and the HTTP API</li><li>Your own first panel</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-grafan-setup/">Read · jhooq · Ubuntu setup · section 7</a></div>
+
+  <p>Prometheus, Node Exporter and Grafana are running, but Grafana doesn't know about Prometheus yet. Grafana stores no data; it needs a <b>data source</b> that points at the Prometheus server, which does the scraping and storing.</p>
+  <h3><span class="dot"></span>Create the data source</h3>
+  <ol class="steps">
+    <li>In the left menu go to <b>Connections → Data sources</b> and click <b>Add new data source</b>. (In the old Grafana 8 UI this was under the gear icon.)</li>
+    <li>Search for and select <b>Prometheus</b>.</li>
+    <li>Under <b>Connection → Prometheus server URL</b> enter <code>http://localhost:9090</code> if Grafana and Prometheus run on the same machine, otherwise <code>http://&lt;prometheus-ip&gt;:9090</code>.</li>
+    <li>Leave everything else at the defaults and click <b>Save &amp; test</b>. You see <b>Successfully queried the Prometheus API</b>.</li>
+  </ol>
+  <div class="note careful"><span class="k">Careful</span><p>If the test fails, the most common reason is typing <code>localhost</code> while Grafana runs in a different container or VM than Prometheus. "localhost" always means "the machine (or container) Grafana runs in". Use an address that is reachable <i>from Grafana</i>.</p></div>
+
+  <h3><span class="dot"></span>Import dashboard 1860</h3>
+  <p>Instead of building panels one by one, import a ready dashboard from the <b>Grafana dashboards library</b> (<code>grafana.com/grafana/dashboards</code>) by its ID. For Node Exporter, the one everyone uses is <b>Node Exporter Full</b>, <b>ID 1860</b>: CPU, memory, disk, network, filesystem, systemd and more, with a server selector at the top. (The article's 2022 screenshots show dashboard 2747, "Linux Memory", which still works but covers only memory.)</p>
+  <ol class="steps">
+    <li>In the dashboards library, search for <b>Node Exporter Full</b> and copy its ID, <b>1860</b>.</li>
+    <li>In Grafana go to <b>Dashboards → New → Import</b>.</li>
+    <li>Enter <b>1860</b> and click <b>Load</b>.</li>
+    <li>Select the <b>Prometheus</b> data source you created.</li>
+    <li>Click <b>Import</b>.</li>
+    <li>The full dashboard opens. The <b>Host</b> drop-down at the top lists every target of the <code>node</code> job: <code>localhost:9100</code> and <code>100.0.0.3:9100</code>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>The same, as code</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>/etc/grafana/<wbr>provisioning/<wbr>datasources/<wbr>prometheus.yml</code>: create the data source at every start, so a rebuilt server is configured automatically.</p>
+    <div class="code"><pre><code>apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://localhost:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 15s</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>uid: prometheus</dt><dd>a fixed ID that dashboards can reference</dd><dt>jsonData.timeInterval: 15s</dt><dd>tell Grafana the scrape interval, so <code>$__rate_interval</code> is calculated correctly</dd><dt>others</dt><dd>as in chapter 6</dd></dl>
+    <p class="result"><b>Apply:</b> <code>sudo systemctl restart grafana-server</code>. The data source appears with a note that it was provisioned.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Download dashboard 1860 from grafana.com and import it through Grafana's HTTP API.</p>
+    <div class="code"><pre><code>curl -s https://grafana.com/api/dashboards/1860/revisions/latest/download -o node-exporter-full.json
+
+jq -n --slurpfile d node-exporter-full.json '{
+  dashboard: $d[0],
+  overwrite: true,
+  inputs: [{name: "DS_PROMETHEUS", type: "datasource", pluginId: "prometheus", value: "Prometheus"}]
+}' | curl -s -u admin:'your-admin-password' \
+     -H 'Content-Type: application/json' \
+     -X POST http://localhost:3000/api/dashboards/import -d @-</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>/api/dashboards/1860/revisions/latest/download</dt><dd>the dashboard's JSON from the public library</dd><dt>jq -n --slurpfile d FILE</dt><dd>build a new JSON document, with the file's contents available as <code>$d[0]</code></dd><dt>dashboard</dt><dd>the dashboard JSON itself</dd><dt>overwrite: true</dt><dd>replace an existing copy</dd><dt>inputs DS_PROMETHEUS</dt><dd>fill the dashboard's data-source placeholder with your data source named <code>Prometheus</code> (the placeholder name is in the JSON's <code>__inputs</code> list)</dd><dt>-u admin:password</dt><dd>basic authentication; in automation use a service-account token: <code>-H "Authorization: Bearer $TOKEN"</code></dd><dt>/api/dashboards/import</dt><dd>the same import the UI does</dd></dl>
+    <p class="result"><b>You see</b> a JSON reply with <code>"imported":true</code> and the dashboard's URL.</p>
+  </div>
+  <p>From here, building your own panel is choosing the Prometheus data source and typing PromQL. For example, memory available in percent: <code>node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes * 100</code>. Grafana's <b>query builder</b> can write the PromQL for you while you are still learning it. The <a href="grafana.html">Grafana lesson</a> covers dashboards in depth.</p>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Ubuntu, part 8</div><h2>Common errors and how to fix them</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The nine errors the article lists, what each means, and the exact fix</li><li>Diagnostic commands to run first</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-grafan-setup/">Read · jhooq · Ubuntu setup · section 8</a></div>
+
+  <div class="tbl"><table>
+    <tr><th>#</th><th>Error you see</th><th>What it means</th><th>Fix</th></tr>
+    <tr><td>1</td><td>Target <b>DOWN</b> with <code>connection refused</code> on <code>/targets</code></td><td>Node Exporter isn't running on that host, or a firewall rejects port 9100</td><td><code>curl http://&lt;ip&gt;:9100/metrics</code> from the Prometheus server; on Ubuntu <code>sudo ufw allow from &lt;prometheus-ip&gt; to any port 9100</code>; on AWS add an inbound security-group rule</td></tr>
+    <tr><td>2</td><td><code>context deadline exceeded</code></td><td>Reachable but too slow; the default <code>scrape_timeout</code> is 10 s. Usually a firewall that silently drops packets, or a very busy host</td><td>Check the network path first; raise <code>scrape_timeout</code> only if the exporter is genuinely slow</td></tr>
+    <tr><td>3</td><td><code>server returned HTTP status 403</code> / <code>401</code></td><td>Something in front of the exporter (reverse proxy, cloud load balancer) wants authentication</td><td>Scrape the exporter port directly, or add <code>basic_auth</code> to the scrape job</td></tr>
+    <tr><td>4</td><td>Prometheus won't start: <code>parsing YAML file prometheus.yml: yaml: line 12: did not find expected key</code></td><td>Indentation error in the YAML</td><td>Always run <code>promtool check config prometheus.yml</code> first</td></tr>
+    <tr><td>5</td><td><code>permission denied</code> / <code>opening storage failed</code></td><td>The <code>prometheus</code> user doesn't own the data folder</td><td><code>sudo chown -R prometheus:prometheus /var/lib/prometheus</code></td></tr>
+    <tr><td>6</td><td>Grafana: <code>Post "http://localhost:9090/api/v1/query": dial tcp 127.0.0.1:9090: connect: connection refused</code></td><td>Grafana can't reach Prometheus at that URL</td><td>If Grafana runs in Docker, <code>localhost</code> is the container: use the host IP or <code>http://host.docker.internal:9090</code></td></tr>
+    <tr><td>7</td><td>Panels show <b>No data</b></td><td>Wrong data source on the imported dashboard, or metric names changed (very old dashboards use <code>node_cpu</code> instead of <code>node_cpu_seconds_total</code>)</td><td>Dashboard settings → Variables → data source; use a maintained dashboard like 1860</td></tr>
+    <tr><td>8</td><td><code>E: The repository 'https://packages.grafana.com/oss/deb stable Release' does not have a Release file</code>, or <code>apt-key</code> warnings</td><td>The old Grafana repository</td><td>Remove the old line from <code>/etc/apt/sources.list.d/grafana.list</code> and follow chapter 7</td></tr>
+    <tr><td>9</td><td>Disk filling up</td><td>Prometheus keeps 15 days by default; data grows with series × retention</td><td><code>--storage.tsdb.retention.time=30d</code> or <code>--storage.tsdb.retention.size=50GB</code>; for long-term storage use Thanos, Mimir or Cortex</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>The first five things to run when something is wrong.</p>
+    <div class="code"><pre><code>sudo systemctl status prometheus node_exporter grafana-server
+journalctl -u prometheus --since "10 min ago" --no-pager
+sudo ss -ltnp | grep -E '9090|9100|3000'
+curl -s localhost:9090/api/v1/targets | jq -r '.data.activeTargets[] | "\(.labels.job) \(.labels.instance) \(.health) \(.lastError)"'
+du -sh /var/lib/prometheus</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>systemctl status a b c</dt><dd>state of all three services at once</dd><dt>journalctl --since … --no-pager</dt><dd>recent logs, printed straight to the terminal</dd><dt>ss -ltnp</dt><dd>list listening TCP ports with the owning process: is anything on 9090/9100/3000?</dd><dt>/api/v1/targets | jq</dt><dd>every target with its health and last error, one per line</dd><dt>du -sh</dt><dd>how much disk the TSDB uses</dd></dl>
+    <p class="result"><b>You see,</b> for example: <code>node 100.0.0.3:9100 down Get "http://100.0.0.3:9100/metrics": context deadline exceeded</code>, which points straight at error 2.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Ubuntu, wrap-up</div><h2>Why this stack: advantages of Prometheus and Grafana</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Eight reasons teams pick Prometheus</li><li>Five reasons they pick Grafana</li><li>The learning curve, and what to do next</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-grafan-setup/">Read · jhooq · Ubuntu setup · sections 9–12</a></div>
+
+  <div class="compare">
+    <div style="--hue:var(--c10)"><h4>Prometheus</h4><ul>
+      <li><b>Self-contained</b>: one binary with its own database; no separate database or message queue to run.</li>
+      <li><b>Pull model</b>: you decide what to monitor in one place, not on every server, and <code>up == 0</code> tells you at once when a target disappears.</li>
+      <li><b>Install only the exporters you need</b>; writing a new one with a client library is a few dozen lines.</li>
+      <li><b>Service discovery</b> for AWS, GCP, Azure, Kubernetes, Consul and DNS picks up new servers automatically.</li>
+      <li><b>PromQL</b>: rates, aggregations, predictions (<code>predict_linear</code>), joins across metrics.</li>
+      <li><b>Alerting rules</b> live next to the data; Alertmanager groups, silences and routes to Slack, email, PagerDuty, webhooks.</li>
+      <li><b>An open format</b> (OpenMetrics): almost all modern software serves <code>/metrics</code> natively.</li>
+      <li><b>Open source, CNCF</b>, huge community, the default in every Kubernetes distribution.</li></ul></div>
+    <div style="--hue:var(--c4)"><h4>Grafana</h4><ul>
+      <li><b>Many data sources in one dashboard</b>: Prometheus, Loki (logs), Tempo (traces), CloudWatch, MySQL, Elasticsearch. Zabbix's own UI shows only Zabbix data.</li>
+      <li><b>Panels, variables and templating</b>: one dashboard serves every server or environment through a drop-down.</li>
+      <li><b>Community library</b>: Node Exporter Full, Kubernetes, MySQL, NGINX, all one ID away.</li>
+      <li><b>Unified alerting</b>: alert from a dashboard query if you prefer that to Prometheus rules.</li>
+      <li><b>Active development</b> of new visualisations and data sources.</li></ul></div>
+  </div>
+  <p>The article's conclusion: this is the most popular open-source combination for monitoring, alerting and visualisation, with one learning curve, PromQL, which takes practice. You have now installed Prometheus from the official binary on port 9090, Node Exporter on 9100 and added it to <code>scrape_configs</code>, turned both into systemd services, installed Grafana from <code>apt.grafana.com</code>, connected the data source and imported Node Exporter Full. The natural next steps: Alertmanager for notifications, more exporters for your databases and web servers, and, on Kubernetes, the Helm route that starts in the next chapter.</p>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Walk me through monitoring a fleet of Linux VMs." Node Exporter as a systemd service on each VM, firewall open only to Prometheus; Prometheus with EC2 (or file) service discovery and 30 days of retention; alert rules for down, disk-fill prediction and memory; Alertmanager to Slack/PagerDuty; Grafana with dashboard 1860 provisioned as code. For long-term storage and high availability: two Prometheus replicas plus Thanos or Mimir.</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Kubernetes on AWS, part 1</div><h2>The tools: AWS CLI, eksctl, credentials, kubectl, Helm</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Installing the AWS CLI on macOS, Windows, Linux x86 and ARM</li><li>Installing eksctl (and where it lives now)</li><li>Setting up AWS credentials safely</li><li>Installing kubectl and Helm, and checking each</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-k8s-aws-setup/">Read · jhooq · EKS setup · sections 1–4</a></div>
+
+  <p>The second article sets up a Kubernetes cluster on AWS and installs Prometheus and Grafana into it. <b>Amazon EKS</b> (Elastic Kubernetes Service) is AWS's managed Kubernetes: AWS runs the <b>control plane</b> (the brain of the cluster) and you run <b>worker nodes</b> (EC2 machines that run your containers). You need four command-line tools first.</p>
+  <div class="lstack">
+    <div class="layer" style="--hue:var(--c4)"><span class="ln">1</span><span class="lt"><b>AWS CLI</b><span>talks to your AWS account (create keys, update kubeconfig)</span></span><em>aws</em></div>
+    <div class="layer" style="--hue:var(--c2)"><span class="ln">2</span><span class="lt"><b>eksctl</b><span>creates and deletes EKS clusters with one command</span></span><em>eksctl</em></div>
+    <div class="layer" style="--hue:var(--c9)"><span class="ln">3</span><span class="lt"><b>kubectl</b><span>talks to any Kubernetes cluster</span></span><em>kubectl</em></div>
+    <div class="layer" style="--hue:var(--c7)"><span class="ln">4</span><span class="lt"><b>Helm</b><span>installs packaged apps (charts) into the cluster</span></span><em>helm</em></div>
+  </div>
+
+  <h3><span class="dot"></span>1. AWS CLI (version 2)</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Install the AWS CLI for your operating system, then check it.</p>
+    <div class="code"><pre><code># macOS
+curl "https://awscli.amazonaws.com/AWSCLIV2.pkg" -o "AWSCLIV2.pkg"
+sudo installer -pkg AWSCLIV2.pkg -target /
+
+# Windows (64-bit), in a Command Prompt
+msiexec.exe /i https://awscli.amazonaws.com/AWSCLIV2.msi
+
+# Linux x86_64
+curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+unzip awscliv2.zip
+sudo ./aws/install
+
+# Linux ARM (aarch64)
+curl "https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip" -o "awscliv2.zip"
+unzip awscliv2.zip
+sudo ./aws/install
+
+# check (any OS)
+which aws
+aws --version</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>curl URL -o FILE</dt><dd>download to a file</dd><dt>installer -pkg … -target /</dt><dd>macOS: install the package system-wide</dd><dt>msiexec.exe /i URL</dt><dd>Windows: run the MSI installer</dd><dt>unzip</dt><dd>unpack (install it first if missing: <code>sudo apt install unzip</code>; the article says <code>zip</code>)</dd><dt>sudo ./aws/install</dt><dd>Linux: install to <code>/usr/local/aws-cli</code> and link <code>/usr/local/bin/aws</code></dd><dt>which aws</dt><dd>show where the command is installed</dd></dl>
+    <p class="result"><b>You see</b> <code>/usr/local/bin/aws</code> and <code>aws-cli/2.x.y Python/3.x Linux/…</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>2. eksctl</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Install the latest eksctl. The project moved from <code>weaveworks/eksctl</code> (the article's URL) to <code>eksctl-io/eksctl</code>; old links redirect.</p>
+    <div class="code"><pre><code># Linux / macOS, from the official release
+ARCH=amd64                       # use arm64 on ARM machines
+PLATFORM=$(uname -s)_$ARCH
+curl -sLO "https://github.com/eksctl-io/eksctl/releases/latest/download/eksctl_$PLATFORM.tar.gz"
+tar -xzf eksctl_$PLATFORM.tar.gz -C /tmp &amp;&amp; rm eksctl_$PLATFORM.tar.gz
+sudo mv /tmp/eksctl /usr/local/bin
+
+# macOS with Homebrew (instead of the above)
+brew install eksctl
+
+# Windows with Chocolatey
+choco install eksctl
+
+eksctl version</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>uname -s</dt><dd>prints <code>Linux</code> or <code>Darwin</code> (macOS); part of the file name</dd><dt>releases/latest/download/…</dt><dd>GitHub always redirects this to the newest release</dd><dt>tar -xzf … -C /tmp</dt><dd>unpack into <code>/tmp</code></dd><dt>sudo mv … /usr/local/bin</dt><dd>put it on your path</dd><dt>brew install eksctl</dt><dd>Homebrew now has eksctl in its main repository (the article's <code>weaveworks/tap</code> is retired)</dd><dt>choco install eksctl</dt><dd>Windows package manager (the article writes <code>chocolatey install</code>)</dd></dl>
+    <p class="result"><b>You see</b> a version such as <code>0.2xx.0</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>3. AWS credentials</h3>
+  <p>eksctl and kubectl act <b>as you</b> in AWS, so the CLI needs credentials. The article's way: an <b>access key</b>.</p>
+  <ol class="steps">
+    <li>Sign in to the AWS console and open your user's <b>Security credentials</b> page.</li>
+    <li>Under <b>Access keys</b>, choose <b>Create access key</b>, and copy the <b>Access key ID</b> and <b>Secret access key</b>.</li>
+    <li>In a terminal run <code>aws configure</code> and answer the four questions.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Store credentials and defaults in <code>~/.aws/</code>.</p>
+    <div class="code"><pre><code>aws configure
+AWS Access Key ID [None]: &lt;YOUR_ACCESS_KEY_ID&gt;
+AWS Secret Access Key [None]: &lt;YOUR_SECRET_ACCESS_KEY&gt;
+Default region name [None]: eu-central-1
+Default output format [None]: json
+
+aws sts get-caller-identity</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Access Key ID / Secret</dt><dd>the key pair; the secret is shown only once</dd><dt>Default region</dt><dd>where commands act unless told otherwise (the article uses <code>eu-central-1</code>, Frankfurt)</dd><dt>output format json</dt><dd>how answers are printed</dd><dt>aws sts get-caller-identity</dt><dd>"who am I?": proves the credentials work</dd></dl>
+    <p class="result"><b>You see</b> your account ID and user ARN in JSON.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful with access keys</span><p>Never create access keys for the <b>root</b> user. Use an IAM user (or, better, IAM Identity Center with <code>aws configure sso</code>, which gives short-lived credentials). Never commit <code>~/.aws/credentials</code> to Git, and delete keys you no longer use.</p></div>
+
+  <h3><span class="dot"></span>4. kubectl</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Install the current stable kubectl on Linux x86_64 and check the client version. The article's <code>storage.<wbr>googleapis.<wbr>com/<wbr>kubernetes-release</code> URL is the retired old location; <code>dl.k8s.io</code> is the official one now.</p>
+    <div class="code"><pre><code>curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+chmod +x ./kubectl
+sudo mv ./kubectl /usr/local/bin
+kubectl version --client
+
+# macOS: brew install kubectl</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>stable.txt</dt><dd>a file containing the newest stable version, e.g. <code>v1.3x.y</code>, used inside the URL</dd><dt>chmod +x</dt><dd>make the file executable</dd><dt>version --client</dt><dd>print only the local version; without <code>--client</code> kubectl also asks the cluster</dd></dl>
+    <p class="result"><b>You see</b> <code>Client Version: v1.3x.y</code>. The article shows plain <code>kubectl version</code> printing the client version and then <code>Error from server (Forbidden)</code>: that just means no cluster is configured yet (its kubeconfig pointed at an unrelated server). It goes away after chapter 12.</p>
+  </div>
+  <div class="note tip"><span class="k">Tip</span><p>Keep kubectl within one minor version of the cluster (a 1.33 client for a 1.32–1.34 cluster). A mismatch caused the article's <code>v1alpha1</code> error (chapter 14).</p></div>
+
+  <h3><span class="dot"></span>5. Helm</h3>
+  <p>The article recommends installing Prometheus and Grafana with <b>Helm charts</b> from the <code>prometheus-community</code> repository, so you don't miss configuration steps: the chart installs the Prometheus server, Alertmanager and the other parts for you.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Install Helm 3 with the official script, then check it.</p>
+    <div class="code"><pre><code>curl -fsSL -o get_helm.sh https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3
+chmod 700 get_helm.sh
+./get_helm.sh
+helm version
+
+# macOS: brew install helm</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-fsSL</dt><dd>fail on HTTP errors, silent, but show errors, follow redirects</dd><dt>chmod 700</dt><dd>only you can read, write and run the script</dd><dt>./get_helm.sh</dt><dd>downloads the right Helm binary for your OS and puts it in <code>/usr/local/bin</code></dd></dl>
+    <p class="result"><b>You see</b> <code>version.BuildInfo{Version:"v3.x.y", GitCommit:"…", GitTreeState:"clean", GoVersion:"go1.x"}</code>. A warning like <code>Kubernetes configuration file is group-readable. This is insecure.</code> (as in the article) is fixed with <code>chmod 600 ~/.kube/config</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Kubernetes on AWS, part 2</div><h2>Create the EKS cluster with eksctl</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What this costs, before you press Enter</li><li>The article's <code>eksctl create cluster</code> command, flag by flag, updated</li><li>A config-file version that also installs the EBS storage driver</li><li>Checking the cluster in the console and with kubectl</li><li>Deleting everything afterwards</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-k8s-aws-setup/">Read · jhooq · EKS setup · section 5</a></div>
+
+  <div class="note careful"><span class="k">Cost warning: this is not free tier</span><p>An EKS control plane costs about <b>$0.10 per hour</b> (≈ $73 a month) on standard support, and more on old Kubernetes versions in extended support. Two <code>t3.large</code> nodes add roughly $0.08–0.10 per hour each, plus EBS volumes and a load balancer for Grafana (chapter 14). Expect a few dollars for an afternoon. Set an AWS Budget alert, and run the teardown at the end of this chapter when you finish.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>The article's cluster: name <code>test-cluster-1</code> in Frankfurt with a node group of 2–3 workers. Updated: no pinned old version, and <code>t3.large</code> instead of the older <code>t2.large</code>.</p>
+    <div class="code"><pre><code>eksctl create cluster \
+  --name test-cluster-1 \
+  --region eu-central-1 \
+  --nodegroup-name worker-nodes \
+  --node-type t3.large \
+  --nodes 2 \
+  --nodes-min 2 \
+  --nodes-max 3</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>eksctl create cluster</dt><dd>create the control plane, a VPC with subnets, IAM roles and a node group (eksctl uses CloudFormation stacks under the hood)</dd><dt>--name test-cluster-1</dt><dd>the cluster's name</dd><dt>--version</dt><dd>(left out) the Kubernetes version. The article pins <code>--version 1.22</code> (its text says 1.18), both long out of support; without the flag eksctl picks its current default. If you pin, choose a version in <b>standard</b> support to avoid extended-support fees</dd><dt>--region eu-central-1</dt><dd>the AWS region</dd><dt>--nodegroup-name worker-nodes</dt><dd>name of the group of worker machines</dd><dt>--node-type t3.large</dt><dd>EC2 instance type: 2 vCPU, 8 GiB memory</dd><dt>--nodes 2</dt><dd>start with 2 workers</dd><dt>--nodes-min 2 / --nodes-max 3</dt><dd>the node group's scaling limits</dd></dl>
+    <p class="result"><b>You see</b> about 15–20 minutes of log lines, ending with <code>EKS cluster "test-cluster-1" in "eu-central-1" region is ready</code>. eksctl also writes the cluster into <code>~/.kube/config</code>.</p>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 720 365" role="img" aria-label="Your laptop with aws, eksctl, kubectl and helm talks to the EKS control plane managed by AWS. The control plane manages a node group of two t3.large workers running prometheus-server, alertmanager, pushgateway, node-exporter as a DaemonSet, kube-state-metrics, metrics-server, grafana and a demo app. Prometheus, Alertmanager and Grafana use EBS volumes; Grafana is exposed through an AWS load balancer that your browser reaches.">
+      <defs><marker id="rs-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="12" y="40" width="150" height="120" rx="10" class="d-box"/><text x="87" y="66" text-anchor="middle" class="d-tb">your laptop</text><text x="87" y="92" text-anchor="middle" class="d-tm">aws · eksctl</text><text x="87" y="114" text-anchor="middle" class="d-tm">kubectl · helm</text><text x="87" y="138" text-anchor="middle" class="d-ts">~/.kube/config</text>
+      <line x1="162" y1="80" x2="222" y2="80" class="d-line" marker-end="url(#rs-ar3)"/><text x="192" y="70" text-anchor="middle" class="d-tm">API</text>
+      <rect x="210" y="16" width="498" height="324" rx="14" class="d-line d-dash"/>
+      <text x="420" y="36" class="d-th">AWS · eu-central-1</text>
+      <rect x="226" y="50" width="180" height="60" rx="10" class="d-soft"/><text x="316" y="76" text-anchor="middle" class="d-tb">EKS control plane</text><text x="316" y="96" text-anchor="middle" class="d-ts">run by AWS, $0.10/h</text>
+      <line x1="316" y1="110" x2="316" y2="124" class="d-line" marker-end="url(#rs-ar3)"/>
+      <rect x="226" y="126" width="468" height="150" rx="10" class="d-box"/>
+      <text x="240" y="146" class="d-ts">node group worker-nodes · 2 × t3.large (EC2)</text>
+      <rect x="240" y="156" width="150" height="30" rx="6" class="d-soft"/><text x="315" y="176" text-anchor="middle" class="d-tm">prometheus-server</text>
+      <rect x="400" y="156" width="130" height="30" rx="6" class="d-soft"/><text x="465" y="176" text-anchor="middle" class="d-tm">alertmanager</text>
+      <rect x="540" y="156" width="140" height="30" rx="6" class="d-soft"/><text x="610" y="176" text-anchor="middle" class="d-tm">pushgateway</text>
+      <rect x="240" y="196" width="220" height="30" rx="6" class="d-soft"/><text x="350" y="216" text-anchor="middle" class="d-tm">node-exporter (DaemonSet)</text>
+      <rect x="470" y="196" width="210" height="30" rx="6" class="d-soft"/><text x="575" y="216" text-anchor="middle" class="d-tm">kube-state-metrics</text>
+      <rect x="240" y="236" width="140" height="30" rx="6" class="d-box"/><text x="310" y="256" text-anchor="middle" class="d-tm">metrics-server</text>
+      <rect x="390" y="236" width="110" height="30" rx="6" class="d-soft"/><text x="445" y="256" text-anchor="middle" class="d-tm">grafana</text>
+      <rect x="510" y="236" width="170" height="30" rx="6" class="d-box"/><text x="595" y="256" text-anchor="middle" class="d-tm">your app</text>
+      <rect x="226" y="290" width="200" height="40" rx="8" class="d-box"/><text x="326" y="315" text-anchor="middle" class="d-ts">EBS volumes for the PVCs</text>
+      <rect x="470" y="290" width="224" height="40" rx="8" class="d-soft"/><text x="582" y="315" text-anchor="middle" class="d-ts">AWS load balancer → grafana</text>
+      <line x1="445" y1="290" x2="445" y2="270" class="d-line" marker-end="url(#rs-ar3)"/>
+      <rect x="12" y="290" width="150" height="40" rx="8" class="d-box"/><text x="87" y="315" text-anchor="middle" class="d-t">your browser</text>
+      <polyline points="87,330 87,352 582,352 582,334" class="d-line" marker-end="url(#rs-ar3)"/>
+    </svg>
+    <figcaption>What you build in chapters 12–14. AWS runs the control plane; your Helm charts run as pods on the worker nodes. Persistent volumes become EBS disks; a <code>LoadBalancer</code> Service becomes an AWS load balancer with a public DNS name.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Better: a cluster config file with the EBS driver</h3>
+  <p>On current EKS versions, persistent volumes (the disks Prometheus and Grafana store data on) need the <b>Amazon EBS CSI driver</b> add-on. Without it, the article's <code>gp2</code> volumes stay <code>Pending</code> forever (chapter 14). An eksctl config file creates the cluster and the driver in one go.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>cluster.yaml</code>: the same cluster as the command above, plus the EBS CSI driver with its IAM permissions.</p>
+    <div class="code"><pre><code>apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: test-cluster-1
+  region: eu-central-1
+
+iam:
+  withOIDC: true
+
+addons:
+  - name: aws-ebs-csi-driver
+    wellKnownPolicies:
+      ebsCSIController: true
+
+managedNodeGroups:
+  - name: worker-nodes
+    instanceType: t3.large
+    desiredCapacity: 2
+    minSize: 2
+    maxSize: 3
+    volumeSize: 30</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: ClusterConfig</dt><dd>eksctl's own file format (not a Kubernetes object)</dd><dt>metadata.name / region</dt><dd>same as <code>--name</code> and <code>--region</code></dd><dt>iam.withOIDC: true</dt><dd>create an OIDC identity provider so pods can get IAM roles (needed by the driver)</dd><dt>addons: aws-ebs-csi-driver</dt><dd>install the EBS storage driver as a managed add-on</dd><dt>wellKnownPolicies.ebsCSIController</dt><dd>give it the AWS-managed policy it needs to create and attach EBS volumes</dd><dt>managedNodeGroups</dt><dd>EC2 workers that EKS manages (patching, draining)</dd><dt>desiredCapacity / minSize / maxSize</dt><dd>same as <code>--nodes</code>, <code>--nodes-min</code>, <code>--nodes-max</code></dd><dt>volumeSize: 30</dt><dd>each node's root disk in GiB</dd></dl>
+    <p class="result"><b>Run</b> <code>eksctl create cluster -f cluster.yaml</code> (instead of the long command).</p>
+  </div>
+
+  <h3><span class="dot"></span>Check the cluster</h3>
+  <ol class="steps">
+    <li>In the AWS console, type <b>EKS</b> in the search bar and open <b>Elastic Kubernetes Service</b>.</li>
+    <li>In the left panel click <b>Clusters</b>. <code>test-cluster-1</code> is listed with status <b>Active</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Point kubectl at the cluster (the article's tip) and list the nodes.</p>
+    <div class="code"><pre><code>aws eks update-kubeconfig --name test-cluster-1 --region eu-central-1
+kubectl get nodes</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>update-kubeconfig</dt><dd>write or refresh the cluster's entry in <code>~/.kube/config</code>, using the AWS CLI to fetch login tokens</dd><dt>get nodes</dt><dd>list the worker machines</dd></dl>
+    <p class="result"><b>You see</b> two nodes, <code>ip-192-168-…eu-central-1.<wbr>compute.<wbr>internal   Ready</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Tear it all down when you're done</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Remove the Helm releases first (so the load balancer and EBS volumes are deleted), then the cluster, then check for leftovers.</p>
+    <div class="code"><pre><code>helm uninstall grafana -n grafana
+helm uninstall prometheus -n prometheus
+helm uninstall kps -n monitoring          # if you did chapter 15
+kubectl delete pvc --all -n prometheus
+kubectl delete pvc --all -n monitoring
+eksctl delete cluster --name test-cluster-1 --region eu-central-1 --wait
+aws ec2 describe-volumes --region eu-central-1 --filters Name=status,Values=available \
+  --query 'Volumes[].{ID:VolumeId,Size:Size}' --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm uninstall</dt><dd>delete each release; this removes the <code>LoadBalancer</code> Service and its AWS load balancer</dd><dt>delete pvc --all</dt><dd>delete the volume claims, so the EBS disks are released</dd><dt>eksctl delete cluster --wait</dt><dd>delete node group, control plane, VPC and IAM roles, and wait until done</dd><dt>describe-volumes … available</dt><dd>list unattached EBS volumes still costing money; delete any with <code>aws ec2 delete-volume --volume-id …</code></dd></dl>
+    <p class="result"><b>You see</b> <code>all cluster resources were deleted</code> and an empty volumes table.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">Kubernetes on AWS, part 3</div><h2>The Kubernetes Metrics Server</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What the Metrics Server is, and how it differs from Prometheus</li><li>Installing it with one <code>kubectl apply</code></li><li>Checking it, and using <code>kubectl top</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-k8s-aws-setup/">Read · jhooq · EKS setup · section 6</a></div>
+
+  <p>The <b>Metrics Server</b> collects CPU and memory usage from each node's <b>kubelet</b> (the agent on every node) and offers it to the Kubernetes API through the <b>Metrics API</b>. Its customers are the <b>Horizontal Pod Autoscaler</b> and <b>Vertical Pod Autoscaler</b> (which add pods or resize them under load) and the <code>kubectl top</code> command. The article lists its strengths: fast autoscaling, support for clusters up to 5,000 nodes, and a tiny footprint (about 1 millicore of CPU and 2 MB of memory per node).</p>
+  <div class="note key"><span class="k">Remember this</span><p>The Metrics Server keeps only the <b>latest</b> value, in memory, for autoscaling. It is not a monitoring system: no history, no queries, no alerts. Prometheus is the monitoring system. Clusters usually run both.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Install the latest Metrics Server and verify it.</p>
+    <div class="code"><pre><code>kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+kubectl get deployment metrics-server -n kube-system
+kubectl get pods -n kube-system
+kubectl top nodes</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl apply -f URL</dt><dd>create every object in that YAML file (Deployment, Service, RBAC rules, APIService)</dd><dt>releases/latest/download/components.yaml</dt><dd>always the newest release's manifest</dd><dt>get deployment metrics-server -n kube-system</dt><dd>it runs in the system namespace</dd><dt>kubectl top nodes</dt><dd>reads the Metrics API; works only once the Metrics Server is ready</dd></dl>
+    <p class="result"><b>You see</b> <code>metrics-server   1/1   1   1</code>, and after a minute:</p>
+    <div class="code"><pre><code>NAME                                              CPU(cores)   CPU(%)   MEMORY(bytes)   MEMORY(%)
+ip-192-168-12-34.eu-central-1.compute.internal    96m          4%       1180Mi          16%
+ip-192-168-56-78.eu-central-1.compute.internal    88m          4%       1034Mi          14%</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>The article notes that if <code>kubectl apply</code> fails with <code>error: exec plugin: invalid apiVersion "client.<wbr>authentication.<wbr>k8s.<wbr>io/<wbr>v1alpha1"</code>, you should jump to the troubleshooting steps at the end of chapter 14.</p>
+</section>
+
+<!-- ============ CHAPTER 14 ============ -->
+<section class="chapter" id="ch14" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">14</div><div class="ch-label">Kubernetes on AWS, part 4</div><h2>Prometheus and Grafana with two Helm charts</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Installing the <code>prometheus</code> chart with gp2 volumes, and port-forwarding to it</li><li>Installing the <code>grafana</code> chart with a pre-configured data source and a public load balancer</li><li>Importing dashboard <b>6417</b></li><li>Deploying an app and watching it appear</li><li>Fixing the <code>v1alpha1</code> error and pending volumes</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-k8s-aws-setup/">Read · jhooq · EKS setup · sections 7–10</a></div>
+
+  <h3><span class="dot"></span>Install Prometheus</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Add the community chart repository, create a namespace, and install the <code>prometheus</code> chart with EBS <code>gp2</code> disks for the server and Alertmanager.</p>
+    <div class="code"><pre><code>helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo update
+helm repo list
+kubectl create namespace prometheus
+helm install prometheus prometheus-community/prometheus \
+  --namespace prometheus \
+  --set alertmanager.persistence.storageClass="gp2" \
+  --set server.persistentVolume.storageClass="gp2"
+kubectl get pods -n prometheus</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm repo add NAME URL</dt><dd>remember the repository under a short name</dd><dt>helm repo update</dt><dd>fetch its latest chart list</dd><dt>helm repo list</dt><dd>confirm it's registered</dd><dt>create namespace prometheus</dt><dd>a folder for everything Prometheus</dd><dt>helm install prometheus …</dt><dd>release name <code>prometheus</code>, chart <code>prometheus-community/prometheus</code></dd><dt>alertmanager.persistence.storageClass</dt><dd>disk type for Alertmanager's data. The article writes <code>alertmanager.<wbr>persistentVolume.<wbr>storageClass</code>, the key used before the Alertmanager part became a sub-chart; current chart versions use <code>persistence</code></dd><dt>server.persistentVolume.storageClass="gp2"</dt><dd>disk type for the Prometheus TSDB: an EBS gp2 volume</dd></dl>
+    <p class="result"><b>You see</b> pods <code>prometheus-server-…</code> (2/2), <code>prometheus-alertmanager-0</code>, <code>prometheus-kube-state-metrics-…</code>, <code>prometheus-prometheus-node-exporter-…</code> (one per node) and <code>prometheus-prometheus-pushgateway-…</code>, all <code>Running</code>.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Open the Prometheus UI through a tunnel (the article forwards to the Deployment).</p>
+    <div class="code"><pre><code>kubectl port-forward deployment/prometheus-server 9090:9090 -n prometheus</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>deployment/prometheus-server</dt><dd>forward to one pod of this Deployment</dd><dt>9090:9090</dt><dd>laptop port : container port</dd></dl>
+    <p class="result"><b>You see</b> the Prometheus UI at <code>http://localhost:9090</code>; <b>Status → Targets</b> lists the API server, nodes, cAdvisor, service endpoints and more, all discovered automatically.</p>
+  </div>
+
+  <h3><span class="dot"></span>Install Grafana</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>prometheus-datasource.yaml</code>: Helm values that make Grafana start with Prometheus already connected.</p>
+    <div class="code"><pre><code>datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+    - name: Prometheus
+      type: prometheus
+      url: http://prometheus-server.prometheus.svc.cluster.local
+      access: proxy
+      isDefault: true</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>datasources: datasources.yaml:</dt><dd>the chart writes this into a provisioning file inside Grafana</dd><dt>url</dt><dd>the Prometheus Service's in-cluster DNS name: <i>service</i>.<i>namespace</i>.svc.cluster.local; port 80 is the Service's default</dd><dt>access: proxy</dt><dd>Grafana's backend makes the queries</dd><dt>isDefault</dt><dd>default data source for new panels</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Add Grafana's chart repository and install it with a persistent disk, an admin password, the data source file and a public load balancer.</p>
+    <div class="code"><pre><code>helm repo add grafana https://grafana.github.io/helm-charts
+helm repo update
+kubectl create namespace grafana
+helm install grafana grafana/grafana \
+  --namespace grafana \
+  --set persistence.storageClassName="gp2" \
+  --set persistence.enabled=true \
+  --set adminPassword='EKS!sAWSome' \
+  --values prometheus-datasource.yaml \
+  --set service.type=LoadBalancer
+kubectl get all -n grafana</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>persistence.enabled=true</dt><dd>keep dashboards and users on a disk, not in the pod</dd><dt>persistence.storageClassName="gp2"</dt><dd>use an EBS gp2 volume</dd><dt>adminPassword='…'</dt><dd>the <code>admin</code> password (the article's example; choose your own, and prefer an existing Secret via <code>admin.existingSecret</code>)</dd><dt>--values FILE</dt><dd>load the data-source values from the file above</dd><dt>service.type=LoadBalancer</dt><dd>ask AWS for a public load balancer in front of Grafana</dd><dt>get all -n grafana</dt><dd>pods, services, deployments and replica sets in the namespace</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Find Grafana's public address.</p>
+    <div class="code"><pre><code>kubectl get service -n grafana</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>EXTERNAL-IP column</dt><dd>on AWS this is the load balancer's DNS name</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>NAME      TYPE           CLUSTER-IP      EXTERNAL-IP                                                                  PORT(S)        AGE
+grafana   LoadBalancer   10.100.71.18    a1b2c3d4e5f6-1234567890.eu-central-1.elb.amazonaws.com   80:31852/TCP   2m</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result">Open <code>http://&lt;EXTERNAL-IP&gt;</code> (DNS can take a couple of minutes) and log in as <code>admin</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful: Grafana on the open internet</span><p>A <code>LoadBalancer</code> Service is reachable by anyone, over plain HTTP. For anything beyond a demo, keep the Service as <code>ClusterIP</code> and use <code>kubectl port-forward</code>, or put it behind an Ingress with TLS, and restrict source IPs with <code>service.loadBalancerSourceRanges</code>.</p></div>
+
+  <h3><span class="dot"></span>Import dashboard 6417</h3>
+  <p>The article imports community dashboard <b>6417</b>, "Kubernetes Cluster (Prometheus)", which shows cluster-wide CPU, memory, pod and deployment numbers.</p>
+  <ol class="steps">
+    <li>In Grafana's left menu choose <b>Dashboards → New → Import</b> (in older versions: the <b>+</b> icon → <b>Import</b>).</li>
+    <li>Enter <b>6417</b> and click <b>Load</b>.</li>
+    <li>Select the <b>Prometheus</b> data source and click <b>Import</b> (save).</li>
+    <li>The dashboard shows your cluster's Kubernetes metrics.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Deploy an app and watch it appear</h3>
+  <p>To see the dashboard react, the article deploys a Spring Boot app from its GitHub repository (<code>kubectl apply -f k8s-spring-boot-deployment.yml</code>, a Deployment named <code>jhooq-springboot</code> with 2 replicas). Any Deployment works; here is a self-contained one:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>demo-deployment.yml</code>: two replicas of a small web server with resource requests, so the dashboard has something to show.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-web
+  labels:
+    app: demo-web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: demo-web
+  template:
+    metadata:
+      labels:
+        app: demo-web
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: Deployment</dt><dd>keeps a set number of identical pods running</dd><dt>replicas: 2</dt><dd>two pods, like the article's app</dd><dt>selector / labels</dt><dd>how the Deployment finds its pods</dd><dt>image: nginx:1.27</dt><dd>a public web-server image</dd><dt>requests</dt><dd>what the scheduler reserves: 0.1 CPU, 64 MiB</dd><dt>limits</dt><dd>the most the container may use</dd></dl>
+    <p class="result"><b>Apply and check:</b> <code>kubectl apply -f demo-deployment.yml</code>, then <code>kubectl get deployment demo-web</code> shows <code>demo-web   2/2   2   2   1m</code> (the article's shows <code>jhooq-springboot   2/2   2   2   8m5s</code>). Refresh the Grafana dashboard: the pod and deployment counts go up.</p>
+  </div>
+
+  <h3><span class="dot"></span>Troubleshooting</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Error</span><code>error: exec plugin: invalid apiVersion "client.<wbr>authentication.<wbr>k8s.<wbr>io/<wbr>v1alpha1"</code>, seen when running kubectl (e.g. installing the Metrics Server).</p>
+    <div class="code"><pre><code>aws --version                       # make sure the AWS CLI is current
+aws eks update-kubeconfig --name test-cluster-1 --region eu-central-1
+grep -n "apiVersion: client.authentication" ~/.kube/config
+kubectl get nodes</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>cause</dt><dd>an old AWS CLI wrote <code>v1alpha1</code> into the kubeconfig's login section, and kubectl 1.24 removed support for it (the article links the GitHub issue "aws eks update-kubeconfig invalid apiVersion")</dd><dt>update-kubeconfig</dt><dd>with a current AWS CLI, rewrites the entry using <code>client.authentication.k8s.io/v1beta1</code></dd><dt>grep …</dt><dd>confirm the entry now says <code>v1beta1</code></dd></dl>
+    <p class="result"><b>Fix:</b> the article's two options were downgrading kubectl from 1.24.0 to 1.23.6, or regenerating the kubeconfig with <code>aws eks update-kubeconfig --name ${EKS_CLUSTER_NAME} --region ${REGION}</code>. Today, upgrade the AWS CLI and regenerate; don't downgrade kubectl.</p>
+  </div>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+    <tr><td>Prometheus or Grafana pod <code>Pending</code>; <code>kubectl get pvc</code> shows <code>Pending</code></td><td>No EBS CSI driver, so <code>gp2</code> volumes can't be created</td><td>Install the <code>aws-ebs-csi-driver</code> add-on (chapter 12 config file), or <code>eksctl create addon --name aws-ebs-csi-driver …</code> with its IAM role</td></tr>
+    <tr><td><code>EXTERNAL-IP</code> stays <code>&lt;pending&gt;</code></td><td>The cluster can't create a load balancer (subnet tags or IAM)</td><td><code>kubectl describe svc grafana -n grafana</code> and read the events; use port-forward meanwhile</td></tr>
+    <tr><td>Grafana panels say <b>No data</b></td><td>Wrong data-source URL</td><td>From a pod: <code>kubectl run -it --rm curl --image=curlimages/<wbr>curl -- curl -s http:<wbr>/<wbr>/<wbr>prometheus-server.<wbr>prometheus.<wbr>svc.<wbr>cluster.<wbr>local/<wbr>-/<wbr>ready</code></td></tr>
+    <tr><td>Forgot the Grafana password</td><td>It's stored in a Secret</td><td><code>kubectl get secret grafana -n grafana -o jsonpath="{.data.admin-password}" | base64 --decode</code></td></tr>
+  </table></div>
+  <p>The article closes by noting that Prometheus also handles alerting for critical failures, a topic for another post; on this site that is the <a href="pushgateway-alertmanager.html">Pushgateway &amp; Alertmanager</a> lesson.</p>
+</section>
+
+<!-- ============ CHAPTER 15 ============ -->
+<section class="chapter" id="ch15" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">15</div><div class="ch-label">Kubernetes, the modern way</div><h2>All in one: kube-prometheus-stack with Helm</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What kube-prometheus-stack installs, and the Prometheus Operator idea</li><li>A complete values file for EKS (retention, gp3 storage, Grafana)</li><li>Install, log in, and use the built-in dashboards</li><li>Adding your own app with a ServiceMonitor</li><li>Upgrades and the CRD trap</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-grafan-setup/">Read · jhooq · Ubuntu setup · section 9</a><a class="watch" href="https://jhooq.com/prometheous-grafana-vs-zabbix/">Read · jhooq · vs Zabbix · section 5</a></div>
+
+  <p>Both articles point to the same modern route: on Kubernetes you don't install binaries by hand, and you don't even assemble separate charts. The <b>kube-prometheus-stack</b> Helm chart installs, in one <code>helm install</code>: the <b>Prometheus Operator</b>, Prometheus, Alertmanager, Grafana, Node Exporter as a <b>DaemonSet</b> (one pod per node), <b>kube-state-metrics</b> (numbers about Kubernetes objects: deployments, pods, restarts), plus a full set of dashboards and alert rules, with service discovery already configured.</p>
+  <p>An <b>Operator</b> is a program running in the cluster that manages another program for you, driven by <b>custom resources</b> (new kinds of Kubernetes objects, defined by <b>CRDs</b>). Instead of editing <code>prometheus.yml</code>, application teams create a <b>ServiceMonitor</b> ("scrape services with these labels") or a <b>PrometheusRule</b> (alert rules) in their own namespace, and the Operator rewrites Prometheus's configuration and reloads it.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="You apply ServiceMonitor and PrometheusRule objects and dashboard ConfigMaps. The Prometheus Operator watches the custom resources and generates the configuration for the Prometheus StatefulSet and Alertmanager. A sidecar in the Grafana pod loads dashboard ConfigMaps.">
+      <defs><marker id="rs-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="16" y="24" class="d-th">YOU APPLY YAML</text>
+      <rect x="16" y="40" width="180" height="44" rx="8" class="d-box"/><text x="106" y="67" text-anchor="middle" class="d-tm">ServiceMonitor</text>
+      <rect x="16" y="96" width="180" height="44" rx="8" class="d-box"/><text x="106" y="123" text-anchor="middle" class="d-tm">PrometheusRule</text>
+      <rect x="16" y="152" width="180" height="44" rx="8" class="d-box"/><text x="106" y="179" text-anchor="middle" class="d-tm">AlertmanagerConfig</text>
+      <rect x="16" y="220" width="180" height="56" rx="8" class="d-box"/><text x="106" y="244" text-anchor="middle" class="d-tm">ConfigMap</text><text x="106" y="264" text-anchor="middle" class="d-ts">label grafana_dashboard=1</text>
+      <rect x="250" y="70" width="180" height="100" rx="12" class="d-soft"/><text x="340" y="104" text-anchor="middle" class="d-tb">Prometheus Operator</text><text x="340" y="128" text-anchor="middle" class="d-ts">watches the CRDs,</text><text x="340" y="148" text-anchor="middle" class="d-ts">writes configs, reloads</text>
+      <line x1="196" y1="62" x2="246" y2="96" class="d-line" marker-end="url(#rs-ar4)"/><line x1="196" y1="118" x2="246" y2="120" class="d-line" marker-end="url(#rs-ar4)"/><line x1="196" y1="174" x2="246" y2="148" class="d-line" marker-end="url(#rs-ar4)"/>
+      <rect x="490" y="40" width="194" height="60" rx="10" class="d-box"/><text x="587" y="66" text-anchor="middle" class="d-tb">Prometheus</text><text x="587" y="86" text-anchor="middle" class="d-ts">StatefulSet, scrapes targets</text>
+      <rect x="490" y="120" width="194" height="60" rx="10" class="d-box"/><text x="587" y="146" text-anchor="middle" class="d-tb">Alertmanager</text><text x="587" y="166" text-anchor="middle" class="d-ts">StatefulSet</text>
+      <line x1="430" y1="100" x2="486" y2="74" class="d-line" marker-end="url(#rs-ar4)"/><line x1="430" y1="140" x2="486" y2="150" class="d-line" marker-end="url(#rs-ar4)"/>
+      <text x="458" y="78" text-anchor="middle" class="d-tm">config</text>
+      <rect x="490" y="216" width="194" height="60" rx="10" class="d-soft"/><text x="587" y="242" text-anchor="middle" class="d-tb">Grafana + sidecar</text><text x="587" y="262" text-anchor="middle" class="d-ts">loads dashboards</text>
+      <line x1="196" y1="248" x2="486" y2="246" class="d-line" marker-end="url(#rs-ar4)"/>
+      <line x1="587" y1="216" x2="587" y2="104" class="d-line d-dash" marker-end="url(#rs-ar4)"/><text x="594" y="200" class="d-tm">PromQL</text>
+    </svg>
+    <figcaption>How kube-prometheus-stack is wired. You never edit Prometheus's config file: you create small Kubernetes objects and the Operator turns them into configuration. Dashboards are ConfigMaps that a Grafana sidecar picks up.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>kps-values.yaml</code>: values for EKS. Uses a <code>gp3</code> StorageClass (defined in the next card), keeps 15 days of data, and lets Prometheus pick up ServiceMonitors from any namespace.</p>
+    <div class="code"><pre><code>grafana:
+  adminPassword: "change-me-now"
+  persistence:
+    enabled: true
+    storageClassName: gp3
+    size: 10Gi
+  service:
+    type: ClusterIP
+
+prometheus:
+  prometheusSpec:
+    retention: 15d
+    retentionSize: 40GB
+    scrapeInterval: 30s
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 500m
+        memory: 2Gi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 50Gi
+
+alertmanager:
+  alertmanagerSpec:
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 5Gi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>grafana.adminPassword</dt><dd>first admin password (use <code>admin.existingSecret</code> in real setups)</dd><dt>grafana.persistence</dt><dd>keep Grafana's database on a 10 GiB gp3 disk</dd><dt>service.type: ClusterIP</dt><dd>no public load balancer; reach it with port-forward or an Ingress</dd><dt>retention / retentionSize</dt><dd>delete data older than 15 days, or when the TSDB exceeds 40 GB, whichever first</dd><dt>scrapeInterval: 30s</dt><dd>global scrape interval</dd><dt>…SelectorNilUsesHelmValues: false</dt><dd>pick up <b>all</b> ServiceMonitors, PodMonitors and PrometheusRules, not only ones labelled with this release's name</dd><dt>resources.requests</dt><dd>reserve CPU and memory; Prometheus memory grows with the number of active series</dd><dt>storageSpec.volumeClaimTemplate</dt><dd>a 50 GiB EBS disk for the TSDB</dd><dt>alertmanagerSpec.storage</dt><dd>a small disk for silences and notification state</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File + commands</span>A gp3 StorageClass (cheaper and faster than gp2, needs the EBS CSI driver), then install the chart and log in.</p>
+    <div class="code"><pre><code>cat &lt;&lt;'EOF' | kubectl apply -f -
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+allowVolumeExpansion: true
+EOF
+
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo update
+helm search repo prometheus-community/kube-prometheus-stack
+helm install kps prometheus-community/kube-prometheus-stack \
+  --namespace monitoring --create-namespace \
+  -f kps-values.yaml
+kubectl get pods -n monitoring
+
+kubectl get secret kps-grafana -n monitoring -o jsonpath='{.data.admin-password}' | base64 -d; echo
+kubectl port-forward svc/kps-grafana 3000:80 -n monitoring</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>provisioner: ebs.csi.aws.com</dt><dd>volumes are created by the EBS CSI driver</dd><dt>type: gp3</dt><dd>the EBS volume type</dd><dt>WaitForFirstConsumer</dt><dd>create the disk only when a pod is scheduled, in that pod's availability zone</dd><dt>reclaimPolicy: Delete</dt><dd>delete the disk when the claim is deleted</dd><dt>helm search repo</dt><dd>shows the current chart version and the app version it ships; add <code>--version X.Y.Z</code> to <code>helm install</code> to pin it</dd><dt>kps</dt><dd>the release name; it prefixes every object (<code>kps-grafana</code>, …)</dd><dt>--create-namespace</dt><dd>create <code>monitoring</code> if it doesn't exist</dd><dt>-f kps-values.yaml</dt><dd>your values</dd><dt>get secret … | base64 -d</dt><dd>read the Grafana admin password from its Secret</dd><dt>port-forward svc/kps-grafana 3000:80</dt><dd>Grafana's Service listens on port 80</dd></dl>
+    <p class="result"><b>You see</b> pods such as <code>alertmanager-kps-kube-prometheus-stack-alertmanager-0</code>, <code>prometheus-kps-kube-prometheus-stack-prometheus-0</code>, <code>kps-grafana-…</code>, <code>kps-kube-state-metrics-…</code>, <code>kps-prometheus-node-exporter-…</code> (one per node) and <code>kps-kube-prometheus-stack-operator-…</code>. In Grafana at <code>http://localhost:3000</code>, <b>Dashboards</b> already contains folders of ready dashboards such as <b>Kubernetes / Compute Resources / Cluster</b> and <b>Node Exporter / Nodes</b>; no import needed. You can still import 1860 or 6417 as in chapters 8 and 14.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>servicemonitor.yaml</code>: tell Prometheus to scrape your app's Service on its <code>metrics</code> port every 30 s.</p>
+    <div class="code"><pre><code>apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: demo-api
+  namespace: default
+  labels:
+    release: kps
+spec:
+  selector:
+    matchLabels:
+      app: demo-api
+  namespaceSelector:
+    matchNames: ["default"]
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: ServiceMonitor</dt><dd>a custom resource read by the Operator</dd><dt>labels.release: kps</dt><dd>the label the Operator selects by default (harmless with the selector settings above)</dd><dt>selector.matchLabels</dt><dd>which Services to scrape</dd><dt>namespaceSelector</dt><dd>which namespaces to look in</dd><dt>endpoints.port: metrics</dt><dd>the <b>name</b> of the Service port that serves metrics</dd><dt>interval</dt><dd>scrape interval for this target</dd></dl>
+    <p class="result"><b>Apply</b> with <code>kubectl apply -f servicemonitor.yaml</code>; within a minute the target <code>serviceMonitor/default/demo-api/0</code> appears on Prometheus's Targets page (<code>kubectl port-forward svc/<wbr>kps-kube-prometheus-stack-prometheus 9090 -n monitoring</code>).</p>
+  </div>
+  <div class="note careful"><span class="k">Careful: CRDs and upgrades</span><p>Helm installs CRDs on the first install but does <b>not</b> upgrade them on <code>helm upgrade</code>. Before a major chart upgrade, read the chart's upgrade notes and apply the new CRDs (the README gives the exact <code>kubectl apply --server-side</code> commands). Otherwise new fields in your values are silently ignored or the Operator fails.</p></div>
+  <div class="compare">
+    <div style="--hue:var(--c2)"><h4>prometheus + grafana charts (chapter 14)</h4><p>Simple, close to plain Prometheus; you edit <code>prometheus.yml</code> through values; dashboards imported by hand.</p></div>
+    <div style="--hue:var(--c3)"><h4>kube-prometheus-stack</h4><p>Operator, CRDs, ready dashboards and alert rules for the whole cluster; teams self-serve with ServiceMonitors. The usual production choice.</p></div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 16 ============ -->
+<section class="chapter" id="ch16" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">16</div><div class="ch-label">Comparison, part 1</div><h2>Zabbix, and the two architectures</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why the fair comparison is Prometheus <i>plus</i> Grafana vs Zabbix</li><li>Prometheus and Grafana's strengths, updated for Prometheus 3</li><li>What Zabbix is and its strengths, updated for Zabbix 7</li><li>Pull with service discovery vs agents, proxies and one database</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-grafana-vs-zabbix/">Read · jhooq · vs Zabbix · TL;DR and sections 1–3</a></div>
+
+  <p>Both tools collect metrics from servers, containers, network devices and applications, store them, show them on dashboards and wake you up when something is wrong. Both are open source and mature. But Prometheus alone has only a basic UI; the dashboards everyone uses come from Grafana. <b>Zabbix</b> is one complete package: collection, storage, visualisation and alerting. So the honest comparison is <b>Prometheus + Grafana vs Zabbix</b>.</p>
+  <div class="note key"><span class="k">The article's short answer</span><ul><li>Prometheus: pull-based collector + time-series database + PromQL; Grafana draws. Zabbix: agents, proxies, server, relational database and web UI in one product.</li><li>Kubernetes, containers and application metrics at the centre → Prometheus + Grafana. Servers and network gear managed as named assets with SNMP, IPMI and escalations → Zabbix.</li><li>Prometheus keeps 15 days by default, stores about 1–2 bytes per sample, and the default scrape and evaluation interval is 1 minute.</li><li>In the author's own test, Prometheus 3.15.1 with 2 targets held 726 series in about 104 MB of memory (chapter 18).</li></ul></div>
+
+  <h3><span class="dot"></span>Prometheus and Grafana today</h3>
+  <p>Prometheus was built at SoundCloud and became the CNCF's second graduated project in 2016, right after Kubernetes, which tells you where it's at home. Its job is to scrape metrics over HTTP and store them as time series labelled with key-value pairs. Its strengths: pull with <b>service discovery</b> (Kubernetes pods and services, EC2, Consul, DNS, files: a new pod is scraped within seconds, no agent registration), <b>exporters</b> for everything plus client libraries, <b>PromQL</b>, a simple <b>HTTP API</b> that Grafana and scripts use, <b>standalone servers</b> with their own TSDB (add Thanos, Cortex or Grafana Mimir for long-term or global storage), and rules evaluated in Prometheus with <b>Alertmanager</b> doing deduplication, grouping, silences and routing. <b>Prometheus 3</b> (end of 2024) added a new web UI, UTF-8 metric and label names, <b>native histograms</b> and a native <b>OTLP</b> endpoint, so OpenTelemetry collectors can push straight in. Older scrape configs still work unchanged.</p>
+  <p>Grafana adds feature-rich dashboards with thousands of importable community dashboards (Node Exporter Full alone has millions of downloads), <b>dashboards as code</b> (JSON, Jsonnet/Grafonnet, Terraform, kept in Git), <b>annotations</b> (mark deployments on graphs to correlate "latency rose right after this release"), plugins (including a <b>Zabbix data source</b>), its own unified alerting, and data sources for MySQL, PostgreSQL, Elasticsearch, Loki, Tempo, CloudWatch, Azure Monitor and Google Cloud Monitoring, all mixable in one dashboard.</p>
+
+  <h3><span class="dot"></span>Zabbix</h3>
+  <p>Zabbix is an open-source enterprise monitoring platform released under the <b>AGPL</b> licence. It monitors on-premises and cloud servers, VMs, applications and databases, and has always been especially strong at <b>network and hardware monitoring</b> through <b>SNMP</b> (the standard protocol for querying switches, routers and printers) and <b>IPMI</b> (a server's built-in management chip). Its server and agents are written in C, its web frontend in PHP, and it stores everything in a <b>relational database</b>: PostgreSQL with the <b>TimescaleDB</b> extension is recommended today; MySQL/MariaDB also work.</p>
+  <ul>
+    <li><b>Templates</b>: hundreds of official ones (Linux, Windows, MySQL, PostgreSQL, Nginx, Docker, VMware, every major network vendor, AWS, Azure, Google Cloud, and since 7.0 Kubernetes) bundling items, triggers, graphs and discovery rules. Attach a template to a host and it is monitored.</li>
+    <li><b>Auto-discovery</b>: network discovery finds new devices in an IP range; <b>low-level discovery</b> finds filesystems, interfaces, containers and database instances on a host.</li>
+    <li><b>Distributed architecture</b>: <b>proxies</b> collect data for the server in remote sites or isolated networks. A proxy inside the cluster is also how Zabbix monitors Kubernetes.</li>
+    <li><b>Active and passive checks</b>: agents push (active) or are polled (passive); <b>agentless</b> checks over SNMP, IPMI, SSH, HTTP and JMX for devices you can't install on.</li>
+    <li><b>Built-in alerting with escalations</b>: triggers with severities, dependencies, maintenance windows, escalation steps and actions (email, SMS, Slack, Teams, PagerDuty, Jira, scripts).</li>
+    <li><b>Zabbix 7.x</b>: 7.0 LTS added official Kubernetes templates, proxy load balancing and high availability, faster PostgreSQL/TimescaleDB storage and a redesigned dashboard; 7.2 and 7.4 keep extending it.</li>
+  </ul>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Left: Prometheus pulls metrics from pods, node_exporter and a Pushgateway, stores them in a local TSDB, Grafana queries it with PromQL and alerts go to Alertmanager. Right: Zabbix agents on hosts, SNMP devices and a remote-site proxy send data to the Zabbix server, which evaluates triggers and writes to a PostgreSQL TimescaleDB database that the PHP web frontend reads.">
+      <defs><marker id="rs-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="16" y="24" class="d-th">PROMETHEUS + GRAFANA: PULL</text>
+      <rect x="16" y="44" width="120" height="36" rx="8" class="d-box"/><text x="76" y="67" text-anchor="middle" class="d-tm">pod /metrics</text>
+      <rect x="16" y="92" width="120" height="36" rx="8" class="d-box"/><text x="76" y="115" text-anchor="middle" class="d-tm">node_exporter</text>
+      <rect x="16" y="140" width="120" height="36" rx="8" class="d-box"/><text x="76" y="163" text-anchor="middle" class="d-tm">Pushgateway</text>
+      <rect x="180" y="80" width="140" height="64" rx="10" class="d-soft"/><text x="250" y="106" text-anchor="middle" class="d-tb">Prometheus</text><text x="250" y="126" text-anchor="middle" class="d-ts">local TSDB per server</text>
+      <line x1="180" y1="96" x2="140" y2="64" class="d-line" marker-end="url(#rs-ar5)"/><line x1="180" y1="112" x2="140" y2="110" class="d-line" marker-end="url(#rs-ar5)"/><line x1="180" y1="128" x2="140" y2="156" class="d-line" marker-end="url(#rs-ar5)"/>
+      <rect x="180" y="200" width="140" height="44" rx="10" class="d-box"/><text x="250" y="227" text-anchor="middle" class="d-tb">Grafana</text>
+      <line x1="250" y1="200" x2="250" y2="148" class="d-line" marker-end="url(#rs-ar5)"/><text x="258" y="180" class="d-tm">PromQL</text>
+      <rect x="16" y="210" width="130" height="44" rx="10" class="d-box"/><text x="81" y="237" text-anchor="middle" class="d-t">Alertmanager</text>
+      <line x1="200" y1="144" x2="130" y2="206" class="d-line" marker-end="url(#rs-ar5)"/>
+      <line x1="350" y1="20" x2="350" y2="280" class="d-line d-dash"/>
+      <text x="370" y="24" class="d-th">ZABBIX: AGENTS, PROXIES, ONE DATABASE</text>
+      <rect x="370" y="44" width="140" height="36" rx="8" class="d-box"/><text x="440" y="67" text-anchor="middle" class="d-tm">host + agent 2</text>
+      <rect x="370" y="92" width="140" height="36" rx="8" class="d-box"/><text x="440" y="115" text-anchor="middle" class="d-tm">switch (SNMP)</text>
+      <rect x="370" y="140" width="140" height="36" rx="8" class="d-box"/><text x="440" y="163" text-anchor="middle" class="d-tm">site → proxy</text>
+      <rect x="548" y="60" width="136" height="60" rx="10" class="d-soft"/><text x="616" y="86" text-anchor="middle" class="d-tb">Zabbix server</text><text x="616" y="106" text-anchor="middle" class="d-ts">triggers, actions</text>
+      <line x1="510" y1="62" x2="544" y2="78" class="d-line" marker-start="url(#rs-ar5)" marker-end="url(#rs-ar5)"/><line x1="544" y1="102" x2="514" y2="110" class="d-line" marker-end="url(#rs-ar5)"/><line x1="510" y1="158" x2="560" y2="124" class="d-line" marker-end="url(#rs-ar5)"/>
+      <rect x="548" y="150" width="136" height="50" rx="10" class="d-box"/><text x="616" y="172" text-anchor="middle" class="d-tm">PostgreSQL +</text><text x="616" y="190" text-anchor="middle" class="d-tm">TimescaleDB</text>
+      <line x1="616" y1="120" x2="616" y2="146" class="d-line" marker-end="url(#rs-ar5)"/>
+      <rect x="548" y="226" width="136" height="44" rx="10" class="d-box"/><text x="616" y="253" text-anchor="middle" class="d-t">web UI (PHP)</text>
+      <line x1="616" y1="226" x2="616" y2="204" class="d-line" marker-end="url(#rs-ar5)"/>
+      <text x="16" y="306" class="d-ts">Prometheus: targets are stateless and discovered; storage is per server; Grafana and Alertmanager are separate.</text>
+      <text x="16" y="324" class="d-ts">Zabbix: hosts are registered assets; everything flows through one relational database; one product, one UI.</text>
+    </svg>
+    <figcaption>The biggest practical difference is how data gets in. Prometheus scrapes stateless, discovered targets; a vanished container simply stops being scraped. Zabbix agents (active or passive), SNMP polls and proxies feed one server and one database, which is easy to back up and query with SQL, and the first thing to size and tune as you grow.</figcaption>
+  </figure>
+  <p>More detail from the article's architecture section: in Prometheus, targets need no configuration pointing at the server; short-lived jobs push to a Pushgateway, and OpenTelemetry pipelines can push over OTLP since Prometheus 3. In Zabbix, the agent (<b>agent 2</b>, written in Go, with plugins for Docker, PostgreSQL, MySQL, Redis and more) either sends data or answers polls; hosts are records with an inventory, templates and a life cycle; and having one product means one UI, one permission model and one upgrade. Neither is "better": a pull model fits dynamic container platforms; an agent-and-inventory model fits fleets of servers and network gear managed as named assets.</p>
+</section>
+
+<!-- ============ CHAPTER 17 ============ -->
+<section class="chapter" id="ch17" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">17</div><div class="ch-label">Comparison, part 2</div><h2>Feature by feature, Kubernetes, choosing, cost, and using both</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The full feature table</li><li>What changed for Kubernetes monitoring</li><li>When to choose which, and four lasting differences</li><li>Estimating running cost with PromQL, and Zabbix sizing</li><li>Three ways teams run both</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-grafana-vs-zabbix/">Read · jhooq · vs Zabbix · sections 4–8 and conclusion</a></div>
+
+  <div class="tbl"><table>
+    <tr><th>Area</th><th>Prometheus + Grafana</th><th>Zabbix</th></tr>
+    <tr><td>Written in</td><td>Go (Prometheus, Alertmanager, exporters, Grafana backend)</td><td>C server and agents, Go agent 2, PHP frontend</td></tr>
+    <tr><td>Data collection</td><td>Pull over HTTP with service discovery; push via Pushgateway or OTLP</td><td>Agents (active/passive), proxies, agentless SNMP/IPMI/SSH/JMX/HTTP</td></tr>
+    <tr><td>Storage</td><td>Local TSDB per server; Thanos, Mimir or Cortex for long-term and HA</td><td>PostgreSQL (+TimescaleDB) or MySQL; built-in server HA since 6.0</td></tr>
+    <tr><td>Docker and Kubernetes</td><td>Native: kube-state-metrics, cAdvisor, kubelet, the Operator and kube-prometheus-stack</td><td>Official templates and a Helm chart (proxy + agents + kube-state-metrics) since 6.0, maintained for 7.0+; Docker via an agent 2 plugin</td></tr>
+    <tr><td>Query language</td><td>PromQL: rates, aggregations, joins, predictions</td><td>Trigger expressions and item preprocessing (including a Prometheus pattern parser); raw SQL if needed</td></tr>
+    <tr><td>Dashboards</td><td>Grafana: very flexible, huge importable library, dashboards as code</td><td>Built in, much improved in 7.x; Grafana can read Zabbix via a plugin</td></tr>
+    <tr><td>Alerting</td><td>Prometheus rules + Alertmanager (dedup, grouping, silences); or Grafana alerting</td><td>Triggers with severities, dependencies, maintenance windows and multi-step escalations, built in</td></tr>
+    <tr><td>Network and hardware</td><td>snmp_exporter, ipmi_exporter: works, but you build dashboards and alerts</td><td>First-class: vendor templates for switches, routers, UPS, storage; SNMP traps</td></tr>
+    <tr><td>Logs and traces</td><td>Loki and Tempo in the same Grafana</td><td>Log file monitoring via the agent; no tracing</td></tr>
+    <tr><td>Access control and inventory</td><td>Grafana teams and folders; no asset inventory</td><td>Users, groups, roles, host groups, inventory fields, audit log</td></tr>
+    <tr><td>Notifications</td><td>Slack, PagerDuty, Opsgenie, Teams, email, webhooks</td><td>Email, SMS, Slack, Teams, Jira, PagerDuty, Telegram, scripts, 40+ webhook integrations</td></tr>
+    <tr><td>Setup effort</td><td>Several components; on Kubernetes a chart or Operator does most of it</td><td>One installation (server + DB + frontend), agents on hosts</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Kubernetes: what changed since 2022</h3>
+  <p>In 2022 the summary was "Prometheus is Kubernetes-native, Zabbix is not". Only half of that is still true. Prometheus remains the default: every Kubernetes component exposes Prometheus metrics, kube-state-metrics and cAdvisor cover objects and containers, kube-prometheus-stack installs everything in one command (chapter 15), and ServiceMonitors let teams add targets with YAML in their own namespace. Zabbix closed the gap with official Kubernetes templates (first in 6.0, maintained for 7.0+): deploy the Zabbix Helm chart (a proxy and agents inside the cluster, plus kube-state-metrics), import the templates, create a service-account token. They cover nodes, cluster state, API server, controller manager, scheduler and kubelet, discover nodes and pods, and ship triggers for crash-looping pods and API error rates; on large clusters, filter macros limit discovery. The remaining difference is ecosystem depth: with Prometheus, every operator, ingress controller, service mesh and database you install already speaks its format and often ships dashboards; with Zabbix, application metrics usually come through items that parse a <code>/metrics</code> page.</p>
+
+  <h3><span class="dot"></span>How to choose</h3>
+  <div class="compare">
+    <div style="--hue:var(--c2)"><h4>Choose Prometheus + Grafana when</h4><ul><li>Kubernetes or containers are the centre of your platform</li><li>You run microservices and want application metrics, SLOs and latency percentiles, and OpenTelemetry compatibility</li><li>You want dashboards and alerts as code in Git</li><li>You're in the cloud-native ecosystem (Loki, Tempo) or want a managed option: Grafana Cloud, Amazon Managed Service for Prometheus, Google Cloud Managed Service for Prometheus</li></ul></div>
+    <div style="--hue:var(--c8)"><h4>Choose Zabbix when</h4><ul><li>Your estate is servers, VMs and network equipment managed as named assets (data centres, branch offices, industrial or telecom)</li><li>You want one product, one UI, one database to back up, and a vendor to call (Zabbix sells support)</li><li>Your operations team works ITIL-style: escalations, maintenance windows, acknowledgements, host groups</li><li>You need agentless monitoring of appliances, old operating systems or vendor hardware</li></ul></div>
+  </div>
+  <p>Four properties still set them apart:</p>
+  <ol>
+    <li><b>Writing integrations.</b> A Prometheus exporter is just a <code>/metrics</code> endpoint, and pull means no agent fleet. Zabbix agent 2 plugins are more work, but the agent gives you active checks and log monitoring Prometheus doesn't do.</li>
+    <li><b>Mental model.</b> Prometheus treats every target as a short-lived service; Zabbix treats every host as a long-lived asset with history and inventory. Match the tool to how you think about your infrastructure.</li>
+    <li><b>Querying.</b> PromQL is a real query language and the reason Grafana dashboards are so expressive. Zabbix works per item with preprocessing and trigger expressions: simpler to start, weaker for ad-hoc analysis.</li>
+    <li><b>Integration.</b> HTTP everywhere in Prometheus makes integrating anything easy; Zabbix integrates through its JSON-RPC API and webhooks, which work well but are another thing to learn.</li>
+  </ol>
+
+  <h3><span class="dot"></span>What it costs to run</h3>
+  <p>Both are free software. The cost is the machines and the people. Measure the same three things for either: <b>CPU</b>, <b>RAM</b> and <b>storage</b> (for Zabbix, also database <b>IOPS</b>, disk operations per second), then multiply by your cloud's hourly prices.</p>
+  <div class="term">
+    <p class="does"><span class="tag">PromQL</span>Estimate the hourly CPU cost of everything in the <code>monitoring</code> namespace, using cAdvisor's container CPU metric. Replace 0.0445 with your price per vCPU-hour.</p>
+    <div class="code"><pre><code>(sum(rate(container_cpu_usage_seconds_total{namespace="monitoring"}[1h]))) * 0.0445</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>container_cpu_usage_seconds_total</dt><dd>CPU seconds used per container (from cAdvisor, built into the kubelet)</dd><dt>{namespace="monitoring"}</dt><dd>only the monitoring stack</dd><dt>rate(…[1h])</dt><dd>CPU seconds per second over the last hour = average vCPUs in use</dd><dt>sum(…)</dt><dd>add all containers</dd><dt>* 0.0445</dt><dd>vCPUs × price per vCPU-hour = dollars per hour</dd></dl>
+    <p class="result"><b>You see</b> one number, e.g. <code>0.031</code> (3 cents per hour of CPU). For memory do the same with <code>container_memory_working_set_bytes</code>.</p>
+  </div>
+  <p><b>Memory</b> is the bigger factor for Prometheus: it scales with the number of active series, so watch <b>cardinality</b> (labels with many distinct values, such as user IDs). Storage is cheap but grows with retention; most teams keep 15–30 days locally and send the rest to Thanos or Mimir on object storage. For real per-team cost allocation on Kubernetes, use <b>OpenCost</b> (a CNCF project) or <b>Kubecost</b>, both of which read Prometheus metrics.</p>
+  <p>Zabbix needs a server, the database and the frontend; the database is where sizing happens. Size for <b>NVPS</b> (new values per second): a few hundred hosts on default templates produce a few hundred NVPS, which a modest PostgreSQL handles; thousands of hosts need TimescaleDB, partitioning and good disks. Proxies add small instances per site. Zabbix sells tiered support per environment; Prometheus has no vendor (commercial support for the Grafana side comes from Grafana Labs). In short: at small scale both cost a couple of small VMs; at large scale Prometheus costs memory (cardinality) and object storage (retention), while Zabbix costs database performance. Managed options exist on both sides.</p>
+
+  <h3><span class="dot"></span>Using both</h3>
+  <ul>
+    <li><b>Zabbix for infrastructure, Prometheus for Kubernetes and apps, both shown in Grafana.</b> Grafana's Zabbix data-source plugin reads Zabbix history and triggers, so the operations centre gets one set of dashboards.</li>
+    <li><b>Zabbix scraping Prometheus endpoints.</b> A Zabbix item of type "HTTP agent" with the Prometheus preprocessing step parses any <code>/metrics</code> page.</li>
+    <li><b>Prometheus scraping Zabbix.</b> Less common; exporters for the Zabbix API exist if you want its data in PromQL.</li>
+  </ul>
+  <div class="note key"><span class="k">The article's conclusion</span><p>Starting fresh with a Kubernetes platform: Prometheus + Grafana. Starting fresh with servers, network gear and a traditional operations team: Zabbix. Have both worlds: run both and put Grafana in front. Prometheus + Grafana doesn't lock you in and lets you build on top, which suits platform teams; Zabbix gets an operations team to a complete, supported system faster, which suits infrastructure teams.</p></div>
+</section>
+
+<!-- ============ CHAPTER 18 ============ -->
+<section class="chapter" id="ch18" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">18</div><div class="ch-label">Hands-on check</div><h2>A test run: what broke, and why</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Reproduce the author's Prometheus 3.15.1 experiment with three small files</li><li>promtool catching a broken rule before start-up</li><li>A dead target is a series (<code>up = 0</code>), not an error</li><li>Why a <code>for: 10s</code> alert stayed pending: <code>evaluation_interval</code></li><li>Reading Prometheus's own memory and series numbers</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/prometheous-grafana-vs-zabbix/">Read · jhooq · vs Zabbix · "What broke when I ran this"</a></div>
+
+  <p>The author didn't run Zabbix for the article; that side comes from its documentation. But he ran <b>Prometheus 3.15.1</b> with <code>promtool</code> on 2026-10-31: a 5-second scrape interval, Prometheus scraping itself plus one target on port 9999 that doesn't exist, and one alert rule, <code>up == 0</code> for 10 seconds. You can repeat it in the folder from chapter 2.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Files</span><code>prometheus.yml</code>, <code>rules.yml</code> and a deliberately broken <code>bad.yml</code>.</p>
+    <div class="code"><pre><code># prometheus.yml
+global:
+  scrape_interval: 5s
+rule_files:
+  - rules.yml
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+  - job_name: broken-example
+    static_configs:
+      - targets: ["localhost:9999"]
+
+# rules.yml
+groups:
+  - name: demo
+    rules:
+      - alert: TargetDown
+        expr: up == 0
+        for: 10s
+
+# bad.yml  (same rule, mistyped: = instead of ==)
+groups:
+  - name: demo
+    rules:
+      - alert: TargetDown
+        expr: up = 0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>scrape_interval: 5s</dt><dd>scrape every 5 s; note there is <b>no</b> <code>evaluation_interval</code>, so it stays at the 1-minute default</dd><dt>broken-example → localhost:9999</dt><dd>a target nothing listens on</dd><dt>expr: up == 0</dt><dd>fire for any target that fails to scrape</dd><dt>for: 10s</dt><dd>after 10 seconds of failure</dd><dt>up = 0</dt><dd><code>=</code> is not a PromQL comparison operator</dd></dl>
+  </div>
+  <h3><span class="dot"></span>1. promtool catches the typo</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Check the good config (it includes <code>rules.yml</code>) and the bad rule file.</p>
+    <div class="code"><pre><code>./promtool check config prometheus.yml
+./promtool check rules bad.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>check config</dt><dd>also finds and checks every rule file listed</dd><dt>check rules</dt><dd>parse one rule file's expressions</dd></dl>
+    <p class="result"><b>You see</b> (the article's real output):</p>
+    <div class="code"><pre><code>Checking prometheus.yml
+  SUCCESS: 1 rule files found
+ SUCCESS: prometheus.yml is valid prometheus config file syntax
+
+Checking bad.yml
+  FAILED:
+bad.yml: 5:15: group "demo", rule 1, "TargetDown": could not parse expression: 1:4: parse error: unexpected "="</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result">The checker stops the mistake before the server ever starts: a real advantage of rules as files in Git, checked in CI. <code>5:15</code> is line 5, column 15 of the file; <code>1:4</code> is the position inside the expression.</p>
+  </div>
+  <h3><span class="dot"></span>2. A dead target is a series, not an error</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Start Prometheus, then ask the HTTP API for <code>up</code> and for the failing target's error.</p>
+    <div class="code"><pre><code>./prometheus --config.file=prometheus.yml &amp;
+sleep 20
+curl -s localhost:9090/api/v1/query --data-urlencode 'query=up' \
+  | jq -r '.data.result[] | "\(.metric.job) \(.metric.instance) \(.value[1])"'
+curl -s localhost:9090/api/v1/targets \
+  | jq -r '.data.activeTargets[] | select(.health=="down") | "\(.labels.job) \(.health) | \(.lastError)"'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>&amp;</dt><dd>run Prometheus in the background of this shell</dd><dt>sleep 20</dt><dd>wait for a few scrapes</dd><dt>/api/v1/query</dt><dd>an instant query; <code>.value[1]</code> is the sample value</dd><dt>select(.health=="down")</dt><dd>only failing targets</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>prometheus localhost:9090 1
+broken-example localhost:9999 0
+broken-example down | Get "http://localhost:9999/metrics": dial tcp 127.0.0.1:9999: connect: connection refused</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <h3><span class="dot"></span>3. The surprise: still pending after 25 seconds</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Look at the alert's state.</p>
+    <div class="code"><pre><code>curl -s localhost:9090/api/v1/alerts \
+  | jq -r '.data.alerts[] | "\(.labels.alertname) \(.labels.job) \(.state)"'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>/api/v1/alerts</dt><dd>active alerts with state <code>pending</code> or <code>firing</code></dd></dl>
+    <p class="result"><b>You see,</b> about 25 s after start-up: <code>TargetDown broken-example pending</code>, not firing, even though <code>for</code> is only 10 s. Rules are evaluated on <code>evaluation_interval</code>, which defaults to <b>1 minute</b>, so a 5-second scrape interval doesn't make alerts react in 5 seconds. The alerting docs define pending as "active but not yet firing". If you copy a <code>for: 10s</code> rule, set <code>evaluation_interval</code> too (for example <code>evaluation_interval: 5s</code> under <code>global</code>).</p>
+  </div>
+  <h3><span class="dot"></span>4. The footprint</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Read three of Prometheus's own metrics.</p>
+    <div class="code"><pre><code>curl -s localhost:9090/metrics | grep -E '^(prometheus_tsdb_head_series|prometheus_tsdb_head_samples_appended_total|process_resident_memory_bytes)'
+du -sh data/</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>prometheus_tsdb_head_series</dt><dd>active series in memory right now</dd><dt>…samples_appended_total</dt><dd>samples written since start</dd><dt>process_resident_memory_bytes</dt><dd>RAM the process really uses</dd><dt>du -sh data/</dt><dd>disk used by the TSDB (default <code>./data</code>)</dd></dl>
+    <p class="result"><b>You see,</b> after about a minute (the article's numbers):</p>
+    <div class="code"><pre><code>prometheus_tsdb_head_series 726
+prometheus_tsdb_head_samples_appended_total{type="float"} 4397
+process_resident_memory_bytes 1.06647552e+08</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result">About 106 MB of memory for 726 series, and 68 KB on disk. Most of that is the Go runtime and Prometheus's own metrics, so don't extrapolate to a fleet: memory grows with active series.</p>
+  </div>
+  <div class="tbl"><table>
+    <tr><th>What was tested</th><th>Result</th></tr>
+    <tr><td>Mistyped rule operator</td><td>promtool exits with a parse error before start-up</td></tr>
+    <tr><td>Missing scrape target</td><td><code>up</code> is 0; the error text is in the targets API</td></tr>
+    <tr><td>Alert with <code>for: 10s</code></td><td>Still pending after 25 s, because evaluation runs every 1 m by default</td></tr>
+    <tr><td>Head series after about 1 minute</td><td>726</td></tr>
+  </table></div>
+  <p>Stop the test Prometheus with <code>kill %1</code> (or <code>pkill prometheus</code>).</p>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Your alert has <code>for: 30s</code> but fires after 90 seconds. Why?" Because rules run every <code>evaluation_interval</code>: the alert turns pending at the first evaluation that sees the condition, and fires at the first evaluation at least 30 s later. With a 1-minute interval that's up to two minutes after the problem started, plus Alertmanager's <code>group_wait</code>.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every section of the three articles, in order, and where this page explains it.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>3 articles · ~44 min of reading</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>How to setup Prometheus, Node Exporter and Grafana on Ubuntu</b><small>Rahul Wagh · jhooq · first published Feb 2022 · updated Oct 2026</small></span></summary>
+    <div class="vbody">
+      <p>A refreshed beginner guide: what each component does, installing Prometheus 3.15 and node_exporter 1.12.1 from binaries, collectors, a two-target <code>prometheus.yml</code> validated with promtool, systemd units for both, Grafana 13 from <code>apt.grafana.com</code> with a keyring, the Prometheus data source and dashboard 1860, nine common errors with fixes, a pointer to kube-prometheus-stack for Kubernetes, and the advantages of each tool.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Run everything as systemd services under their own users.</li><li>Always <code>promtool check config</code> before restarting.</li><li><code>apt-key</code> is gone; use <code>/etc/apt/keyrings</code> and <code>signed-by</code>.</li><li>Dashboard 1860 is the maintained Node Exporter dashboard.</li><li>"localhost" in Grafana means Grafana's own machine or container.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/prometheous-grafan-setup/">Intro</a></td><td>Why monitor; 2022 original vs the refresh (Prometheus 3, new Grafana install, systemd)</td><td><a href="#ch1">ch 1</a></td></tr>
+        <tr><td>1. How they fit together</td><td>Prometheus pull model and TSDB, exporters on 9100, Grafana as UI on 3000, Alertmanager on 9093; Ubuntu 24.04; versions</td><td><a href="#ch1">ch 1</a></td></tr>
+        <tr><td>2. Installation of Prometheus</td><td>Install options; download, extract, <code>ls</code>; run; port 9090; <code>/query</code>; <code>up</code>; <code>/metrics</code></td><td><a href="#ch2">ch 2</a></td></tr>
+        <tr><td>3. Node Exporter</td><td>Download, run, <code>/metrics</code>; repeat per server; collectors table and example flags</td><td><a href="#ch3">ch 3</a></td></tr>
+        <tr><td>4. scrape_configs</td><td>Complete <code>prometheus.yml</code>; job/instance labels; extra labels; promtool; reload options; targets page; CPU query; service discovery</td><td><a href="#ch4">ch 4</a></td></tr>
+        <tr><td>5. systemd services</td><td>Users, folders, both unit files, systemctl, curl and journalctl checks; Docker and Kubernetes alternatives</td><td><a href="#ch5">ch 5</a>, <a href="#ch6">ch 6</a></td></tr>
+        <tr><td>6. Installing Grafana</td><td>Keyring, apt repo, enterprise vs OSS, systemctl, admin/admin, HTTPS</td><td><a href="#ch7">ch 7</a></td></tr>
+        <tr><td>7. Grafana dashboard</td><td>Data source click path; Save &amp; test; localhost pitfall; import 1860 (vs old 2747); host selector; own panel query</td><td><a href="#ch8">ch 8</a></td></tr>
+        <tr><td>8. Common errors</td><td>Nine errors with causes and fixes</td><td><a href="#ch9">ch 9</a></td></tr>
+        <tr><td>9. Kubernetes on AWS</td><td>kube-prometheus-stack installs everything; link to the EKS guide and Helm intro</td><td><a href="#ch15">ch 15</a>, <a href="#ch11">ch 11</a></td></tr>
+        <tr><td>10–12. Advantages, conclusion</td><td>Eight Prometheus advantages, five Grafana advantages, summary and next steps</td><td><a href="#ch10">ch 10</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c11)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>How to setup Prometheus, Grafana dashboard for Kubernetes monitoring on AWS</b><small>Rahul Wagh · jhooq · Feb 2022 · last modified Jun 2022</small></span></summary>
+    <div class="vbody">
+      <p>Installs the AWS CLI, eksctl, kubectl and Helm; configures credentials; creates an EKS cluster; installs the Metrics Server; installs the <code>prometheus</code> and <code>grafana</code> Helm charts with gp2 storage, a provisioned data source and a LoadBalancer; imports dashboard 6417; deploys a Spring Boot app; and fixes the <code>v1alpha1</code> exec-plugin error. Several commands are dated (Kubernetes 1.22, old kubectl and eksctl URLs); this page updates them and says where.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Four tools: aws, eksctl, kubectl, helm.</li><li><code>aws eks update-kubeconfig</code> connects kubectl to the cluster.</li><li>Use the prometheus-community charts rather than hand-written manifests.</li><li>Grafana can be provisioned with a data source through Helm values.</li><li>Keep kubectl and the AWS CLI current to avoid auth errors.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/prometheous-k8s-aws-setup/">Intro</a></td><td>Why SREs use Prometheus and Grafana; the plan: tools first, then install</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td>1. AWS CLI and eksctl</td><td>AWS CLI on macOS, Windows, Linux x86 and ARM; eksctl via curl, Homebrew, Chocolatey</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td>2. AWS credentials</td><td>Create an access key; <code>aws configure</code></td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td>3. kubectl</td><td>Download, chmod, move; <code>kubectl version</code> output with Forbidden error</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td>4. Helm</td><td>Why Helm charts; install script; version output with kubeconfig warning</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td>5. Create the cluster</td><td><code>eksctl create cluster</code> and its flags; console check; <code>update-kubeconfig</code> note</td><td><a href="#ch12">ch 12</a></td></tr>
+        <tr><td>6. Metrics Server</td><td>What it does, its limits and footprint; install; verify; v1alpha1 note</td><td><a href="#ch13">ch 13</a></td></tr>
+        <tr><td>7. Install Prometheus</td><td>Repo add/update, namespace, <code>helm install</code> with gp2, port-forward</td><td><a href="#ch14">ch 14</a></td></tr>
+        <tr><td>8. Install Grafana</td><td>Repo, data-source values file, namespace, <code>helm install</code> with persistence, password, LoadBalancer; get service; open in browser</td><td><a href="#ch14">ch 14</a></td></tr>
+        <tr><td>9. Import dashboard</td><td>"+" → Import → 6417 → data source → save</td><td><a href="#ch14">ch 14</a></td></tr>
+        <tr><td>10. Spring Boot app</td><td><code>kubectl apply</code>, <code>get deployment jhooq-springboot</code> 2/2, refresh dashboard</td><td><a href="#ch14">ch 14</a></td></tr>
+        <tr><td>Conclusion, troubleshooting</td><td>Alerting as future topic; v1alpha1 cause (kubectl 1.24.0) and fixes (downgrade to 1.23.6 or update-kubeconfig)</td><td><a href="#ch14">ch 14</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c4)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>Prometheus + Grafana vs Zabbix</b><small>Rahul Wagh · jhooq · first published Mar 2022 · updated Oct 2026 for Prometheus 3 and Zabbix 7</small></span></summary>
+    <div class="vbody">
+      <p>Argues the fair comparison is Prometheus + Grafana vs Zabbix, describes both (with Prometheus 3 and Zabbix 7 changes), contrasts pull with service discovery against agents, proxies and a relational database, gives a feature table, explains how Kubernetes support changed, how to choose, how to estimate cost, three ways to run both, and closes with a real Prometheus 3.15.1 test run.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Pull fits dynamic containers; agents and inventory fit named assets.</li><li>Zabbix 7 has official Kubernetes templates, but Prometheus's ecosystem is deeper.</li><li>Prometheus cost = memory (cardinality) + storage (retention); Zabbix cost = database.</li><li>Grafana can front both.</li><li><code>evaluation_interval</code> (default 1 m) limits how fast alerts react.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/prometheous-grafana-vs-zabbix/">Intro and TL;DR</a></td><td>Why compare the pair with Zabbix; five-point summary; what changed since 2022</td><td><a href="#ch16">ch 16</a></td></tr>
+        <tr><td>1. Prometheus and Grafana overview</td><td>History, seven Prometheus benefits incl. Prometheus 3; Grafana benefits and data sources</td><td><a href="#ch16">ch 16</a></td></tr>
+        <tr><td>2. Zabbix overview</td><td>AGPL, C/PHP, PostgreSQL+TimescaleDB; six benefits incl. Zabbix 7</td><td><a href="#ch16">ch 16</a></td></tr>
+        <tr><td>3. Architecture</td><td>Pull model properties vs agents, proxies, server and database</td><td><a href="#ch16">ch 16</a></td></tr>
+        <tr><td>4. Feature comparison</td><td>Twelve-row table</td><td><a href="#ch17">ch 17</a></td></tr>
+        <tr><td>5. Kubernetes and containers</td><td>kube-prometheus-stack and ServiceMonitors; Zabbix Helm chart, templates, filter macros; ecosystem depth</td><td><a href="#ch17">ch 17</a>, <a href="#ch15">ch 15</a></td></tr>
+        <tr><td>6. How to choose</td><td>When to pick each; four differentiating properties</td><td><a href="#ch17">ch 17</a></td></tr>
+        <tr><td>7. Infrastructure cost</td><td>CPU/RAM/storage; PromQL cost query; cardinality; OpenCost/Kubecost; Zabbix NVPS sizing; support</td><td><a href="#ch17">ch 17</a></td></tr>
+        <tr><td>8. Using both</td><td>Grafana in front of both; Zabbix scraping /metrics; Prometheus scraping Zabbix</td><td><a href="#ch17">ch 17</a></td></tr>
+        <tr><td>What broke when I ran this</td><td>promtool parse error, <code>up</code> 0 with error text, pending because of evaluation_interval, 726 series / ~106 MB</td><td><a href="#ch18">ch 18</a></td></tr>
+        <tr><td>10. Conclusion</td><td>Cloud-native standard vs all-in-one platform; platform vs infrastructure teams</td><td><a href="#ch17">ch 17</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Access key</dt><dd>An AWS key ID and secret that let the CLI act as your IAM user.</dd>
+    <dt>Agent (Zabbix)</dt><dd>A program on each host that sends data to the Zabbix server (active) or answers its polls (passive).</dd>
+    <dt>apt / apt repository</dt><dd>Ubuntu's package manager / a server it installs packages from.</dd>
+    <dt>Cardinality</dt><dd>The number of distinct series; grows with labels that have many values. Drives Prometheus memory.</dd>
+    <dt>cAdvisor</dt><dd>Container resource metrics built into the kubelet (<code>container_cpu_usage_seconds_total</code>…).</dd>
+    <dt>Collector (Node Exporter)</dt><dd>One area of measurement (cpu, meminfo, systemd…), switched with flags.</dd>
+    <dt>CRD / custom resource</dt><dd>A new kind of Kubernetes object, e.g. ServiceMonitor or PrometheusRule.</dd>
+    <dt>DaemonSet</dt><dd>A Kubernetes object that runs one pod on every node (used for Node Exporter).</dd>
+    <dt>Data source</dt><dd>A connection from Grafana to a system that holds data, such as Prometheus.</dd>
+    <dt>EBS CSI driver</dt><dd>The EKS add-on that creates EBS disks for Kubernetes persistent volumes.</dd>
+    <dt>EKS</dt><dd>Amazon Elastic Kubernetes Service: AWS runs the control plane, you run worker nodes.</dd>
+    <dt>eksctl</dt><dd>Command-line tool that creates and deletes EKS clusters.</dd>
+    <dt>evaluation_interval</dt><dd>How often Prometheus evaluates rules; default 1 minute.</dd>
+    <dt>Exporter</dt><dd>A program that translates a system's numbers into the Prometheus format.</dd>
+    <dt>gp2 / gp3</dt><dd>EBS general-purpose SSD volume types; gp3 is newer, cheaper and configurable.</dd>
+    <dt>Helm chart</dt><dd>A package of Kubernetes manifests with configurable values.</dd>
+    <dt>IPMI</dt><dd>A server's built-in management interface for hardware status.</dd>
+    <dt>kube-prometheus-stack</dt><dd>Helm chart with the Prometheus Operator, Prometheus, Alertmanager, Grafana, Node Exporter, kube-state-metrics, dashboards and rules.</dd>
+    <dt>kube-state-metrics</dt><dd>Exporter of Kubernetes object state: deployments, pods, restarts.</dd>
+    <dt>kubeconfig</dt><dd>The file (<code>~/.kube/config</code>) that tells kubectl which clusters exist and how to log in.</dd>
+    <dt>LoadBalancer Service</dt><dd>A Kubernetes Service that gets a cloud load balancer with a public address.</dd>
+    <dt>Low-level discovery</dt><dd>Zabbix's automatic discovery of filesystems, interfaces and similar items on a host.</dd>
+    <dt>Metrics Server</dt><dd>Keeps the latest CPU/memory per pod and node for autoscalers and <code>kubectl top</code>; no history.</dd>
+    <dt>NVPS</dt><dd>New values per second: the Zabbix sizing measure.</dd>
+    <dt>OTLP</dt><dd>The OpenTelemetry protocol; Prometheus 3 can receive it natively.</dd>
+    <dt>Operator</dt><dd>A program in the cluster that manages an application from custom resources.</dd>
+    <dt>promtool</dt><dd>Prometheus's tool for checking configs and rules, and testing rules.</dd>
+    <dt>Provisioning (Grafana)</dt><dd>Creating data sources and dashboards from files at start-up.</dd>
+    <dt>Proxy (Zabbix)</dt><dd>Collects data for the server in a remote site or cluster.</dd>
+    <dt>Retention</dt><dd>How long Prometheus keeps data; default 15 days.</dd>
+    <dt>ServiceMonitor</dt><dd>Custom resource telling the Prometheus Operator which Services to scrape.</dd>
+    <dt>SNMP</dt><dd>Standard protocol for querying network devices.</dd>
+    <dt>StorageClass</dt><dd>A Kubernetes definition of a disk type and how to create it.</dd>
+    <dt>systemd / unit file</dt><dd>Linux's service manager / the file describing one service.</dd>
+    <dt>Template (Zabbix)</dt><dd>A bundle of items, triggers, graphs and discovery rules attached to hosts.</dd>
+    <dt>TimescaleDB</dt><dd>A PostgreSQL extension for time-series data, recommended for Zabbix.</dd>
+    <dt>Trigger (Zabbix)</dt><dd>A condition on item values with a severity; Zabbix's equivalent of an alert rule.</dd>
+    <dt>TSDB</dt><dd>Time-series database; Prometheus has its own, local to each server.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Which ports do Prometheus, Node Exporter, Grafana and Alertmanager use by default?</summary><div><p>9090, 9100, 3000 and 9093.</p></div></details>
+  <details class="q"><summary>You edited <code>prometheus.yml</code>. What do you run before restarting, and how can you reload without a restart?</summary><div><p><code>promtool check config prometheus.yml</code>. Then <code>curl -X POST localhost:9090/-/reload</code> (needs <code>--web.enable-lifecycle</code>) or send SIGHUP; or <code>sudo systemctl restart prometheus</code>.</p></div></details>
+  <details class="q"><summary>Prometheus won't start and the log says <code>opening storage failed: permission denied</code>. Fix?</summary><div><p><code>sudo chown -R prometheus:prometheus /var/lib/prometheus</code>: the service user must own its data folder.</p></div></details>
+  <details class="q"><summary>A remote target shows <code>context deadline exceeded</code>, another <code>connection refused</code>. What does each suggest?</summary><div><p>Deadline exceeded: reachable but too slow, usually a firewall dropping packets (check the network path, the 10 s scrape timeout). Connection refused: nothing listening (exporter not running) or a firewall rejecting.</p></div></details>
+  <details class="q"><summary>Grafana in Docker can't reach <code>http://localhost:9090</code>. Why, and what URL do you use?</summary><div><p>Inside the container, localhost is the container. Use the host's IP, <code>http://host.docker.internal:9090</code>, or the Compose service name <code>http://prometheus:9090</code>.</p></div></details>
+  <details class="q"><summary>What does each line in <code>[Service]</code> of the Prometheus unit do: <code>User=</code>, <code>ExecStart=</code>, <code>Restart=on-failure</code>?</summary><div><p>Run as the unprivileged prometheus user; the command with its flags (config path, TSDB path, retention, lifecycle API); restart automatically after a crash. <code>WantedBy=multi-user.target</code> plus <code>systemctl enable</code> makes it start at boot.</p></div></details>
+  <details class="q"><summary>What command connects kubectl to a new EKS cluster called <code>test-cluster-1</code> in Frankfurt?</summary><div><p><code>aws eks update-kubeconfig --name test-cluster-1 --region eu-central-1</code>.</p></div></details>
+  <details class="q"><summary>The Prometheus pod on EKS stays Pending and its PVC is Pending. What's missing?</summary><div><p>The Amazon EBS CSI driver add-on (with its IAM role), so EBS volumes can't be created. Install it (e.g. via the eksctl config file's <code>addons</code>) and use a gp2/gp3 StorageClass backed by <code>ebs.csi.aws.com</code>.</p></div></details>
+  <details class="q"><summary>How do you read the Grafana admin password that kube-prometheus-stack generated for release <code>kps</code>?</summary><div><p><code>kubectl get secret kps-grafana -n monitoring -o jsonpath='{.data.admin-password}' | base64 -d</code>.</p></div></details>
+  <details class="q"><summary>Metrics Server vs Prometheus: which one does the Horizontal Pod Autoscaler use, and which one keeps history?</summary><div><p>The HPA uses the Metrics Server (latest values via the Metrics API). Prometheus stores history and runs queries and alerts.</p></div></details>
+  <details class="q"><summary>A company has 2,000 switches, routers and UPS units plus a small Kubernetes cluster. What would you propose?</summary><div><p>Zabbix for the network and hardware estate (SNMP templates, inventory, escalations), Prometheus (kube-prometheus-stack) for the cluster and apps, and Grafana in front of both with the Zabbix data-source plugin.</p></div></details>
+  <details class="q"><summary>Your <code>for: 10s</code> alert is still pending after 25 seconds, with a 5 s scrape interval. Why, and how do you fix it?</summary><div><p>Rules are evaluated every <code>evaluation_interval</code>, default 1 minute. Set <code>evaluation_interval: 5s</code> (or a value that fits) in <code>global</code>.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://jhooq.com/prometheous-grafan-setup/">How to setup Prometheus, Node Exporter and Grafana on Ubuntu</a><small>Rahul Wagh · jhooq · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/prometheous-k8s-aws-setup/">How to setup Prometheus, Grafana dashboard for Kubernetes monitoring on AWS</a><small>Rahul Wagh · jhooq · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/prometheous-grafana-vs-zabbix/">Prometheus + Grafana vs Zabbix</a><small>Rahul Wagh · jhooq · article · a source of this page</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/getting_started/">Getting started</a><small>Prometheus docs</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/installation/">Installation</a><small>Prometheus docs · binaries and Docker</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/configuration/configuration/">Configuration</a><small>Prometheus docs · scrape_configs, ec2_sd_configs, defaults</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/storage/">Storage</a><small>Prometheus docs · retention, bytes per sample</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/">Alerting rules</a><small>Prometheus docs · pending vs firing</small></li>
+    <li><a href="https://prometheus.io/download/">Prometheus downloads</a><small>prometheus.io · current versions</small></li>
+    <li><a href="https://github.com/prometheus/node_exporter">node_exporter README</a><small>GitHub · collectors and Docker usage</small></li>
+    <li><a href="https://grafana.com/docs/grafana/latest/setup-grafana/installation/debian/">Install Grafana on Debian or Ubuntu</a><small>Grafana docs · apt.grafana.com and keyrings</small></li>
+    <li><a href="https://grafana.com/docs/grafana/latest/administration/provisioning/">Provisioning Grafana</a><small>Grafana docs · data sources and dashboards as files</small></li>
+    <li><a href="https://grafana.com/docs/grafana/latest/developers/http_api/dashboard/">Dashboard HTTP API</a><small>Grafana docs</small></li>
+    <li><a href="https://grafana.com/grafana/dashboards/1860-node-exporter-full/">Node Exporter Full (1860)</a><small>Grafana dashboards library</small></li>
+    <li><a href="https://grafana.com/grafana/dashboards/6417-kubernetes-cluster-prometheus/">Kubernetes Cluster (Prometheus) (6417)</a><small>Grafana dashboards library</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html">Installing the AWS CLI</a><small>AWS docs</small></li>
+    <li><a href="https://eksctl.io/installation/">eksctl installation</a><small>eksctl docs</small></li>
+    <li><a href="https://eksctl.io/usage/addons/">eksctl add-ons</a><small>eksctl docs · aws-ebs-csi-driver and wellKnownPolicies</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html">Amazon EBS CSI driver</a><small>AWS EKS docs</small></li>
+    <li><a href="https://aws.amazon.com/eks/pricing/">Amazon EKS pricing</a><small>AWS · control plane and extended support</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/">Install kubectl on Linux</a><small>Kubernetes docs</small></li>
+    <li><a href="https://helm.sh/docs/intro/install/">Installing Helm</a><small>Helm docs</small></li>
+    <li><a href="https://github.com/kubernetes-sigs/metrics-server">metrics-server</a><small>GitHub · kubernetes-sigs</small></li>
+    <li><a href="https://github.com/prometheus-community/helm-charts/tree/main/charts/prometheus">prometheus Helm chart</a><small>prometheus-community</small></li>
+    <li><a href="https://github.com/grafana/helm-charts/tree/main/charts/grafana">grafana Helm chart</a><small>Grafana Labs</small></li>
+    <li><a href="https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack">kube-prometheus-stack Helm chart</a><small>prometheus-community · values, CRD upgrades</small></li>
+    <li><a href="https://prometheus-operator.dev/docs/developer/getting-started/">Prometheus Operator: getting started</a><small>prometheus-operator.dev · ServiceMonitor</small></li>
+    <li><a href="https://www.zabbix.com/documentation/current/en/manual">Zabbix manual</a><small>Zabbix docs · agents, proxies, templates, Kubernetes</small></li>
+    <li><a href="https://www.opencost.io/">OpenCost</a><small>CNCF project · Kubernetes cost allocation</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="grafana.html"><small>← Previous</small><b>Grafana: data sources, dashboards &amp; alerts</b></a>
+  <a class="next" href="lab-observability.html"><small>Next →</small><b>Lab: monitor an app end to end</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the articles listed under References, written for complete beginners. All credit for the original teaching goes to the authors. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,1422 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lab: secrets for an app, done properly · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="A hands-on HashiCorp Vault lab for complete beginners: run a dev server, store and version secrets in KV v2, write a policy, log in with AppRole (and GitHub), make the TaskBoard FastAPI app read its database password with hvac, issue dynamic Postgres users with the database secrets engine, optional dynamic AWS keys, and read a secret from Terraform without leaking it into state.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c8)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 7 · HashiCorp Vault</a><span>/</span>Lab: secrets for an app, done properly</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span></div>
+  <div class="kicker">Topic 7 · Lesson 4</div>
+  <h1>Secrets for an app, done <em>properly</em></h1>
+  <p class="lede">The TaskBoard app needs a database password. In most beginner projects that password sits in a config file or in Git. In this lab it never does. You run a Vault server, store the password as a versioned secret, write a policy that lets the app read only what it needs, give the app its own login (AppRole), and change the app so it asks Vault at start-up. Then you go further: Vault creates a brand-new database user for every app start and deletes it an hour later. Finally Terraform reads a secret without writing it to its state file. All local, all free; real AWS is an optional extra.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">12 chapters</span><span class="chip">~2 hours hands-on</span><span class="chip">no experience needed</span><span class="chip">4 diagrams</span><span class="chip">tested on Vault 1.20 · Terraform 1.12 · vault provider 5.14</span></div>
+  <div class="sources">
+    <a class="source" href="https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2"><span><b>KV secrets engine, version 2</b><small>developer.hashicorp.com · official docs · versions, delete, undelete, destroy, metadata</small></span></a>
+    <a class="source" href="https://developer.hashicorp.com/vault/docs/auth/approle"><span><b>AppRole auth method</b><small>developer.hashicorp.com · official docs · role ID, secret ID, login</small></span></a>
+    <a class="source" href="https://developer.hashicorp.com/vault/docs/secrets/databases/postgresql"><span><b>PostgreSQL database secrets engine</b><small>developer.hashicorp.com · official docs · dynamic users, leases, root rotation</small></span></a>
+    <a class="source" href="https://registry.terraform.io/providers/hashicorp/vault/latest/docs"><span><b>Terraform Vault provider</b><small>registry.terraform.io · official docs · data sources, ephemeral resources, write-only arguments</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>What you will build</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Install the tools</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Start from here: dev server</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>KV v2: store and version</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>A policy for the app</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>AppRole (and GitHub) login</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>TaskBoard reads from Vault</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Dynamic database users</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Dynamic AWS keys (optional)</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Terraform reads a secret</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Audit log and production</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Fixes, checklist, clean-up</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The goal</div><h2>What you will build, and the problem it solves</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why passwords in files and Git are a real risk</li><li>The four Vault ideas you'll use: secrets engine, auth method, policy, token</li><li>How the TaskBoard API gets a database login, step by step</li><li>What "done" looks like</li></ul></div>
+  <div class="watchrow"><a class="watch" href="vault-basics.html">Lesson 7.1 · Vault basics</a><a class="watch" href="vault-dynamic-policies-auth.html">Lesson 7.2 · dynamic secrets, policies, auth</a></div>
+
+  <p>A <b>secret</b> is anything that grants access: a database password, an API key, cloud access keys, a TLS private key. The usual beginner setup puts <code>DB_PASSWORD=…</code> in a <code>.env</code> file or a YAML file. That file gets copied to laptops, CI logs, Docker images and, sooner or later, Git. Anyone who ever saw it can use the password for as long as it is unchanged, which is often years. Nobody knows who read it.</p>
+  <p><b>HashiCorp Vault</b> is a server whose job is to keep secrets. Apps and people <b>log in</b> to Vault, Vault checks a <b>policy</b> to see what they may touch, and only then returns the secret. Every request is written to an <b>audit log</b>. Better still, Vault can create <b>dynamic secrets</b>: a fresh database user or cloud key made on request, which Vault deletes automatically after a short time.</p>
+
+  <div class="story"><p>Think of a hotel. Guests (apps) don't get a master key. They show ID at the front desk (log in with an <b>auth method</b>), and the desk gives them a key card (a <b>token</b>) that opens only their room and the gym (a <b>policy</b>), and stops working on check-out day (a <b>TTL</b>). The safe behind the desk holds valuables (the <b>KV</b> secrets engine). For some rooms the desk doesn't even keep a key: it cuts a new one for each guest and destroys it when they leave (<b>dynamic secrets</b>). The desk's log book records every card issued (the audit log).</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 380" role="img" aria-label="The TaskBoard API logs in to Vault with AppRole, receives a token carrying the taskboard-api policy, reads either a static password from KV or a dynamic login from the database engine, which creates a short-lived Postgres user; the API then connects to Postgres. Terraform and the operator also talk to Vault">
+      <defs>
+        <marker id="vl-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker>
+        <marker id="vl-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-fill"/></marker>
+      </defs>
+      <rect x="20" y="40" width="170" height="80" rx="12" class="d-soft"/><text x="105" y="70" text-anchor="middle" class="d-tb">TaskBoard API</text><text x="105" y="90" text-anchor="middle" class="d-tm">hvac client</text><text x="105" y="108" text-anchor="middle" class="d-ts">has role_id + secret_id</text>
+      <rect x="260" y="20" width="250" height="250" rx="14" class="d-box"/><text x="385" y="44" text-anchor="middle" class="d-tb">Vault :8200</text>
+      <rect x="276" y="58" width="218" height="40" rx="8" class="d-soft"/><text x="385" y="83" text-anchor="middle" class="d-tm">auth/approle (auth method)</text>
+      <rect x="276" y="106" width="218" height="40" rx="8" class="d-box"/><text x="385" y="131" text-anchor="middle" class="d-tm">policy: taskboard-api</text>
+      <rect x="276" y="154" width="218" height="40" rx="8" class="d-soft"/><text x="385" y="179" text-anchor="middle" class="d-tm">secret/ (KV v2) static</text>
+      <rect x="276" y="202" width="218" height="40" rx="8" class="d-soft"/><text x="385" y="227" text-anchor="middle" class="d-tm">database/ dynamic users</text>
+      <text x="385" y="262" text-anchor="middle" class="d-ts">every request → audit log</text>
+      <rect x="560" y="180" width="120" height="84" rx="12" class="d-box"/><text x="620" y="210" text-anchor="middle" class="d-tb">Postgres</text><text x="620" y="230" text-anchor="middle" class="d-tm">:5432</text><text x="620" y="250" text-anchor="middle" class="d-ts">v-approle-… users</text>
+      <line x1="192" y1="68" x2="272" y2="76" class="d-hue" marker-end="url(#vl-ar2)"/><text x="196" y="56" class="d-th">1 login</text>
+      <line x1="272" y1="96" x2="192" y2="98" class="d-line" marker-end="url(#vl-ar1)"/><text x="198" y="116" class="d-tm">2 token</text>
+      <line x1="140" y1="122" x2="272" y2="210" class="d-hue" marker-end="url(#vl-ar2)"/><text x="120" y="176" class="d-th">3 read creds</text>
+      <line x1="496" y1="222" x2="556" y2="222" class="d-line" marker-end="url(#vl-ar1)"/><text x="500" y="212" class="d-tm">4 CREATE</text><text x="514" y="240" class="d-tm">ROLE</text>
+      <path d="M 80 122 L 80 320 L 620 320 L 620 268" class="d-hue" marker-end="url(#vl-ar2)"/><text x="100" y="312" class="d-th">5 connect with the short-lived login</text>
+      <rect x="560" y="40" width="120" height="44" rx="10" class="d-box"/><text x="620" y="67" text-anchor="middle" class="d-tb">Terraform</text>
+      <line x1="558" y1="62" x2="514" y2="62" class="d-line" marker-end="url(#vl-ar1)"/>
+      <rect x="560" y="100" width="120" height="44" rx="10" class="d-box"/><text x="620" y="127" text-anchor="middle" class="d-tb">you (CLI, UI)</text>
+      <line x1="558" y1="122" x2="514" y2="122" class="d-line" marker-end="url(#vl-ar1)"/>
+      <text x="20" y="350" class="d-ts">No password is stored in the app image, the Compose file or Git.</text><text x="20" y="368" class="d-ts">The app only holds a role_id and a secret_id.</text>
+    </svg>
+    <figcaption>The flow you build. (1) The API logs in with AppRole. (2) Vault returns a token that carries the <code>taskboard-api</code> policy. (3) With that token the API reads either the static password from KV (chapter 7) or asks the database engine for a new login (chapter 8). (4) For a dynamic login, Vault runs <code>CREATE ROLE</code> in Postgres. (5) The API connects with it.</figcaption>
+  </figure>
+
+  <div class="tbl"><table>
+    <tr><th>Container / tool</th><th>Version</th><th>Job</th><th>Address</th></tr>
+    <tr><td><code>vault</code></td><td><code>hashicorp/vault:1.20.0</code> (dev mode)</td><td>Stores secrets, issues tokens and dynamic users</td><td><a href="http://127.0.0.1:8200/ui">127.0.0.1:8200/ui</a> (token <code>root</code>)</td></tr>
+    <tr><td><code>db</code></td><td><code>postgres:16</code></td><td>TaskBoard's database</td><td>(inside Docker only)</td></tr>
+    <tr><td><code>api</code></td><td><code>taskboard-api:vault</code> (Python 3.12, FastAPI, hvac 2.3)</td><td>The app, now reading its login from Vault</td><td><a href="http://localhost:8000/healthz">localhost:8000/healthz</a></td></tr>
+    <tr><td>Terraform</td><td>1.12 with <code>hashicorp/vault</code> provider ~&gt; 5.0 (5.14 at test time)</td><td>Reads a secret, copies it without saving it in state</td><td>runs on your machine</td></tr>
+  </table></div>
+  <div class="note key"><span class="k">Done when</span><p>(1) You can put, read, version, delete and recover a KV secret. (2) A token with the <code>taskboard-api</code> policy can read <code>secret/taskboard/db</code> but gets <b>403 permission denied</b> on writes. (3) <code>/healthz</code> shows <code>"db_user":"taskboard_app"</code> (static) and then <code>"db_user":"v-approle-taskboar-…"</code> (dynamic). (4) Revoking a lease makes that Postgres user disappear and the app recovers by itself. (5) <code>terraform apply</code> reads the secret, and you can show which copy ends up in <code>terraform.tfstate</code> and which doesn't. Full checklist in <a href="#ch12">chapter 12</a>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Prerequisites</div><h2>Install Docker, the Vault CLI and Terraform</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Opening a terminal</li><li>Installing Docker, <code>jq</code>, the <code>vault</code> CLI and <code>terraform</code> on macOS or Linux</li><li>A no-install fallback: run both CLIs from Docker</li><li>A free browser playground</li></ul></div>
+  <div class="watchrow"><a class="watch" href="vault-basics.html">Lesson 7.1 · installation</a><a class="watch" href="https://developer.hashicorp.com/vault/install">Docs · install Vault</a></div>
+
+  <p>A <b>terminal</b> is a text window for commands: on macOS press <kbd>Cmd</kbd>+<kbd>Space</kbd> and type "Terminal"; on Linux press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd>. You need Docker with Compose (see <a href="../observability/lab-observability.html#ch2">the monitoring lab, chapter 2</a> for details), about 2 GB of free RAM, and these tools:</p>
+  <div class="term">
+    <p class="does"><span class="tag">macOS</span>Install Docker Desktop, <code>jq</code>, and HashiCorp's official Vault and Terraform packages with Homebrew.</p>
+    <div class="code"><pre><code>brew install --cask docker
+brew install jq
+brew tap hashicorp/tap
+brew install hashicorp/tap/vault hashicorp/tap/terraform</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>brew tap hashicorp/tap</dt><dd>adds HashiCorp's own package list to Homebrew (the core list no longer carries current Vault and Terraform releases because of their licence)</dd><dt>hashicorp/tap/vault</dt><dd>the <code>vault</code> command-line client (the same binary is also the server)</dd><dt>hashicorp/tap/terraform</dt><dd>the <code>terraform</code> command</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Linux</span>Ubuntu/Debian: add HashiCorp's signed APT repository, then install both tools (Docker as in the monitoring lab).</p>
+    <div class="code"><pre><code>sudo apt-get update &amp;&amp; sudo apt-get install -y gpg wget lsb-release jq curl
+wget -O- https://apt.releases.hashicorp.com/gpg | sudo gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" \
+  | sudo tee /etc/apt/sources.list.d/hashicorp.list
+sudo apt-get update &amp;&amp; sudo apt-get install -y vault terraform</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>wget -O- …/gpg | gpg --dearmor</dt><dd>downloads HashiCorp's signing key and stores it, so APT can verify the packages</dd><dt>signed-by=…</dt><dd>trust that key only for this repository</dd><dt>$(lsb_release -cs)</dt><dd>your Ubuntu/Debian code name, e.g. <code>noble</code></dd><dt>apt-get install vault terraform</dt><dd>installs both CLIs</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Check</span>Print versions.</p>
+    <div class="code"><pre><code>docker compose version
+vault version
+terraform version</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>vault version</dt><dd>any 1.18 or newer works for this lab</dd><dt>terraform version</dt><dd>1.11 or newer is needed for the write-only argument in chapter 10</dd></dl>
+    <p class="result"><b>You'll see</b> e.g. <code>Vault v1.20.x</code> and <code>Terraform v1.12.x</code>.</p>
+  </div>
+  <div class="note tip"><span class="k">Can't install the CLIs? Use the ones inside the containers</span><p>The Vault image already contains the <code>vault</code> command. After chapter 3, run this in the lab folder and every <code>vault …</code> command on this page works unchanged:</p>
+  <pre><code>alias vault='docker compose exec -T -e VAULT_TOKEN vault vault'</code></pre>
+  <p><code>-T</code> lets you pipe files in (<code>&lt; file</code>), <code>-e VAULT_TOKEN</code> passes your token in, and the lab folder is mounted at <code>/lab</code> as the working directory, so relative file paths still work. For Terraform, chapter 10 shows a <code>docker run hashicorp/terraform</code> version. This lab was tested exactly that way. A browser alternative: <a href="https://labex.io/playgrounds">LabEx playgrounds</a> give you a free Linux machine with Docker; follow the Linux steps there.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Start from here</div><h2>Folder layout, the dev server, and Postgres</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>All the lab's files and where they go</li><li>What Vault's <b>dev mode</b> does for you, and why it is never used in production</li><li>A database with a group role, a static app user and an admin user for Vault</li><li>Your first <code>vault status</code> and the web UI</li></ul></div>
+  <div class="watchrow"><a class="watch" href="vault-basics.html">Lesson 7.1 · dev mode</a><a class="watch" href="https://developer.hashicorp.com/vault/docs/concepts/dev-server">Docs · dev server</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create the lab folder in your home directory.</p>
+    <div class="code"><pre><code>mkdir -p ~/taskboard-vault/{api,db,policies,aws,terraform} &amp;&amp; cd ~/taskboard-vault</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>{api,db,…}</dt><dd>brace expansion: the shell makes all five sub-folders at once</dd><dt>cd ~/taskboard-vault</dt><dd>every later command runs from this folder</dd></dl>
+  </div>
+  <pre><code>taskboard-vault/
+├── docker-compose.yml          <span class="c"># vault + db + api</span>
+├── .env                        <span class="c"># created in ch 6: VAULT_ROLE_ID / VAULT_SECRET_ID (never commit)</span>
+├── db/init.sql                 <span class="c"># tables and roles, runs once</span>
+├── policies/taskboard-api.hcl  <span class="c"># ch 5</span>
+├── api/{Dockerfile,requirements.txt,main.py}   <span class="c"># ch 7</span>
+├── aws/{s3-read-policy.json,vault-root-iam-policy.json}  <span class="c"># ch 9</span>
+└── terraform/main.tf           <span class="c"># ch 10</span></code></pre>
+
+  <h3><span class="dot"></span>What dev mode is</h3>
+  <p><code>vault server -dev</code> starts a fully working Vault with all the boring parts done for you: storage is <b>in memory</b> (everything is lost when it stops), it is already <b>initialised and unsealed</b>, it listens on plain <b>HTTP</b> (no TLS), a <b>KV v2</b> engine is mounted at <code>secret/</code>, and you are given a <b>root token</b> that can do anything. Perfect for learning. In production, Vault keeps data encrypted on disk (Raft storage), starts <b>sealed</b> until key holders or a cloud KMS unseal it, uses TLS, and the root token is revoked after setup (<a href="vault-deploy-api-terraform.html">lesson 7.3</a> and <a href="#ch11">chapter 11</a>).</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>docker-compose.yml</code>: Vault in dev mode, Postgres, and the TaskBoard API.</p>
+    <div class="code"><pre><code>name: taskboard-vault
+
+services:
+  vault:
+    image: hashicorp/vault:1.20.0
+    command: ["server", "-dev"]          # in-memory, unsealed, NOT for production
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: root      # fixed root token, lab only
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+      VAULT_ADDR: http://127.0.0.1:8200  # for the CLI inside the container
+    cap_add:
+      - IPC_LOCK                         # lets Vault lock memory so secrets never hit swap
+    ports:
+      - "8200:8200"
+    volumes:
+      - ./:/lab:ro                       # lab files visible to the CLI inside the container
+    working_dir: /lab
+
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres-superuser-Pa55
+      POSTGRES_DB: taskboard
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: ./api
+    image: taskboard-api:vault
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_ROLE_ID: ${VAULT_ROLE_ID:-}    # read from .env (step 6)
+      VAULT_SECRET_ID: ${VAULT_SECRET_ID:-}
+      DB_CREDS_SOURCE: ${DB_CREDS_SOURCE:-kv}   # kv or dynamic
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      vault:
+        condition: service_started</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>command: ["server", "-dev"]</dt><dd>run Vault in dev mode</dd>
+      <dt>VAULT_DEV_ROOT_TOKEN_ID: root</dt><dd>make the root token the fixed string <code>root</code> instead of a random one. Lab only.</dd>
+      <dt>VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200</dt><dd>listen on all interfaces inside the container, so your machine and other containers can reach it</dd>
+      <dt>VAULT_ADDR (vault service)</dt><dd>tells the CLI inside the container to use <code>http://</code>; the CLI's default is <code>https://127.0.0.1:8200</code></dd>
+      <dt>cap_add: IPC_LOCK</dt><dd>allows Vault to lock its memory so secrets are never swapped to disk</dd>
+      <dt>./:/lab:ro + working_dir: /lab</dt><dd>the lab folder appears read-only at <code>/lab</code>, so the in-container CLI sees <code>policies/</code> and <code>aws/</code></dd>
+      <dt>db: POSTGRES_PASSWORD</dt><dd>the superuser password, used only by the init script. The app never sees it.</dd>
+      <dt>./db/init.sql:/docker-entrypoint-initdb.d/init.sql</dt><dd>the Postgres image runs scripts in that folder once, when the database is first created</dd>
+      <dt>healthcheck: pg_isready</dt><dd>lets the API wait until Postgres is ready</dd>
+      <dt>api: VAULT_ADDR http://vault:8200</dt><dd>inside Docker, the API reaches Vault by its service name</dd>
+      <dt>${VAULT_ROLE_ID:-}</dt><dd>read from a <code>.env</code> file next to the Compose file (step 6); empty if missing, and the app then stops with a clear message</dd>
+      <dt>${DB_CREDS_SOURCE:-kv}</dt><dd><code>kv</code> = static password (chapter 7), <code>dynamic</code> = database engine (chapter 8)</dd>
+    </dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>db/init.sql</code>: the table plus three roles, following "least privilege".</p>
+    <div class="code"><pre><code>-- Runs once, as the postgres superuser, when the database is first created.
+CREATE TABLE tasks (
+  id    SERIAL PRIMARY KEY,
+  title TEXT NOT NULL,
+  done  BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+-- A group role that holds the app's permissions. Nobody logs in as it.
+CREATE ROLE taskboard_rw NOLOGIN;
+GRANT SELECT, INSERT, UPDATE, DELETE ON tasks TO taskboard_rw;
+GRANT USAGE, SELECT ON SEQUENCE tasks_id_seq TO taskboard_rw;
+
+-- Part A (static secret): one long-lived app login. Its password goes into Vault KV.
+CREATE ROLE taskboard_app LOGIN PASSWORD 'kv-static-Pa55' IN ROLE taskboard_rw;
+
+-- Part B (dynamic secrets): the account Vault uses to create and drop short-lived users.
+CREATE ROLE vault_admin LOGIN PASSWORD 'vault-admin-Pa55' CREATEROLE;
+GRANT taskboard_rw TO vault_admin WITH ADMIN OPTION;</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>CREATE TABLE tasks</dt><dd>created by the superuser, so it is owned by <code>postgres</code>, not by any app user. That matters in chapter 8: Vault can drop short-lived users only if they own nothing.</dd>
+      <dt>CREATE ROLE taskboard_rw NOLOGIN</dt><dd>a <b>group role</b>: holds permissions, can't log in</dd>
+      <dt>GRANT SELECT, INSERT, UPDATE, DELETE … / USAGE, SELECT ON SEQUENCE</dt><dd>read and write rows, and use the id counter. No DROP, no ALTER.</dd>
+      <dt>taskboard_app … IN ROLE taskboard_rw</dt><dd>the long-lived login for part A. Its password goes into Vault KV.</dd>
+      <dt>vault_admin … CREATEROLE</dt><dd>the account Vault uses to create and drop dynamic users</dd>
+      <dt>GRANT taskboard_rw TO vault_admin WITH ADMIN OPTION</dt><dd>since PostgreSQL 16 a CREATEROLE user may only hand out memberships it holds with ADMIN OPTION; this lets Vault put new users <code>IN ROLE taskboard_rw</code></dd>
+    </dl>
+    <p class="result"><b>Note:</b> in real life the passwords in this file would not exist in a file at all: a DBA sets <code>taskboard_app</code>'s password and types it into Vault once, and <code>vault_admin</code>'s password is rotated by Vault (<a href="#ch8">chapter 8</a>) so that no human knows it.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Start only Vault and Postgres (the API comes later), point the CLI at Vault, and check its status.</p>
+    <div class="code"><pre><code>docker compose up -d vault db
+export VAULT_ADDR=http://127.0.0.1:8200
+export VAULT_TOKEN=root
+vault status</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>up -d vault db</dt><dd>start just these two services in the background</dd><dt>export VAULT_ADDR</dt><dd>where the CLI sends requests (skip if you use the Docker alias)</dd><dt>export VAULT_TOKEN=root</dt><dd>who you are: the dev root token. In real life you'd run <code>vault login</code> with your own method instead.</dd><dt>vault status</dt><dd>shows seal state and version; needs no token</dd></dl>
+    <div class="result"><b>You'll see:</b><pre><code>Key             Value
+---             -----
+Seal Type       shamir
+Initialized     true
+Sealed          false
+Total Shares    1
+Threshold       1
+Version         1.20.0
+Build Date      2025-06-23T10:21:30Z
+Storage Type    inmem
+Cluster Name    vault-cluster-a361b3f3
+Cluster ID      c7c52f06-fd5f-ee62-4246-685faa073753
+HA Enabled      false</code></pre><code>Sealed false</code> and <code>Storage Type inmem</code> are the dev-mode giveaways. Now open <a href="http://127.0.0.1:8200/ui">127.0.0.1:8200/ui</a>, choose method <b>Token</b>, enter <code>root</code>: everything you do in the CLI below also shows up in the UI.</div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>List the mounted <b>secrets engines</b>: the "drawers" Vault offers, each at a path.</p>
+    <div class="code"><pre><code>vault secrets list</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>secrets list</dt><dd>add <code>-detailed</code> to see options such as <code>version:2</code> for KV</dd></dl>
+    <div class="result"><b>You'll see:</b><pre><code>Path          Type         Accessor              Description
+----          ----         --------              -----------
+cubbyhole/    cubbyhole    cubbyhole_7b8502f3    per-token private secret storage
+identity/     identity     identity_6886500c     identity store
+secret/       kv           kv_36c230ca           key/value secret storage
+sys/          system       system_958419c2       system endpoints used for control, policy and debugging</code></pre></div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Static secrets</div><h2>KV v2: put, get, versions, delete and recover</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Writing and reading a secret with several fields</li><li>Getting one field, or JSON for scripts</li><li>Versions: read an old value, patch one field</li><li>The difference between delete, destroy and metadata delete</li><li>The same read over plain HTTP with <code>curl</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="vault-basics.html">Lesson 7.1 · read, write, delete</a><a class="watch" href="https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2">Docs · KV v2</a></div>
+
+  <p>The <b>KV</b> ("key/value") engine is a locked filing cabinet. Each <b>secret</b> lives at a <b>path</b> such as <code>secret/taskboard/db</code> and holds several fields (key = value pairs). Version 2 of the engine keeps the last 10 <b>versions</b> of every secret by default, so a bad write can be undone.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Store TaskBoard's database login as one secret with five fields, then read it three ways.</p>
+    <div class="code"><pre><code>vault kv put secret/taskboard/db username=taskboard_app password=kv-static-Pa55 host=db port=5432 dbname=taskboard
+vault kv get secret/taskboard/db
+vault kv get -field=password secret/taskboard/db
+vault kv get -format=json secret/taskboard/db | jq '.data.data'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kv put</dt><dd>writes a <b>new version</b> containing exactly these fields (fields you leave out are gone in the new version)</dd><dt>secret/taskboard/db</dt><dd>mount <code>secret/</code> + your path <code>taskboard/db</code></dd><dt>key=value …</dt><dd>the fields. Typing a real password on the command line leaves it in your shell history; use <code>password=@file</code> or <code>-</code> to read from stdin for real secrets.</dd><dt>-field=password</dt><dd>print one field only, perfect for scripts</dd><dt>-format=json | jq '.data.data'</dt><dd>full JSON; KV v2 nests your fields under <code>data.data</code> (the outer <code>data</code> also holds <code>metadata</code>)</dd></dl>
+    <div class="result"><b>You'll see</b> (the <code>get</code>):<pre><code>====== Secret Path ======
+secret/data/taskboard/db
+
+======= Metadata =======
+Key                Value
+---                -----
+created_time       2026-12-05T01:29:30.049752796Z
+custom_metadata    &lt;nil&gt;
+deletion_time      n/a
+destroyed          false
+version            1
+
+====== Data ======
+Key         Value
+---         -----
+dbname      taskboard
+host        db
+password    kv-static-Pa55
+port        5432
+username    taskboard_app</code></pre>Look at <b>Secret Path</b>: <code>secret/<b>data</b>/taskboard/db</code>. The CLI hides it, but the real API path has <code>data/</code> in it. Policies must use that real path (<a href="#ch5">chapter 5</a>). The <code>-field</code> command prints just <code>kv-static-Pa55</code>.</div>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 270" role="img" aria-label="KV version 2 timeline: version 1 and version 2 are written; delete hides the latest version and undelete restores it; destroy wipes version 1 permanently; metadata delete removes the secret and all versions">
+      <defs><marker id="vl-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="24" class="d-th">secret/taskboard/smtp · ONE PATH, MANY VERSIONS</text>
+      <rect x="20" y="44" width="150" height="62" rx="10" class="d-soft"/><text x="95" y="70" text-anchor="middle" class="d-tb">v1</text><text x="95" y="90" text-anchor="middle" class="d-tm">api_key=key-one</text>
+      <rect x="200" y="44" width="150" height="62" rx="10" class="d-soft"/><text x="275" y="70" text-anchor="middle" class="d-tb">v2 (current)</text><text x="275" y="90" text-anchor="middle" class="d-tm">api_key=key-two</text>
+      <line x1="172" y1="75" x2="196" y2="75" class="d-line" marker-end="url(#vl-ar3)"/>
+      <rect x="380" y="44" width="140" height="62" rx="10" class="d-box"/><text x="450" y="70" text-anchor="middle" class="d-tb">kv delete</text><text x="450" y="90" text-anchor="middle" class="d-ts">v2 hidden, data kept</text>
+      <line x1="352" y1="75" x2="376" y2="75" class="d-line" marker-end="url(#vl-ar3)"/>
+      <rect x="550" y="44" width="130" height="62" rx="10" class="d-box"/><text x="615" y="70" text-anchor="middle" class="d-tb">kv undelete</text><text x="615" y="90" text-anchor="middle" class="d-ts">v2 back</text>
+      <line x1="522" y1="75" x2="546" y2="75" class="d-line" marker-end="url(#vl-ar3)"/>
+      <rect x="20" y="150" width="310" height="62" rx="10" class="d-box"/><text x="175" y="176" text-anchor="middle" class="d-tb">kv destroy -versions=1</text><text x="175" y="196" text-anchor="middle" class="d-ts">v1 data wiped for good (destroyed=true)</text>
+      <line x1="95" y1="108" x2="95" y2="146" class="d-bad" marker-end="url(#vl-ar3)"/>
+      <rect x="370" y="150" width="310" height="62" rx="10" class="d-box"/><text x="525" y="176" text-anchor="middle" class="d-tb">kv metadata delete</text><text x="525" y="196" text-anchor="middle" class="d-ts">the path and every version are gone</text>
+      <text x="20" y="246" class="d-ts">Soft delete can be undone. Destroy and metadata delete cannot.</text>
+    </svg>
+    <figcaption>KV v2 keeps old versions. <code>delete</code> is a "soft" delete you can undo; <code>destroy</code> removes the data of chosen versions for good; <code>metadata delete</code> removes the whole secret with its history.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Practise versions on a throw-away secret, so the real DB password stays untouched.</p>
+    <div class="code"><pre><code>vault kv put secret/taskboard/smtp api_key=key-one
+vault kv put secret/taskboard/smtp api_key=key-two
+vault kv get -version=1 -field=api_key secret/taskboard/smtp
+vault kv metadata get secret/taskboard/smtp
+vault kv delete secret/taskboard/smtp
+vault kv get secret/taskboard/smtp
+vault kv undelete -versions=2 secret/taskboard/smtp
+vault kv destroy -versions=1 secret/taskboard/smtp
+vault kv metadata put -max-versions=5 secret/taskboard/smtp
+vault kv list secret/taskboard
+vault kv metadata delete secret/taskboard/smtp</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>-version=1</dt><dd>read an older version (prints <code>key-one</code>)</dd>
+      <dt>kv metadata get</dt><dd>shows <code>current_version</code>, <code>max_versions</code> (0 = default 10) and a block per version with its created and deletion times</dd>
+      <dt>kv delete</dt><dd>soft-deletes the <b>latest</b> version. A later <code>get</code> shows only metadata with a <code>deletion_time</code>, and no Data section.</dd>
+      <dt>kv undelete -versions=2</dt><dd>brings version 2 back</dd>
+      <dt>kv destroy -versions=1</dt><dd>permanently erases version 1's data; <code>get -version=1</code> now shows <code>destroyed true</code></dd>
+      <dt>kv metadata put -max-versions=5</dt><dd>keep only the 5 newest versions of this secret. <code>-delete-version-after=720h</code> would expire old versions by age.</dd>
+      <dt>kv list</dt><dd>lists the keys under a path (folders end in <code>/</code>)</dd>
+      <dt>kv metadata delete</dt><dd>deletes the secret and its whole history</dd>
+    </dl>
+    <div class="result"><b>Real output</b> (trimmed): <pre><code>Success! Data deleted (if it existed) at: secret/data/taskboard/smtp
+Success! Data written to: secret/undelete/taskboard/smtp
+Success! Data written to: secret/destroy/taskboard/smtp
+Keys
+----
+db
+smtp</code></pre>The success lines reveal more real API paths: <code>secret/undelete/…</code>, <code>secret/destroy/…</code>, <code>secret/metadata/…</code>. Each can be allowed or denied separately in a policy.</div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Change one field without rewriting the others, using <code>patch</code>.</p>
+    <div class="code"><pre><code>vault kv patch secret/taskboard/db sslmode=disable</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kv patch</dt><dd>creates version 2 with all old fields plus <code>sslmode</code>. With <code>put</code> you would have to repeat every field, or lose them.</dd></dl>
+    <p class="result"><b>You'll see</b> the metadata block with <code>version 2</code>.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Everything the CLI does is a plain HTTP call. Read the secret and check health with <code>curl</code>.</p>
+    <div class="code"><pre><code>curl -s -H "X-Vault-Token: $VAULT_TOKEN" $VAULT_ADDR/v1/secret/data/taskboard/db \
+  | jq -c '{data: .data.data, version: .data.metadata.version}'
+curl -s $VAULT_ADDR/v1/sys/health | jq -c '{initialized, sealed, version}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-H "X-Vault-Token: …"</dt><dd>the token goes in this header (or <code>Authorization: Bearer …</code>)</dd><dt>/v1/secret/data/taskboard/db</dt><dd>API version <code>v1</code> + the real path with <code>data/</code></dd><dt>/v1/sys/health</dt><dd>unauthenticated health check used by load balancers; returns HTTP 200 when unsealed and active</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>{"data":{"dbname":"taskboard","host":"db","password":"kv-static-Pa55","port":"5432","sslmode":"disable","username":"taskboard_app"},"version":2}
+{"initialized":true,"sealed":false,"version":"1.20.0"}</code></pre>If you use the Docker alias, set <code>VAULT_ADDR=http://127.0.0.1:8200</code> in your own shell for these <code>curl</code> lines.</div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Authorisation</div><h2>Write a policy that lets the app read only its own secrets</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Policy files in HCL: paths, globs and capabilities</li><li>Why KV v2 policies say <code>data/</code> and <code>metadata/</code></li><li>Testing a policy with a short-lived token</li><li>Reading a "403 permission denied" correctly</li></ul></div>
+  <div class="watchrow"><a class="watch" href="vault-dynamic-policies-auth.html">Lesson 7.2 · policies</a><a class="watch" href="https://developer.hashicorp.com/vault/docs/concepts/policies">Docs · policies</a></div>
+
+  <p>Vault is <b>deny by default</b>: a token can do nothing unless one of its <b>policies</b> allows it. A policy is a list of <b>paths</b>, each with <b>capabilities</b>: <code>create</code>, <code>read</code>, <code>update</code>, <code>patch</code>, <code>delete</code>, <code>list</code>, <code>sudo</code>, and the special <code>deny</code>, which always wins. A <code>*</code> at the end of a path matches anything after it; <code>+</code> matches exactly one path segment.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>policies/taskboard-api.hcl</code>: the TaskBoard API's permissions, written in <b>HCL</b> (HashiCorp Configuration Language).</p>
+    <div class="code"><pre><code># Policy for the TaskBoard API. Vault denies everything that is not listed.
+
+# KV v2 keeps secret values under &lt;mount&gt;/data/...
+path "secret/data/taskboard/*" {
+  capabilities = ["read"]
+}
+
+# ...and versions/metadata under &lt;mount&gt;/metadata/...
+path "secret/metadata/taskboard/*" {
+  capabilities = ["read", "list"]
+}
+
+# Ask the database engine for a fresh, short-lived Postgres login.
+path "database/creds/taskboard-app" {
+  capabilities = ["read"]
+}
+
+# Ask the AWS engine for short-lived AWS keys (part 9, optional).
+path "aws/creds/taskboard-s3-read" {
+  capabilities = ["read"]
+}
+
+# Explicitly forbid the admin-only part of the tree, even if another policy allows it.
+path "secret/data/taskboard/admin/*" {
+  capabilities = ["deny"]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>path "secret/data/taskboard/*"</dt><dd>every secret under <code>taskboard/</code>; <code>data/</code> is where KV v2 keeps the values</dd>
+      <dt>capabilities = ["read"]</dt><dd>read only: no write, no delete</dd>
+      <dt>secret/metadata/taskboard/*: read, list</dt><dd>lets the app list keys and see versions, but not values</dd>
+      <dt>database/creds/taskboard-app</dt><dd>reading this path is what <i>creates</i> a dynamic Postgres user (chapter 8)</dd>
+      <dt>aws/creds/taskboard-s3-read</dt><dd>the same idea for AWS keys (chapter 9)</dd>
+      <dt>capabilities = ["deny"] on …/admin/*</dt><dd>an explicit deny beats any allow from any other policy, even the wider <code>taskboard/*</code> rule above it</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Upload the policy, then make a 15-minute test token that carries it.</p>
+    <div class="code"><pre><code>vault policy write taskboard-api - &lt; policies/taskboard-api.hcl
+vault policy list
+vault token create -policy=taskboard-api -ttl=15m</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>policy write taskboard-api -</dt><dd>create or replace the policy named <code>taskboard-api</code>; <code>-</code> reads the body from stdin (works with the Docker alias too)</dd><dt>token create -policy=… -ttl=15m</dt><dd>a child token that has only this policy (plus <code>default</code>) and dies after 15 minutes</dd></dl>
+    <div class="result"><b>You'll see:</b><pre><code>Success! Uploaded policy: taskboard-api
+default
+taskboard-api
+root
+Key                  Value
+---                  -----
+token                hvs.CAESIGOTEEO4HBd7-zIEJ3QCKXsOn6dOt44nVIyeev2vEGQiGh4K…
+token_accessor       Y1vWOlTMRLDd6mbVjkiWIA6j
+token_duration       15m
+token_renewable      true
+token_policies       ["default" "taskboard-api"]
+identity_policies    []
+policies             ["default" "taskboard-api"]</code></pre>The <b>accessor</b> is a handle that lets admins look up or revoke a token without knowing the token itself.</div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Act as that token: one allowed read, one forbidden write, one denied path, then ask Vault what the token may do.</p>
+    <div class="code"><pre><code>T=$(vault token create -policy=taskboard-api -ttl=15m -field=token)
+VAULT_TOKEN=$T vault kv get -field=username secret/taskboard/db
+VAULT_TOKEN=$T vault kv put secret/taskboard/db password=hacked
+VAULT_TOKEN=$T vault kv get secret/taskboard/admin/root
+vault token capabilities $T secret/data/taskboard/db
+vault token capabilities $T secret/data/taskboard/admin/x
+vault token capabilities $T sys/policies/acl</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>T=$(… -field=token)</dt><dd>save just the token string in a shell variable</dd><dt>VAULT_TOKEN=$T vault …</dt><dd>use that token for one command only; your root token stays in place</dd><dt>token capabilities TOKEN PATH</dt><dd>prints the capabilities the token has on the path: the fastest way to debug a policy</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>taskboard_app
+Error writing data to secret/data/taskboard/db: Error making API request.
+
+URL: PUT http://127.0.0.1:8200/v1/secret/data/taskboard/db
+Code: 403. Errors:
+
+* 1 error occurred:
+	* permission denied
+Error reading secret/data/taskboard/admin/root: Error making API request.
+…
+Code: 403. Errors:
+	* permission denied
+read
+deny
+deny</code></pre>The error shows the exact URL and method that was refused (<code>PUT …/secret/data/…</code>), which tells you which path and capability your policy is missing. The exit code is 2.</div>
+  </div>
+  <div class="note careful"><span class="k">The most common policy bug</span><p>Writing <code>path "secret/taskboard/*"</code> for a KV v2 mount. The CLI command says <code>secret/taskboard/db</code>, but the API path is <code>secret/data/taskboard/db</code>, so that policy matches nothing and every read is 403. Use <code>data/</code> for values and <code>metadata/</code> for listing.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How do you give a service access to secrets?" One policy per service, scoped to its own path prefix with the minimum capabilities, attached to the service's auth role, never to a shared token. Prove it with <code>vault token capabilities</code>, and keep policies in Git (Terraform's <code>vault_policy</code> resource is common).</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Authentication</div><h2>Give the app its own login: AppRole (and GitHub as an option)</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why apps should not use a hand-made token</li><li>AppRole's two halves: <b>role ID</b> and <b>secret ID</b></li><li>Creating the role, fetching both IDs and logging in</li><li>Saving them to <code>.env</code> for Compose</li><li>GitHub login for humans</li></ul></div>
+  <div class="watchrow"><a class="watch" href="vault-dynamic-policies-auth.html">Lesson 7.2 · token &amp; GitHub auth</a><a class="watch" href="https://developer.hashicorp.com/vault/docs/auth/approle">Docs · AppRole</a></div>
+
+  <p>An <b>auth method</b> is a way to prove who you are and get a token back. Humans use GitHub, OIDC (Google, Okta) or username/password. Machines use <b>AppRole</b>, or the identity their platform already gives them (Kubernetes service accounts, AWS IAM roles). A token you create by hand (chapter 5) is a poor fit for an app: it expires, someone has to paste a new one, and it is not tied to any identity.</p>
+  <div class="story"><p>AppRole is like a bank's safe-deposit box that needs two keys. The <b>role ID</b> is like a box number: not secret on its own, it can sit in the app's config. The <b>secret ID</b> is like the key: secret, short-lived, delivered separately (by your CI system or orchestrator). Only both together open the box and give a token.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Enable AppRole and create a role for TaskBoard.</p>
+    <div class="code"><pre><code>vault auth enable approle
+vault write auth/approle/role/taskboard-api \
+    token_policies=taskboard-api \
+    token_ttl=1h token_max_ttl=4h \
+    secret_id_ttl=24h secret_id_num_uses=0
+vault read auth/approle/role/taskboard-api</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>auth enable approle</dt><dd>mounts the AppRole method at <code>auth/approle/</code></dd><dt>role/taskboard-api</dt><dd>one role per app</dd><dt>token_policies=taskboard-api</dt><dd>tokens from this role carry our policy</dd><dt>token_ttl=1h / token_max_ttl=4h</dt><dd>a token lives 1 hour, can be renewed, but never past 4 hours; then the app must log in again</dd><dt>secret_id_ttl=24h</dt><dd>a secret ID stops working after a day</dd><dt>secret_id_num_uses=0</dt><dd>unlimited logins per secret ID (the app may restart). Set 1 for one-shot jobs.</dd></dl>
+    <div class="result"><b>You'll see</b> (trimmed):<pre><code>Success! Enabled approle auth method at: approle/
+Success! Data written to: auth/approle/role/taskboard-api
+Key                        Value
+---                        -----
+bind_secret_id             true
+secret_id_num_uses         0
+secret_id_ttl              24h
+token_max_ttl              4h
+token_policies             [taskboard-api]
+token_ttl                  1h
+token_type                 default</code></pre></div>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="AppRole login sequence: an admin or CI reads the role ID and generates a secret ID, delivers both to the app, the app posts them to auth/approle/login, Vault returns a token with the taskboard-api policy and a one hour TTL, and the app uses the token to read secrets">
+      <defs><marker id="vl-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="20" width="160" height="40" rx="8" class="d-box"/><text x="100" y="45" text-anchor="middle" class="d-tb">Admin / CI</text>
+      <rect x="270" y="20" width="160" height="40" rx="8" class="d-soft"/><text x="350" y="45" text-anchor="middle" class="d-tb">TaskBoard API</text>
+      <rect x="520" y="20" width="160" height="40" rx="8" class="d-box"/><text x="600" y="45" text-anchor="middle" class="d-tb">Vault</text>
+      <line x1="100" y1="60" x2="100" y2="290" class="d-line d-dash"/><line x1="350" y1="60" x2="350" y2="290" class="d-line d-dash"/><line x1="600" y1="60" x2="600" y2="290" class="d-line d-dash"/>
+      <line x1="100" y1="86" x2="596" y2="86" class="d-line" marker-end="url(#vl-ar4)"/><text x="360" y="80" class="d-tm">read role-id</text>
+      <line x1="100" y1="118" x2="596" y2="118" class="d-line" marker-end="url(#vl-ar4)"/><text x="360" y="112" class="d-tm">write -f secret-id (24 h)</text>
+      <line x1="100" y1="152" x2="346" y2="152" class="d-hue" marker-end="url(#vl-ar4)"/><text x="110" y="146" class="d-th">deliver both (.env, file, CI var)</text>
+      <line x1="350" y1="190" x2="596" y2="190" class="d-hue" marker-end="url(#vl-ar4)"/><text x="360" y="184" class="d-tm">POST auth/approle/login</text>
+      <line x1="596" y1="226" x2="354" y2="226" class="d-line" marker-end="url(#vl-ar4)"/><text x="360" y="220" class="d-tm">token (taskboard-api, 1 h)</text>
+      <line x1="350" y1="264" x2="596" y2="264" class="d-hue" marker-end="url(#vl-ar4)"/><text x="360" y="258" class="d-tm">GET secret/data/taskboard/db</text>
+    </svg>
+    <figcaption>AppRole in one picture. The person or pipeline that delivers the secret ID never needs to read the app's secrets, and the app never sees an admin token. In production the secret ID is delivered <b>response-wrapped</b> (chapter 11).</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Fetch the role ID, generate a secret ID, and log in as the app.</p>
+    <div class="code"><pre><code>vault read auth/approle/role/taskboard-api/role-id
+vault write -f auth/approle/role/taskboard-api/secret-id
+
+RID=$(vault read -field=role_id auth/approle/role/taskboard-api/role-id)
+SID=$(vault write -f -field=secret_id auth/approle/role/taskboard-api/secret-id)
+vault write auth/approle/login role_id="$RID" secret_id="$SID"
+vault write auth/approle/login role_id="$RID" secret_id=wrong</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>…/role-id</dt><dd>the fixed, non-secret half</dd><dt>write -f …/secret-id</dt><dd><code>-f</code> = "write with no data"; each call makes a new secret ID</dd><dt>-field=role_id / secret_id</dt><dd>just the value, for scripts</dd><dt>auth/approle/login</dt><dd>exchange both for a token; this is the call the app makes</dd></dl>
+    <div class="result"><b>Real output</b> (IDs will differ):<pre><code>Key        Value
+---        -----
+role_id    2f79c71b-23ab-68d8-7404-87901b0c7e14
+Key                   Value
+---                   -----
+secret_id             f00325f2-73d5-206a-be8e-32511bc91cf2
+secret_id_accessor    351cf5af-4668-24fe-de9b-745cd7bdca42
+secret_id_num_uses    0
+secret_id_ttl         24h
+Key                     Value
+---                     -----
+token                   hvs.CAESINmAbkusc-I7zOdKuJeY5N4kwwDpbDsv-riwRjU-…
+token_accessor          Lodsia3wi4qHv6aCHykihztK
+token_duration          1h
+token_renewable         true
+token_policies          ["default" "taskboard-api"]
+identity_policies       []
+policies                ["default" "taskboard-api"]
+token_meta_role_name    taskboard-api
+…
+Code: 400. Errors:
+
+* invalid role or secret ID</code></pre></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Save both IDs in <code>.env</code>, the file Compose reads automatically, and keep it out of Git.</p>
+    <div class="code"><pre><code>printf 'VAULT_ROLE_ID=%s\nVAULT_SECRET_ID=%s\n' "$RID" "$SID" &gt; .env
+echo ".env" &gt;&gt; .gitignore</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>printf '…%s…' "$RID" "$SID"</dt><dd>writes two <code>KEY=value</code> lines</dd><dt>&gt; .env</dt><dd>Compose substitutes <code>${VAULT_ROLE_ID}</code> from this file</dd><dt>.gitignore</dt><dd>the secret ID is a credential; it must never be committed</dd></dl>
+    <p class="result"><b>Why this is still better than a DB password in <code>.env</code>:</b> the secret ID expires in 24 hours, can be revoked alone (<code>vault write auth/approle/role/taskboard-api/secret-id-accessor/destroy secret_id_accessor=…</code>), only works together with the role ID, and every use is audited. It is a lab shortcut; chapter 11 shows the production delivery.</p>
+  </div>
+
+  <h3><span class="dot"></span>Option: GitHub login for people</h3>
+  <p><a href="vault-dynamic-policies-auth.html">Lesson 7.2</a> uses GitHub as the human login. Members of a GitHub organisation (or a team inside it) log in with a GitHub <b>personal access token</b> and get the policies you map to their team or user.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Enable GitHub auth for an organisation and map a team and a user to a policy. Replace <code>your-org</code>, the team slug and the user name with real ones.</p>
+    <div class="code"><pre><code>vault auth enable github
+vault write auth/github/config organization=your-org token_ttl=1h token_max_ttl=8h
+vault write auth/github/map/teams/taskboard-devs value=taskboard-api
+vault write auth/github/map/users/your-github-user value=taskboard-api
+vault auth list
+
+# as the human (token with the read:org scope):
+vault login -method=github token="$GITHUB_TOKEN"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>config organization=…</dt><dd>only members of this GitHub org can log in; Vault looks up and stores the org's numeric ID</dd><dt>map/teams/&lt;team-slug&gt; value=…</dt><dd>members of that team get these policies (comma-separated list)</dd><dt>map/users/&lt;login&gt;</dt><dd>policies for one person</dd><dt>login -method=github</dt><dd>sends the GitHub token to Vault, which checks it with GitHub's API; needs the <code>read:org</code> scope</dd></dl>
+    <div class="result"><b>Tested part:</b> enabling, config (with <code>organization=hashicorp</code> as a public example, Vault stored <code>organization_id 761456</code>), mappings and <code>auth list</code> all worked. A fake token is rejected with <code>GET https://api.github.com/user: 401 Bad credentials</code>. A successful login with a real token prints a token with <code>policies ["default" "taskboard-api"]</code>; that step needs your own org membership and wasn't run here.</div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">The app</div><h2>TaskBoard reads its database password from Vault</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The <b>hvac</b> Python client: AppRole login, KV v2 read, database creds</li><li>Keeping credentials in memory only, and refreshing them</li><li>Building and running the Vault edition of the API</li><li>Proving which database user the app is using</li></ul></div>
+  <div class="watchrow"><a class="watch" href="vault-deploy-api-terraform.html">Lesson 7.3 · the HTTP API</a><a class="watch" href="https://hvac.readthedocs.io/en/stable/">Docs · hvac</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/requirements.txt</code></p>
+    <div class="code"><pre><code>fastapi==0.116.1
+uvicorn[standard]==0.35.0
+prometheus-client==0.22.1
+psycopg[binary]==3.2.9
+hvac==2.3.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>hvac==2.3.0</dt><dd>the community-standard Python client for Vault's HTTP API (the other four are the same as the monitoring lab)</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/main.py</code>: the same endpoints as always, but the database login comes from Vault.</p>
+    <div class="code"><pre><code>"""TaskBoard API that gets its database login from Vault instead of a config file."""
+import os
+import sys
+import threading
+import time
+
+import hvac
+import psycopg
+from fastapi import FastAPI, Response
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, generate_latest
+from pydantic import BaseModel
+
+VAULT_ADDR = os.environ["VAULT_ADDR"]
+ROLE_ID = os.getenv("VAULT_ROLE_ID") or sys.exit("VAULT_ROLE_ID is empty: create .env (step 6)")
+SECRET_ID = os.getenv("VAULT_SECRET_ID") or sys.exit("VAULT_SECRET_ID is empty: create .env (step 6)")
+SOURCE = os.getenv("DB_CREDS_SOURCE", "kv")  # "kv" = static secret, "dynamic" = database engine
+DB_HOST, DB_NAME = "db", "taskboard"
+
+VAULT_READS = Counter("taskboard_vault_reads", "Secrets fetched from Vault.", ["source"])
+
+
+class VaultDbCreds:
+    """Logs in with AppRole and keeps a valid Postgres username/password in memory."""
+
+    def __init__(self) -&gt; None:
+        self.client = hvac.Client(url=VAULT_ADDR)
+        self.lock = threading.Lock()
+        self.username = self.password = None
+        self.expires_at = 0.0  # when the current DB login stops working (dynamic only)
+        self.lease_id = None
+
+    def _login(self) -&gt; None:
+        resp = self.client.auth.approle.login(role_id=ROLE_ID, secret_id=SECRET_ID)
+        # hvac stores resp["auth"]["client_token"] on the client for later calls
+        print(f"vault: AppRole login ok, policies={resp['auth']['token_policies']}", flush=True)
+
+    def _fetch(self) -&gt; None:
+        if not self.client.is_authenticated():  # token missing or expired: log in again
+            self._login()
+        if SOURCE == "dynamic":
+            resp = self.client.secrets.database.generate_credentials(
+                name="taskboard-app", mount_point="database"
+            )
+            self.lease_id = resp["lease_id"]
+            self.expires_at = time.time() + resp["lease_duration"]
+            data = resp["data"]
+        else:
+            resp = self.client.secrets.kv.v2.read_secret_version(
+                path="taskboard/db", mount_point="secret", raise_on_deleted_version=True
+            )
+            self.expires_at = float("inf")  # static: valid until someone rotates it
+            data = resp["data"]["data"]
+        self.username, self.password = data["username"], data["password"]
+        VAULT_READS.labels(SOURCE).inc()
+        print(f"vault: got {SOURCE} DB login for user {self.username}", flush=True)
+
+    def conninfo(self) -&gt; str:
+        with self.lock:
+            # refresh 60 s before a dynamic login expires
+            if self.username is None or time.time() &gt; self.expires_at - 60:
+                self._fetch()
+            return psycopg.conninfo.make_conninfo(
+                host=DB_HOST, dbname=DB_NAME, user=self.username, password=self.password
+            )
+
+    def connect(self) -&gt; psycopg.Connection:
+        try:
+            return psycopg.connect(self.conninfo(), autocommit=True)
+        except psycopg.OperationalError:
+            # password rotated or lease revoked early: fetch again, try once more
+            with self.lock:
+                self.username = None
+            return psycopg.connect(self.conninfo(), autocommit=True)
+
+
+creds = VaultDbCreds()
+app = FastAPI(title="TaskBoard API (Vault edition)")
+
+
+class TaskIn(BaseModel):
+    title: str
+
+
+@app.get("/healthz")
+def healthz():
+    with creds.connect() as conn:
+        user = conn.execute("SELECT current_user").fetchone()[0]
+    return {"status": "ok", "creds_source": SOURCE, "db_user": user}
+
+
+@app.get("/tasks")
+def list_tasks():
+    with creds.connect() as conn:
+        rows = conn.execute("SELECT id, title, done FROM tasks ORDER BY id").fetchall()
+    return [{"id": r[0], "title": r[1], "done": r[2]} for r in rows]
+
+
+@app.post("/tasks", status_code=201)
+def create_task(task: TaskIn):
+    with creds.connect() as conn:
+        row = conn.execute(
+            "INSERT INTO tasks (title) VALUES (%s) RETURNING id", (task.title,)
+        ).fetchone()
+    return {"id": row[0], "title": task.title, "done": False}
+
+
+@app.get("/metrics")
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>os.getenv(…) or sys.exit(…)</dt><dd>fail fast with a helpful message if <code>.env</code> wasn't created</dd>
+      <dt>SOURCE</dt><dd><code>kv</code> or <code>dynamic</code>, from <code>DB_CREDS_SOURCE</code></dd>
+      <dt>hvac.Client(url=VAULT_ADDR)</dt><dd>a client with no token yet</dd>
+      <dt>client.auth.approle.login(role_id, secret_id)</dt><dd>POSTs to <code>auth/approle/login</code>; hvac stores the returned token on the client for later calls</dd>
+      <dt>client.is_authenticated()</dt><dd>asks Vault whether the current token is still valid; if not (expired after its 1 h TTL, or never logged in), log in again</dd>
+      <dt>secrets.database.generate_credentials(name="taskboard-app")</dt><dd>reads <code>database/creds/taskboard-app</code>: Vault creates a new Postgres user and returns username, password, <code>lease_id</code> and <code>lease_duration</code></dd>
+      <dt>secrets.kv.v2.read_secret_version(path="taskboard/db", mount_point="secret")</dt><dd>reads the KV v2 secret; fields are in <code>resp["data"]["data"]</code>. <code>raise_on_deleted_version=True</code> raises an error instead of returning nothing if the latest version was soft-deleted.</dd>
+      <dt>expires_at - 60</dt><dd>for dynamic logins, fetch a new one a minute before the lease ends</dd>
+      <dt>threading.Lock()</dt><dd>FastAPI runs normal <code>def</code> handlers in a thread pool; the lock stops two threads fetching at once</dd>
+      <dt>make_conninfo(…)</dt><dd>builds a safe Postgres connection string; the password exists only in memory</dd>
+      <dt>connect(): except OperationalError → fetch again</dt><dd>if the password was rotated or the lease revoked, get a fresh login and retry once</dd>
+      <dt>/healthz → SELECT current_user</dt><dd>shows which database user the app is really connected as (never the password)</dd>
+      <dt>taskboard_vault_reads counter</dt><dd>a Prometheus counter, so you could alert if the app suddenly hammers Vault</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/Dockerfile</code> (identical to the other labs)</p>
+    <div class="code"><pre><code>FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY main.py .
+EXPOSE 8000
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>no secrets in the image</dt><dd>nothing about Vault or Postgres passwords is baked in; everything arrives at run time</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Build and start the API using the static KV secret, then call it.</p>
+    <div class="code"><pre><code>docker compose up -d --build api
+docker compose logs api | grep vault:
+curl -s localhost:8000/healthz
+curl -s -X POST localhost:8000/tasks -H 'Content-Type: application/json' -d '{"title":"rotate secrets"}'
+curl -s localhost:8000/tasks</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>up -d --build api</dt><dd>build <code>taskboard-api:vault</code> and start it; Compose reads <code>.env</code> for the two IDs</dd><dt>logs api | grep vault:</dt><dd>the app's own log lines about Vault</dd><dt>/healthz</dt><dd>shows the credentials source and database user</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>vault: AppRole login ok, policies=['default', 'taskboard-api']
+vault: got kv DB login for user taskboard_app
+{"status":"ok","creds_source":"kv","db_user":"taskboard_app"}
+{"id":1,"title":"rotate secrets","done":false}
+[{"id":1,"title":"rotate secrets","done":false}]</code></pre>If port 8000 is busy on your machine, change <code>"8000:8000"</code> to <code>"8001:8000"</code> in Compose, or run the calls inside the container: <code>docker compose exec api python -c "import urllib.request;print(urllib.request.urlopen('http://localhost:8000/healthz').read().decode())"</code>.</div>
+  </div>
+  <div class="note tip"><span class="k">Rotating a static secret</span><p>To change <code>taskboard_app</code>'s password: set it in Postgres (<code>ALTER ROLE taskboard_app PASSWORD '…'</code>), then <code>vault kv patch secret/taskboard/db password=…</code>. The running app keeps its open connections; on its next failed connect it re-reads Vault. That manual two-step dance is exactly what dynamic secrets (next chapter) remove.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Dynamic secrets</div><h2>A new database user for every app, deleted automatically</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Configuring the database secrets engine for Postgres</li><li>A <b>role</b> with SQL templates for creating and dropping users</li><li>Leases: look up, renew, revoke, revoke by prefix</li><li>Rotating Vault's own admin password so no human knows it</li><li>Switching TaskBoard to dynamic logins, and watching it recover from a revoke</li></ul></div>
+  <div class="watchrow"><a class="watch" href="vault-dynamic-policies-auth.html">Lesson 7.2 · dynamic secrets</a><a class="watch" href="https://developer.hashicorp.com/vault/docs/secrets/databases/postgresql">Docs · PostgreSQL engine</a></div>
+
+  <p>With a <b>dynamic secret</b> nobody stores a password at all. When the app asks, Vault logs in to Postgres as <code>vault_admin</code>, runs <code>CREATE ROLE</code> with a random name and password, and hands those to the app together with a <b>lease</b>: a receipt with an ID and a <b>TTL</b> (time to live). When the lease expires or is revoked, Vault runs <code>DROP ROLE</code>. If the credentials leak, they stop working within the hour, and each app instance has its own user, so the database logs show exactly who did what.</p>
+  <div class="story"><p>A static password is a house key you copied for ten friends years ago. A dynamic secret is a hotel key card: printed for one guest, valid until check-out, and the front desk can cancel it from the computer at any moment.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Enable the engine and tell it how to reach Postgres as <code>vault_admin</code>.</p>
+    <div class="code"><pre><code>vault secrets enable database
+vault write database/config/taskboard \
+    plugin_name=postgresql-database-plugin \
+    connection_url='postgresql://{{username}}:{{password}}@db:5432/taskboard?sslmode=disable' \
+    allowed_roles=taskboard-app \
+    username=vault_admin password=vault-admin-Pa55 \
+    password_authentication=scram-sha-256
+vault read database/config/taskboard</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>secrets enable database</dt><dd>mounts the database engine at <code>database/</code></dd>
+      <dt>database/config/taskboard</dt><dd>a named connection; <code>taskboard</code> is our name for it</dd>
+      <dt>plugin_name=postgresql-database-plugin</dt><dd>the built-in Postgres plugin (others exist for MySQL, MongoDB, Redis, Snowflake…)</dd>
+      <dt>connection_url='…{{username}}:{{password}}@db:5432/…'</dt><dd>Vault fills in the placeholders itself, so the password never appears in the URL. Single quotes stop your shell touching the braces. <code>db</code> is the Compose service name, because Vault runs inside Docker.</dd>
+      <dt>allowed_roles=taskboard-app</dt><dd>which Vault roles may use this connection</dd>
+      <dt>username / password</dt><dd>the admin login Vault uses to create and drop users</dd>
+      <dt>password_authentication=scram-sha-256</dt><dd>Vault hashes new users' passwords before sending them, so plain passwords never travel in SQL statements or appear in Postgres logs</dd>
+    </dl>
+    <div class="result"><b>You'll see</b> (trimmed):<pre><code>Success! Enabled the database secrets engine at: database/
+Success! Data written to: database/config/taskboard
+Key                                   Value
+---                                   -----
+allowed_roles                         [taskboard-app]
+connection_details                    map[connection_url:postgresql://{{username}}:{{password}}@db:5432/taskboard?sslmode=disable password_authentication:scram-sha-256 username:vault_admin]
+plugin_name                           postgresql-database-plugin
+verify_connection                     true</code></pre>The password is not shown back. <code>verify_connection true</code> means Vault already logged in once to check.</div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create the <b>role</b>: the SQL Vault runs to create and to remove a user, and how long users live.</p>
+    <div class="code"><pre><code>vault write database/roles/taskboard-app \
+    db_name=taskboard \
+    creation_statements="CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' IN ROLE taskboard_rw;" \
+    revocation_statements="DROP ROLE IF EXISTS \"{{name}}\";" \
+    default_ttl=1h max_ttl=24h</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>db_name=taskboard</dt><dd>which connection (from <code>database/config/</code>) to use</dd>
+      <dt>CREATE ROLE "{{name}}" WITH LOGIN</dt><dd>a user with a generated name such as <code>v-approle-taskboar-…</code></dd>
+      <dt>PASSWORD '{{password}}'</dt><dd>a random password generated by Vault</dd>
+      <dt>VALID UNTIL '{{expiration}}'</dt><dd>Postgres itself refuses the login after the TTL, a second safety net if Vault were down when it should revoke</dd>
+      <dt>IN ROLE taskboard_rw</dt><dd>inherit the table permissions from the group role; nothing more</dd>
+      <dt>revocation_statements … DROP ROLE</dt><dd>run when the lease ends. Works because the user owns no objects (the table belongs to <code>postgres</code>).</dd>
+      <dt>default_ttl=1h / max_ttl=24h</dt><dd>a lease lasts 1 hour, renewals can stretch it to 24 hours, never longer</dd>
+    </dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Ask for credentials, then use them with <code>psql</code> inside the database container.</p>
+    <div class="code"><pre><code>vault read database/creds/taskboard-app
+
+J=$(vault read -format=json database/creds/taskboard-app)
+U=$(echo "$J" | jq -r .data.username); P=$(echo "$J" | jq -r .data.password); L=$(echo "$J" | jq -r .lease_id)
+docker compose exec db psql "postgresql://$U:$P@localhost/taskboard" -c 'SELECT current_user, count(*) FROM tasks;'
+docker compose exec db psql "postgresql://$U:$P@localhost/taskboard" -c 'DROP TABLE tasks;'
+docker compose exec db psql -U postgres -d taskboard -c "SELECT rolname, rolvaliduntil FROM pg_roles WHERE rolname LIKE 'v-%';"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>vault read database/creds/taskboard-app</dt><dd>every read creates a <i>new</i> user</dd><dt>-format=json + jq -r</dt><dd>pick out username, password and lease ID into shell variables</dd><dt>psql "postgresql://U:P@localhost/taskboard"</dt><dd>connect as the dynamic user (inside the db container, Postgres is on localhost)</dd><dt>DROP TABLE tasks</dt><dd>should fail: the user can read and write rows, nothing else</dd><dt>pg_roles WHERE rolname LIKE 'v-%'</dt><dd>as the superuser, list the users Vault created and their expiry</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>Key                Value
+---                -----
+lease_id           database/creds/taskboard-app/Ec3a2VTxQWndV1lMkuAX3GMa
+lease_duration     1h
+lease_renewable    true
+password           643qo2-mU3JNSabGWmrA
+username           v-token-taskboar-yEpWxCpQUNJVxK1SxkIH-1796434222
+
+                   current_user                   | count
+--------------------------------------------------+-------
+ v-token-taskboar-UvaSrUlg6PDF8R1iQoC3-1796434229 |     1
+
+ERROR:  must be owner of table tasks
+
+                     rolname                      |     rolvaliduntil
+--------------------------------------------------+------------------------
+ v-token-taskboar-yEpWxCpQUNJVxK1SxkIH-1796434222 | 2026-12-05 02:30:27+00
+ v-token-taskboar-UvaSrUlg6PDF8R1iQoC3-1796434229 | 2026-12-05 02:30:34+00</code></pre>The name tells you who asked: <code>v-token-…</code> because you used a token; the app's users will start with <code>v-approle-…</code>. The number at the end is the Unix time of creation.</div>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 270" role="img" aria-label="Lease lifecycle: reading creds creates a Postgres role valid for one hour; renewals can extend the lease up to the 24 hour max TTL; revoking the lease or reaching max TTL runs DROP ROLE">
+      <defs><marker id="vl-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="20" width="300" height="60" rx="10" class="d-soft"/><text x="170" y="45" text-anchor="middle" class="d-tb">read database/creds/taskboard-app</text><text x="170" y="65" text-anchor="middle" class="d-tm">CREATE ROLE "v-…" VALID UNTIL …</text>
+      <rect x="380" y="20" width="300" height="60" rx="10" class="d-box"/><text x="530" y="45" text-anchor="middle" class="d-tb">vault lease renew &lt;lease_id&gt;</text><text x="530" y="65" text-anchor="middle" class="d-tm">ALTER ROLE … VALID UNTIL later</text>
+      <line x1="60" y1="82" x2="60" y2="116" class="d-line" marker-end="url(#vl-ar5)"/>
+      <rect x="60" y="120" width="240" height="32" rx="6" class="d-fill"/><text x="180" y="141" text-anchor="middle" class="d-tw">lease 1 h (default_ttl)</text>
+      <rect x="300" y="120" width="340" height="32" rx="6" class="d-box d-dash"/><text x="470" y="141" text-anchor="middle" class="d-ts">renewals may extend it, up to max_ttl</text>
+      <line x1="40" y1="170" x2="680" y2="170" class="d-line" marker-end="url(#vl-ar5)"/>
+      <text x="60" y="188" text-anchor="middle" class="d-tm">t0</text><text x="300" y="188" text-anchor="middle" class="d-tm">+1 h</text><text x="640" y="188" text-anchor="middle" class="d-tm">+24 h</text>
+      <rect x="20" y="204" width="320" height="52" rx="10" class="d-box"/><text x="180" y="226" text-anchor="middle" class="d-tb">lease revoke, or TTL ends unrenewed</text><text x="180" y="245" text-anchor="middle" class="d-tm">DROP ROLE IF EXISTS "v-…"</text>
+      <rect x="360" y="204" width="320" height="52" rx="10" class="d-box"/><text x="520" y="226" text-anchor="middle" class="d-tb">max_ttl reached: no more renewals</text><text x="520" y="245" text-anchor="middle" class="d-ts">app must read brand-new credentials</text>
+    </svg>
+    <figcaption>Every dynamic credential lives inside a lease. Vault tracks it and cleans up at the end, even if the app crashes and forgets about it. The app's job is only to fetch new credentials before the old ones run out, as <code>main.py</code> does 60 seconds before expiry.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Work with leases: list, look up, renew, revoke one, revoke all.</p>
+    <div class="code"><pre><code>vault list sys/leases/lookup/database/creds/taskboard-app
+vault lease lookup "$L"
+vault lease renew -increment=30m "$L"
+vault lease revoke "$L"
+docker compose exec db psql "postgresql://$U:$P@localhost/taskboard" -c 'SELECT 1'
+vault lease revoke -prefix database/creds/taskboard-app</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>list sys/leases/lookup/…</dt><dd>every open lease under that path (needs a privileged token)</dd><dt>lease lookup</dt><dd>issue time, expiry, TTL left, renewable or not</dd><dt>lease renew -increment=30m</dt><dd>asks for a new TTL of 30 minutes <i>from now</i>. Careful: on a fresh 1-hour lease this <i>shortens</i> it.</dd><dt>lease revoke</dt><dd>end it now: Vault runs <code>DROP ROLE</code></dd><dt>revoke -prefix</dt><dd>end every lease under a path: the "we leaked something, kill it all" button</dd></dl>
+    <div class="result"><b>Real output</b> (trimmed):<pre><code>Keys
+----
+Ec3a2VTxQWndV1lMkuAX3GMa
+jThegavbRR5PBYpR5jUvVQQi
+Key             Value
+---             -----
+expire_time     2026-12-05T02:30:29.425471335Z
+issue_time      2026-12-05T01:30:29.425471168Z
+renewable       true
+ttl             59m59s
+Key                Value
+---                -----
+lease_duration     30m
+lease_renewable    true
+All revocation operations queued successfully!
+psql: error: connection to server at "localhost" (::1), port 5432 failed: FATAL:  role "v-token-taskboar-UvaSrUlg6PDF8R1iQoC3-1796434229" does not exist
+All revocation operations queued successfully!</code></pre>After the last command, <code>SELECT count(*) FROM pg_roles WHERE rolname LIKE 'v-%'</code> returns <code>0</code>.</div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Rotate <code>vault_admin</code>'s password so that only Vault knows it.</p>
+    <div class="code"><pre><code>vault write -f database/rotate-root/taskboard
+vault read -field=username database/creds/taskboard-app</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>rotate-root/taskboard</dt><dd>Vault sets a new random password for its own admin user and stores it; the password in <code>init.sql</code> stops working</dd><dt>read creds afterwards</dt><dd>proves Vault can still create users with the new password</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Success! Data written to: database/rotate-root/taskboard</code>, then a new <code>v-token-taskboar-…</code> name. Do this in every real setup, right after configuring the connection. The flip side: if you later need that admin login yourself, you can't read it from Vault; you reset it as the Postgres superuser.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Switch TaskBoard to dynamic logins, then revoke its lease while it runs.</p>
+    <div class="code"><pre><code>DB_CREDS_SOURCE=dynamic docker compose up -d api
+curl -s localhost:8000/healthz
+vault lease revoke -prefix database/creds/taskboard-app
+curl -s localhost:8000/healthz
+docker compose logs api | grep vault:</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>DB_CREDS_SOURCE=dynamic docker compose up -d api</dt><dd>the changed variable makes Compose recreate the container with the new setting</dd><dt>revoke -prefix …</dt><dd>kills the app's current Postgres user mid-flight</dd><dt>second /healthz</dt><dd>the first connect fails, the app fetches a new login and retries</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>{"status":"ok","creds_source":"dynamic","db_user":"v-approle-taskboar-7ZvmDM8YSVaxEUAAvSTw-1796434242"}
+All revocation operations queued successfully!
+{"status":"ok","creds_source":"dynamic","db_user":"v-approle-taskboar-CaresTbOqky0L8E6xXkY-1796434242"}
+vault: AppRole login ok, policies=['default', 'taskboard-api']
+vault: got dynamic DB login for user v-approle-taskboar-7ZvmDM8YSVaxEUAAvSTw-1796434242
+vault: got dynamic DB login for user v-approle-taskboar-CaresTbOqky0L8E6xXkY-1796434242</code></pre>Different user, no downtime, no human involved. That is the whole point of dynamic secrets.</div>
+  </div>
+  <div class="note careful"><span class="k">Production pitfalls with dynamic DB users</span><ul>
+    <li><b>Object ownership:</b> if the app creates tables (migrations), they belong to a user that will be dropped, and <code>DROP ROLE</code> fails. Run migrations with a separate static role, or add <code>REASSIGN OWNED</code> to the revocation statements.</li>
+    <li><b>Connection pools:</b> a pool holds connections opened with the old user. Size the TTL to outlive your longest connection, or recycle the pool when you fetch new credentials.</li>
+    <li><b>Vault becomes a dependency:</b> if Vault is down, apps can't start. Run Vault highly available (Raft with 3 or 5 nodes) and let apps keep working with what they have.</li>
+    <li><b>User churn:</b> 200 pods restarting every few minutes means thousands of users per day. Use sensible TTLs; for some workloads Vault's <b>static roles</b> (Vault rotates one fixed user's password on a schedule) fit better.</li>
+  </ul></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Optional · real AWS</div><h2>Dynamic AWS access keys with the AWS secrets engine</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The same lease idea, for AWS keys</li><li>A narrowly scoped IAM user for Vault itself</li><li><code>iam_user</code> vs <code>assumed_role</code> credentials</li><li>Full teardown so nothing is left in your account</li></ul></div>
+  <div class="watchrow"><a class="watch" href="vault-dynamic-policies-auth.html">Lesson 7.2 · dynamic AWS secrets</a><a class="watch" href="https://jhooq.com/hashi-vault-aws-secret-terraform/">Read · jhooq · Vault AWS secrets with Terraform</a><a class="watch" href="https://developer.hashicorp.com/vault/docs/secrets/aws">Docs · AWS engine</a></div>
+
+  <div class="note careful"><span class="k">Cost and safety warning</span><p>IAM users, access keys and STS calls are <b>free</b>, so this chapter costs nothing by itself. The risk is the <b>parent key</b> you give Vault: it can create IAM users. Use a personal sandbox account (never a work account), set an AWS Budget alert, keep the IAM policy below restricted to users named <code>vault-*</code>, run the teardown at the end, and never paste keys into files that go to Git. If you'd rather not touch AWS, skip this chapter: chapter 8 taught the same dynamic-secret mechanics for free.</p></div>
+  <p>The AWS engine works like the database engine. Vault holds one AWS key with permission to manage IAM. When the app reads <code>aws/creds/&lt;role&gt;</code>, Vault creates an IAM user with a policy you defined (or asks STS for temporary role credentials), returns its keys with a lease, and deletes the user when the lease ends.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>aws/vault-root-iam-policy.json</code>: what Vault's own IAM user may do. Only manage users whose names start with <code>vault-</code>.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "iam:AttachUserPolicy",
+        "iam:CreateAccessKey",
+        "iam:CreateUser",
+        "iam:DeleteAccessKey",
+        "iam:DeleteUser",
+        "iam:DeleteUserPolicy",
+        "iam:DetachUserPolicy",
+        "iam:GetUser",
+        "iam:ListAccessKeys",
+        "iam:ListAttachedUserPolicies",
+        "iam:ListGroupsForUser",
+        "iam:ListUserPolicies",
+        "iam:PutUserPolicy",
+        "iam:AddUserToGroup",
+        "iam:RemoveUserFromGroup",
+        "iam:TagUser"
+      ],
+      "Resource": ["arn:aws:iam::*:user/vault-*"]
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>iam:CreateUser … iam:DeleteUser</dt><dd>create and remove the short-lived users</dd><dt>iam:PutUserPolicy / AttachUserPolicy</dt><dd>give them the inline or managed policy from the Vault role</dd><dt>iam:CreateAccessKey / DeleteAccessKey / ListAccessKeys</dt><dd>issue and delete keys (also used by <code>rotate-root</code> on Vault's own user)</dd><dt>"Resource": "arn:aws:iam::*:user/vault-*"</dt><dd>Vault's generated users are named <code>vault-&lt;display name&gt;-&lt;role&gt;-&lt;time&gt;-&lt;random&gt;</code>, so this pattern covers them and Vault's own <code>vault-root</code> user, and nothing else</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>aws/s3-read-policy.json</code>: what the TaskBoard keys may do: read one family of buckets.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:ListAllMyBuckets", "s3:GetBucketLocation"],
+      "Resource": "*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:ListBucket"],
+      "Resource": [
+        "arn:aws:s3:::taskboard-uploads-*",
+        "arn:aws:s3:::taskboard-uploads-*/*"
+      ]
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>s3:ListAllMyBuckets, GetBucketLocation on *</dt><dd>lets <code>aws s3 ls</code> list bucket names</dd><dt>s3:GetObject, s3:ListBucket</dt><dd>read objects and list keys</dd><dt>taskboard-uploads-* and …/*</dt><dd>only buckets with that prefix (the bucket itself, and the objects inside it)</dd></dl>
+  </div>
+
+  <ol class="steps">
+    <li><b>Create Vault's IAM user</b> with your own admin credentials (AWS CLI v2 configured with <code>aws configure</code>):
+      <pre><code>aws iam create-user --user-name vault-root
+aws iam put-user-policy --user-name vault-root --policy-name vault-root-iam \
+  --policy-document file://aws/vault-root-iam-policy.json
+aws iam create-access-key --user-name vault-root</code></pre>
+      Note the <code>AccessKeyId</code> and <code>SecretAccessKey</code> from the JSON output (shown once only).</li>
+    <li><b>Give the key to Vault and rotate it</b> so the copy you saw becomes useless:
+      <pre><code>vault secrets enable aws
+vault write aws/config/root access_key=AKIA... secret_key=... region=us-east-1
+vault write -f aws/config/rotate-root
+vault write aws/config/lease lease=30m lease_max=1h</code></pre>
+      <code>rotate-root</code> makes a new key for <code>vault-root</code> and deletes the old one; <code>config/lease</code> sets the default and maximum TTL for keys from this engine.</li>
+    <li><b>Create two roles</b>, one per credential type:
+      <pre><code>vault write aws/roles/taskboard-s3-read credential_type=iam_user \
+  policy_document=@aws/s3-read-policy.json
+vault write aws/roles/taskboard-deployer credential_type=assumed_role \
+  role_arns=arn:aws:iam::123456789012:role/taskboard-deployer \
+  default_sts_ttl=15m max_sts_ttl=1h</code></pre>
+      <code>@file</code> makes the CLI read the value from a file. <code>iam_user</code> creates a real IAM user per request. <code>assumed_role</code> returns STS temporary credentials for an existing role (replace the account ID; the role's trust policy must allow <code>vault-root</code>, and <code>vault-root</code> needs <code>sts:AssumeRole</code> on it). Prefer <code>assumed_role</code> in production: no IAM users to clean up, and AWS expires the keys on its own.</li>
+    <li><b>Read credentials and use them:</b>
+      <pre><code>vault read aws/creds/taskboard-s3-read
+AWS_ACCESS_KEY_ID=AKIA... AWS_SECRET_ACCESS_KEY=... aws sts get-caller-identity</code></pre>
+      Expect <code>access_key</code>, <code>secret_key</code>, <code>security_token &lt;nil&gt;</code>, <code>lease_duration 30m</code> and a <code>lease_id aws/creds/taskboard-s3-read/…</code>. <code>get-caller-identity</code> shows an ARN ending in <code>user/vault-token-taskboard-s3-read-…</code>. New IAM keys can take 5–10 seconds to start working; "InvalidClientTokenId" right after creation is normal, retry.</li>
+    <li><b>Revoke and verify:</b>
+      <pre><code>vault lease revoke -prefix aws/creds/taskboard-s3-read
+aws iam list-users --query "Users[?starts_with(UserName, 'vault-')].UserName"</code></pre>
+      Only <code>vault-root</code> should remain.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Teardown</span>Remove everything this chapter created in AWS and in Vault.</p>
+    <div class="code"><pre><code>vault lease revoke -prefix aws/
+vault secrets disable aws
+for k in $(aws iam list-access-keys --user-name vault-root --query 'AccessKeyMetadata[].AccessKeyId' --output text); do
+  aws iam delete-access-key --user-name vault-root --access-key-id "$k"
+done
+aws iam delete-user-policy --user-name vault-root --policy-name vault-root-iam
+aws iam delete-user --user-name vault-root</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>revoke -prefix aws/</dt><dd>deletes every IAM user Vault made</dd><dt>secrets disable aws</dt><dd>unmounts the engine (it also revokes its leases)</dd><dt>list-access-keys … delete-access-key</dt><dd>after <code>rotate-root</code> you don't know the current key ID, so list and delete them all</dd><dt>delete-user-policy / delete-user</dt><dd>a user can only be deleted once it has no keys or inline policies</dd></dl>
+    <p class="result"><b>What was tested:</b> enabling the engine, <code>config/lease</code>, and writing and reading both roles (the stored <code>policy_document</code> came back exactly as the file). The steps that call AWS (root config, creds, STS, teardown) follow the official docs but were not run for this page, because they need a real account.</p>
+  </div>
+  <p>The jhooq article referenced by <a href="vault-deploy-api-terraform.html">lesson 7.3</a> uses this engine to feed short-lived AWS keys into Terraform's AWS provider through the <code>vault_aws_access_credentials</code> data source, so no long-lived AWS key sits on the machine running Terraform. Chapter 10 shows the Terraform side with a KV secret, which you can run without AWS.</p>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Infrastructure as code</div><h2>Terraform reads a secret, without leaking it into state</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The Vault provider and how it gets its token</li><li>The classic data source, and why the secret ends up in <code>terraform.tfstate</code></li><li><b>Ephemeral resources</b> and <b>write-only arguments</b>: the modern, state-free way</li><li>Two real errors and warnings you will meet</li></ul></div>
+  <div class="watchrow"><a class="watch" href="vault-deploy-api-terraform.html">Lesson 7.3 · Vault with Terraform</a><a class="watch" href="https://registry.terraform.io/providers/hashicorp/vault/latest/docs">Docs · Vault provider</a><a class="watch" href="https://developer.hashicorp.com/terraform/language/resources/ephemeral">Docs · ephemeral resources</a></div>
+
+  <p><b>Terraform</b> describes infrastructure in <code>.tf</code> files and records what it built in a <b>state file</b> (<code>terraform.tfstate</code>). Anything a data source reads is saved in state <i>in plain text</i>. So if Terraform reads a password from Vault the classic way, the password now also lives in the state file, its backups, and wherever the state is stored. Since Terraform 1.10, <b>ephemeral resources</b> fetch a value during the run and never write it to plan or state. Since 1.11, <b>write-only arguments</b> (names ending in <code>_wo</code>) accept such values.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>terraform/main.tf</code>: one classic read, one ephemeral read, and a write-only copy.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.11"
+  required_providers {
+    vault = {
+      source  = "hashicorp/vault"
+      version = "~&gt; 5.0"
+    }
+  }
+}
+
+variable "vault_addr" {
+  type    = string
+  default = "http://127.0.0.1:8200"
+}
+
+provider "vault" {
+  address = var.vault_addr
+  # The token is read from the VAULT_TOKEN environment variable.
+  # Never write a token into a .tf file.
+}
+
+# 1) Classic data source: easy, but the secret is saved in terraform.tfstate.
+data "vault_kv_secret_v2" "db" {
+  mount = "secret"
+  name  = "taskboard/db"
+}
+
+output "db_username" {
+  # the whole data map is marked sensitive; nonsensitive() says "this key is safe to show"
+  value = nonsensitive(data.vault_kv_secret_v2.db.data["username"])
+}
+
+output "db_secret_version" {
+  value = data.vault_kv_secret_v2.db.version
+}
+
+output "db_password" {
+  value     = data.vault_kv_secret_v2.db.data["password"]
+  sensitive = true # hidden in the CLI output, but still stored in state
+}
+
+# 2) Ephemeral resource (Terraform 1.10+): read at run time, never stored in state or plan.
+ephemeral "vault_kv_secret_v2" "db" {
+  mount = "secret"
+  name  = "taskboard/db"
+}
+
+# Write-only argument (Terraform 1.11+): copy the value without it touching state.
+resource "vault_kv_secret_v2" "reporting_copy" {
+  mount                = "secret"
+  name                 = "taskboard/reporting-db"
+  data_json_wo         = jsonencode(ephemeral.vault_kv_secret_v2.db.data)
+  data_json_wo_version = 1 # bump this number to push a new value
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>required_version = "&gt;= 1.11"</dt><dd>write-only arguments need Terraform 1.11+</dd>
+      <dt>source = "hashicorp/vault", version = "~&gt; 5.0"</dt><dd>any 5.x release (5.14.0 was installed when this was tested)</dd>
+      <dt>provider "vault" { address }</dt><dd>the token comes from <code>VAULT_TOKEN</code>; never put a token in a <code>.tf</code> file</dd>
+      <dt>data "vault_kv_secret_v2" "db"</dt><dd>reads <code>secret/taskboard/db</code>: <code>mount</code> is the engine path, <code>name</code> the secret path inside it</dd>
+      <dt>nonsensitive(…data["username"])</dt><dd>the provider marks the whole <code>data</code> map as sensitive; <code>nonsensitive()</code> declares that this one field is safe to print</dd>
+      <dt>.version</dt><dd>the KV version that was read (2, after the <code>patch</code> in chapter 4)</dd>
+      <dt>output "db_password" … sensitive = true</dt><dd>hides the value in CLI output, but it is still in state</dd>
+      <dt>ephemeral "vault_kv_secret_v2" "db"</dt><dd>the same read, but the result exists only during the run</dd>
+      <dt>resource "vault_kv_secret_v2" "reporting_copy"</dt><dd>writes a copy of the secret to <code>secret/taskboard/reporting-db</code></dd>
+      <dt>data_json_wo = jsonencode(ephemeral….data)</dt><dd>a write-only argument: sent to Vault, never stored in state</dd>
+      <dt>data_json_wo_version = 1</dt><dd>Terraform can't compare a value it doesn't store, so you bump this number when you want to push a new value</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Initialise, check formatting, validate, apply, and read the outputs (with a local Terraform).</p>
+    <div class="code"><pre><code>cd terraform
+export VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN=root
+terraform init
+terraform fmt -check
+terraform validate
+terraform apply -auto-approve
+terraform output
+terraform output -raw db_password; echo</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>init</dt><dd>downloads the Vault provider and writes <code>.terraform.lock.hcl</code></dd><dt>fmt -check</dt><dd>exit code 0 if the files are formatted the standard way</dd><dt>validate</dt><dd>checks syntax and references without contacting Vault</dd><dt>apply -auto-approve</dt><dd>plan and apply without the "yes" prompt (fine for a lab)</dd><dt>output -raw db_password</dt><dd>prints the sensitive output on purpose, to show that it is retrievable from state</dd></dl>
+    <div class="result"><b>Real output</b> (trimmed):<pre><code>Warning: Deprecated Resource
+  with data.vault_kv_secret_v2.db,
+  on main.tf line 23, in data "vault_kv_secret_v2" "db":
+Deprecated. Please use new Ephemeral KVV2 Secret resource
+`vault_kv_secret_v2` instead
+
+Apply complete! Resources: 1 added, 0 changed, 0 destroyed.
+
+Outputs:
+db_password = &lt;sensitive&gt;
+db_secret_version = 2
+db_username = "taskboard_app"
+kv-static-Pa55</code></pre>Provider 5.x itself now marks the classic data source as deprecated and points you to the ephemeral resource. Without <code>nonsensitive()</code>, the first apply failed with <code>Error: Output refers to sensitive values</code>; that is Terraform protecting you.</div>
+  </div>
+  <p>No local Terraform? Run the same commands from Docker on the Compose network (this is how the lab was tested):</p>
+  <pre><code>docker run --rm -v "$PWD:/tf" -w /tf --network taskboard-vault_default \
+  -e VAULT_TOKEN=root -e TF_VAR_vault_addr=http://vault:8200 \
+  hashicorp/terraform:1.12.2 init      <span class="c"># then: validate, apply -auto-approve, output</span></code></pre>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Look inside the state file: which resource holds the password?</p>
+    <div class="code"><pre><code>grep -c 'kv-static-Pa55' terraform.tfstate
+jq -c '.resources[] | {mode, type, name, hasPw: (tostring | contains("kv-static-Pa55"))}' terraform.tfstate
+grep -n 'data_json_wo' terraform.tfstate
+vault kv get -field=password secret/taskboard/reporting-db</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>grep -c</dt><dd>count lines containing the password</dd><dt>jq … contains(…)</dt><dd>for each resource in state, does its JSON contain the password?</dd><dt>data_json_wo</dt><dd>what state recorded for the write-only argument</dd><dt>kv get … reporting-db</dt><dd>proves the copy really reached Vault</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>3
+{"mode":"data","type":"vault_kv_secret_v2","name":"db","hasPw":true}
+{"mode":"managed","type":"vault_kv_secret_v2","name":"reporting_copy","hasPw":false}
+89:            "data_json_wo": null,
+90:            "data_json_wo_version": 1,
+kv-static-Pa55</code></pre>The classic data source (and the outputs built from it) put the password in state three times. The resource fed by the ephemeral read wrote the same password into Vault, yet state only says <code>null</code>. In real code, delete the data source and the outputs and keep only the ephemeral pattern.</div>
+  </div>
+  <div class="note careful"><span class="k">Even with ephemeral values, protect state</span><p>Other resources (database passwords you <i>create</i>, generated keys) still land in state. Store state in an encrypted remote backend with tight access (S3 with encryption and a DynamoDB or native lock, or HCP Terraform), never commit it, and treat read access to state like read access to secrets.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Remove what Terraform created.</p>
+    <div class="code"><pre><code>terraform destroy -auto-approve</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>destroy</dt><dd>deletes <code>secret/taskboard/reporting-db</code>; data sources and ephemeral resources have nothing to delete</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Destroy complete! Resources: 1 destroyed.</code></p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Production</div><h2>Turn on the audit log, and what changes in production</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>An audit device, and why secrets appear as HMAC hashes</li><li>Response wrapping for delivering secret IDs</li><li>Dev mode vs a real deployment, item by item</li></ul></div>
+  <div class="watchrow"><a class="watch" href="vault-deploy-api-terraform.html">Lesson 7.3 · deploy Vault</a><a class="watch" href="https://developer.hashicorp.com/vault/docs/audit">Docs · audit devices</a><a class="watch" href="https://developer.hashicorp.com/vault/docs/concepts/response-wrapping">Docs · response wrapping</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Send an audit record of every request to the container's output, read a secret, and look at the record.</p>
+    <div class="code"><pre><code>vault audit enable file file_path=stdout
+vault kv get -field=username secret/taskboard/db &gt;/dev/null
+docker compose logs --no-log-prefix vault | grep '"type":"response"' | tail -1 \
+  | jq -c '{type, path: .request.path, op: .request.operation, token: .auth.client_token, pw: .response.data.data.password}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>audit enable file file_path=stdout</dt><dd>a <b>file audit device</b> writing JSON lines to standard output (in production: a file shipped to your log system, or the <code>socket</code>/<code>syslog</code> devices)</dd><dt>"type":"response"</dt><dd>each request produces a request record and a response record</dd><dt>.auth.client_token / .response.data…</dt><dd>sensitive values are replaced by HMAC-SHA256 hashes</dd></dl>
+    <div class="result"><b>Real output:</b><pre><code>Success! Enabled the file audit device at: file/
+{"type":"response","path":"secret/data/taskboard/db","op":"read","token":"hmac-sha256:20c482ee…","pw":"hmac-sha256:7fe7376d…"}</code></pre>You can see who read which path and when, but the log never contains the password or the token. To check whether a given value appears in the log, hash it with <code>vault write sys/audit-hash/file input=…</code> and search for the hash. If every audit device fails to write, Vault refuses requests: no audit, no access.</div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Deliver a secret ID inside a single-use <b>wrapping token</b>, the production way to hand it to an app.</p>
+    <div class="code"><pre><code>WRAP=$(vault write -wrap-ttl=120s -f -field=wrapping_token auth/approle/role/taskboard-api/secret-id)
+vault unwrap -field=secret_id "$WRAP"
+vault unwrap "$WRAP"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-wrap-ttl=120s</dt><dd>Vault puts the response in a "cubbyhole" and returns a token that can open it once, within 120 s</dd><dt>-field=wrapping_token</dt><dd>save only the wrapping token, which is what the pipeline passes to the app</dd><dt>vault unwrap</dt><dd>the app opens it and gets the real secret ID</dd><dt>second unwrap</dt><dd>fails: it was single-use. If the app's unwrap fails, someone intercepted it, and you should raise an alarm.</dd></dl>
+    <p class="result"><b>You'll see:</b> the first unwrap prints a secret ID; the second fails with an error that the wrapping token is invalid or does not exist. A CI system (or Vault Agent, or the Kubernetes auth method instead of AppRole) is the usual "trusted orchestrator" doing this.</p>
+  </div>
+
+  <div class="compare">
+    <div style="--hue:var(--c8)"><h4>Dev mode (this lab)</h4><ul><li>In-memory storage, lost on restart</li><li>Auto-unsealed, one key share</li><li>Plain HTTP</li><li>Root token <code>root</code> used for everything</li><li>No audit device unless you add one</li></ul></div>
+    <div style="--hue:var(--c2)"><h4>Production</h4><ul><li>Integrated Raft storage, 3 or 5 nodes</li><li>Starts sealed; Shamir key shares or auto-unseal with AWS KMS / GCP KMS / Azure Key Vault</li><li>TLS everywhere</li><li>Root token revoked after setup; humans use OIDC/GitHub, machines use Kubernetes, AWS IAM or AppRole</li><li>At least two audit devices; policies, mounts and roles managed by Terraform</li></ul></div>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How would you stop a database password from living in a Kubernetes manifest?" Use Vault with the Kubernetes auth method, a per-service policy, and the database secrets engine for short-lived users; inject credentials with Vault Agent or the Vault Secrets Operator so the app reads a file or a Kubernetes Secret that is refreshed before the lease expires. Mention leases and revocation, audit logging, rotating the engine's root credentials, and running Vault HA with auto-unseal.</p></div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Finish</div><h2>Troubleshooting, checklist, clean-up and stretch goals</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Errors you are likely to see, and what they mean</li><li>The "done when" checklist</li><li>Removing everything</li><li>Where to go next</li></ul></div>
+
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr>
+    <tr><td><code>http: server gave HTTP response to HTTPS client</code></td><td>CLI defaults to <code>https://</code></td><td><code>export VAULT_ADDR=http://127.0.0.1:8200</code></td></tr>
+    <tr><td><code>Code: 403 … permission denied</code></td><td>Policy doesn't cover the real path, or wrong token in use</td><td>Use <code>secret/data/…</code> in policies; check with <code>vault token capabilities</code> and <code>vault token lookup</code></td></tr>
+    <tr><td><code>missing client token</code></td><td><code>VAULT_TOKEN</code> not set in this terminal (or not passed to the Docker alias)</td><td><code>export VAULT_TOKEN=root</code>; the alias needs <code>-e VAULT_TOKEN</code></td></tr>
+    <tr><td><code>invalid role or secret ID</code> (400)</td><td>Secret ID expired (24 h), mistyped, or Vault restarted (dev mode forgets everything)</td><td>Generate a new secret ID and update <code>.env</code>; after a Vault restart redo chapters 4–8</td></tr>
+    <tr><td>API exits: <code>VAULT_ROLE_ID is empty: create .env (step 6)</code></td><td><code>.env</code> missing or in the wrong folder</td><td>Create it next to <code>docker-compose.yml</code>, then <code>docker compose up -d api</code></td></tr>
+    <tr><td><code>open policies/…hcl: read-only file system</code></td><td><code>vault policy fmt</code> through the Docker alias tries to rewrite the mounted file</td><td>Format with a local CLI, or skip it; <code>policy write … - &lt; file</code> works either way</td></tr>
+    <tr><td>Creds read fails: <code>permission denied to grant role "taskboard_rw"</code></td><td><code>vault_admin</code> lacks ADMIN OPTION (PostgreSQL 16+ rule)</td><td><code>GRANT taskboard_rw TO vault_admin WITH ADMIN OPTION;</code></td></tr>
+    <tr><td>Lease revoke error: <code>role … cannot be dropped because some objects depend on it</code></td><td>The dynamic user owns a table or other object</td><td>Create objects with a static role; or add <code>REASSIGN OWNED BY "{{name}}" TO taskboard_rw; DROP OWNED BY "{{name}}";</code> before <code>DROP ROLE</code></td></tr>
+    <tr><td><code>Error: Output refers to sensitive values</code></td><td>Output built from a sensitive map</td><td>Mark the output <code>sensitive = true</code>, or wrap a safe field in <code>nonsensitive()</code></td></tr>
+    <tr><td>Terraform: <code>connection refused</code> to 127.0.0.1:8200 from Docker</td><td>Inside a container, 127.0.0.1 is the container</td><td>Use <code>--network taskboard-vault_default</code> and <code>http://vault:8200</code></td></tr>
+    <tr><td><code>curl localhost:8000</code> answers with another app</td><td>Port 8000 already used on your machine</td><td>Map <code>"8001:8000"</code>, or call from inside the container</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Done when</h3>
+  <ul>
+    <li>☐ <code>vault status</code> shows <code>Sealed false</code> and you logged into the UI.</li>
+    <li>☐ You wrote, versioned, patched, soft-deleted, undeleted and destroyed KV data, and read it over <code>curl</code>.</li>
+    <li>☐ A <code>taskboard-api</code> token reads <code>secret/taskboard/db</code> and gets 403 on writes and on <code>admin/</code>.</li>
+    <li>☐ AppRole login works, and <code>.env</code> is in <code>.gitignore</code>.</li>
+    <li>☐ <code>/healthz</code> showed <code>taskboard_app</code>, then <code>v-approle-…</code>, and survived a lease revoke.</li>
+    <li>☐ You rotated <code>vault_admin</code>'s password with <code>rotate-root</code>.</li>
+    <li>☐ <code>terraform apply</code> worked and you can explain why the data source leaks into state and the write-only copy doesn't.</li>
+    <li>☐ The audit log shows your reads with HMAC'd values.</li>
+    <li>☐ (Optional) AWS keys were issued, used, revoked and torn down.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Clean up</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Destroy Terraform's copy, stop everything, delete the image and the local files that hold credentials.</p>
+    <div class="code"><pre><code>(cd terraform &amp;&amp; terraform destroy -auto-approve)
+docker compose down -v
+docker image rm taskboard-api:vault
+rm -f .env terraform/terraform.tfstate terraform/terraform.tfstate.backup</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>( … )</dt><dd>run in a sub-shell so you stay in the lab folder</dd><dt>down -v</dt><dd>removes containers and network; dev-mode Vault forgets everything anyway</dd><dt>rm -f .env …tfstate</dt><dd>those files contain a secret ID and a password in plain text</dd></dl>
+    <p class="result"><b>You'll see</b> <code>Destroy complete! Resources: 1 destroyed.</code> and <code>Network taskboard-vault_default Removed</code>. If you did chapter 9, run its teardown block first.</p>
+  </div>
+
+  <h3><span class="dot"></span>Stretch goals</h3>
+  <ol>
+    <li><b>Vault Agent:</b> run <code>vault agent</code> as a sidecar that does the AppRole login and renders the DB credentials into a file with a template, so the app doesn't need hvac at all.</li>
+    <li><b>Kubernetes auth:</b> deploy the <code>taskboard</code> Helm chart on KIND, enable <code>vault auth enable kubernetes</code>, bind the <code>taskboard</code> namespace's service account to the policy, and drop AppRole.</li>
+    <li><b>Static roles:</b> make Vault rotate <code>taskboard_app</code>'s password every 24 h with <code>database/static-roles/</code>, and have the app read <code>database/static-creds/</code>.</li>
+    <li><b>Transit encryption:</b> <code>vault secrets enable transit</code> and encrypt task titles before storing them ("encryption as a service").</li>
+    <li><b>Everything as code:</b> manage the policy, AppRole role, database connection and role with Terraform (<code>vault_policy</code>, <code>vault_approle_auth_backend_role</code>, <code>vault_database_secrets_mount</code>).</li>
+    <li><b>A real server:</b> run Vault with a Raft config file, TLS and <code>vault operator init</code>/<code>unseal</code>, following <a href="vault-deploy-api-terraform.html">lesson 7.3</a>.</li>
+  </ol>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>This lab has no videos of its own. It turns the topic's three lessons into one working setup and follows the official documentation for every command. Each lesson and doc set is mapped to the chapters that use it.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>3 lessons · official docs</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Lesson 7.1 · Install, dev mode, secrets &amp; engines</b><small>vault-basics.html · used in chapters 2, 3, 4</small></span></summary>
+    <div class="vbody">
+      <p>Installing Vault, starting and stopping a dev server, reading, writing and deleting secrets, and what secrets engines and paths are.</p>
+      <div class="tbl"><table><tr><th>Lab part</th><th>What it relies on</th></tr>
+        <tr><td><a href="#ch2">ch 2</a></td><td>Installing the CLI on macOS and Linux</td></tr>
+        <tr><td><a href="#ch3">ch 3</a></td><td>Dev mode, <code>VAULT_ADDR</code>, root token, <code>vault status</code>, <code>secrets list</code></td></tr>
+        <tr><td><a href="#ch4">ch 4</a></td><td>KV put/get/delete, engine paths, and the extra KV v2 version commands</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Lesson 7.2 · Dynamic secrets, policies &amp; auth methods</b><small>vault-dynamic-policies-auth.html · used in chapters 5, 6, 8, 9</small></span></summary>
+    <div class="vbody">
+      <p>Generating AWS credentials on demand, writing policies, token and GitHub authentication.</p>
+      <div class="tbl"><table><tr><th>Lab part</th><th>What it relies on</th></tr>
+        <tr><td><a href="#ch5">ch 5</a></td><td>Policy syntax, capabilities, testing with child tokens</td></tr>
+        <tr><td><a href="#ch6">ch 6</a></td><td>Auth methods; GitHub org/team mapping; AppRole for machines</td></tr>
+        <tr><td><a href="#ch8">ch 8</a></td><td>Leases, renew, revoke, applied to Postgres users</td></tr>
+        <tr><td><a href="#ch9">ch 9</a></td><td>The AWS engine: root config, roles, <code>aws/creds</code></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c3)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>Lesson 7.3 · Deploy Vault, the HTTP API, the UI &amp; Terraform</b><small>vault-deploy-api-terraform.html · used in chapters 4, 7, 9, 10, 11</small></span></summary>
+    <div class="vbody">
+      <p>Running a real server, using the HTTP API and the UI, and feeding AWS secrets from Vault to Terraform (including the jhooq article on Vault + AWS + Terraform).</p>
+      <div class="tbl"><table><tr><th>Lab part</th><th>What it relies on</th></tr>
+        <tr><td><a href="#ch4">ch 4</a></td><td><code>curl</code> with <code>X-Vault-Token</code>, <code>/v1/sys/health</code>, the web UI</td></tr>
+        <tr><td><a href="#ch7">ch 7</a></td><td>The HTTP API, used through hvac</td></tr>
+        <tr><td><a href="#ch10">ch 10</a></td><td>The Vault provider in Terraform</td></tr>
+        <tr><td><a href="#ch11">ch 11</a></td><td>Production deployment: storage, unseal, TLS</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c4)">
+    <summary><span class="vnum">4</span><span class="vtitle"><b>Official documentation</b><small>developer.hashicorp.com · registry.terraform.io · hvac.readthedocs.io</small></span></summary>
+    <div class="vbody">
+      <p>Every command was run against Vault 1.20.0 except where chapter 6 and 9 say otherwise.</p>
+      <div class="tbl"><table><tr><th>Doc</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://developer.hashicorp.com/vault/docs/concepts/dev-server">Dev server</a></td><td>what <code>-dev</code> sets up</td><td><a href="#ch3">3</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2">KV v2</a></td><td>versions, patch, delete/undelete/destroy, metadata</td><td><a href="#ch4">4</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/vault/docs/concepts/policies">Policies</a></td><td>capabilities, globs, deny precedence, KV v2 paths</td><td><a href="#ch5">5</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/vault/docs/auth/approle">AppRole</a> · <a href="https://developer.hashicorp.com/vault/docs/auth/github">GitHub</a></td><td>roles, role ID, secret ID, org/team mapping</td><td><a href="#ch6">6</a></td></tr>
+        <tr><td><a href="https://hvac.readthedocs.io/en/stable/">hvac</a></td><td>AppRole login, KV v2 and database calls</td><td><a href="#ch7">7</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/vault/docs/secrets/databases/postgresql">PostgreSQL engine</a></td><td>connection config, roles, rotate-root</td><td><a href="#ch8">8</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/vault/docs/secrets/aws">AWS engine</a></td><td>root config, iam_user / assumed_role, rotate-root</td><td><a href="#ch9">9</a></td></tr>
+        <tr><td><a href="https://registry.terraform.io/providers/hashicorp/vault/latest/docs">Vault provider</a></td><td>data source, ephemeral resource, write-only argument</td><td><a href="#ch10">10</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/vault/docs/audit">Audit devices</a> · <a href="https://developer.hashicorp.com/vault/docs/concepts/response-wrapping">Response wrapping</a></td><td>HMAC'd audit records; single-use wrapping tokens</td><td><a href="#ch11">11</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Accessor</dt><dd>A handle for a token or secret ID that lets admins look it up or revoke it without knowing the value.</dd>
+    <dt>AppRole</dt><dd>An auth method for machines: log in with a role ID plus a secret ID.</dd>
+    <dt>Audit device</dt><dd>Where Vault writes a record of every request and response, with secrets HMAC-hashed.</dd>
+    <dt>Auth method</dt><dd>A way to prove identity to Vault and get a token (AppRole, GitHub, OIDC, Kubernetes, AWS IAM…).</dd>
+    <dt>Capability</dt><dd>A permission on a path: create, read, update, patch, delete, list, sudo, deny.</dd>
+    <dt>Dev mode</dt><dd>A single-process, in-memory, unsealed Vault for learning only.</dd>
+    <dt>Dynamic secret</dt><dd>A credential Vault creates on request and deletes when its lease ends.</dd>
+    <dt>Ephemeral resource</dt><dd>A Terraform block (1.10+) whose values exist only during a run and are never saved in plan or state.</dd>
+    <dt>HCL</dt><dd>HashiCorp Configuration Language, used for Vault policies and Terraform files.</dd>
+    <dt>hvac</dt><dd>The Python client library for Vault's HTTP API.</dd>
+    <dt>KV v2</dt><dd>The versioned key/value secrets engine; values under <code>data/</code>, history under <code>metadata/</code>.</dd>
+    <dt>Lease</dt><dd>Vault's record of a dynamic secret: ID, TTL, renewable or not.</dd>
+    <dt>Policy</dt><dd>A named set of path rules that says what a token may do. Default is deny.</dd>
+    <dt>Response wrapping</dt><dd>Returning a secret inside a single-use, short-lived wrapping token.</dd>
+    <dt>Role (database / AWS)</dt><dd>A recipe in a secrets engine: how to create credentials and how long they live.</dd>
+    <dt>Role ID / Secret ID</dt><dd>The two halves of an AppRole login: identifier (not secret) and credential (secret, expiring).</dd>
+    <dt>Root token</dt><dd>A token with every permission; used for setup only and revoked in production.</dd>
+    <dt>rotate-root</dt><dd>Making Vault change its own admin credentials for a database or AWS so no human knows them.</dd>
+    <dt>Seal / unseal</dt><dd>A sealed Vault holds data it can't decrypt until enough key shares (or a KMS) unseal it.</dd>
+    <dt>Secrets engine</dt><dd>A component mounted at a path that stores or generates secrets (KV, database, AWS, transit…).</dd>
+    <dt>State file</dt><dd>Terraform's record of what it manages; stores read values in plain text.</dd>
+    <dt>Token</dt><dd>What Vault gives you after login; carries policies and a TTL.</dd>
+    <dt>TTL / max TTL</dt><dd>How long a token or lease lives / the longest it can be renewed to.</dd>
+    <dt>Write-only argument</dt><dd>A Terraform resource argument (1.11+, names end in <code>_wo</code>) sent to the provider but never stored.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Name four things dev mode does for you that a production Vault does not.</summary><div><p>In-memory storage, already initialised and unsealed with one key share, plain HTTP without TLS, a known root token, and a KV v2 engine pre-mounted at <code>secret/</code>.</p></div></details>
+  <details class="q"><summary>What command prints only the password field of <code>secret/taskboard/db</code>?</summary><div><p><code>vault kv get -field=password secret/taskboard/db</code></p></div></details>
+  <details class="q"><summary>Someone ran <code>vault kv put</code> with a wrong value. How do you see the old value and restore it?</summary><div><p><code>vault kv get -version=N secret/…</code> shows the old version; write it back with <code>vault kv put</code> (or <code>vault kv rollback -version=N secret/…</code>, which copies version N to a new latest version).</p></div></details>
+  <details class="q"><summary>What is the difference between <code>kv delete</code>, <code>kv destroy</code> and <code>kv metadata delete</code>?</summary><div><p>delete: soft-deletes the latest version, reversible with <code>undelete</code>. destroy: permanently wipes the data of chosen versions. metadata delete: removes the secret and all its versions.</p></div></details>
+  <details class="q"><summary>Your policy says <code>path "secret/taskboard/*" { capabilities = ["read"] }</code> and reads get 403. Why?</summary><div><p>On a KV v2 mount the API path is <code>secret/data/taskboard/*</code>. The policy must include <code>data/</code> (and <code>metadata/</code> for listing).</p></div></details>
+  <details class="q"><summary>How do you check, without trial and error, what a token may do on a path?</summary><div><p><code>vault token capabilities &lt;token&gt; &lt;path&gt;</code>, e.g. it prints <code>read</code> or <code>deny</code>.</p></div></details>
+  <details class="q"><summary>Why does AppRole split the login into a role ID and a secret ID?</summary><div><p>So two parties are needed: the role ID can live in config, while the secret ID is short-lived, delivered separately (ideally response-wrapped by a trusted orchestrator), can be limited in uses and revoked by accessor.</p></div></details>
+  <details class="q"><summary>What exactly happens in Postgres when the app reads <code>database/creds/taskboard-app</code>, and when the lease is revoked?</summary><div><p>Vault runs the creation statement: <code>CREATE ROLE "v-approle-…" WITH LOGIN PASSWORD '…' VALID UNTIL '…' IN ROLE taskboard_rw;</code>. On revoke or expiry it runs <code>DROP ROLE IF EXISTS "v-approle-…";</code>.</p></div></details>
+  <details class="q"><summary>A dynamic credential leaked. What single command kills every credential from that role?</summary><div><p><code>vault lease revoke -prefix database/creds/taskboard-app</code></p></div></details>
+  <details class="q"><summary>Why run <code>vault write -f database/rotate-root/taskboard</code>?</summary><div><p>So the admin password Vault uses is changed to a random value only Vault knows; the copy in setup files or a human's memory becomes useless.</p></div></details>
+  <details class="q"><summary>Terraform reads a password with <code>data "vault_kv_secret_v2"</code>. Where else does that password now exist, and how do you avoid it?</summary><div><p>In <code>terraform.tfstate</code> (and its backups and remote copies), in plain text. Use an <code>ephemeral "vault_kv_secret_v2"</code> block and pass the value only to provider configs or write-only <code>_wo</code> arguments; the test showed <code>data_json_wo: null</code> in state.</p></div></details>
+  <details class="q"><summary>What would you choose for AWS: <code>iam_user</code> or <code>assumed_role</code> credentials, and why?</summary><div><p><code>assumed_role</code>: STS returns temporary keys that AWS itself expires, no IAM users are created or left behind, and it avoids IAM user limits and eventual-consistency delays. <code>iam_user</code> is for tools that can't use session tokens.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://developer.hashicorp.com/vault/install">Install Vault</a><small>developer.hashicorp.com · Homebrew tap and APT repository</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/concepts/dev-server">"Dev" server mode</a><small>developer.hashicorp.com · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2">KV secrets engine, version 2</a><small>developer.hashicorp.com · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/concepts/policies">Policies</a><small>developer.hashicorp.com · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/auth/approle">AppRole auth method</a><small>developer.hashicorp.com · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/auth/github">GitHub auth method</a><small>developer.hashicorp.com · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/secrets/databases/postgresql">PostgreSQL database secrets engine</a><small>developer.hashicorp.com · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/secrets/aws">AWS secrets engine</a><small>developer.hashicorp.com · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/audit">Audit devices</a><small>developer.hashicorp.com · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/concepts/response-wrapping">Response wrapping</a><small>developer.hashicorp.com · official docs</small></li>
+    <li><a href="https://hvac.readthedocs.io/en/stable/">hvac documentation</a><small>Python client for Vault</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/vault/latest/docs">Terraform Vault provider</a><small>registry.terraform.io · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/resources/ephemeral">Ephemeral resources</a><small>developer.hashicorp.com · Terraform language docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/resources/ephemeral/write-only">Write-only arguments</a><small>developer.hashicorp.com · Terraform language docs</small></li>
+    <li><a href="https://jhooq.com/hashi-vault-aws-secret-terraform/">Securing AWS secrets using HashiCorp Vault with Terraform</a><small>Rahul Wagh · jhooq.com article · covered in lesson 7.3</small></li>
+    <li><a href="https://www.postgresql.org/docs/16/sql-createrole.html">CREATE ROLE</a><small>PostgreSQL 16 docs · CREATEROLE and ADMIN OPTION rules</small></li>
+    <li><a href="https://labex.io/playgrounds">LabEx playgrounds</a><small>free browser Linux/Docker sandboxes</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="vault-deploy-api-terraform.html"><small>← Previous</small><b>Deploy Vault, the HTTP API, the UI &amp; Terraform</b></a>
+  <a class="next" href="../aws/index.html"><small>Next →</small><b>Topic 8 · AWS Core Services</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Personal study notes built from the lessons of this topic and the official documentation listed under References. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,1499 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sidecars, init containers &amp; Istio · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Helper containers in a pod: init containers that prepare, sidecars that run alongside, and native sidecars with restartPolicy: Always. Then Istio: install with istioctl, sidecar injection, the Bookinfo demo behind a gateway, traffic splitting with VirtualService and DestinationRule, mTLS, and the Kiali service graph.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c5)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 3 · Kubernetes Advanced &amp; Operations</a><span>/</span>Sidecars, init containers &amp; Istio</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span><span style="background:var(--c10)"></span><span style="background:var(--c11)"></span><span style="background:var(--c12)"></span></div>
+  <div class="kicker">Topic 3 · Lesson 7</div>
+  <h1>Helper containers and the service <em>mesh</em></h1>
+  <p class="lede">A pod can hold more than one container. An <b>init container</b> gets things ready and then leaves; a <b>sidecar</b> works next to your app the whole time. Istio takes the sidecar idea to a whole cluster: it puts a small proxy beside every app, and suddenly you can split traffic between versions, encrypt every call and see a live map of who talks to whom. This lesson builds all of it, line by line.</p>
+  <span class="skipnote">you only run a few services and do not need Istio yet. Read the sidecar and init-container chapters (1–6) either way: every Kubernetes engineer uses them.</span>
+  <div class="meta"><span class="prio opt">Optional</span><span class="chip">14 chapters</span><span class="chip">~95 min read</span><span class="chip">no experience needed</span><span class="chip">7 diagrams</span><span class="chip">Istio 1.32 · Kubernetes 1.33+</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/W04brGNgxN4?t=29600"><img src="https://i.ytimg.com/vi/W04brGNgxN4/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 11:42:52 · Hindi/English · this lesson uses 8:13:20 → 9:09:40 (Sidecar / Init Containers, Istio Service Mesh)</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>One pod, several containers</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>How init containers run</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Hands-on: your first init container</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Hands-on: a log sidecar</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Real-world patterns</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Native sidecars: restartPolicy: Always</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Why a service mesh?</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Istio's parts and installing it</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Sidecar injection</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Bookinfo behind a gateway</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Traffic splitting and routing</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>mTLS and authorization</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>Seeing the mesh with Kiali</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch14"><span class="n">14</span>Istio in production, debugging, clean-up</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The big picture</div><h2>One pod, several containers</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why a pod may hold more than one container</li><li>The three roles: main container, init container, sidecar container</li><li>What containers in the same pod share (network and volumes)</li><li>The Batman and Robin picture of a sidecar</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=29607">TrainWithShubham · 8:13:27</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=29766">TrainWithShubham · 8:16:06</a></div>
+
+  <p>A <b>container</b> is one running program packed with everything it needs. A <b>pod</b> is the smallest thing Kubernetes runs: a wrapper around one or more containers. Most of the time a pod has one container, your app. But the pod's file always lists containers as a <em>list</em>, and you are allowed to put more than one in it.</p>
+  <p>Both ideas in this first half of the lesson live <b>inside a pod</b>. You still write a normal pod file (<code>kind: Pod</code>, or a Deployment's pod template). The only change is in the <code>spec</code>: you add extra containers that help the main one.</p>
+  <ul>
+    <li>The <b>main container</b> runs your real application, for example a PostgreSQL database or a web API.</li>
+    <li>An <b>init container</b> ("init" is short for initialise) runs <em>before</em> the main container. It does one setup job, such as creating a folder, downloading a config file or waiting until a database answers. When it finishes, it exits, and only then does the main container start.</li>
+    <li>A <b>sidecar container</b> runs <em>next to</em> the main container, at the same time, for the whole life of the pod. It helps continuously: it collects logs, copies files, refreshes certificates or proxies network traffic.</li>
+  </ul>
+  <div class="story"><p>Batman first fought alone. Then he found a sidekick, Robin, and from then on they fought side by side. Your main container is Batman. A sidecar is Robin: always present, always helping, never the star. An init container is the butler who lays out the suit and checks the car before Batman leaves the house, then stays home.</p></div>
+
+  <h3><span class="dot"></span>What the containers of one pod share</h3>
+  <p>Containers in the same pod are scheduled together on the same node, start and stop with the pod, and share two important things:</p>
+  <ul>
+    <li><b>The network.</b> They have one IP address between them, so they reach each other on <code>localhost</code>. That is why a proxy sidecar can sit in front of your app: it listens on a port, and forwards to your app on <code>localhost</code>.</li>
+    <li><b>Volumes.</b> A <b>volume</b> is a folder the pod provides. If two containers mount the same volume, a file written by one is instantly visible to the other. That is how a log sidecar reads your app's log file.</li>
+  </ul>
+  <p>They do <em>not</em> share a file system by default. Each container has its own image and its own private files. Only mounted volumes are shared.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 680 330" role="img" aria-label="A pod containing an init container that runs first and exits, a main container and a sidecar container; all share one IP address and a mounted volume">
+      <defs><marker id="sc-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="16" y="16" width="648" height="298" rx="14" class="d-box"/>
+      <text x="34" y="42" class="d-th">POD  ·  one IP address: 10.244.1.7</text>
+      <rect x="34" y="60" width="170" height="130" rx="10" class="d-line d-dash"/>
+      <text x="50" y="86" class="d-tb">init container</text>
+      <text x="50" y="108" class="d-ts">runs first, one job,</text>
+      <text x="50" y="126" class="d-ts">must exit with code 0</text>
+      <text x="50" y="156" class="d-tm">mkdir, wait-for-db,</text>
+      <text x="50" y="174" class="d-tm">download config</text>
+      <line x1="210" y1="125" x2="244" y2="125" class="d-line" marker-end="url(#sc-ar1)"/>
+      <text x="227" y="113" text-anchor="middle" class="d-ts">then</text>
+      <rect x="250" y="60" width="190" height="130" rx="10" class="d-soft"/>
+      <text x="266" y="86" class="d-tb">main container</text>
+      <text x="266" y="108" class="d-ts">your application</text>
+      <text x="266" y="156" class="d-tm">postgres, api, nginx</text>
+      <text x="266" y="174" class="d-tm">listens on :8000</text>
+      <rect x="460" y="60" width="186" height="130" rx="10" class="d-soft"/>
+      <text x="476" y="86" class="d-tb">sidecar container</text>
+      <text x="476" y="108" class="d-ts">runs at the same time,</text>
+      <text x="476" y="126" class="d-ts">helps all the time</text>
+      <text x="476" y="156" class="d-tm">log shipper, proxy,</text>
+      <text x="476" y="174" class="d-tm">file sync</text>
+      <line x1="440" y1="140" x2="458" y2="140" class="d-line" marker-start="url(#sc-ar1)" marker-end="url(#sc-ar1)"/>
+      <rect x="34" y="210" width="612" height="40" rx="10" class="d-box"/>
+      <text x="50" y="235" class="d-t">shared network: containers call each other on localhost:PORT</text>
+      <rect x="34" y="260" width="612" height="40" rx="10" class="d-soft"/>
+      <text x="50" y="285" class="d-t">shared volume (e.g. emptyDir "shared-logs") mounted by the containers that need it</text>
+    </svg>
+    <figcaption>The three roles inside one pod. The init container finishes before the others start; the main and sidecar containers run together and share the pod's IP address and any volume they both mount.</figcaption>
+  </figure>
+
+  <div class="compare">
+    <div style="--hue:var(--c3)"><h4>Init container</h4><ul><li>Listed under <code>spec.initContainers</code></li><li>Runs before the app, one after another</li><li>Must finish (exit 0)</li><li>Use for: setup, waiting, migrations</li></ul></div>
+    <div style="--hue:var(--c9)"><h4>Sidecar container</h4><ul><li>Classic: listed under <code>spec.containers</code> beside the app</li><li>Native (Kubernetes 1.29+): under <code>initContainers</code> with <code>restartPolicy: Always</code></li><li>Runs for the pod's whole life</li><li>Use for: logs, proxies, sync, certificates</li></ul></div>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Why not just put the helper program inside the app image?" Because separate containers keep one job per image: the log shipper can be updated, reused across teams and given its own CPU/memory limits without rebuilding the app. The trade-off is extra resources per pod and more moving parts.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Mechanism</div><h2>How init containers run</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The exact order Kubernetes follows when a pod starts</li><li>The pod status words you will see: <code>Init:0/1</code>, <code>PodInitializing</code>, <code>Init:Error</code>, <code>Init:CrashLoopBackOff</code></li><li>What happens when an init container fails</li><li>Rules: no probes, sequential, resource maths</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=29712">TrainWithShubham · 8:15:12</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=29740">TrainWithShubham · 8:15:40</a></div>
+
+  <p>Say your project needs a folder at a certain path before it can start, or a database connection must exist first. In the video's words: whatever the main container needs before it can run, an init container provides. Kubernetes follows a strict order:</p>
+  <ol class="steps">
+    <li>The scheduler picks a node. The kubelet (the agent on the node) creates the pod's network and volumes.</li>
+    <li>It starts the <b>first</b> init container and waits for it to <b>exit</b>. Exit code 0 means success.</li>
+    <li>If there are more init containers, it runs them <b>one by one</b>, in the order you listed them. Never in parallel.</li>
+    <li>Only when all of them have succeeded does it start the containers under <code>spec.containers</code> (main and classic sidecars) together.</li>
+    <li>If an init container fails (non-zero exit), the kubelet restarts it, with growing delays, until it succeeds. The exception: if the pod's <code>restartPolicy</code> is <code>Never</code>, the whole pod is marked <code>Failed</code>.</li>
+  </ol>
+
+  <figure class="figure">
+    <svg viewBox="0 0 680 300" role="img" aria-label="Timeline of a pod start: the init container runs from 0 to 10 seconds while status is Init:0/1, then PodInitializing, then main and classic sidecar run together while status is Running; a native sidecar starts during the init phase and keeps running">
+      <defs><marker id="sc-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="34" class="d-th">STATUS</text>
+      <rect x="170" y="18" width="190" height="26" rx="6" class="d-box"/><text x="265" y="36" text-anchor="middle" class="d-tm">Init:0/1</text>
+      <rect x="364" y="18" width="134" height="26" rx="6" class="d-box"/><text x="431" y="36" text-anchor="middle" class="d-tm">PodInitializing</text>
+      <rect x="502" y="18" width="162" height="26" rx="6" class="d-box"/><text x="583" y="36" text-anchor="middle" class="d-tm">Running</text>
+      <text x="20" y="84" class="d-t">init-container</text>
+      <rect x="170" y="66" width="190" height="28" rx="6" class="d-fill"/><text x="265" y="85" text-anchor="middle" class="d-tw">echo · sleep 10 · echo</text>
+      <text x="370" y="85" class="d-ts">exits 0</text>
+      <text x="20" y="134" class="d-t">main-container</text>
+      <rect x="502" y="116" width="162" height="28" rx="6" class="d-soft"/><text x="583" y="135" text-anchor="middle" class="d-tm">your app</text>
+      <text x="20" y="184" class="d-t">classic sidecar</text>
+      <rect x="502" y="166" width="162" height="28" rx="6" class="d-soft"/><text x="583" y="185" text-anchor="middle" class="d-tm">in spec.containers</text>
+      <text x="20" y="234" class="d-t">native sidecar</text>
+      <rect x="150" y="216" width="514" height="28" rx="6" class="d-soft"/><text x="300" y="235" class="d-tm">initContainers + restartPolicy: Always</text>
+      <line x1="170" y1="270" x2="664" y2="270" class="d-line" marker-end="url(#sc-ar2)"/>
+      <text x="170" y="290" text-anchor="middle" class="d-ts">0 s</text>
+      <text x="360" y="290" text-anchor="middle" class="d-ts">10 s</text>
+      <text x="630" y="290" text-anchor="middle" class="d-ts">time</text>
+    </svg>
+    <figcaption>What the video's demo looks like over time. The main container cannot start before the init container exits. A classic sidecar starts with the app; a native sidecar (chapter 6) starts during the init phase, before the app, and keeps running.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Status words you will see</h3>
+  <div class="tbl"><table>
+    <tr><th>STATUS in <code>kubectl get pods</code></th><th>Meaning</th></tr>
+    <tr><td><code>Init:0/1</code></td><td>0 of 1 init containers have finished; the first is running now</td></tr>
+    <tr><td><code>Init:1/2</code></td><td>the first of two init containers finished; the second is running</td></tr>
+    <tr><td><code>PodInitializing</code></td><td>all init containers finished; the main containers are being started</td></tr>
+    <tr><td><code>Init:Error</code></td><td>an init container exited with a non-zero code</td></tr>
+    <tr><td><code>Init:CrashLoopBackOff</code></td><td>an init container keeps failing; the kubelet waits longer before each retry (up to 5 minutes)</td></tr>
+    <tr><td><code>Running</code></td><td>main containers have started</td></tr>
+    <tr><td><code>Completed</code></td><td>every main container exited with code 0 (normal for Jobs; a surprise for a Deployment)</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Rules worth knowing</h3>
+  <ul>
+    <li><b>No probes.</b> Regular init containers cannot have liveness, readiness or startup probes. They are judged only by their exit code.</li>
+    <li><b>Idempotent jobs.</b> An init container may run more than once (after a node restart, for example). Write it so a second run does no harm: <code>mkdir -p</code>, not <code>mkdir</code>.</li>
+    <li><b>Resource maths.</b> When scheduling, Kubernetes uses the larger of (the biggest single init container request) and (the sum of the app containers' requests). Init containers run one at a time, so their requests are not added together.</li>
+    <li><b>Changing them means a new pod.</b> You cannot edit the containers of a running pod. A Deployment handles this by creating new pods; a bare pod must be deleted and created again (the video hits exactly this error in chapter 3).</li>
+  </ul>
+  <div class="note tip"><span class="k">Debug it</span><p><code>kubectl describe pod NAME</code> lists "Init Containers" with their state and exit code. <code>kubectl logs NAME -c INIT_CONTAINER_NAME</code> shows what the init container printed. Add <code>--previous</code> to see the output of the last failed attempt.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Hands-on</div><h2>Your first init container</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The complete <code>init-container.yml</code> from the video, every line explained</li><li>Reading logs of a chosen container with <code>-c</code></li><li>The three mistakes made live, and their fixes</li><li>Watching the status change from <code>Init:0/1</code> to <code>Completed</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=29820">TrainWithShubham · 8:17:00</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=30035">TrainWithShubham · 8:20:35</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=30275">TrainWithShubham · 8:24:35</a></div>
+
+  <p>The plan from the video: an init container prints "Initialization started", waits 10 seconds, prints "Initialization completed". The main container prints "Main container started". If the main message only appears after the 10 seconds, we have proved the order. You need any cluster (the video uses a KIND cluster) and <code>kubectl</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Make a working folder for the pod files and open a new file in it.</p>
+    <div class="code"><pre><code>mkdir pods &amp;&amp; cd pods
+vim init-container.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mkdir pods</dt><dd>create a folder called <code>pods</code></dd><dt>&amp;&amp;</dt><dd>run the next command only if the first succeeded</dd><dt>cd pods</dt><dd>move into it</dd><dt>vim init-container.yml</dt><dd>open the file in the Vim editor (press <kbd>i</kbd> to type, then <kbd>Esc</kbd> and <code>:wq</code> to save and quit). Any editor works.</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>init-container.yml</code>: a pod whose main container may only start after the init container has finished (the corrected version, after the fixes below).</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: init-test
+spec:
+  initContainers:
+    - name: init-container
+      image: busybox:1.37
+      command: ["sh", "-c", "echo 'Initialization started...'; sleep 10; echo 'Initialization completed.'"]
+  containers:
+    - name: main-container
+      image: busybox:1.37
+      command: ["sh", "-c", "echo 'Main container started'"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>apiVersion: v1</dt><dd>Pods belong to the core API group, version <code>v1</code></dd>
+      <dt>kind: Pod</dt><dd>always a pod (or a pod template inside a Deployment): init and sidecar containers live inside pods</dd>
+      <dt>metadata.name</dt><dd>the pod's name, <code>init-test</code></dd>
+      <dt>spec.initContainers</dt><dd>the list of containers that must run to completion first. It sits next to, not inside, <code>containers</code></dd>
+      <dt>- name: init-container</dt><dd>each container needs a name unique within the pod; you will use it with <code>kubectl logs -c</code></dd>
+      <dt>image: busybox:1.37</dt><dd>BusyBox is a tiny Linux image (about 4 MB) with <code>sh</code>, <code>echo</code>, <code>sleep</code> and friends. The video used <code>busybox:latest</code>; pin a version so the result never changes under you</dd>
+      <dt>command: ["sh", "-c", "..."]</dt><dd>replace the image's default command: start a shell (<code>sh</code>) and let it run the string after <code>-c</code> as a script</dd>
+      <dt>; between commands</dt><dd>the semicolon ends one shell command and starts the next. Without it, <code>sleep 10</code> becomes just more words for <code>echo</code> to print</dd>
+      <dt>spec.containers</dt><dd>the normal containers; here only the main one</dd>
+    </dl>
+    <p class="result"><b>Apply it:</b> <code>kubectl apply -f init-container.yml</code> prints <code>pod/init-test created</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Watching it start</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Create the pod and watch its status change live.</p>
+    <div class="code"><pre><code>kubectl apply -f init-container.yml
+kubectl get pods -w</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl apply -f FILE</dt><dd>send the file to the cluster; create the object if it is new</dd><dt>get pods -w</dt><dd><code>-w</code> = watch: keep printing a new line whenever a pod changes. Stop with <kbd>Ctrl</kbd>+<kbd>C</kbd></dd></dl>
+    <div class="code"><pre><code>NAME        READY   STATUS            RESTARTS   AGE
+init-test   0/1     Init:0/1          0          2s
+init-test   0/1     PodInitializing   0          13s
+init-test   0/1     Completed         0          18s</code></pre></div>
+    <p class="result"><b>What you see:</b> about 10 seconds of <code>Init:0/1</code>, then <code>PodInitializing</code>, then <code>Completed</code> after roughly 18 seconds (the video's timing). <code>READY 0/1</code> counts only the main container.</p>
+  </div>
+  <div class="note careful"><span class="k">Why "Completed" and then a crash loop?</span><p>The main container prints one line and exits. A bare pod's default <code>restartPolicy</code> is <code>Always</code>, so after <code>Completed</code> the kubelet restarts it, it exits again, and soon you see <code>CrashLoopBackOff</code>. The init container does <em>not</em> run again; it already succeeded. For a demo that stays up, end the main command with <code>; sleep 3600</code>, or add <code>restartPolicy: Never</code> under <code>spec</code>.</p></div>
+
+  <h3><span class="dot"></span>Reading the logs of a chosen container</h3>
+  <p>The first try in the video was <code>kubectl logs init-test</code>. With two containers in a pod, kubectl must guess which one you mean.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Read the output of each container separately.</p>
+    <div class="code"><pre><code>kubectl logs init-test                    # picks the default (main) container
+kubectl logs init-test -c init-container
+kubectl logs init-test -c main-container
+kubectl logs init-test --all-containers   # both, init first</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-c NAME</dt><dd>choose the container by the name you gave it in the YAML</dd><dt>--all-containers</dt><dd>print every container's log in turn</dd></dl>
+    <div class="code"><pre><code>Defaulted container "main-container" out of: main-container, init-container (init)
+Main container started
+
+Initialization started...
+Initialization completed.</code></pre></div>
+    <p class="result"><b>Note:</b> the first line is kubectl telling you which container it picked. The error in the video, <code>container init-container not found</code>, came from passing the container name where the pod name belongs. The pod is <code>init-test</code>; the containers are inside it.</p>
+  </div>
+
+  <h3><span class="dot"></span>The three mistakes made live</h3>
+  <div class="tbl"><table>
+    <tr><th>What appeared</th><th>Cause</th><th>Fix</th></tr>
+    <tr><td><code>sh: main: not found</code> in the main container's log</td><td>The command was <code>"main container started"</code> without <code>echo</code>, so the shell tried to run a program called <code>main</code></td><td>Write <code>echo 'Main container started'</code></td></tr>
+    <tr><td><code>The Pod "init-test" is invalid: spec: Forbidden: pod updates may not change fields other than `spec.<wbr>containers[*].<wbr>image`,`spec.<wbr>initContainers[*].<wbr>image`, ...</code> followed by a diff of what you changed</td><td>You edited the command of an existing pod and ran <code>apply</code> again. A running pod's container commands are fixed</td><td><code>kubectl delete pod init-test</code>, then <code>kubectl apply -f init-container.yml</code>. (A Deployment does this for you by rolling out new pods.)</td></tr>
+    <tr><td>Init log prints <code>Initialization started... sleep 10 echo Initialization completed</code> on one line, no pause</td><td>Missing semicolons: everything became arguments of one <code>echo</code></td><td>Separate the commands with <code>;</code></td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Delete and recreate the pod after an edit, then clean up at the end.</p>
+    <div class="code"><pre><code>kubectl delete pod init-test
+kubectl apply -f init-container.yml
+kubectl get pods
+kubectl delete -f init-container.yml      # clean-up when you are done</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete pod NAME</dt><dd>remove the pod by name</dd><dt>delete -f FILE</dt><dd>remove whatever the file describes; handy when you have many objects</dd></dl>
+    <p class="result"><b>Output:</b> <code>pod "init-test" deleted</code>, then <code>pod/init-test created</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Hands-on</div><h2>A log sidecar with a shared volume</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why sidecars go under <code>containers</code>, not <code>initContainers</code> (classic style)</li><li>The complete <code>sidecar-container.yml</code>: one container writes logs, the other displays them</li><li>Sharing files through an <code>emptyDir</code> volume</li><li>The "volumeMounts name not found" error</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=30329">TrainWithShubham · 8:25:29</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=30597">TrainWithShubham · 8:29:57</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=30757">TrainWithShubham · 8:32:37</a></div>
+
+  <p>A sidecar must run at the <em>same time</em> as the app. If you put it in <code>initContainers</code> (without the native sidecar setting from chapter 6), Kubernetes would wait for it to finish before starting the app, and a log reader never finishes. So, in the classic style, both containers go side by side under <code>spec.containers</code>.</p>
+  <p>The demo: the <b>main container</b> plays an app that writes a log line, "Hello Dosto" ("hello friends" in Hindi), into <code>/var/log/app.log</code> every 5 seconds. The <b>sidecar</b> reads that file and prints the new lines to its own output, where <code>kubectl logs</code> can show them. Main produces logs; sidecar displays them.</p>
+  <div class="story"><p>Picture a cook who writes each finished order on a whiteboard in the kitchen, and a waiter who keeps reading the whiteboard and calls the orders out to the dining room. The whiteboard is the shared volume. The cook never has to learn to shout; the waiter never has to learn to cook.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>sidecar-container.yml</code>: the app writes to a shared file, the sidecar streams it out.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: sidecar-test
+spec:
+  volumes:
+    - name: shared-logs
+      emptyDir: {}
+  containers:
+    - name: main-container            # produces logs
+      image: busybox:1.37
+      command: ["sh", "-c", "while true; do echo 'Hello Dosto' &gt;&gt; /var/log/app.log; sleep 5; done"]
+      volumeMounts:
+        - name: shared-logs
+          mountPath: /var/log
+    - name: sidecar-container         # displays logs
+      image: busybox:1.37
+      command: ["sh", "-c", "touch /var/log/app.log; tail -f /var/log/app.log"]
+      volumeMounts:
+        - name: shared-logs
+          mountPath: /var/log</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>spec.volumes</dt><dd>declare the volumes this pod offers. Declaring is separate from mounting</dd>
+      <dt>name: shared-logs</dt><dd>the volume's name; containers refer to it by this name</dd>
+      <dt>emptyDir: {}</dt><dd>an empty folder created when the pod starts and deleted when the pod is removed. <code>{}</code> means "default settings" (stored on the node's disk; <code>medium: Memory</code> would use RAM)</dd>
+      <dt>while true; do ...; done</dt><dd>an endless shell loop: the "app" never stops</dd>
+      <dt>echo 'Hello Dosto' &gt;&gt; /var/log/app.log</dt><dd><code>&gt;&gt;</code> appends the text to the file (one <code>&gt;</code> would overwrite it each time)</dd>
+      <dt>sleep 5</dt><dd>wait five seconds between lines</dd>
+      <dt>volumeMounts</dt><dd>where this container sees the volume. Both containers mount <code>shared-logs</code> at <code>/var/log</code>, so they see the same files</dd>
+      <dt>touch /var/log/app.log</dt><dd>create the file if it does not exist yet, so <code>tail</code> never fails on a missing file when the sidecar starts first</dd>
+      <dt>tail -f FILE</dt><dd>print the last 10 lines, then keep following the file and print every new line as it is written (<code>-f</code> = follow). The video first wrote <code>cat</code>, then switched to <code>tail -f</code></dd>
+    </dl>
+    <p class="result"><b>Apply it:</b> <code>kubectl apply -f sidecar-container.yml</code> → <code>pod/sidecar-test created</code>; <code>kubectl get pods</code> shows <code>sidecar-test 2/2 Running</code>.</p>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 680 250" role="img" aria-label="The main container appends Hello Dosto to /var/log/app.log on the shared emptyDir volume; the sidecar runs tail -f on the same file and prints it to its standard output, which kubectl logs -c sidecar-container reads">
+      <defs><marker id="sc-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="16" y="16" width="470" height="218" rx="14" class="d-box"/>
+      <text x="32" y="40" class="d-th">POD sidecar-test</text>
+      <rect x="32" y="56" width="180" height="70" rx="10" class="d-soft"/>
+      <text x="46" y="82" class="d-tb">main-container</text>
+      <text x="46" y="104" class="d-tm">echo ... &gt;&gt; app.log</text>
+      <rect x="290" y="56" width="180" height="70" rx="10" class="d-soft"/>
+      <text x="304" y="82" class="d-tb">sidecar-container</text>
+      <text x="304" y="104" class="d-tm">tail -f app.log</text>
+      <rect x="110" y="166" width="280" height="52" rx="10" class="d-hue d-dash"/>
+      <text x="250" y="188" text-anchor="middle" class="d-tb">emptyDir: shared-logs</text>
+      <text x="250" y="208" text-anchor="middle" class="d-tm">/var/log/app.log</text>
+      <line x1="122" y1="126" x2="170" y2="164" class="d-hue" marker-end="url(#sc-ar3)"/>
+      <text x="108" y="152" text-anchor="end" class="d-ts">writes</text>
+      <line x1="330" y1="164" x2="378" y2="128" class="d-hue" marker-end="url(#sc-ar3)"/>
+      <text x="394" y="152" class="d-ts">reads</text>
+      <line x1="470" y1="91" x2="530" y2="91" class="d-line" marker-end="url(#sc-ar3)"/>
+      <text x="500" y="80" text-anchor="middle" class="d-ts">stdout</text>
+      <rect x="534" y="56" width="130" height="70" rx="10" class="d-box"/>
+      <text x="599" y="84" text-anchor="middle" class="d-tm">kubectl logs</text>
+      <text x="599" y="104" text-anchor="middle" class="d-tm">-c sidecar-...</text>
+    </svg>
+    <figcaption>The shared volume is the only link between the two containers. The main container's own output stays empty, because it writes into a file rather than to the screen; the sidecar turns the file into output Kubernetes can collect.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The error that teaches volumes</h3>
+  <p>The first version in the video had the <code>volumeMounts</code> but no <code>volumes</code> block. Kubernetes refused it:</p>
+  <pre><code>The Pod "sidecar-test" is invalid:
+* spec.containers[0].volumeMounts[0].name: Not found: "shared-logs"
+* spec.containers[1].volumeMounts[0].name: Not found: "shared-logs"</code></pre>
+  <p>A mount can only point to a volume the pod declares. Add the <code>spec.volumes</code> list with the same name (<code>emptyDir: {}</code>), and it works.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Compare the output of the two containers.</p>
+    <div class="code"><pre><code>kubectl logs sidecar-test -c main-container
+kubectl logs -f sidecar-test -c sidecar-container</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-c main-container</dt><dd>prints nothing: the app writes to a file, not to the screen</dd><dt>-f</dt><dd>keep streaming new lines (stop with <kbd>Ctrl</kbd>+<kbd>C</kbd>)</dd></dl>
+    <div class="code"><pre><code>Hello Dosto
+Hello Dosto
+Hello Dosto</code></pre></div>
+    <p class="result"><b>What you see:</b> one new "Hello Dosto" every 5 seconds from the sidecar. Clean up with <code>kubectl delete pod sidecar-test</code>.</p>
+  </div>
+  <div class="note key"><span class="k">The same idea in real life</span><p>Swap the busybox "app" for nginx writing <code>/var/log/nginx/access.log</code>, and the sidecar for Fluent Bit or Vector shipping the file to Elasticsearch or Loki. Better still, make apps log to stdout so the node's log agent collects them without any sidecar; use the sidecar pattern when an app can only write to files.</p></div>
+  <div class="note careful"><span class="k">Production pitfall</span><p>An <code>emptyDir</code> lives on the node's disk and grows without limit. A chatty log can fill the node and get pods evicted. Set <code>emptyDir: {sizeLimit: 200Mi}</code> and rotate or truncate logs.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Patterns</div><h2>Real-world init and sidecar patterns</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The video's real use case: wait for the database before the app starts</li><li>A complete, runnable "wait-for-db" Deployment</li><li>The common patterns: setup, wait, migrate, sidecar, ambassador, adapter</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=30783">TrainWithShubham · 8:33:03</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=30838">TrainWithShubham · 8:33:58</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=30892">TrainWithShubham · 8:34:52</a></div>
+
+  <p>The video's example comes from a Spring Boot banking app. The backend Deployment connects to MySQL, which runs as a StatefulSet. If the backend starts before MySQL is ready, it crashes on its first connection attempt. So the backend pod gets an init container called <code>wait-for-mysql</code>: a small image runs a loop "until MySQL answers, wait"; once MySQL is up, the init container exits and the main banking container starts.</p>
+  <p>Here is the same idea as a complete file you can run on any cluster, using PostgreSQL. The init container uses the <code>postgres</code> image only for its <code>pg_isready</code> tool, which checks whether a PostgreSQL server accepts connections.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>wait-for-db.yml</code>: a web Deployment whose pods wait until the database Service <code>db</code> accepts connections.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      initContainers:
+        - name: wait-for-db
+          image: postgres:17-alpine
+          command:
+            - sh
+            - -c
+            - |
+              until pg_isready -h db -p 5432; do
+                echo "waiting for db..."
+                sleep 2
+              done
+              echo "db is ready"
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+      containers:
+        - name: web
+          image: nginx:1.27
+          ports:
+            - containerPort: 80</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>apps/v1 · Deployment</dt><dd>init containers work the same in a Deployment's pod <code>template</code></dd>
+      <dt>until CMD; do ...; done</dt><dd>repeat the loop body until <code>CMD</code> succeeds</dd>
+      <dt>pg_isready -h db -p 5432</dt><dd>ask the host named <code>db</code> (a Service name, resolved by cluster DNS) on PostgreSQL's port whether it accepts connections; exit 0 means yes</dd>
+      <dt>- |</dt><dd>YAML "literal block": the following indented lines are kept as one multi-line string, so the script is easy to read</dd>
+      <dt>resources</dt><dd>keep the waiting container small. Requests reserve capacity; limits cap it</dd>
+      <dt>nginx:1.27</dt><dd>stands in for your real app (the banking backend in the video)</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Watch the web pod wait, then start the database and see it continue.</p>
+    <div class="code"><pre><code>kubectl apply -f wait-for-db.yml
+kubectl get pods                       # web-... is stuck at Init:0/1
+kubectl logs deploy/web -c wait-for-db # "db:5432 - no response" / "waiting for db..."
+
+kubectl run db --image=postgres:17-alpine --env=POSTGRES_PASSWORD=devonly --port=5432 --expose
+kubectl get pods -w                    # web-... moves to PodInitializing, then Running</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>logs deploy/web -c ...</dt><dd>read a container's log through the Deployment; kubectl picks one of its pods</dd><dt>kubectl run db</dt><dd>start a single pod called <code>db</code> from the image</dd><dt>--env=POSTGRES_PASSWORD=devonly</dt><dd>the postgres image refuses to start without a password. A throw-away value for a demo only</dd><dt>--port=5432 --expose</dt><dd>also create a Service called <code>db</code> on port 5432 that points at the pod</dd></dl>
+    <p class="result"><b>Clean up:</b> <code>kubectl delete deploy web; kubectl delete pod db; kubectl delete svc db</code>. For MySQL, the same loop uses <code>mysqladmin ping -h mysql-svc --silent</code> from a <code>mysql</code> image.</p>
+  </div>
+  <div class="note careful"><span class="k">Waiting is not a substitute for retries</span><p>The database can also restart <em>after</em> your app has started. A "wait-for" init container fixes start-up order only; your app should still retry failed connections. Many teams skip the init container entirely and rely on retries plus a readiness probe.</p></div>
+
+  <h3><span class="dot"></span>The common patterns</h3>
+  <div class="tbl"><table>
+    <tr><th>Pattern</th><th>Kind</th><th>Example</th></tr>
+    <tr><td>Setup / permissions</td><td>init</td><td><code>mkdir -p</code> a folder, <code>chown</code> a volume so a non-root app can write</td></tr>
+    <tr><td>Wait for a dependency</td><td>init</td><td>wait-for-mysql / wait-for-db (above)</td></tr>
+    <tr><td>Fetch config or secrets</td><td>init</td><td>download a config file into an <code>emptyDir</code>; Vault agent's init mode</td></tr>
+    <tr><td>Database migrations</td><td>init</td><td>run <code>alembic upgrade head</code> before the API starts (watch out: every replica runs it; a Job is often safer)</td></tr>
+    <tr><td>Log shipping</td><td>sidecar</td><td>Fluent Bit tails files from a shared volume (chapter 4)</td></tr>
+    <tr><td>File sync</td><td>sidecar</td><td><code>git-sync</code> keeps a folder in step with a Git repository for nginx to serve</td></tr>
+    <tr><td><b>Ambassador</b></td><td>sidecar</td><td>a proxy the app reaches on <code>localhost</code>, which handles the outside connection (e.g. Cloud SQL Auth Proxy)</td></tr>
+    <tr><td><b>Adapter</b></td><td>sidecar</td><td>converts the app's output into a standard form, e.g. a Prometheus exporter beside a database</td></tr>
+    <tr><td>Service mesh proxy</td><td>sidecar</td><td>Istio's Envoy proxy (chapters 7–14)</td></tr>
+  </table></div>
+  <p>The video also looks in the official Kubernetes documentation for an nginx init-container example, finds none, and promises a real project later; the patterns above are the ones you will meet at work.</p>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Modern Kubernetes</div><h2>Native sidecars: <code>restartPolicy: Always</code></h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The three problems with classic sidecars</li><li>How a native sidecar is declared and how it behaves</li><li>The sidecar demo rewritten as a native sidecar</li><li>A Job that finishes even though it has a sidecar</li></ul></div>
+
+  <p>The video uses the classic style. Since Kubernetes 1.29 (on by default; stable since 1.33) there is a better way, called <b>native sidecars</b>. Classic sidecars in <code>spec.containers</code> have three problems:</p>
+  <ol>
+    <li><b>No start order.</b> The app may start before its proxy or log shipper is ready, and its first requests or log lines are lost.</li>
+    <li><b>Jobs never finish.</b> A Job is "done" when all its containers exit. A log-tailing sidecar never exits, so the Job hangs forever.</li>
+    <li><b>Wrong shutdown order.</b> On delete, all containers get the stop signal together; the proxy may die while the app is still sending its last requests.</li>
+  </ol>
+  <p>A native sidecar is an entry in <code>initContainers</code> with one extra field: <code>restartPolicy: Always</code>. That field changes its behaviour completely:</p>
+  <ul>
+    <li>It starts in its place in the init order, but Kubernetes does <b>not</b> wait for it to exit. It waits only until it has <b>started</b> (or until its startup probe passes), then moves on to the next init container and then the app.</li>
+    <li>It keeps running for the whole life of the pod and is restarted if it crashes, even if the pod's own restart policy is <code>Never</code>.</li>
+    <li>It does not stop a Job from completing: when the main containers finish, native sidecars are stopped.</li>
+    <li>On shutdown it is stopped <b>after</b> the main containers, in reverse order.</li>
+    <li>Unlike other init containers, it may have liveness, readiness and startup probes.</li>
+  </ul>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>native-sidecar.yml</code>: the chapter 4 demo, but the log reader is a native sidecar that is guaranteed to start before the app.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: native-sidecar-test
+spec:
+  volumes:
+    - name: shared-logs
+      emptyDir:
+        sizeLimit: 100Mi
+  initContainers:
+    - name: log-reader
+      image: busybox:1.37
+      restartPolicy: Always            # this makes it a native sidecar
+      command: ["sh", "-c", "touch /var/log/app.log; tail -F /var/log/app.log"]
+      volumeMounts:
+        - name: shared-logs
+          mountPath: /var/log
+      startupProbe:
+        exec:
+          command: ["test", "-f", "/var/log/app.log"]
+        periodSeconds: 1
+  containers:
+    - name: app
+      image: busybox:1.37
+      command: ["sh", "-c", "while true; do echo \"Hello Dosto $(date +%T)\" &gt;&gt; /var/log/app.log; sleep 5; done"]
+      volumeMounts:
+        - name: shared-logs
+          mountPath: /var/log</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>initContainers[].restartPolicy: Always</dt><dd>the only field that turns an init container into a native sidecar. It is valid only on init containers</dd>
+      <dt>tail -F</dt><dd>capital F: follow by file name and retry if the file is replaced (survives log rotation)</dd>
+      <dt>startupProbe</dt><dd>Kubernetes starts the app only after this check succeeds: here, "the log file exists"</dd>
+      <dt>sizeLimit: 100Mi</dt><dd>evict the pod rather than fill the node's disk</dd>
+      <dt>$(date +%T)</dt><dd>adds the time, so you can see new lines arriving; the inner quotes are escaped with <code>\"</code></dd>
+    </dl>
+    <p class="result"><b>Check:</b> <code>kubectl get pod native-sidecar-test</code> shows <code>READY 2/2</code> (native sidecars count). <code>kubectl logs -f native-sidecar-test -c log-reader</code> streams the lines.</p>
+  </div>
+
+  <h3><span class="dot"></span>A Job that finishes with a sidecar</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>job-with-sidecar.yml</code>: the Job's work container writes five rows and exits; the native sidecar is stopped and the Job completes.</p>
+    <div class="code"><pre><code>apiVersion: batch/v1
+kind: Job
+metadata:
+  name: report-job
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      volumes:
+        - name: work
+          emptyDir: {}
+      initContainers:
+        - name: log-shipper
+          image: busybox:1.37
+          restartPolicy: Always
+          command: ["sh", "-c", "touch /work/app.log; tail -F /work/app.log"]
+          volumeMounts:
+            - name: work
+              mountPath: /work
+      containers:
+        - name: report
+          image: busybox:1.37
+          command: ["sh", "-c", "for i in 1 2 3 4 5; do echo row-$i &gt;&gt; /work/app.log; sleep 1; done; echo finished"]
+          volumeMounts:
+            - name: work
+              mountPath: /work</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>batch/v1 · Job</dt><dd>runs pods until a task succeeds</dd><dt>backoffLimit: 2</dt><dd>retry a failed pod at most twice</dd><dt>restartPolicy: Never</dt><dd>pod-level: do not restart the work container. The sidecar's own <code>Always</code> still applies to it</dd><dt>for i in 1 2 3 4 5</dt><dd>the "work": five rows, one per second</dd></dl>
+    <div class="code"><pre><code>$ kubectl apply -f job-with-sidecar.yml
+job.batch/report-job created
+$ kubectl wait --for=condition=complete job/report-job --timeout=60s
+job.batch/report-job condition met
+$ kubectl logs job/report-job -c log-shipper
+row-1
+row-2
+row-3
+row-4
+row-5</code></pre></div>
+    <p class="result"><b>Try the classic way:</b> move <code>log-shipper</code> into <code>containers</code> and the Job never completes, because <code>tail</code> runs forever. Clean up with <code>kubectl delete job report-job; kubectl delete pod native-sidecar-test</code>.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How do you run a sidecar in a Job?" Before 1.29 people used tricks: a shared "done" file the sidecar watched, or the app calling Envoy's <code>/quitquitquit</code>. Today: declare it as a native sidecar, an init container with <code>restartPolicy: Always</code>. Istio can inject its proxy this way too (see chapter 14).</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Service mesh</div><h2>Why a service mesh?</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The problem: many microservices calling each other</li><li>The Zomato and traffic-police pictures from the video</li><li>What a service mesh adds: routing, security, observability</li><li>Control plane vs data plane</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=30943">TrainWithShubham · 8:35:43</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=31051">TrainWithShubham · 8:37:31</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=31134">TrainWithShubham · 8:38:54</a></div>
+
+  <p>A <b>microservice</b> is a small program that does one part of a bigger application. The video's first example is a voting app with a <code>vote</code> service (port 5000), a <code>result</code> service (port 5001) and a <code>worker</code> that counts the votes. They constantly call one another. The second example is a food-delivery app like Zomato: a <b>menu</b> service shows dishes, an <b>order</b> service takes the order, an <b>events</b> service books concert tickets, a <b>delivery</b> service assigns a rider, and the restaurant side receives the order. Dozens of services, all talking.</p>
+  <p>As the number grows, hard questions appear. Which service is calling which? Why is checkout slow? How do I send 10% of users to the new version? Is traffic between services encrypted? Who is allowed to call the payments service? You could write code for all of this in every service, in every language. Or you can let a <b>service mesh</b> do it for every service at once.</p>
+  <div class="story"><p>The video's picture: Hinjewadi in Pune has terrible traffic, cars arriving from every direction at Chhatrapati Chowk. A traffic policeman stands in the middle and decides which car goes where. The cars (your services) do not need to negotiate with each other; the policeman routes them, stops the ones without permission and could count every car. A service mesh is that policeman, but there is a copy of him at every car's door.</p></div>
+
+  <h3><span class="dot"></span>What a mesh gives you</h3>
+  <div class="compare">
+    <div style="--hue:var(--c9)"><h4>Traffic management</h4><p>Load balancing, canary splits (90/10), routing by header, retries, timeouts, circuit breaking, fault injection.</p></div>
+    <div style="--hue:var(--c6)"><h4>Security</h4><p>Automatic <b>mTLS</b>: every call encrypted and both sides identified; policies for who may call whom.</p></div>
+    <div style="--hue:var(--c3)"><h4>Observability</h4><p>Metrics, logs and traces for every request, without changing app code; a live graph of services (Kiali).</p></div>
+  </div>
+
+  <h3><span class="dot"></span>Control plane and data plane</h3>
+  <p>Every mesh has two halves. The <b>data plane</b> is a set of proxies that the real requests pass through. In Istio's classic mode, this is an <b>Envoy</b> proxy injected as a sidecar into every pod. The <b>control plane</b> is the brain: it watches Kubernetes, works out the routing rules, issues certificates and pushes configuration to every proxy. It never touches the requests themselves.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 360" role="img" aria-label="Istio architecture: istiod in the control plane pushes configuration and certificates to Envoy sidecars in three pods; requests flow between the Envoy sidecars over mTLS; proxies send metrics to Prometheus, which Kiali reads">
+      <defs><marker id="sc-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="170" y="16" width="360" height="70" rx="12" class="d-soft"/>
+      <text x="350" y="42" text-anchor="middle" class="d-tb">istiod (control plane)</text>
+      <text x="350" y="64" text-anchor="middle" class="d-ts">service discovery · config (xDS) · certificates (CA)</text>
+      <text x="20" y="50" class="d-th">CONTROL</text>
+      <text x="20" y="176" class="d-th">DATA PLANE</text>
+      <rect x="20" y="190" width="190" height="110" rx="12" class="d-box"/>
+      <text x="36" y="212" class="d-tm">pod productpage</text>
+      <rect x="36" y="222" width="72" height="62" rx="8" class="d-box"/><text x="72" y="258" text-anchor="middle" class="d-t">app</text>
+      <rect x="118" y="222" width="78" height="62" rx="8" class="d-fill"/><text x="157" y="258" text-anchor="middle" class="d-tw">envoy</text>
+      <rect x="255" y="190" width="190" height="110" rx="12" class="d-box"/>
+      <text x="435" y="212" text-anchor="end" class="d-tm">pod reviews-v2</text>
+      <rect x="271" y="222" width="78" height="62" rx="8" class="d-fill"/><text x="310" y="258" text-anchor="middle" class="d-tw">envoy</text>
+      <rect x="359" y="222" width="72" height="62" rx="8" class="d-box"/><text x="395" y="258" text-anchor="middle" class="d-t">app</text>
+      <rect x="490" y="190" width="190" height="110" rx="12" class="d-box"/>
+      <text x="670" y="212" text-anchor="end" class="d-tm">pod ratings</text>
+      <rect x="506" y="222" width="78" height="62" rx="8" class="d-fill"/><text x="545" y="258" text-anchor="middle" class="d-tw">envoy</text>
+      <rect x="594" y="222" width="72" height="62" rx="8" class="d-box"/><text x="630" y="258" text-anchor="middle" class="d-t">app</text>
+      <line x1="196" y1="253" x2="269" y2="253" class="d-hue" marker-end="url(#sc-ar4)"/>
+      <text x="232" y="244" text-anchor="middle" class="d-th">mTLS</text>
+      <line x1="431" y1="253" x2="504" y2="253" class="d-hue" marker-end="url(#sc-ar4)"/>
+      <text x="467" y="244" text-anchor="middle" class="d-th">mTLS</text>
+      <line x1="240" y1="86" x2="157" y2="220" class="d-line d-dash" marker-end="url(#sc-ar4)"/>
+      <line x1="310" y1="86" x2="310" y2="220" class="d-line d-dash" marker-end="url(#sc-ar4)"/>
+      <line x1="440" y1="86" x2="545" y2="220" class="d-line d-dash" marker-end="url(#sc-ar4)"/>
+      <text x="320" y="140" class="d-ts">config + certs</text>
+      <rect x="150" y="318" width="400" height="32" rx="8" class="d-box"/>
+      <text x="350" y="339" text-anchor="middle" class="d-t">metrics from every envoy → Prometheus → Kiali, Grafana</text>
+    </svg>
+    <figcaption>Istio in sidecar mode. Requests go app → local Envoy → remote Envoy → remote app; the Envoys encrypt, route and measure. istiod only configures them (dashed lines).</figcaption>
+  </figure>
+  <p>Istio is the most popular open-source service mesh (others: Linkerd, Cilium service mesh, Consul). Its documentation summarises the benefits as: secure service-to-service communication in a cluster with mTLS encryption, automatic load balancing, fine-grained traffic control, and automatic metrics, logs and traces for all traffic.</p>
+  <div class="note tip"><span class="k">Tip from the video</span><p>Do not start with the theory pages. Search "istio demo" and open the official <b>Getting Started</b> guide: it installs Istio and a sample app in about ten commands, which is exactly what chapters 8–13 walk through.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Install</div><h2>Istio's parts and installing it with istioctl</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A KIND cluster for Istio (and the failure on EC2)</li><li>Downloading Istio and what is in the folder</li><li>Envoy, istiod, and the old Pilot/Citadel/Galley names</li><li>Putting <code>istioctl</code> on your PATH, installing with a profile, checking it</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=31241">TrainWithShubham · 8:40:41</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=31403">TrainWithShubham · 8:43:23</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=31506">TrainWithShubham · 8:45:06</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=31770">TrainWithShubham · 8:49:30</a></div>
+
+  <h3><span class="dot"></span>A cluster to play in</h3>
+  <p>Istio's install page has a <b>platform setup</b> section with separate notes for GKE, EKS, k3d, k3s, MicroK8s, minikube, OpenShift, KIND and others. The video uses <b>KIND</b> (Kubernetes in Docker), which runs each Kubernetes node as a Docker container on your machine.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Create a fresh KIND cluster for Istio, as the platform guide suggests.</p>
+    <div class="code"><pre><code>mkdir istio-practice &amp;&amp; cd istio-practice
+kind create cluster --name istio-testing
+kubectl get nodes</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind create cluster</dt><dd>start a one-node Kubernetes cluster inside Docker</dd><dt>--name istio-testing</dt><dd>the cluster's name; kubectl's context becomes <code>kind-istio-testing</code></dd><dt>get nodes</dt><dd>should list <code>istio-testing-control-plane Ready</code></dd></dl>
+    <p class="result"><b>Needs:</b> Docker running with at least 4 CPUs and 8 GB of memory for Istio plus the demo app. On the video's small EC2 instance, which already ran another KIND cluster, creation failed with <code>could not find a log line that matches "Reached target .*Multi-User System.*"</code>; the presenter switched to his laptop's existing KIND cluster. That error usually means the machine is short of resources or of inotify watches (<code>sudo sysctl fs.<wbr>inotify.<wbr>max_user_watches=524288 fs.<wbr>inotify.<wbr>max_user_instances=512</code>).</p>
+  </div>
+
+  <h3><span class="dot"></span>Download Istio</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Download an Istio release (binary plus samples) and put <code>istioctl</code> on your PATH.</p>
+    <div class="code"><pre><code>curl -L https://istio.io/downloadIstio | ISTIO_VERSION=1.32.1 sh -
+cd istio-1.32.1
+ls
+export PATH=$PWD/bin:$PATH        # this terminal only
+# or, for every terminal:
+sudo mv bin/istioctl /usr/local/bin/
+istioctl version</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>curl -L URL | sh -</dt><dd>download Istio's install script (following redirects with <code>-L</code>) and run it with <code>sh</code>. It downloads and unpacks the release for your OS and CPU into the current folder</dd>
+      <dt>ISTIO_VERSION=1.32.1</dt><dd>pin a version (the video got 1.24.1, the latest then). Leave it out to get the newest release</dd>
+      <dt>ls</dt><dd>shows <code>LICENSE</code>, <code>README.md</code>, <code>bin/</code>, <code>manifests/</code>, <code>manifest.yaml</code>, <code>samples/</code>, <code>tools/</code></dd>
+      <dt>export PATH=$PWD/bin:$PATH</dt><dd>add the <code>bin</code> folder to the list of places the shell looks for programs</dd>
+      <dt>sudo mv ... /usr/local/bin/</dt><dd>what the video does: move the program into a system folder already on the PATH, so <code>istioctl</code> works anywhere, like <code>mkdir</code> or <code>pwd</code>. <code>sudo</code> is needed because that folder belongs to the administrator; the video's first attempt failed with "Permission denied"</dd>
+      <dt>istioctl version</dt><dd>prints the client version (and the control plane's, once installed)</dd>
+    </dl>
+    <p class="result"><b>Result:</b> <code>client version: 1.32.1</code> and <code>no running Istio pods in "istio-system"</code> until you install. If an old Istio is already in the cluster (as on the presenter's laptop), remove it first: <code>istioctl uninstall --purge -y</code> and <code>kubectl delete namespace istio-system</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>What Istio is made of</h3>
+  <p>The video reads the release's <code>README.md</code> (always read a README first). Istio has two pieces:</p>
+  <ul>
+    <li><b>Envoy</b>: a fast proxy written in C++. Istio runs one beside each microservice as a sidecar. It handles traffic coming in (<b>ingress</b>), going out (<b>egress</b>) and between services. Remember for interviews: "Istio uses Envoy as its sidecar proxy."</li>
+    <li><b>istiod</b>: the control plane, one Deployment in the <code>istio-system</code> namespace. It provides service discovery (it learns every service in your app), configuration and certificates. Older Istio versions split it into <b>Pilot</b> (configures the proxies), <b>Citadel</b> (issues certificates) and <b>Galley</b> (validates and distributes configuration). Since Istio 1.5 they are merged into the single <code>istiod</code> binary, but you will still hear the old names.</li>
+  </ul>
+  <p>Add-ons such as <b>Kiali</b> (a dashboard for the mesh), Prometheus, Grafana and Jaeger live in <code>samples/addons</code>. The <code>samples</code> folder has many examples, including OpenTelemetry and the <b>Bookinfo</b> app used next. <code>istioctl</code> ("Istio control") is to Istio what <code>kubectl</code> is to Kubernetes: run it with no arguments to see commands like <code>install</code>, <code>analyze</code>, <code>proxy-status</code> and <code>dashboard</code>.</p>
+
+  <h3><span class="dot"></span>Install with a profile</h3>
+  <p>A <b>profile</b> is a ready-made set of install settings. <code>istioctl profile list</code> shows them: <code>default</code> (production starting point: istiod plus an ingress gateway), <code>demo</code> (everything on, high tracing, for learning), <code>minimal</code> (istiod only), <code>ambient</code> (sidecar-less mode), <code>empty</code>, <code>preview</code>, <code>remote</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Install Istio with the demo profile but without the classic gateways (the Getting Started way: the gateway will be created with the Kubernetes Gateway API instead).</p>
+    <div class="code"><pre><code>istioctl install -f samples/bookinfo/demo-profile-no-gateways.yaml -y
+kubectl get pods -n istio-system</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>istioctl install</dt><dd>render Istio's manifests and apply them to the current cluster</dd><dt>-f FILE</dt><dd>an <code>IstioOperator</code> settings file; this one selects <code>profile: demo</code> and disables the ingress and egress gateways</dd><dt>-y</dt><dd>skip the "Proceed? (y/N)" question</dd></dl>
+    <div class="code"><pre><code>✔ Istio core installed
+✔ Istiod installed
+✔ Installation complete
+
+NAME                      READY   STATUS    RESTARTS   AGE
+istiod-6c8d7b6f9b-8x2kq   1/1     Running   0          40s</code></pre></div>
+    <p class="result"><b>Production:</b> use <code>istioctl install --set profile=default -y</code>, or install with Helm (<code>base</code>, <code>istiod</code> and <code>gateway</code> charts from <code>https:/<wbr>/<wbr>istio-release.<wbr>storage.<wbr>googleapis.<wbr>com/<wbr>charts</code>) so upgrades fit your GitOps flow.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Injection</div><h2>Sidecar injection</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Labelling a namespace so Istio adds Envoy to every new pod</li><li>The "not labeled" message and how to read labels</li><li>How injection works under the hood (a mutating webhook)</li><li>Opting single pods in or out, and manual injection</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=31850">TrainWithShubham · 8:50:50</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=31928">TrainWithShubham · 8:52:08</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=31954">TrainWithShubham · 8:52:34</a></div>
+
+  <p>Istio is a third-party tool. It does nothing to your pods until you allow it. You allow it per namespace with a <b>label</b> (a key=value tag on an object): <code>istio-injection=enabled</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Tell Istio to inject its sidecar into every new pod in the <code>default</code> namespace, then check the label.</p>
+    <div class="code"><pre><code>kubectl label namespace default istio-injection=enabled
+kubectl get namespace -L istio-injection</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>label namespace default</dt><dd>add a label to the namespace called <code>default</code></dd><dt>istio-injection=enabled</dt><dd>the label Istio's webhook looks for</dd><dt>-L istio-injection</dt><dd>show the value of that label as an extra column (<code>--show-labels</code> shows all labels)</dd></dl>
+    <div class="code"><pre><code>namespace/default labeled
+
+NAME                 STATUS   AGE   ISTIO-INJECTION
+default              Active   12d   enabled
+istio-system         Active   3m
+kube-system          Active   12d</code></pre></div>
+    <p class="result"><b>In the video</b> the command printed <code>namespace/default not labeled</code>. That is not an error: the label was already there from an earlier experiment, so nothing changed. To replace an existing value use <code>--overwrite</code>; to remove it, <code>kubectl label namespace default istio-injection-</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>How injection actually happens</h3>
+  <ol class="steps">
+    <li>You (or a Deployment) ask the API server to create a pod in a labelled namespace.</li>
+    <li>Before saving it, the API server calls Istio's <b>mutating admission webhook</b> (<code>istio-sidecar-injector</code>), a hook that may change objects on their way in.</li>
+    <li>istiod adds to the pod spec: an <code>istio-proxy</code> container (Envoy), an <code>istio-init</code> init container that sets up <code>iptables</code> rules so all the pod's traffic goes through Envoy (or the Istio CNI plugin does this instead), and some volumes for certificates.</li>
+    <li>The pod starts with one more container than you wrote. <code>kubectl get pods</code> shows <code>READY 2/2</code> instead of <code>1/1</code>.</li>
+  </ol>
+  <div class="note careful"><span class="k">Existing pods are not changed</span><p>The webhook only sees <em>new</em> pods. After labelling a namespace that already runs apps, restart them: <code>kubectl rollout restart deployment -n default</code>.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>Opt one workload out (or in) with a pod label, regardless of the namespace label.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: legacy-batch
+spec:
+  selector:
+    matchLabels: {app: legacy-batch}
+  template:
+    metadata:
+      labels:
+        app: legacy-batch
+        sidecar.istio.io/inject: "false"   # "true" opts in even without the namespace label
+    spec:
+      containers:
+        - name: worker
+          image: busybox:1.37
+          command: ["sh", "-c", "sleep 3600"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>sidecar.istio.io/inject</dt><dd>pod label read by the webhook. A string, so quote <code>"false"</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>See what the webhook would add, or inject by hand without any label.</p>
+    <div class="code"><pre><code>istioctl kube-inject -f app.yaml | less          # print the injected YAML
+istioctl kube-inject -f app.yaml | kubectl apply -f -
+istioctl analyze -n default                        # warns about missing injection and other mistakes</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kube-inject</dt><dd>add the sidecar to the YAML yourself; the output goes to <code>kubectl apply -f -</code> (<code>-</code> = read from the pipe)</dd><dt>istioctl analyze</dt><dd>checks your cluster for Istio configuration problems, e.g. <code>Info [IST0102] The namespace is not enabled for Istio injection</code></dd></dl>
+  </div>
+  <h3><span class="dot"></span>Install the Gateway API CRDs</h3>
+  <p>The next step in the guide installs the <b>Kubernetes Gateway API</b> CRDs. A <b>CRD</b> (custom resource definition) teaches Kubernetes a new object type it does not know by default, as covered in the previous lesson. Gateway API adds <code>Gateway</code> and <code>HTTPRoute</code> objects, the modern, vendor-neutral way to describe ingress and routing. Many clusters do not ship them, so install them if missing:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Install the Gateway API CRDs only if they are not already there.</p>
+    <div class="code"><pre><code>kubectl get crd gateways.gateway.networking.k8s.io &amp;&gt; /dev/null || \
+  { kubectl kustomize "github.com/kubernetes-sigs/gateway-api/config/crd?ref=v1.6.1" | kubectl apply -f -; }
+kubectl get crd | grep gateway.networking.k8s.io</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get crd NAME &amp;&gt; /dev/null</dt><dd>check whether the CRD exists, hiding all output</dd><dt>||</dt><dd>run the right side only if the left side failed (CRD missing)</dd><dt>kubectl kustomize URL</dt><dd>build the CRD manifests straight from the Gateway API Git repository at tag <code>v1.6.1</code> (the video used v1.2.0 with Istio 1.24)</dd><dt>| kubectl apply -f -</dt><dd>apply what was built</dd></dl>
+    <p class="result"><b>Output:</b> <code>customresourcedefinition.<wbr>apiextensions.<wbr>k8s.<wbr>io/<wbr>gateways.<wbr>gateway.<wbr>networking.<wbr>k8s.<wbr>io created</code>, plus <code>gatewayclasses</code>, <code>httproutes</code>, <code>grpcroutes</code>, <code>referencegrants</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Demo app</div><h2>Bookinfo behind a gateway</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The four Bookinfo microservices in four languages</li><li>Deploying them and checking the sidecars</li><li>Opening one service with port-forward, and why that does not scale</li><li>Creating a Gateway, making it ClusterIP, and reaching <code>/productpage</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=32030">TrainWithShubham · 8:53:50</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=32109">TrainWithShubham · 8:55:09</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=32243">TrainWithShubham · 8:57:23</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=32375">TrainWithShubham · 8:59:35</a></div>
+
+  <p><b>Bookinfo</b> is Istio's sample application: a page that shows a book, "The Comedy of Errors", with its details and reviews. It is four microservices written in four languages, which is the point: Istio works without touching app code.</p>
+  <div class="lstack">
+    <div class="layer" style="--hue:var(--c3)"><span class="ln">1</span><span class="lt"><b>productpage</b><span>Python. The web page; calls details and reviews</span></span><em>:9080</em></div>
+    <div class="layer" style="--hue:var(--c9)"><span class="ln">2</span><span class="lt"><b>details</b><span>Ruby (on Rails). Book information: ISBN, pages, publisher</span></span><em>:9080</em></div>
+    <div class="layer" style="--hue:var(--c6)"><span class="ln">3</span><span class="lt"><b>reviews v1 · v2 · v3</b><span>Java. v1 shows no stars, v2 black stars, v3 red stars; v2 and v3 call ratings</span></span><em>:9080</em></div>
+    <div class="layer" style="--hue:var(--c1)"><span class="ln">4</span><span class="lt"><b>ratings</b><span>Node.js. Star ratings for a review</span></span><em>:9080</em></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Deploy Bookinfo into the labelled <code>default</code> namespace and check every pod got a sidecar.</p>
+    <div class="code"><pre><code>kubectl apply -f samples/bookinfo/platform/kube/bookinfo.yaml
+kubectl get services
+kubectl get pods</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>bookinfo.yaml</dt><dd>one file with a Service, ServiceAccount and Deployment for each microservice. The video applied the same file from its raw GitHub URL (<code>https:/<wbr>/<wbr>raw.<wbr>githubusercontent.<wbr>com/<wbr>istio/<wbr>istio/<wbr>release-1.32/<wbr>samples/<wbr>bookinfo/<wbr>platform/<wbr>kube/<wbr>bookinfo.<wbr>yaml</code>)</dd></dl>
+    <div class="code"><pre><code>service/details created
+serviceaccount/bookinfo-details created
+deployment.apps/details-v1 created
+service/ratings created
+serviceaccount/bookinfo-ratings created
+deployment.apps/ratings-v1 created
+service/reviews created
+serviceaccount/bookinfo-reviews created
+deployment.apps/reviews-v1 created
+deployment.apps/reviews-v2 created
+deployment.apps/reviews-v3 created
+service/productpage created
+serviceaccount/bookinfo-productpage created
+deployment.apps/productpage-v1 created
+
+NAME                              READY   STATUS    RESTARTS   AGE
+details-v1-6cd699df8c-4lnhw       2/2     Running   0          60s
+productpage-v1-5d9b7f8c4d-kq2jx   2/2     Running   0          60s
+ratings-v1-6d8c4b9b7c-zp5vt       2/2     Running   0          60s
+reviews-v1-7c9d8b6f5d-9wxhl       2/2     Running   0          60s
+reviews-v2-6f8c7d9b4b-mz7tn       2/2     Running   0          60s
+reviews-v3-5b9c8d7f6c-q8rdp       2/2     Running   0          60s</code></pre></div>
+    <p class="result"><b>2/2 is the proof of injection:</b> your container plus <code>istio-proxy</code>. If you see <code>1/1</code>, the namespace was not labelled when the pods were created.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Prove the app works inside the cluster: ask productpage for its page from inside the ratings pod.</p>
+    <div class="code"><pre><code>kubectl exec "$(kubectl get pod -l app=ratings -o jsonpath='{.items[0].metadata.name}')" \
+  -c ratings -- curl -sS productpage:9080/productpage | grep -o "&lt;title&gt;.*&lt;/title&gt;"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>$(kubectl get pod -l app=ratings -o jsonpath=...)</dt><dd>find the name of the first pod with label <code>app=ratings</code></dd><dt>exec ... -c ratings --</dt><dd>run a command inside that pod's <code>ratings</code> container</dd><dt>curl -sS productpage:9080/productpage</dt><dd>fetch the page via the <code>productpage</code> Service name; <code>-sS</code> = silent but show errors</dd><dt>grep -o "&lt;title&gt;.*&lt;/title&gt;"</dt><dd>print only the HTML title</dd></dl>
+    <p class="result"><b>Output:</b> <code>&lt;title&gt;Simple Bookstore App&lt;/title&gt;</code></p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>The one-service-at-a-time way: forward a local port to the productpage Service.</p>
+    <div class="code"><pre><code>kubectl port-forward svc/productpage 9080:9080
+# open http://localhost:9080 in a browser</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>port-forward svc/productpage</dt><dd>tunnel from your machine into the Service, through the API server</dd><dt>9080:9080</dt><dd>LOCAL_PORT:SERVICE_PORT</dd></dl>
+    <p class="result"><b>What you see:</b> "This is a sample bookstore application consisting of three services as shown below" with links. It works, but as the video says: with 50 microservices you cannot port-forward 50 times and juggle 50 URLs. You want <b>one entry point</b> that routes to the right service. That is a gateway.</p>
+  </div>
+
+  <h3><span class="dot"></span>One front door: the Gateway</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>samples/<wbr>bookinfo/<wbr>gateway-api/<wbr>bookinfo-gateway.<wbr>yaml</code> (as shipped with Istio): a Gateway listening on port 80 and a route that sends Bookinfo's paths to productpage.</p>
+    <div class="code"><pre><code>apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: bookinfo-gateway
+spec:
+  gatewayClassName: istio
+  listeners:
+  - name: http
+    port: 80
+    protocol: HTTP
+    allowedRoutes:
+      namespaces:
+        from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: bookinfo
+spec:
+  parentRefs:
+  - name: bookinfo-gateway
+  rules:
+  - matches:
+    - path:
+        type: Exact
+        value: /productpage
+    - path:
+        type: PathPrefix
+        value: /static
+    - path:
+        type: Exact
+        value: /login
+    - path:
+        type: Exact
+        value: /logout
+    - path:
+        type: PathPrefix
+        value: /api/v1/products
+    backendRefs:
+    - name: productpage
+      port: 9080</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>kind: Gateway</dt><dd>asks for a load balancer / proxy. Istio sees <code>gatewayClassName: istio</code> and creates an Envoy Deployment plus a Service called <code>bookinfo-gateway-istio</code></dd>
+      <dt>listeners</dt><dd>what the gateway accepts: plain HTTP on port 80</dd>
+      <dt>allowedRoutes.namespaces.from: Same</dt><dd>only routes from this namespace may attach</dd>
+      <dt>kind: HTTPRoute</dt><dd>routing rules that attach to the gateway through <code>parentRefs</code></dd>
+      <dt>matches</dt><dd>a request matching any of these paths uses this rule. <code>Exact</code> = the whole path; <code>PathPrefix</code> = anything starting with it</dd>
+      <dt>backendRefs</dt><dd>where matching requests go: the <code>productpage</code> Service, port 9080</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Create the gateway, make its Service internal-only, and reach it with one port-forward.</p>
+    <div class="code"><pre><code>kubectl apply -f samples/bookinfo/gateway-api/bookinfo-gateway.yaml
+kubectl annotate gateway bookinfo-gateway networking.istio.io/service-type=ClusterIP --namespace=default
+kubectl get gateway
+kubectl port-forward svc/bookinfo-gateway-istio 8080:80 &amp;
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8080/productpage</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>annotate ... service-type=ClusterIP</dt><dd>by default Istio gives the gateway a <code>LoadBalancer</code> Service; KIND has no cloud load balancer, so it would stay <code>&lt;pending&gt;</code>. This annotation makes it a ClusterIP (cluster-internal) Service</dd>
+      <dt>get gateway</dt><dd>shows the gateway's address and whether it is <code>PROGRAMMED</code></dd>
+      <dt>port-forward ... 8080:80 &amp;</dt><dd>tunnel local port 8080 to the gateway's port 80. The trailing <code>&amp;</code> runs it in the background so the terminal stays free (the video does this before Kiali); stop it later with <code>kill %1</code></dd>
+      <dt>curl -w "%{http_code}"</dt><dd>print only the HTTP status code</dd>
+    </dl>
+    <div class="code"><pre><code>NAME               CLASS   ADDRESS                                            PROGRAMMED   AGE
+bookinfo-gateway   istio   bookinfo-gateway-istio.default.svc.cluster.local   True         20s
+Forwarding from 127.0.0.1:8080 -&gt; 80
+200</code></pre></div>
+    <p class="result"><b>In the browser:</b> <code>http://localhost:8080/</code> gives <b>404</b>, because the route only matches the paths listed. <code>http:/<wbr>/<wbr>localhost:<wbr>8080/<wbr>productpage</code> shows "The Comedy of Errors" with Book Details and Book Reviews. Refresh a few times: the stars change (none, black, red) as requests land on reviews v1, v2 and v3.</p>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Request path: browser to localhost:8080, port-forward to the bookinfo-gateway-istio Envoy, then productpage, which calls details and one of reviews v1, v2 or v3; reviews v2 and v3 call ratings">
+      <defs><marker id="sc-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="16" y="130" width="110" height="60" rx="10" class="d-box"/>
+      <text x="71" y="156" text-anchor="middle" class="d-tb">browser</text>
+      <text x="71" y="176" text-anchor="middle" class="d-tm">:8080</text>
+      <line x1="126" y1="160" x2="156" y2="160" class="d-line" marker-end="url(#sc-ar5)"/>
+      <rect x="160" y="120" width="130" height="80" rx="10" class="d-fill"/>
+      <text x="225" y="148" text-anchor="middle" class="d-tw">gateway</text>
+      <text x="225" y="166" text-anchor="middle" class="d-tw">Envoy</text>
+      <text x="225" y="186" text-anchor="middle" class="d-tw">:80</text>
+      <text x="225" y="222" text-anchor="middle" class="d-ts">HTTPRoute</text>
+      <line x1="290" y1="160" x2="320" y2="160" class="d-hue" marker-end="url(#sc-ar5)"/>
+      <rect x="324" y="125" width="120" height="70" rx="10" class="d-soft"/>
+      <text x="384" y="154" text-anchor="middle" class="d-tb">productpage</text>
+      <text x="384" y="176" text-anchor="middle" class="d-tm">python</text>
+      <rect x="490" y="24" width="120" height="56" rx="10" class="d-soft"/>
+      <text x="550" y="48" text-anchor="middle" class="d-tb">details</text>
+      <text x="550" y="68" text-anchor="middle" class="d-tm">ruby</text>
+      <rect x="490" y="110" width="120" height="44" rx="10" class="d-soft"/><text x="550" y="138" text-anchor="middle" class="d-t">reviews v1</text>
+      <rect x="490" y="164" width="120" height="44" rx="10" class="d-soft"/><text x="550" y="192" text-anchor="middle" class="d-t">reviews v2</text>
+      <rect x="490" y="218" width="120" height="44" rx="10" class="d-soft"/><text x="550" y="246" text-anchor="middle" class="d-t">reviews v3</text>
+      <text x="550" y="282" text-anchor="middle" class="d-tm">java</text>
+      <line x1="444" y1="150" x2="488" y2="60" class="d-hue" marker-end="url(#sc-ar5)"/>
+      <line x1="444" y1="160" x2="488" y2="134" class="d-hue" marker-end="url(#sc-ar5)"/>
+      <line x1="444" y1="166" x2="488" y2="186" class="d-hue" marker-end="url(#sc-ar5)"/>
+      <line x1="444" y1="172" x2="488" y2="238" class="d-hue" marker-end="url(#sc-ar5)"/>
+      <rect x="630" y="190" width="60" height="56" rx="10" class="d-soft"/>
+      <text x="660" y="214" text-anchor="middle" class="d-tb">ratings</text>
+      <text x="660" y="234" text-anchor="middle" class="d-tm">node</text>
+      <line x1="610" y1="186" x2="628" y2="206" class="d-hue" marker-end="url(#sc-ar5)"/>
+      <line x1="610" y1="240" x2="628" y2="228" class="d-hue" marker-end="url(#sc-ar5)"/>
+      <text x="24" y="300" class="d-ts">every box also has an Envoy sidecar; each arrow is Envoy → Envoy over mTLS</text>
+    </svg>
+    <figcaption>One request to <code>/productpage</code> fans out to three services. Without the mesh you cannot see this chain; Kiali (chapter 13) draws it for you.</figcaption>
+  </figure>
+  <div class="note tip"><span class="k">From the video</span><p>Open the browser's developer tools (Inspect → Network) and refresh: you see only the requests from your browser to the gateway. The calls from productpage to details, reviews and ratings happen inside the cluster and stay invisible, which is exactly why you want a mesh dashboard.</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Traffic management</div><h2>Traffic splitting and routing</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>DestinationRule: naming the versions (subsets)</li><li>VirtualService: weighted splits, header-based routing, retries, timeouts</li><li>A canary rollout from 0% to 100%</li><li>The same split with Gateway API HTTPRoute</li></ul></div>
+
+  <p>The video stops at the gateway and Kiali. Traffic control is the reason most teams adopt Istio, so this chapter adds it, using the same Bookinfo app and the official Istio tasks. Right now the <code>reviews</code> Service sends requests to v1, v2 and v3 in turn, because a Service balances across all pods with matching labels. Istio lets you decide exactly who gets which version.</p>
+  <div class="story"><p>A restaurant testing a new recipe does not change every plate at once. It serves the new dish to one table in five and watches their faces. A DestinationRule names the two recipes; a VirtualService is the head waiter's instruction: "four plates of the old one for every one of the new".</p></div>
+
+  <h3><span class="dot"></span>Step 1: name the versions with a DestinationRule</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>reviews-destinationrule.yaml</code>: define subsets v1, v2, v3 of the <code>reviews</code> service by their <code>version</code> label.</p>
+    <div class="code"><pre><code>apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: reviews
+spec:
+  host: reviews
+  trafficPolicy:
+    loadBalancer:
+      simple: LEAST_REQUEST
+  subsets:
+  - name: v1
+    labels:
+      version: v1
+  - name: v2
+    labels:
+      version: v2
+  - name: v3
+    labels:
+      version: v3</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>networking.istio.io/v1</dt><dd>Istio's networking API (v1 since Istio 1.22; older posts use <code>v1beta1</code> or <code>v1alpha3</code>, which still work)</dd>
+      <dt>host: reviews</dt><dd>the Kubernetes Service this rule applies to (short name; resolved in the same namespace)</dd>
+      <dt>trafficPolicy.loadBalancer</dt><dd>how Envoy picks a pod: <code>LEAST_REQUEST</code>, <code>ROUND_ROBIN</code>, <code>RANDOM</code>. Optional</dd>
+      <dt>subsets</dt><dd>named groups of pods. <code>v1</code> = the pods of <code>reviews</code> that carry label <code>version: v1</code> (Bookinfo's Deployments set it)</dd>
+    </dl>
+  </div>
+
+  <h3><span class="dot"></span>Step 2: split the traffic with a VirtualService</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>reviews-canary.yaml</code>: send 80% of calls to v1 and 20% to v3.</p>
+    <div class="code"><pre><code>apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: reviews
+spec:
+  hosts:
+  - reviews
+  http:
+  - route:
+    - destination:
+        host: reviews
+        subset: v1
+      weight: 80
+    - destination:
+        host: reviews
+        subset: v3
+      weight: 20
+    timeout: 3s
+    retries:
+      attempts: 2
+      perTryTimeout: 1s
+      retryOn: 5xx,connect-failure,reset</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>kind: VirtualService</dt><dd>routing rules applied by the caller's Envoy whenever it sends a request to the hosts listed</dd>
+      <dt>hosts: [reviews]</dt><dd>which destination name these rules cover</dd>
+      <dt>http[].route</dt><dd>a list of destinations; the weights must add up to 100</dd>
+      <dt>subset: v1</dt><dd>refers to a subset defined in the DestinationRule. A subset name with no DestinationRule gives 503 errors</dd>
+      <dt>timeout: 3s</dt><dd>fail the request if the whole thing takes longer than 3 seconds</dd>
+      <dt>retries</dt><dd>retry up to 2 times, each try limited to 1 s, on 5xx errors, failed connections or resets. Only safe for idempotent requests</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Apply both rules and count which version answers 100 requests.</p>
+    <div class="code"><pre><code>kubectl apply -f reviews-destinationrule.yaml -f reviews-canary.yaml
+for i in $(seq 1 100); do
+  curl -s http://localhost:8080/productpage | grep -o 'color="red"' | head -1
+done | sort | uniq -c</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-f A -f B</dt><dd>apply several files in one command</dd><dt>for i in $(seq 1 100)</dt><dd>repeat 100 times</dd><dt>grep -o 'color="red"' | head -1</dt><dd>v3 draws red stars; print the marker once per page if present</dd><dt>sort | uniq -c</dt><dd>count the lines</dd></dl>
+    <p class="result"><b>Expected:</b> about <code>20 color="red"</code> (the other 80 pages, from v1, print nothing). The split is random per request, so expect 15–25.</p>
+  </div>
+  <figure class="figure">
+    <svg viewBox="0 0 680 260" role="img" aria-label="The productpage Envoy reads the VirtualService for reviews and sends 80 percent to subset v1 and 20 percent to subset v3; the DestinationRule maps subsets to pods by the version label">
+      <defs><marker id="sc-ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="16" y="96" width="150" height="70" rx="10" class="d-box"/>
+      <text x="91" y="124" text-anchor="middle" class="d-tb">productpage</text>
+      <text x="91" y="146" text-anchor="middle" class="d-tm">its Envoy decides</text>
+      <rect x="210" y="86" width="190" height="90" rx="10" class="d-soft"/>
+      <text x="305" y="112" text-anchor="middle" class="d-tb">VirtualService reviews</text>
+      <text x="305" y="136" text-anchor="middle" class="d-tm">v1: weight 80</text>
+      <text x="305" y="156" text-anchor="middle" class="d-tm">v3: weight 20</text>
+      <line x1="166" y1="131" x2="206" y2="131" class="d-line" marker-end="url(#sc-ar6)"/>
+      <rect x="470" y="30" width="190" height="70" rx="10" class="d-soft"/>
+      <text x="565" y="58" text-anchor="middle" class="d-tb">subset v1</text>
+      <text x="565" y="80" text-anchor="middle" class="d-tm">pods version=v1</text>
+      <rect x="470" y="162" width="190" height="70" rx="10" class="d-soft"/>
+      <text x="565" y="190" text-anchor="middle" class="d-tb">subset v3</text>
+      <text x="565" y="212" text-anchor="middle" class="d-tm">pods version=v3</text>
+      <line x1="400" y1="110" x2="466" y2="70" class="d-hue" marker-end="url(#sc-ar6)"/>
+      <text x="430" y="74" text-anchor="middle" class="d-th">80%</text>
+      <line x1="400" y1="152" x2="466" y2="192" class="d-hue" marker-end="url(#sc-ar6)"/>
+      <text x="430" y="198" text-anchor="middle" class="d-th">20%</text>
+      <text x="210" y="214" class="d-ts">DestinationRule reviews defines what</text>
+      <text x="210" y="232" class="d-ts">"v1" and "v3" mean (label selectors)</text>
+    </svg>
+    <figcaption>The split happens in the <em>caller's</em> Envoy, not in a central load balancer. VirtualService = where to send; DestinationRule = what the named destinations are and how to treat them.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Route by user (header) instead of percentage</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>reviews-jason.yaml</code>: the user "jason" sees v2; everyone else stays on v1. Bookinfo's productpage forwards the logged-in user in the <code>end-user</code> header.</p>
+    <div class="code"><pre><code>apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: reviews
+spec:
+  hosts:
+  - reviews
+  http:
+  - match:
+    - headers:
+        end-user:
+          exact: jason
+    route:
+    - destination:
+        host: reviews
+        subset: v2
+  - route:
+    - destination:
+        host: reviews
+        subset: v1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>http[0].match.headers</dt><dd>rules are checked top to bottom; the first that matches wins</dd><dt>exact: jason</dt><dd>also <code>prefix:</code> and <code>regex:</code></dd><dt>last route without match</dt><dd>the default for everyone else. Always end with one</dd></dl>
+    <p class="result"><b>Try it:</b> <code>kubectl apply -f reviews-jason.yaml</code> (it replaces the canary rule, same name), click "Sign in" on productpage as <code>jason</code> (any password): black stars. Sign out: no stars.</p>
+  </div>
+
+  <h3><span class="dot"></span>A canary rollout, step by step</h3>
+  <ol class="steps">
+    <li>Deploy v3 next to v1 (new Deployment, label <code>version: v3</code>). Route 100% to v1.</li>
+    <li>Change the weights to 95/5. Watch the error rate and latency of v3 in Kiali or Grafana.</li>
+    <li>Go 75/25, then 50/50, then 0/100 if all is well. Roll back by setting v1 back to 100: no redeploy needed.</li>
+    <li>Delete the v1 Deployment and simplify the VirtualService.</li>
+  </ol>
+  <p>Tools like <b>Argo Rollouts</b> and <b>Flagger</b> automate these steps by editing the VirtualService weights for you and rolling back on bad metrics (see the Deployment strategies lesson).</p>
+
+  <h3><span class="dot"></span>The same split with Gateway API</h3>
+  <p>Istio also accepts the vendor-neutral Gateway API for traffic inside the mesh. You attach an HTTPRoute to the Service and point at one Service per version.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span>First <code>kubectl apply -f samples/<wbr>bookinfo/<wbr>platform/<wbr>kube/<wbr>bookinfo-versions.<wbr>yaml</code> (creates Services <code>reviews-v1</code>, <code>reviews-v2</code>, <code>reviews-v3</code>), then apply this <code>reviews-route.yaml</code>.</p>
+    <div class="code"><pre><code>apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: reviews
+spec:
+  parentRefs:
+  - group: ""
+    kind: Service
+    name: reviews
+    port: 9080
+  rules:
+  - backendRefs:
+    - name: reviews-v1
+      port: 9080
+      weight: 80
+    - name: reviews-v3
+      port: 9080
+      weight: 20</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>parentRefs kind: Service</dt><dd>attach the route to traffic going <em>to</em> the <code>reviews</code> Service (the "mesh" use of Gateway API, called GAMMA)</dd><dt>group: ""</dt><dd>the core API group, where Service lives</dd><dt>backendRefs + weight</dt><dd>one Service per version; weights are relative</dd></dl>
+    <p class="result"><b>Pick one style per service.</b> Do not mix a VirtualService and an HTTPRoute for the same host. Remove the Istio rules first: <code>kubectl delete virtualservice reviews; kubectl delete destinationrule reviews</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Security</div><h2>mTLS and authorization</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What mutual TLS is and how Istio does it without code changes</li><li>PERMISSIVE vs STRICT mode, and a test that proves it</li><li>AuthorizationPolicy: only productpage may call reviews</li></ul></div>
+
+  <p><b>TLS</b> is the encryption behind <code>https://</code>: the server proves who it is with a certificate, and the traffic is encrypted. In <b>mutual TLS (mTLS)</b> <em>both</em> sides show a certificate, so the server also knows exactly which service is calling. Istio does this for you: istiod acts as a certificate authority, gives each workload a short-lived certificate tied to its ServiceAccount (an identity like <code>spiffe:/<wbr>/<wbr>cluster.<wbr>local/<wbr>ns/<wbr>default/<wbr>sa/<wbr>bookinfo-productpage</code>), rotates it automatically, and the Envoys perform the handshake. Your apps keep speaking plain HTTP to their local Envoy.</p>
+  <div class="story"><p>In an office building, plain HTTP is shouting across the open floor. TLS is a sealed envelope. mTLS is a sealed envelope handed over only after <em>both</em> people have shown their staff badge at the door, so the receiver also knows which department sent it.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 680 270" role="img" aria-label="istiod issues certificates to Envoy sidecars; productpage's Envoy and reviews' Envoy perform mutual TLS; a plaintext client from a namespace without sidecars is rejected under STRICT mode">
+      <defs><marker id="sc-ar7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="250" y="14" width="180" height="50" rx="10" class="d-soft"/>
+      <text x="340" y="36" text-anchor="middle" class="d-tb">istiod CA</text>
+      <text x="340" y="54" text-anchor="middle" class="d-ts">signs workload certificates</text>
+      <rect x="20" y="104" width="250" height="70" rx="10" class="d-box"/>
+      <text x="36" y="128" class="d-tm">productpage pod</text>
+      <rect x="36" y="136" width="80" height="30" rx="6" class="d-box"/><text x="76" y="156" text-anchor="middle" class="d-ts">app</text>
+      <rect x="170" y="136" width="86" height="30" rx="6" class="d-fill"/><text x="213" y="156" text-anchor="middle" class="d-tw">envoy</text>
+      <line x1="116" y1="151" x2="168" y2="151" class="d-line" marker-end="url(#sc-ar7)"/>
+      <text x="142" y="190" text-anchor="middle" class="d-ts">plain HTTP</text>
+      <rect x="410" y="104" width="250" height="70" rx="10" class="d-box"/>
+      <text x="644" y="128" text-anchor="end" class="d-tm">reviews pod</text>
+      <rect x="426" y="136" width="86" height="30" rx="6" class="d-fill"/><text x="469" y="156" text-anchor="middle" class="d-tw">envoy</text>
+      <rect x="566" y="136" width="80" height="30" rx="6" class="d-box"/><text x="606" y="156" text-anchor="middle" class="d-ts">app</text>
+      <line x1="512" y1="151" x2="564" y2="151" class="d-line" marker-end="url(#sc-ar7)"/>
+      <line x1="256" y1="151" x2="424" y2="151" class="d-good" marker-end="url(#sc-ar7)"/>
+      <text x="320" y="190" text-anchor="middle" class="d-th">mTLS · both certs checked</text>
+      <line x1="300" y1="64" x2="225" y2="134" class="d-line d-dash" marker-end="url(#sc-ar7)"/>
+      <line x1="380" y1="64" x2="460" y2="134" class="d-line d-dash" marker-end="url(#sc-ar7)"/>
+      <rect x="20" y="210" width="250" height="44" rx="10" class="d-bad d-dash"/>
+      <text x="36" y="237" class="d-t">curl pod in "legacy" ns (no sidecar)</text>
+      <line x1="270" y1="232" x2="498" y2="178" class="d-bad" marker-end="url(#sc-ar7)"/>
+      <text x="470" y="232" class="d-t">STRICT: connection reset</text>
+    </svg>
+    <figcaption>Certificates come from istiod (dashed). Envoy to Envoy is encrypted and both identities are verified. In STRICT mode a client without a sidecar cannot speak mTLS, so its plain-text request is refused.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>PERMISSIVE and STRICT</h3>
+  <p>Out of the box Istio uses <b>PERMISSIVE</b> mode: sidecar-to-sidecar traffic is already mTLS ("auto mTLS"), but a workload also accepts plain text, so apps without sidecars can still call in. That makes adoption gradual. Once everything has a sidecar, switch to <b>STRICT</b>: only mTLS is accepted.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Set up a test client <em>outside</em> the mesh and check it can reach productpage (PERMISSIVE).</p>
+    <div class="code"><pre><code>kubectl create namespace legacy
+kubectl run curl -n legacy --image=curlimages/curl:8.11.1 --restart=Never --command -- sleep 3600
+kubectl exec -n legacy curl -- curl -sS -o /dev/null -w "%{http_code}\n" http://productpage.default:9080/productpage</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>namespace legacy</dt><dd>not labelled, so its pods get no sidecar</dd><dt>--restart=Never --command -- sleep 3600</dt><dd>a plain pod that just waits an hour so we can exec into it</dd><dt>productpage.default</dt><dd>Service name plus namespace, needed from another namespace</dd></dl>
+    <p class="result"><b>Output:</b> <code>200</code>: plain text is still accepted.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>mtls-strict.yaml</code>: require mTLS for every workload in the mesh.</p>
+    <div class="code"><pre><code>apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: istio-system
+spec:
+  mtls:
+    mode: STRICT</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: PeerAuthentication</dt><dd>says what kind of traffic a workload accepts</dd><dt>namespace: istio-system</dt><dd>the root namespace: a policy here applies to the whole mesh. Put it in <code>default</code> to cover only that namespace, or add a <code>selector</code> for one workload</dd><dt>mode</dt><dd><code>STRICT</code> (mTLS only), <code>PERMISSIVE</code> (both), <code>DISABLE</code></dd></dl>
+    <div class="code"><pre><code>$ kubectl apply -f mtls-strict.yaml
+peerauthentication.security.istio.io/default created
+$ kubectl exec -n legacy curl -- curl -sS -o /dev/null -w "%{http_code}\n" http://productpage.default:9080/productpage
+curl: (56) Recv failure: Connection reset by peer
+command terminated with exit code 56</code></pre></div>
+    <p class="result"><b>The browser still works</b>, because the gateway has its own Envoy and talks mTLS to productpage. In Kiali, turn on Display → Security to see a padlock on every edge.</p>
+  </div>
+
+  <h3><span class="dot"></span>Who may call whom: AuthorizationPolicy</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>reviews-authz.yaml</code>: only the productpage identity may send GET requests to reviews; everything else is denied.</p>
+    <div class="code"><pre><code>apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: reviews-allow-productpage
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      app: reviews
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: ["cluster.local/ns/default/sa/bookinfo-productpage"]
+    to:
+    - operation:
+        methods: ["GET"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>selector.matchLabels</dt><dd>the workloads this policy protects: pods labelled <code>app: reviews</code></dd><dt>action: ALLOW</dt><dd>once any ALLOW policy selects a workload, requests that match no ALLOW rule are denied</dd><dt>principals</dt><dd>the caller's mTLS identity: trust domain / namespace / ServiceAccount. Needs mTLS to be in use</dd><dt>operation.methods</dt><dd>also <code>paths</code>, <code>ports</code></dd></dl>
+    <p class="result"><b>Test:</b> from the ratings pod, <code>kubectl exec deploy/ratings-v1 -c ratings -- curl -s -o /dev/null -w "%{http_code}\n" reviews:9080/reviews/0</code> now returns <code>403</code> (RBAC: access denied); productpage keeps working. Clean up: <code>kubectl delete -f reviews-authz.yaml -f mtls-strict.yaml; kubectl delete ns legacy</code>.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How is Istio mTLS different from a NetworkPolicy?" A NetworkPolicy filters by IP and port at layer 3/4 and is enforced by the CNI plugin. Istio checks cryptographic identity (who you are, not where you are) and can filter by HTTP method and path at layer 7. Many teams use both: defence in depth.</p></div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">Observability</div><h2>Seeing the mesh with Kiali</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Generating traffic so there is something to see</li><li>Installing the add-ons and opening Kiali</li><li>Reading the traffic graph: shapes, arrows, replay</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=32430">TrainWithShubham · 9:00:30</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=32509">TrainWithShubham · 9:01:49</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=32588">TrainWithShubham · 9:03:08</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=32695">TrainWithShubham · 9:04:55</a></div>
+
+  <p>The page loaded fine, but which service was routed where? Where did the reviews come from? You cannot tell from the browser. <b>Kiali</b> is a dashboard for Istio that draws a live graph of your services from the metrics every Envoy reports: who called whom, how often, how fast, and how many errors.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Install the add-ons (Prometheus, Grafana, Jaeger, Kiali, Loki) and wait for Kiali to be ready.</p>
+    <div class="code"><pre><code>kubectl apply -f samples/addons
+kubectl rollout status deployment/kiali -n istio-system</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-f samples/addons</dt><dd>apply every YAML file in the folder. Kiali needs Prometheus for its numbers, so install the folder, not only <code>kiali.yaml</code></dd><dt>rollout status</dt><dd>wait until the Deployment's pods are ready</dd></dl>
+    <p class="result"><b>Output:</b> <code>deployment "kiali" successfully rolled out</code>. If the apply prints errors about Kiali CRDs on the first run, run the same command again.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Send 100 requests through the gateway so the graph has data, then open Kiali.</p>
+    <div class="code"><pre><code>for i in $(seq 1 100); do curl -s -o /dev/null "http://localhost:8080/productpage"; done
+istioctl dashboard kiali</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>seq 1 100</dt><dd>the numbers 1 to 100; the loop body runs once for each</dd><dt>-s -o /dev/null</dt><dd>silent, throw the page away: we only want the traffic</dd><dt>istioctl dashboard kiali</dt><dd>port-forwards Kiali (port 20001) and opens <code>http://localhost:20001/kiali</code> in your browser</dd></dl>
+    <p class="result"><b>Keep the loop going</b> in another terminal (<code>while true; do curl -s -o /dev/null http:/<wbr>/<wbr>localhost:<wbr>8080/<wbr>productpage; sleep 0.5; done</code>) so the graph stays lively.</p>
+  </div>
+
+  <h3><span class="dot"></span>A tour of Kiali</h3>
+  <ol class="steps">
+    <li><b>Applications</b> (left menu): lists <code>details</code>, <code>productpage</code>, <code>ratings</code>, <code>reviews</code> in namespace <code>default</code>, each with health. Click one for its inbound and outbound traffic.</li>
+    <li><b>Traffic Graph</b>: choose namespace <code>default</code>. At first it may be empty: choose a time range such as "Last 5m" and make sure traffic was sent within it.</li>
+    <li>Pick the <b>Versioned app graph</b> from the graph type menu. You now see the gateway → productpage → details, and productpage → reviews (v1, v2, v3) → ratings (only from v2 and v3).</li>
+    <li>Open <b>Display</b> to add traffic distribution (percent on each edge), response time, and the security padlocks.</li>
+    <li>Open the <b>Legend</b> (bottom left) to decode the shapes: <b>triangles are Services</b>; the other node shapes are apps and workloads (your Deployments, e.g. <code>reviews-v2</code>).</li>
+    <li>Use <b>Replay</b> to play back the last minutes and watch your burst of 100 requests flow through the graph.</li>
+    <li><b>Services</b>, <b>Workloads</b> and <b>Istio Config</b> pages show each object, and Kiali validates your VirtualServices and DestinationRules (a red mark means a broken reference).</li>
+  </ol>
+  <p>The presenter's favourite discovery: from the graph alone you learn that <b>reviews calls ratings</b>. Nothing on the web page says that the star ratings come from a separate service; the arrow does. That is how a service mesh earns its keep when you inherit a 50-service system you did not write.</p>
+  <div class="note key"><span class="k">Where the numbers come from</span><p>Each Envoy exposes metrics such as <code>istio_requests_total</code> and <code>istio_request_duration_milliseconds</code>. Prometheus scrapes them; Kiali and Grafana query Prometheus; Jaeger shows traces. istiod configures the proxies but does not store any of this.</p></div>
+  <div class="note careful"><span class="k">Demo add-ons are not for production</span><p>The <code>samples/addons</code> files run single replicas with no persistent storage and no login. In production, point Kiali (installed with its Helm chart or operator) at your real Prometheus, and protect it with OpenID Connect or a token login.</p></div>
+</section>
+
+<!-- ============ CHAPTER 14 ============ -->
+<section class="chapter" id="ch14" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">14</div><div class="ch-label">Operations</div><h2>Istio in production, debugging and clean-up</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The real cost of a sidecar per pod, and ambient mode</li><li>Upgrades with revisions</li><li>The debugging commands you will use daily</li><li>Removing everything this lesson created</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=32907">TrainWithShubham · 9:08:27</a></div>
+
+  <h3><span class="dot"></span>What a mesh costs</h3>
+  <ul>
+    <li><b>Resources.</b> Every pod gains an Envoy (typically 50–100 MB memory and some CPU under load). Across 500 pods that adds up. Set proxy requests/limits with pod annotations such as <code>sidecar.istio.io/proxyCPU: "100m"</code> and <code>sidecar.<wbr>istio.<wbr>io/<wbr>proxyMemory:<wbr> "128Mi"</code>.</li>
+    <li><b>Latency.</b> Each hop goes through two proxies: usually a millisecond or two.</li>
+    <li><b>Start-up races.</b> The app may start before its Envoy and fail its first calls. Use <code>holdApplicationUntilProxyStarts:<wbr> true</code> (mesh-wide in <code>meshConfig.defaultConfig</code> or per pod via the <code>proxy.istio.io/config</code> annotation), or run Envoy as a native sidecar: recent Istio releases support this through the <code>ENABLE_NATIVE_SIDECARS</code> setting and enable it by default on new enough clusters (check your version's release notes).</li>
+    <li><b>Complexity.</b> One more critical system to upgrade, monitor and understand. Adopt a mesh when you need its features across many services, not because it is fashionable.</li>
+  </ul>
+  <div class="compare">
+    <div style="--hue:var(--c4)"><h4>Sidecar mode (this lesson)</h4><p>One Envoy per pod. Full layer-7 features everywhere. Highest resource use; pods must restart to get or update the proxy.</p></div>
+    <div style="--hue:var(--c10)"><h4>Ambient mode (GA since 1.24)</h4><p>No sidecars. A per-node <b>ztunnel</b> gives mTLS and layer-4 policy; optional <b>waypoint</b> proxies add layer-7 routing per namespace or service. Install with <code>--set profile=ambient</code>, enrol a namespace with label <code>istio.<wbr>io/<wbr>dataplane-mode=ambient</code>.</p></div>
+  </div>
+
+  <h3><span class="dot"></span>Upgrading safely: revisions</h3>
+  <p>Install the new control plane next to the old one, then move namespaces over one at a time.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Canary-upgrade the control plane with a revision label.</p>
+    <div class="code"><pre><code>istioctl install --set revision=1-32-1 --set profile=default -y
+kubectl label namespace default istio-injection- istio.io/rev=1-32-1 --overwrite
+kubectl rollout restart deployment -n default
+istioctl proxy-status                 # every proxy should now show istiod-1-32-1
+istioctl uninstall --revision 1-31-0 -y</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--set revision=1-32-1</dt><dd>install a second istiod named <code>istiod-1-32-1</code>; the old one keeps running</dd><dt>istio-injection-</dt><dd>remove the old label (a trailing <code>-</code> deletes a label)</dd><dt>istio.io/rev=1-32-1</dt><dd>inject proxies from the new revision</dd><dt>rollout restart</dt><dd>recreate pods so they get the new proxy</dd><dt>uninstall --revision</dt><dd>remove the old control plane once nothing uses it</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Debugging toolkit</h3>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Command</th><th>What to look for</th></tr>
+    <tr><td>Any odd behaviour</td><td><code>istioctl analyze -A</code></td><td>warnings like a VirtualService pointing at a missing subset or gateway</td></tr>
+    <tr><td>Config not taking effect</td><td><code>istioctl proxy-status</code></td><td>proxies marked <code>STALE</code> or connected to the wrong istiod</td></tr>
+    <tr><td>Wrong routing</td><td><code>istioctl proxy-config routes deploy/productpage-v1</code></td><td>the routes and weights that Envoy actually has</td></tr>
+    <tr><td>503 / UH / NR errors</td><td><code>kubectl logs deploy/productpage-v1 -c istio-proxy</code></td><td>Envoy access log flags: <code>NR</code> no route, <code>UH</code> no healthy upstream, <code>UF</code> connection failure</td></tr>
+    <tr><td>mTLS doubts</td><td><code>istioctl proxy-config secret deploy/reviews-v1</code></td><td>the workload certificate and its expiry</td></tr>
+    <tr><td>Pod shows 1/1</td><td><code>kubectl get ns -L istio-injection</code></td><td>label missing; restart the Deployment after adding it</td></tr>
+    <tr><td>Pod stuck <code>Init:CrashLoopBackOff</code> on <code>istio-init</code></td><td><code>kubectl logs POD -c istio-init</code></td><td>the node does not allow iptables changes: use the Istio CNI plugin</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Clean up</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Remove the add-ons, Bookinfo, Istio and the Gateway API CRDs, then the KIND cluster.</p>
+    <div class="code"><pre><code>kubectl delete -f samples/addons
+kubectl delete -f samples/bookinfo/gateway-api/bookinfo-gateway.yaml
+kubectl delete -f samples/bookinfo/platform/kube/bookinfo.yaml
+istioctl uninstall -y --purge
+kubectl delete namespace istio-system
+kubectl label namespace default istio-injection-
+kubectl kustomize "github.com/kubernetes-sigs/gateway-api/config/crd?ref=v1.6.1" | kubectl delete -f -
+kind delete cluster --name istio-testing</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>uninstall --purge</dt><dd>remove every Istio control plane and its cluster-wide objects</dd><dt>istio-injection-</dt><dd>remove the namespace label</dd><dt>kind delete cluster</dt><dd>throw away the whole practice cluster (only one you created yourself)</dd></dl>
+    <p class="result"><b>Done:</b> <code>kubectl get ns</code> no longer lists <code>istio-system</code>.</p>
+  </div>
+  <p>This is where the video's "advanced features" section ends. It moves on to complete projects (a chat application on minikube and a three-tier app on KIND), covered in the Projects lesson of this topic.</p>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the video this lesson uses, in order, with where this page explains it. Tap a time to open the video at that moment. The video is in Hindi with English technical terms; everything here is translated.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>1 video · 56 min used</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c5)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 11:42:52 · Hindi/English · used 8:13:20 → 9:09:40</small></span></summary>
+    <div class="vbody">
+      <p>Two chapters of a long course. "SideCar / Init Containers" explains both helper-container roles inside a pod, builds an init-container pod and a log-sidecar pod with BusyBox, fixing live errors along the way, and mentions a wait-for-MySQL init container from a banking project. "Istio Service Mesh" explains why a mesh is needed (voting app, Zomato, traffic police), downloads Istio 1.24.1 on a laptop KIND cluster after a failure on EC2, installs it with <code>istioctl</code>, enables injection, deploys Bookinfo behind a Gateway API gateway, and explores the traffic graph in Kiali.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Init and sidecar containers are both just extra containers in a pod spec; init runs first and exits, sidecar runs alongside.</li><li>Use <code>kubectl logs POD -c CONTAINER</code> for multi-container pods.</li><li>Running pods cannot have their commands edited: delete and recreate.</li><li>Containers share files only through mounted volumes (<code>emptyDir</code>).</li><li>Istio = Envoy sidecars (data plane) + istiod (control plane); <code>istio-injection=enabled</code> turns it on per namespace.</li><li>A gateway gives one entry point instead of one port-forward per service; Kiali shows how requests really flow.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29607">8:13:27</a></td><td>Topic intro: init container vs sidecar container; both belong under pods (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29659">8:14:19</a></td><td>Always <code>kind: Pod</code>; two or more containers in the spec; one main container (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29686">8:14:46</a></td><td>Helpers exist to help the main container; PostgreSQL example (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29712">8:15:12</a></td><td>Init container provides what the main needs first: a folder, a path, connections (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29740">8:15:40</a></td><td>mkdir example: init runs, finishes its task, then main starts (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29766">8:16:06</a></td><td>Sidecar = Batman and Robin; two containers in one manifest (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29794">8:16:34</a></td><td>Second container collects logs or copies data, in parallel, as a helper (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29820">8:17:00</a></td><td>Hands-on: <code>mkdir pods</code>, <code>vim init-container.yml</code> (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29846">8:17:26</a></td><td><code>kind: Pod</code>, <code>apiVersion: v1</code>, name <code>init-test</code> (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29872">8:17:52</a></td><td><code>spec.initContainers</code> separate from <code>containers</code> (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29926">8:18:46</a></td><td>busybox image, <code>sh -c</code>, echo "Initialization started" (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29953">8:19:13</a></td><td><code>sleep 10</code>, echo "Initialization completed"; main must wait (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30007">8:20:07</a></td><td>Main container: echo "Main container started"; what this proves (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30035">8:20:35</a></td><td><code>kubectl apply</code>; pod initializing (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30061">8:21:01</a></td><td><code>kubectl logs</code>: defaulted container; container not found; use <code>-c</code> (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30087">8:21:27</a></td><td>"main: not found": forgot <code>echo</code> (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30113">8:21:53</a></td><td>Re-apply → Forbidden: pod updates may not change fields; delete the pod (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30166">8:22:46</a></td><td>Logs of both containers; sleep printed by echo (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30195">8:23:15</a></td><td>Add semicolons; <code>get pods</code> shows Completed (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30223">8:23:43</a></td><td>Re-run: <code>Init:0/1</code>, init logs, Completed (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30275">8:24:35</a></td><td>Watch <code>get pods</code>: init running, PodInitializing, Completed in 18 s (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30329">8:25:29</a></td><td><code>sidecar-container.yml</code>: <code>kind: Pod</code>, name <code>sidecar-test</code> (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30356">8:25:56</a></td><td>Why <code>containers</code> and not <code>initContainers</code>: they must run in parallel (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30409">8:26:49</a></td><td>Sidecar's job: collect or copy the main container's logs (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30435">8:27:15</a></td><td>Main: <code>while true</code> loop writing "Hello Dosto" to <code>/var/log/app.log</code>, <code>sleep 5</code> (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30515">8:28:35</a></td><td>Sidecar: <code>cat</code>, then <code>tail -f</code> on the log file (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30571">8:29:31</a></td><td>Comments: produce logs / display logs; nginx analogy (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30597">8:29:57</a></td><td>Data sharing needs volume mounts: <code>shared-logs</code> at <code>/var/log</code> on both (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30649">8:30:49</a></td><td>Error: volumeMounts name not found; add <code>volumes</code> with <code>emptyDir: {}</code> (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30731">8:32:11</a></td><td>Running; main's logs empty, sidecar's logs show "Hello Dosto" (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30783">8:33:03</a></td><td>Recap; looking for a real-world nginx example in the docs (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30838">8:33:58</a></td><td>Spring Boot bank app: MySQL StatefulSet, backend depends on it (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30892">8:34:52</a></td><td>Init container <code>wait-for-mysql</code> with busybox until MySQL is up (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30943">8:35:43</a></td><td>Next topic: service mesh (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=30998">8:36:38</a></td><td>Voting app: vote 5000, result 5001, worker; how do services talk? (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31051">8:37:31</a></td><td>Zomato: menu, order, events, delivery, restaurant services (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31106">8:38:26</a></td><td>Services need a gateway to be routed (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31134">8:38:54</a></td><td>Hinjewadi traffic and the traffic policeman = service mesh (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31189">8:39:49</a></td><td>Istio; tip: search "istio demo" → Getting Started (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31216">8:40:16</a></td><td>Features: encrypted service-to-service, load balancing, fine-grained control, metrics/logs/traces (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31241">8:40:41</a></td><td>Install → platform-specific prerequisites; pick KIND (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31293">8:41:33</a></td><td><code>kind create cluster --name istio-testing</code> on EC2 (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31319">8:41:59</a></td><td>Cluster creation fails; switch to the local laptop (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31345">8:42:25</a></td><td><code>mkdir istio-practice</code>; local KIND cluster already running (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31403">8:43:23</a></td><td>Download Istio 1.24.1 with the samples (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31453">8:44:13</a></td><td><code>kubectl get ns</code>; delete an old <code>istio-system</code> (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31480">8:44:40</a></td><td>Release folder: LICENSE, bin, manifests, tools, README, samples (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31532">8:45:32</a></td><td>README: sidecar proxies per microservice (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31559">8:45:59</a></td><td>Interview tip: Istio uses Envoy as its sidecar proxy (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31587">8:46:27</a></td><td>istiod: control plane, service discovery (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31612">8:46:52</a></td><td>Pilot, Citadel, Galley; operator; Kiali (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31665">8:47:45</a></td><td><code>istioctl</code> in <code>bin/</code>; samples incl. OpenTelemetry (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31690">8:48:10</a></td><td><code>./bin/istioctl</code> help: like kubectl for Istio (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31716">8:48:36</a></td><td>Move to <code>/usr/local/bin</code>; permission denied → <code>sudo</code> (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31770">8:49:30</a></td><td><code>istioctl install -f samples/<wbr>bookinfo/<wbr>demo-profile-no-gateways.<wbr>yaml -y</code> (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31824">8:50:24</a></td><td>Istio core, Istiod installed, installation complete (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31850">8:50:50</a></td><td>Namespace label so a third-party tool may inject (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31876">8:51:16</a></td><td><code>kubectl label namespace default istio-injection=enabled</code> → "not labeled" (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31928">8:52:08</a></td><td>Search the error; try <code>--overwrite</code> (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31954">8:52:34</a></td><td>Show labels: injection already enabled (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=31979">8:52:59</a></td><td>Install the Gateway API CRDs; <code>get crd gateways</code> (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32030">8:53:50</a></td><td>Bookinfo architecture: productpage (Python), details, reviews, ratings (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32057">8:54:17</a></td><td>Apply <code>bookinfo.yaml</code> from GitHub (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32083">8:54:43</a></td><td>Created: details (Ruby on Rails), ratings (Node.js), reviews v1/v2/v3, productpage (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32109">8:55:09</a></td><td><code>kubectl get all</code>; <code>get svc</code>; port-forward productpage (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32135">8:55:35</a></td><td>Port 9080:9080; localhost:9080 shows the bookstore page (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32189">8:56:29</a></td><td>50 microservices = 50 URLs: why Istio (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32217">8:56:57</a></td><td>Validate inside the cluster: "Simple Bookstore App" title (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32243">8:57:23</a></td><td>Open to outside traffic: apply the Bookinfo gateway (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32270">8:57:50</a></td><td>Gateway as traffic inspector; annotate to ClusterIP (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32296">8:58:16</a></td><td><code>kubectl get gateway</code>; its address (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32324">8:58:44</a></td><td>Port-forward <code>bookinfo-gateway-istio</code> to 8080 (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32349">8:59:09</a></td><td>localhost:8080 → page not found; endpoints listed in the docs (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32375">8:59:35</a></td><td><code>/productpage</code> works: The Comedy of Errors, details and reviews (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32402">9:00:02</a></td><td>Browser dev tools: Network, Console (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32430">9:00:30</a></td><td>Which service went where? Plan: show it in a dashboard (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32456">9:00:56</a></td><td>Run the port-forward in the background with <code>&amp;</code>; Kiali dashboard (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32483">9:01:23</a></td><td>Loop: 100 requests to <code>/productpage</code> (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32509">9:01:49</a></td><td><code>kubectl apply -f samples/addons</code> (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32535">9:02:15</a></td><td><code>rollout status deployment/kiali -n istio-system</code> (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32562">9:02:42</a></td><td><code>istioctl dashboard kiali</code> (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32588">9:03:08</a></td><td>Kiali: applications, empty graphs until traffic; versioned app graph (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32615">9:03:35</a></td><td>Traffic distribution; istiod collects from the data plane; Prometheus/Grafana (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32643">9:04:03</a></td><td>Services, Bookinfo config, traffic graph replay (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32668">9:04:28</a></td><td>Send 100 requests again (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32695">9:04:55</a></td><td>Graph: productpage → details, reviews → ratings (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32721">9:05:21</a></td><td>Legend: triangle = service; the other shapes = deployments (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32748">9:05:48</a></td><td>Following one page load through the graph (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32799">9:06:39</a></td><td>Recap: the mesh shows how data and traffic flow (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32827">9:07:07</a></td><td>Replay the last 5 minutes; the burst of 100 requests (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32881">9:08:01</a></td><td>The arrow reveals reviews calls ratings (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=32907">9:08:27</a></td><td>End of advanced features; preview of the projects (chat app, three-tier app); course promotion not covered (<a href="#ch14">ch 14</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+  <p>Chapters 6 (native sidecars), 11 (traffic splitting), 12 (mTLS and authorization) and most of 14 go beyond the video and are built from the official Kubernetes and Istio documentation listed in the references.</p>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Adapter</dt><dd>A sidecar that converts an app's output into a standard format (e.g. a metrics exporter).</dd>
+    <dt>Ambassador</dt><dd>A sidecar proxy the app reaches on localhost, which handles an outside connection.</dd>
+    <dt>Ambient mode</dt><dd>Istio without sidecars: per-node ztunnel plus optional waypoint proxies.</dd>
+    <dt>AuthorizationPolicy</dt><dd>Istio object that allows or denies requests by identity, method, path.</dd>
+    <dt>Bookinfo</dt><dd>Istio's four-service sample app (productpage, details, reviews, ratings).</dd>
+    <dt>Control plane</dt><dd>The part of a mesh that configures proxies; in Istio, istiod.</dd>
+    <dt>CRD</dt><dd>Custom resource definition: teaches Kubernetes a new object type.</dd>
+    <dt>Data plane</dt><dd>The proxies that real requests pass through.</dd>
+    <dt>DestinationRule</dt><dd>Istio object that defines subsets (versions) and traffic policy for a service.</dd>
+    <dt>emptyDir</dt><dd>A volume that starts empty with the pod and is deleted with it.</dd>
+    <dt>Envoy</dt><dd>The high-performance proxy Istio uses as its sidecar and gateway.</dd>
+    <dt>Gateway (API)</dt><dd>Kubernetes object asking for an entry point; Istio implements it with Envoy.</dd>
+    <dt>HTTPRoute</dt><dd>Gateway API object with HTTP routing rules and weights.</dd>
+    <dt>Init container</dt><dd>A container that runs to completion before the app containers start.</dd>
+    <dt>Injection</dt><dd>Istio automatically adding the Envoy sidecar to new pods.</dd>
+    <dt>istioctl</dt><dd>Istio's command-line tool: install, analyze, proxy-status, dashboard.</dd>
+    <dt>istiod</dt><dd>Istio's control plane (former Pilot, Citadel and Galley in one).</dd>
+    <dt>Kiali</dt><dd>Dashboard that draws and validates an Istio mesh.</dd>
+    <dt>mTLS</dt><dd>Mutual TLS: encrypted connection where both sides prove their identity.</dd>
+    <dt>Mutating webhook</dt><dd>A hook that lets a program change objects as the API server receives them.</dd>
+    <dt>Native sidecar</dt><dd>An init container with <code>restartPolicy: Always</code>: starts before the app, runs for the pod's life.</dd>
+    <dt>PeerAuthentication</dt><dd>Istio object that sets mTLS mode: STRICT, PERMISSIVE, DISABLE.</dd>
+    <dt>Profile</dt><dd>A preset of Istio install settings (default, demo, minimal, ambient...).</dd>
+    <dt>Revision</dt><dd>A named Istio control plane version, used for canary upgrades.</dd>
+    <dt>Service mesh</dt><dd>A layer of proxies that handles routing, security and telemetry between services.</dd>
+    <dt>Sidecar container</dt><dd>A helper container running alongside the app in the same pod.</dd>
+    <dt>Subset</dt><dd>A named group of a service's pods, chosen by labels (e.g. version v2).</dd>
+    <dt>VirtualService</dt><dd>Istio object with routing rules: weights, matches, retries, timeouts.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>A pod has an init container and a main container. In what order do they run, and when does the main one start?</summary><div><p>The init container runs first and must exit with code 0. Only then do the containers in <code>spec.containers</code> start. Several init containers run one after another, never in parallel.</p></div></details>
+  <details class="q"><summary>What command shows the output of the container named <code>init-container</code> in pod <code>init-test</code>?</summary><div><p><code>kubectl logs init-test -c init-container</code> (add <code>--previous</code> for a crashed attempt, or <code>--all-containers</code> for everything).</p></div></details>
+  <details class="q"><summary>You edit a running pod's command and re-apply. Kubernetes says "pod updates may not change fields". What do you do?</summary><div><p>Delete and recreate: <code>kubectl delete pod NAME</code> then <code>kubectl apply -f FILE</code>. Or manage the pod through a Deployment, which rolls out new pods when the template changes.</p></div></details>
+  <details class="q"><summary>Two containers in one pod need to see the same log file. What must the YAML contain?</summary><div><p>A volume under <code>spec.volumes</code> (e.g. <code>name: shared-logs</code>, <code>emptyDir: {}</code>) and a <code>volumeMounts</code> entry with that name in <em>both</em> containers. Without the volumes block you get "volumeMounts name not found".</p></div></details>
+  <details class="q"><summary>Your Job never completes because of a log sidecar. How do you fix it on a modern cluster?</summary><div><p>Move the sidecar into <code>initContainers</code> and add <code>restartPolicy: Always</code> (native sidecar, Kubernetes 1.29+). Native sidecars are stopped automatically when the main containers finish.</p></div></details>
+  <details class="q"><summary>Name Istio's data plane and control plane components.</summary><div><p>Data plane: Envoy proxies (sidecars and gateways), or ztunnel/waypoints in ambient mode. Control plane: istiod (which merged Pilot, Citadel and Galley).</p></div></details>
+  <details class="q"><summary>What command makes Istio inject sidecars into new pods in namespace <code>shop</code>, and what else must you do for pods that already run?</summary><div><p><code>kubectl label namespace shop istio-injection=enabled</code>, then <code>kubectl rollout restart deployment -n shop</code> so the pods are recreated with the sidecar (READY becomes 2/2).</p></div></details>
+  <details class="q"><summary>Why did the video annotate the gateway with <code>networking.<wbr>istio.<wbr>io/<wbr>service-type=ClusterIP</code>?</summary><div><p>Istio creates a LoadBalancer Service for a Gateway by default. KIND has no cloud load balancer, so it would stay pending; ClusterIP plus <code>kubectl port-forward svc/bookinfo-gateway-istio 8080:80</code> works locally.</p></div></details>
+  <details class="q"><summary>Write the two Istio objects that send 90% of <code>reviews</code> traffic to v1 and 10% to v2.</summary><div><p>A DestinationRule with <code>host: reviews</code> and subsets <code>v1</code>/<code>v2</code> selecting labels <code>version: v1</code>/<code>v2</code>; a VirtualService with <code>hosts: [reviews]</code> and one <code>http.route</code> containing two destinations (<code>subset: v1</code>, <code>weight: 90</code>; <code>subset: v2</code>, <code>weight: 10</code>).</p></div></details>
+  <details class="q"><summary>After applying a STRICT PeerAuthentication, a pod in an un-injected namespace gets "Connection reset by peer". Why?</summary><div><p>STRICT accepts only mTLS. A pod without an Envoy sidecar sends plain text and has no workload certificate, so the server-side Envoy refuses it. Inject that namespace or keep PERMISSIVE for it.</p></div></details>
+  <details class="q"><summary>Kiali's graph is empty. What two things do you check?</summary><div><p>That traffic was sent recently (run the curl loop) and that the selected time range and namespace cover it. Also that Prometheus from <code>samples/addons</code> is running, because Kiali reads its numbers from Prometheus.</p></div></details>
+  <details class="q"><summary>A VirtualService change seems ignored. Which istioctl commands help?</summary><div><p><code>istioctl analyze</code> for config mistakes (e.g. missing subset), <code>istioctl proxy-status</code> to check proxies are in sync, and <code>istioctl proxy-config routes deploy/NAME</code> to see the routes Envoy really has.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://www.youtube.com/watch?v=W04brGNgxN4">Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</a><small>TrainWithShubham · YouTube · the source of this lesson (8:13:20 → 9:09:40)</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/init-containers/">Init Containers</a><small>Kubernetes documentation</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/">Sidecar Containers</a><small>Kubernetes documentation · native sidecars, restartPolicy: Always</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/access-application-cluster/communicate-containers-same-pod-shared-volume/">Communicate Between Containers in the Same Pod Using a Shared Volume</a><small>Kubernetes documentation</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/storage/volumes/#emptydir">Volumes · emptyDir</a><small>Kubernetes documentation</small></li>
+    <li><a href="https://istio.io/latest/docs/setup/getting-started/">Istio · Getting Started</a><small>istio.io · download, install, Bookinfo, gateway, Kiali</small></li>
+    <li><a href="https://istio.io/latest/docs/setup/platform-setup/kind/">Istio · Platform setup: kind</a><small>istio.io</small></li>
+    <li><a href="https://istio.io/latest/docs/setup/additional-setup/config-profiles/">Istio · Installation configuration profiles</a><small>istio.io</small></li>
+    <li><a href="https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/">Istio · Installing the sidecar</a><small>istio.io · automatic and manual injection</small></li>
+    <li><a href="https://istio.io/latest/docs/examples/bookinfo/">Istio · Bookinfo application</a><small>istio.io</small></li>
+    <li><a href="https://istio.io/latest/docs/tasks/traffic-management/traffic-shifting/">Istio · Traffic shifting</a><small>istio.io · weighted routing with Istio APIs and Gateway API</small></li>
+    <li><a href="https://istio.io/latest/docs/tasks/traffic-management/request-routing/">Istio · Request routing</a><small>istio.io · header-based routing (end-user: jason)</small></li>
+    <li><a href="https://istio.io/latest/docs/reference/config/networking/virtual-service/">Istio · VirtualService reference</a><small>istio.io</small></li>
+    <li><a href="https://istio.io/latest/docs/reference/config/networking/destination-rule/">Istio · DestinationRule reference</a><small>istio.io</small></li>
+    <li><a href="https://istio.io/latest/docs/tasks/security/authentication/mtls-migration/">Istio · Mutual TLS migration</a><small>istio.io · PERMISSIVE to STRICT</small></li>
+    <li><a href="https://istio.io/latest/docs/reference/config/security/authorization-policy/">Istio · AuthorizationPolicy reference</a><small>istio.io</small></li>
+    <li><a href="https://istio.io/latest/docs/ops/integrations/kiali/">Istio · Kiali integration</a><small>istio.io</small></li>
+    <li><a href="https://istio.io/latest/docs/setup/upgrade/canary/">Istio · Canary upgrades</a><small>istio.io · revisions</small></li>
+    <li><a href="https://istio.io/latest/docs/ambient/overview/">Istio · Ambient mode overview</a><small>istio.io</small></li>
+    <li><a href="https://istio.io/latest/docs/ops/diagnostic-tools/">Istio · Diagnostic tools</a><small>istio.io · analyze, proxy-status, proxy-config</small></li>
+    <li><a href="https://gateway-api.sigs.k8s.io/">Kubernetes Gateway API</a><small>kubernetes-sigs</small></li>
+    <li><a href="https://kiali.io/docs/">Kiali documentation</a><small>kiali.io</small></li>
+    <li><a href="https://kind.sigs.k8s.io/docs/user/known-issues/">kind · Known issues</a><small>kind.sigs.k8s.io · inotify limits, resources</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="crds-operators.html"><small>← Previous</small><b>CRDs, operators &amp; the Kubernetes API</b></a>
+  <a class="next" href="dashboard.html"><small>Next →</small><b>Kubernetes Dashboard</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the video listed under References, translated from Hindi and written for complete beginners. All credit for the original teaching goes to its author. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,1748 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lab: chart your own app for three environments · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="A hands-on Helm 4 lab: turn the TaskBoard Kubernetes manifests into a chart with _helpers.tpl, dev/staging/prod values files, lint, template and dry-run, install, upgrade, history and rollback, a Bitnami PostgreSQL dependency, a test hook, and packaging to a repository and an OCI registry.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c3)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 4 · Helm</a><span>/</span>Lab: chart your own app for three environments</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 4 · Lesson 9</div>
+  <h1>One chart, three <em>environments</em></h1>
+  <p class="lede">In the Kubernetes lab you deployed TaskBoard with a folder of YAML files. That works once. But a real team runs the same app in development, staging and production, each with different sizes, passwords and settings, and needs to upgrade it safely and undo mistakes. In this lab you turn those files into a <b>Helm chart</b>: one package, three small settings files, and commands to check, install, upgrade, roll back, test and share it. Every file is complete and every line is explained.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">14 chapters</span><span class="chip">~2.5 h hands-on</span><span class="chip">no experience needed</span><span class="chip">5 diagrams</span><span class="chip">Helm 4 · free · runs locally</span></div>
+  <div class="sources">
+    <a class="source" href="why-helm.html"><span><b>Why Helm, and how it works</b><small>Lesson 4.1 · charts, releases and revisions (chapters 1, 9)</small></span></a>
+    <a class="source" href="first-chart.html"><span><b>Install Helm and build your first chart</b><small>Lesson 4.2 · helm create and the chart layout (chapters 1, 3)</small></span></a>
+    <a class="source" href="helm-commands.html"><span><b>Everyday commands: upgrade, rollback, lint, template, dry-run</b><small>Lesson 4.3 · chapters 7 and 9</small></span></a>
+    <a class="source" href="values-environments.html"><span><b>Values, multiple values files &amp; environment variables</b><small>Lesson 4.4 · chapter 8</small></span></a>
+    <a class="source" href="custom-charts.html"><span><b>Custom charts &amp; converting YAML to Helm</b><small>Lesson 4.5 · chapters 4–6</small></span></a>
+    <a class="source" href="helmfile-hooks-tests.html"><span><b>Helmfile, hooks &amp; tests</b><small>Lesson 4.7 · chapter 11</small></span></a>
+    <a class="source" href="../kubernetes/lab-kubernetes.html"><span><b>Lab: deploy a 3-tier app on Kubernetes</b><small>Lesson 2.12 · the manifests this chart is made from (a full copy of the app is in chapter 2)</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Goal, tools and folder layout</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Start from here: cluster and images</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>helm create and what it makes</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Chart.yaml and values.yaml</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>_helpers.tpl: names and labels</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Turning manifests into templates</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>lint, template, dry-run</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Three environments</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Install, upgrade, history, rollback</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>A Bitnami PostgreSQL dependency</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>A test hook: helm test</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Package and share</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>Troubleshooting</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch14"><span class="n">14</span>Done when, clean-up, stretch goals</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">Before you start</div><h2>Goal, tools and folder layout</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a chart, a release and a revision are, in plain words</li><li>The finished picture: one chart, three namespaces</li><li>Installing Helm 4 (plus kind, kubectl, Docker if you don't have them)</li><li>The lab folder, file by file</li></ul></div>
+  <div class="watchrow"><a class="watch" href="why-helm.html">Lesson 4.1 · Why Helm</a><a class="watch" href="https://helm.sh/docs/intro/install/">Read · Installing Helm</a></div>
+
+  <p><b>Helm</b> is the package manager for Kubernetes. A <b>chart</b> is a folder of Kubernetes YAML files with blanks in them (<b>templates</b>), plus a file of default answers for the blanks (<b>values</b>). Helm fills in the blanks and sends the result to the cluster. Each installed copy of a chart is a <b>release</b> (for example "taskboard in namespace taskboard-dev"). Every install, upgrade or rollback of a release creates a new numbered <b>revision</b>, so Helm can show you the history and go back to any earlier one.</p>
+  <div class="story"><p>A chart is like a printed form letter: "Dear ____, your order of ____ ships on ____." The values file is the list of answers for one customer. You can print the same letter for many customers (environments) just by changing the answers, and you keep a copy of every letter you sent (revisions).</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Helm pipeline: the chart folder with Chart.yaml, templates, _helpers.tpl and values.yaml, plus an environment values file and --set flags, go into the Helm template engine; it produces plain Kubernetes manifests, which helm template prints and helm install sends to the API server; helm also stores each revision as a Secret in the release namespace">
+      <defs><marker id="hl-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="24" width="210" height="176" rx="12" class="d-box"/>
+      <text x="34" y="46" class="d-th">CHART ./taskboard</text>
+      <rect x="34" y="58" width="182" height="28" rx="6" class="d-soft"/><text x="125" y="77" text-anchor="middle" class="d-tm">Chart.yaml</text>
+      <rect x="34" y="92" width="182" height="28" rx="6" class="d-soft"/><text x="125" y="111" text-anchor="middle" class="d-tm">templates/*.yaml</text>
+      <rect x="34" y="126" width="182" height="28" rx="6" class="d-soft"/><text x="125" y="145" text-anchor="middle" class="d-tm">templates/_helpers.tpl</text>
+      <rect x="34" y="160" width="182" height="28" rx="6" class="d-soft"/><text x="125" y="179" text-anchor="middle" class="d-tm">values.yaml (defaults)</text>
+      <rect x="20" y="216" width="210" height="40" rx="8" class="d-box"/><text x="125" y="241" text-anchor="middle" class="d-tm">-f values-prod.yaml</text>
+      <rect x="20" y="268" width="210" height="40" rx="8" class="d-box"/><text x="125" y="293" text-anchor="middle" class="d-tm">--set api.image.tag=1.1</text>
+      <line x1="232" y1="120" x2="266" y2="150" class="d-line" marker-end="url(#hl-ar1)"/>
+      <line x1="232" y1="236" x2="266" y2="180" class="d-line" marker-end="url(#hl-ar1)"/>
+      <line x1="232" y1="288" x2="270" y2="190" class="d-line" marker-end="url(#hl-ar1)"/>
+      <rect x="270" y="120" width="170" height="80" rx="12" class="d-soft"/><text x="355" y="150" text-anchor="middle" class="d-tb">Template engine</text><text x="355" y="170" text-anchor="middle" class="d-ts">Go templates + Sprig</text><text x="355" y="187" text-anchor="middle" class="d-ts">values merged first</text>
+      <line x1="442" y1="140" x2="486" y2="72" class="d-line" marker-end="url(#hl-ar1)"/>
+      <rect x="490" y="40" width="190" height="60" rx="10" class="d-box"/><text x="585" y="66" text-anchor="middle" class="d-tb">Plain manifests</text><text x="585" y="85" text-anchor="middle" class="d-ts">helm template stops here</text>
+      <line x1="585" y1="102" x2="585" y2="128" class="d-hue" marker-end="url(#hl-ar1)"/>
+      <rect x="490" y="132" width="190" height="56" rx="10" class="d-box"/><text x="585" y="156" text-anchor="middle" class="d-tb">Kubernetes API</text><text x="585" y="175" text-anchor="middle" class="d-ts">helm install / upgrade</text>
+      <line x1="442" y1="182" x2="486" y2="240" class="d-line d-dash" marker-end="url(#hl-ar1)"/>
+      <rect x="490" y="214" width="190" height="72" rx="10" class="d-soft"/><text x="585" y="238" text-anchor="middle" class="d-tb">Release record</text><text x="585" y="256" text-anchor="middle" class="d-tm">sh.helm.release.v1.</text><text x="585" y="273" text-anchor="middle" class="d-tm">taskboard.v3 (Secret)</text>
+    </svg>
+    <figcaption>How Helm works. The chart's defaults, then each <code>-f</code> file, then each <code>--set</code> are merged into one set of values. The template engine fills every template with them and produces ordinary Kubernetes YAML. <code>helm template</code> prints it; <code>helm install</code> and <code>upgrade</code> send it to the cluster and save the revision as a Secret in the release's namespace.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The goal</h3>
+  <ol class="steps">
+    <li>Turn the TaskBoard manifests (API, web, Postgres) into a chart named <code>taskboard</code> with shared helpers.</li>
+    <li>Describe three environments with <code>values-dev.yaml</code>, <code>values-prod.yaml</code> and a small <code>values-staging.yaml</code> that sits on top of prod.</li>
+    <li>Check the chart with <code>helm lint</code>, <code>helm template</code> and <code>--dry-run</code> before it touches the cluster.</li>
+    <li>Install dev, upgrade it, break it on purpose, read the history and roll back.</li>
+    <li>Swap the home-made Postgres for the Bitnami PostgreSQL chart as a <b>dependency</b> in prod.</li>
+    <li>Prove a release works with <code>helm test</code>, then package the chart and push it to a registry.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Prerequisites</h3>
+  <ul>
+    <li>Docker, kind and kubectl installed. The <a href="../k8s-advanced/lab-k8s-advanced.html#ch1">previous lab's chapter 1</a> has the exact commands; in short, on macOS: <code>brew install --cask docker</code> then <code>brew install kind kubectl</code>.</li>
+    <li>You know what a Deployment, Service, Secret and namespace are (<a href="../kubernetes/lab-kubernetes.html">Kubernetes lab</a>).</li>
+    <li>8 GB of RAM or more. No browser playground handy? <a href="https://labex.io/playgrounds">LabEx playgrounds</a> offer free Linux/Docker machines in the browser; install the tools there with the Linux commands.</li>
+  </ul>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run · macOS</span>Install Helm 4 with Homebrew and check the version.</p>
+    <div class="code"><pre><code>brew install helm
+helm version</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>brew install helm</dt><dd>installs the current Helm (version 4.x)</dd><dt>helm version</dt><dd>prints Helm's version and the Kubernetes client library it was built with</dd></dl>
+    <p class="result"><b>You'll see</b> <code>version.BuildInfo{Version:"v4.3.0", GitCommit:"…", GitTreeState:"clean", GoVersion:"go1.27.1", KubeClientVersion:"v1.37"}</code> (this lab was tested with exactly this version).</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run · Linux</span>Download the official Helm 4.3.0 archive for your CPU, unpack it and install the binary.</p>
+    <div class="code"><pre><code>HELM_VERSION=v4.3.0
+ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+curl -fsSLO "https://get.helm.sh/helm-${HELM_VERSION}-linux-${ARCH}.tar.gz"
+tar -xzf "helm-${HELM_VERSION}-linux-${ARCH}.tar.gz"
+sudo install -m 0755 "linux-${ARCH}/helm" /usr/local/bin/helm
+helm version</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>HELM_VERSION / ARCH</dt><dd>variables: which release, and <code>amd64</code> or <code>arm64</code></dd><dt>get.helm.sh</dt><dd>Helm's official download host</dd><dt>curl -fsSLO</dt><dd>download, failing on errors, keeping the remote file name (<code>-O</code>)</dd><dt>tar -xzf</dt><dd>unpack a gzipped tar archive; it creates <code>linux-amd64/helm</code> (or arm64)</dd><dt>install -m 0755</dt><dd>copy to <code>/usr/local/bin</code> as an executable</dd></dl>
+  </div>
+  <div class="note key"><span class="k">Helm 4, not Helm 3</span><p>Helm 4 (released November 2025) keeps the chart format (<code>apiVersion: v2</code>) and most commands, so Helm 3 tutorials still mostly apply. Differences you'll meet in this lab: <code>--dry-run</code> takes a value (<code>client</code> or <code>server</code>); <code>--atomic</code> is now <code>--rollback-on-failure</code>; <code>--force</code> is now <code>--force-replace</code>; changes are sent with <b>server-side apply</b> by default; and <code>helm create</code> also generates a Gateway API <code>httproute.yaml</code>.</p></div>
+
+  <h3><span class="dot"></span>Folder layout</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Layout</span>The finished lab folder. <code>api/</code> and <code>web/</code> are the app (chapter 2); <code>taskboard/</code> is the chart you build in chapters 3–12.</p>
+    <div class="code"><pre><code>helm-lab/
+├── api/                       # TaskBoard API source (chapter 2)
+│   ├── main.py
+│   ├── requirements.txt
+│   └── Dockerfile
+├── web/                       # TaskBoard frontend source (chapter 2)
+│   ├── index.html
+│   ├── nginx.conf
+│   └── Dockerfile
+└── taskboard/                 # the chart
+    ├── Chart.yaml             # name, version, dependencies (ch 4, 10)
+    ├── Chart.lock             # created by helm dependency update (ch 10)
+    ├── charts/                # downloaded dependencies (ch 10)
+    ├── .helmignore
+    ├── values.yaml            # defaults (ch 4)
+    ├── values-dev.yaml        # environment overrides (ch 8)
+    ├── values-staging.yaml
+    ├── values-prod.yaml
+    └── templates/
+        ├── _helpers.tpl       # ch 5
+        ├── validate.yaml      # ch 6
+        ├── db-secret.yaml
+        ├── postgres.yaml
+        ├── api-deployment.yaml
+        ├── api-service.yaml
+        ├── api-hpa.yaml
+        ├── api-pdb.yaml
+        ├── web-configmap.yaml
+        ├── web-deployment.yaml
+        ├── web-service.yaml
+        ├── ingress.yaml
+        ├── NOTES.txt
+        └── tests/
+            └── test-api.yaml  # ch 11</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Chart.yaml</dt><dd>the chart's identity card</dd><dt>values*.yaml</dt><dd>defaults plus one override file per environment</dd><dt>templates/</dt><dd>every file here is rendered; files starting with <code>_</code> only define helpers and produce no output</dd><dt>templates/tests/</dt><dd>pods that <code>helm test</code> runs</dd><dt>charts/, Chart.lock</dt><dd>you never edit these by hand; Helm manages them</dd></dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Step 1 · start from here</div><h2>Start from here: a cluster and the TaskBoard images</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The complete TaskBoard source (API and frontend)</li><li>A local kind cluster</li><li>Three images: <code>taskboard-api:1.0</code>, <code>taskboard-api:1.1</code> and <code>taskboard-web:1.0</code>, loaded into the cluster</li></ul></div>
+  <div class="watchrow"><a class="watch" href="../kubernetes/lab-kubernetes.html">Lesson 2.12 · Kubernetes lab</a><a class="watch" href="https://kind.sigs.k8s.io/docs/user/quick-start/">Read · kind quick start</a></div>
+
+  <p>If the cluster from the <a href="../k8s-advanced/lab-k8s-advanced.html">previous lab</a> still exists, you can reuse it: it already has all three images loaded (check with <code>kind get clusters</code>), so skip to chapter 3. Otherwise create the files below. They are the same TaskBoard app used in every lab.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Make the lab folders.</p>
+    <div class="code"><pre><code>mkdir -p helm-lab/{api,web} &amp;&amp; cd helm-lab</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mkdir -p helm-lab/{api,web}</dt><dd>create the lab folder with two sub-folders</dd><dt>&amp;&amp; cd helm-lab</dt><dd>then move into it; every command below runs from here</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/main.py</code>: the FastAPI service: <code>GET/POST /tasks</code>, <code>/healthz</code> (alive, reports the version), <code>/readyz</code> (database reachable), <code>/metrics</code>.</p>
+    <div class="code"><pre><code>"""TaskBoard API: a tiny to-do service used in every lab."""
+import os
+import time
+from contextlib import asynccontextmanager, contextmanager
+
+import psycopg2
+from fastapi import FastAPI, HTTPException, Request
+from prometheus_client import Counter, Histogram, make_asgi_app
+from pydantic import BaseModel
+
+APP_VERSION = os.getenv("APP_VERSION", "v1")
+REQUESTS = Counter("taskboard_requests_total", "HTTP requests", ["method", "path", "status"])
+LATENCY = Histogram("taskboard_request_seconds", "Request latency in seconds", ["path"])
+
+
+@contextmanager
+def db_cursor():
+    """Open a connection, give back a cursor, commit, and always close."""
+    conn = psycopg2.connect(
+        host=os.getenv("DB_HOST", "localhost"),
+        port=int(os.getenv("DB_PORT", "5432")),
+        dbname=os.getenv("DB_NAME", "taskboard"),
+        user=os.getenv("DB_USER", "taskboard"),
+        password=os.getenv("DB_PASSWORD", ""),
+        connect_timeout=3,
+    )
+    try:
+        with conn, conn.cursor() as cur:
+            yield cur
+    finally:
+        conn.close()
+
+
+def create_table() -&gt; None:
+    for _ in range(30):  # the database may still be starting
+        try:
+            with db_cursor() as cur:
+                cur.execute(
+                    "CREATE TABLE IF NOT EXISTS tasks ("
+                    "id SERIAL PRIMARY KEY, title TEXT NOT NULL, done BOOLEAN DEFAULT FALSE)"
+                )
+            return
+        except psycopg2.OperationalError:
+            time.sleep(2)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    create_table()
+    yield
+
+
+app = FastAPI(title="TaskBoard API", lifespan=lifespan)
+app.mount("/metrics", make_asgi_app())
+
+
+@app.middleware("http")
+async def measure(request: Request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    if not request.url.path.startswith("/metrics"):
+        LATENCY.labels(request.url.path).observe(time.perf_counter() - start)
+        REQUESTS.labels(request.method, request.url.path, str(response.status_code)).inc()
+    return response
+
+
+class TaskIn(BaseModel):
+    title: str
+
+
+@app.get("/healthz")
+def healthz():
+    """Liveness: the process answers. Does not touch the database."""
+    return {"status": "ok", "version": APP_VERSION, "pod": os.getenv("HOSTNAME", "local")}
+
+
+@app.get("/readyz")
+def readyz():
+    """Readiness: can this copy reach the database right now?"""
+    try:
+        with db_cursor() as cur:
+            cur.execute("SELECT 1")
+    except psycopg2.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="database unavailable") from exc
+    return {"status": "ready"}
+
+
+@app.get("/tasks")
+def list_tasks():
+    try:
+        with db_cursor() as cur:
+            cur.execute("SELECT id, title, done FROM tasks ORDER BY id")
+            rows = cur.fetchall()
+    except psycopg2.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="database unavailable") from exc
+    return [{"id": r[0], "title": r[1], "done": r[2]} for r in rows]
+
+
+@app.post("/tasks", status_code=201)
+def add_task(task: TaskIn):
+    try:
+        with db_cursor() as cur:
+            cur.execute("INSERT INTO tasks (title) VALUES (%s) RETURNING id", (task.title,))
+            new_id = cur.fetchone()[0]
+    except psycopg2.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="database unavailable") from exc
+    return {"id": new_id, "title": task.title, "done": False}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>APP_VERSION</dt><dd>baked into the image at build time; <code>/healthz</code> returns it, so you can see which version answers after an upgrade or rollback</dd><dt>db_cursor()</dt><dd>connects with the <code>DB_HOST</code>, <code>DB_NAME</code>, <code>DB_USER</code>, <code>DB_PASSWORD</code> environment variables the chart will set; always closes the connection</dd><dt>create_table() / lifespan</dt><dd>creates the table at start-up, retrying while the database starts</dd><dt>/healthz vs /readyz</dt><dd>liveness never touches the database; readiness does, so pods that can't reach the database get no traffic</dd><dt>/metrics + middleware</dt><dd>request counters and latency for Prometheus</dd><dt>/tasks</dt><dd>list and add tasks with parameterised SQL; database errors become HTTP 503</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/requirements.txt</code></p>
+    <div class="code"><pre><code>fastapi==0.115.12
+uvicorn[standard]==0.34.0
+psycopg2-binary==2.9.10
+prometheus-client==0.21.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>==</dt><dd>exact versions, tested together for this lab</dd><dt>psycopg2-binary</dt><dd>the PostgreSQL driver, pre-built</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/Dockerfile</code></p>
+    <div class="code"><pre><code>FROM python:3.12-slim
+ARG APP_VERSION=v1
+ENV APP_VERSION=${APP_VERSION} PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY main.py .
+RUN useradd --uid 10001 app
+USER 10001
+EXPOSE 8000
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ARG / ENV APP_VERSION</dt><dd>set at build time with <code>--build-arg</code>, kept in the image</dd><dt>pip install before COPY main.py</dt><dd>dependency layer is cached between code edits</dd><dt>USER 10001</dt><dd>runs as a non-root user</dd><dt>CMD uvicorn … --port 8000</dt><dd>the API listens on 8000</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/index.html</code></p>
+    <div class="code"><pre><code>&lt;!doctype html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;&lt;meta charset="utf-8"&gt;&lt;title&gt;TaskBoard&lt;/title&gt;&lt;/head&gt;
+&lt;body&gt;
+  &lt;h1&gt;TaskBoard&lt;/h1&gt;
+  &lt;form id="f"&gt;&lt;input id="t" placeholder="New task" required&gt; &lt;button&gt;Add&lt;/button&gt;&lt;/form&gt;
+  &lt;ul id="list"&gt;&lt;/ul&gt;
+  &lt;script&gt;
+    async function load() {
+      const r = await fetch('/api/tasks');
+      const tasks = await r.json();
+      document.getElementById('list').innerHTML =
+        tasks.map(t =&gt; '&lt;li&gt;' + t.title.replace(/&lt;/g, '&amp;lt;') + '&lt;/li&gt;').join('');
+    }
+    document.getElementById('f').onsubmit = async (e) =&gt; {
+      e.preventDefault();
+      await fetch('/api/tasks', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({title: document.getElementById('t').value})});
+      document.getElementById('t').value = '';
+      load();
+    };
+    load();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>fetch('/api/tasks')</dt><dd>the page talks to nginx, which forwards <code>/api/</code> to the API</dd><dt>replace(/&lt;/g, …)</dt><dd>escapes task titles so they can't inject HTML</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/nginx.conf</code>: the default config baked into the image. The chart replaces it with a templated ConfigMap (chapter 6), so the API address follows the release name.</p>
+    <div class="code"><pre><code>server {
+  listen 8080;
+  location / {
+    root /usr/share/nginx/html;
+    index index.html;
+  }
+  location /api/ {
+    proxy_pass http://taskboard-api:8000/;
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>listen 8080</dt><dd>unprivileged nginx can't use port 80</dd><dt>proxy_pass http://taskboard-api:8000/</dt><dd>forward <code>/api/…</code> to the API Service, dropping the <code>/api</code> prefix</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/Dockerfile</code></p>
+    <div class="code"><pre><code>FROM nginxinc/nginx-unprivileged:1.27-alpine
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY index.html /usr/share/nginx/html/index.html
+EXPOSE 8080</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>nginx-unprivileged:1.27-alpine</dt><dd>official nginx that runs as non-root</dd><dt>COPY</dt><dd>config and page into the image</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create a cluster (skip if <code>kind get clusters</code> already lists <code>taskboard</code>), build the three images and load them into it.</p>
+    <div class="code"><pre><code>kind create cluster --name taskboard
+docker build -t taskboard-api:1.0 api/
+docker build --build-arg APP_VERSION=v2 -t taskboard-api:1.1 api/
+docker build -t taskboard-web:1.0 web/
+kind load docker-image taskboard-api:1.0 taskboard-api:1.1 taskboard-web:1.0 --name taskboard
+kubectl get nodes</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind create cluster --name taskboard</dt><dd>a one-node cluster with kind's default network plugin; enough for this lab</dd><dt>taskboard-api:1.0 / 1.1</dt><dd>two versions of the API (1.1 reports <code>v2</code>), so chapter 9 has something to upgrade to</dd><dt>kind load docker-image</dt><dd>copies the images into the cluster's node, so no registry is needed</dd></dl>
+    <p class="result"><b>You'll see</b> <code>Set kubectl context to "kind-taskboard"</code>, three successful builds, three "loading…" lines and one node with <code>STATUS Ready</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Step 2</div><h2>helm create, and what it gives you</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Generating a chart skeleton</li><li>A tour of every generated file</li><li>Clearing out the example templates to make room for TaskBoard's</li></ul></div>
+  <div class="watchrow"><a class="watch" href="first-chart.html">Lesson 4.2 · First chart</a><a class="watch" href="https://helm.sh/docs/topics/charts/">Read · Charts</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Generate a starter chart called <code>taskboard</code> and list what it made.</p>
+    <div class="code"><pre><code>helm create taskboard
+find taskboard -type f | sort</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm create NAME</dt><dd>creates a folder <code>NAME/</code> with a working example chart (it deploys nginx). The name must be lowercase letters, digits and dashes</dd><dt>find … -type f | sort</dt><dd>lists every file, sorted</dd></dl>
+    <div class="result"><p><b>You'll see</b> (Helm 4.3):</p><pre><code>Creating taskboard
+taskboard/.helmignore
+taskboard/Chart.yaml
+taskboard/templates/NOTES.txt
+taskboard/templates/_helpers.tpl
+taskboard/templates/deployment.yaml
+taskboard/templates/hpa.yaml
+taskboard/templates/httproute.yaml
+taskboard/templates/ingress.yaml
+taskboard/templates/service.yaml
+taskboard/templates/serviceaccount.yaml
+taskboard/templates/tests/test-connection.yaml
+taskboard/values.yaml</code></pre></div>
+  </div>
+  <div class="tbl"><table>
+    <tr><th>File</th><th>What it is</th><th>What we do with it</th></tr>
+    <tr><td><code>Chart.yaml</code></td><td>Name, description, chart version, app version</td><td>Rewrite (chapter 4)</td></tr>
+    <tr><td><code>values.yaml</code></td><td>Defaults for an nginx example, heavily commented</td><td>Replace with TaskBoard's values</td></tr>
+    <tr><td><code>.helmignore</code></td><td>Files to leave out of the package, like <code>.gitignore</code></td><td>Keep (shortened)</td></tr>
+    <tr><td><code>templates/_helpers.tpl</code></td><td>Named helpers for names and labels</td><td>Keep the ideas, extend for components (chapter 5)</td></tr>
+    <tr><td><code>deployment.yaml</code>, <code>service.yaml</code>, <code>hpa.yaml</code>, <code>ingress.yaml</code></td><td>One-component example templates</td><td>Replace with api-, web- and postgres- templates</td></tr>
+    <tr><td><code>httproute.yaml</code></td><td>Gateway API route (new in Helm 4's scaffold)</td><td>Delete (we use an Ingress; stretch goal to switch)</td></tr>
+    <tr><td><code>serviceaccount.yaml</code></td><td>Creates a ServiceAccount for the pods</td><td>Delete (TaskBoard doesn't call the Kubernetes API)</td></tr>
+    <tr><td><code>NOTES.txt</code></td><td>Text printed after install</td><td>Rewrite</td></tr>
+    <tr><td><code>tests/test-connection.yaml</code></td><td>A test pod running <code>wget</code></td><td>Replace with a real smoke test (chapter 11)</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Empty the templates folder (keep the <code>tests/</code> folder) so you can write TaskBoard's own templates.</p>
+    <div class="code"><pre><code>rm -f taskboard/templates/*.yaml taskboard/templates/NOTES.txt taskboard/templates/tests/*.yaml
+ls -R taskboard</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>rm -f …</dt><dd>delete the example templates; <code>_helpers.tpl</code> stays for now and is replaced in chapter 5</dd><dt>ls -R</dt><dd>list folders recursively to confirm</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>taskboard/.helmignore</code>: patterns Helm skips when packaging.</p>
+    <div class="code"><pre><code># Files Helm leaves out of the package
+.DS_Store
+.git/
+.gitignore
+*.swp
+*.bak
+*.tmp
+.idea/
+.vscode/</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>.git/, .idea/, .vscode/</dt><dd>version control and editor folders don't belong in a chart package</dd><dt>*.swp, *.bak, *.tmp</dt><dd>editor leftovers</dd></dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Step 3</div><h2>Chart.yaml and values.yaml: from hard-coded to configurable</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Chart version vs app version</li><li>How to decide what becomes a value: anything that differs between environments</li><li>The complete default <code>values.yaml</code>, field by field</li></ul></div>
+  <div class="watchrow"><a class="watch" href="custom-charts.html">Lesson 4.5 · Converting YAML to Helm</a><a class="watch" href="https://helm.sh/docs/topics/charts/#the-chartyaml-file">Read · The Chart.yaml file</a><a class="watch" href="https://helm.sh/docs/chart_best_practices/values/">Read · Values best practices</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>taskboard/Chart.yaml</code> (first version, without dependencies; chapter 10 adds them).</p>
+    <div class="code"><pre><code>apiVersion: v2
+name: taskboard
+description: TaskBoard, a tiny to-do app (FastAPI API, nginx web, PostgreSQL)
+type: application
+version: 0.1.0
+appVersion: "1.0"
+keywords: [taskboard, fastapi, postgres]
+maintainers:
+  - name: Your Name
+    email: you@example.com</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apiVersion: v2</dt><dd>the chart format for Helm 3 and 4 (v1 was Helm 2)</dd><dt>name</dt><dd>must match the folder name</dd><dt>type: application</dt><dd>a chart that installs things (a <code>library</code> chart only provides helpers to other charts)</dd><dt>version: 0.1.0</dt><dd>the <b>chart's</b> version, in SemVer. Bump it every time you change anything in the chart and share it</dd><dt>appVersion: "1.0"</dt><dd>the version of the <b>app</b> inside; our templates use it as the default image tag. Quoted so YAML doesn't read 1.0 as a number</dd><dt>keywords, maintainers</dt><dd>metadata shown by <code>helm search</code> and in repositories</dd></dl>
+  </div>
+
+  <p>Now decide what goes into <code>values.yaml</code>. Walk through the Kubernetes-lab manifests and ask of every field: "would dev and prod want a different answer?" Replica counts, image tags, CPU and memory, the host name, whether autoscaling is on, the database password and storage size all differ. Ports and probe paths are part of the app and stay in the templates. Keep values <b>nested by component</b> (<code>api.*</code>, <code>web.*</code>) and use camelCase names, as the Helm best-practice guide suggests.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>taskboard/values.yaml</code>: the defaults every environment starts from.</p>
+    <div class="code"><pre><code># Defaults for every environment. Override per environment with -f values-&lt;env&gt;.yaml.
+
+nameOverride: ""
+fullnameOverride: ""
+
+api:
+  replicaCount: 1
+  image:
+    repository: taskboard-api
+    tag: ""            # empty = use the chart's appVersion
+    pullPolicy: IfNotPresent
+  port: 8000
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 60
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: 1
+  extraEnv: {}         # e.g. {LOG_LEVEL: debug}
+
+web:
+  replicaCount: 1
+  image:
+    repository: taskboard-web
+    tag: "1.0"
+    pullPolicy: IfNotPresent
+  port: 8080
+  service:
+    type: ClusterIP
+    port: 80
+  resources:
+    requests: {cpu: 50m, memory: 32Mi}
+    limits: {cpu: 200m, memory: 64Mi}
+
+ingress:
+  enabled: false
+  className: nginx
+  host: taskboard.localhost
+  tls: false
+
+# Connection settings the API uses.
+database:
+  name: taskboard
+  user: taskboard
+  password: ""         # required when builtinPostgres.enabled=true
+
+# Option A: a single Postgres pod rendered by this chart (from the Kubernetes lab).
+builtinPostgres:
+  enabled: true
+  image: postgres:16-alpine
+  storage: 1Gi
+
+# Option B: the Bitnami PostgreSQL chart as a dependency (see Chart.yaml).
+# Everything under "postgresql:" is passed to that subchart.
+postgresql:
+  enabled: false
+  auth:
+    username: taskboard
+    database: taskboard
+    password: ""
+  primary:
+    persistence:
+      size: 1Gi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>nameOverride / fullnameOverride</dt><dd>escape hatches for resource names, used by the helpers in chapter 5</dd><dt>api.replicaCount</dt><dd>how many API pods when autoscaling is off</dd><dt>api.image.repository / tag / pullPolicy</dt><dd>which image to run; an empty tag means "use <code>appVersion</code>"</dd><dt>api.port</dt><dd>container and Service port</dd><dt>api.resources</dt><dd>copied verbatim into the container spec with <code>toYaml</code></dd><dt>api.autoscaling.*</dt><dd>if <code>enabled</code>, the chart renders an HPA and leaves <code>replicas</code> out of the Deployment</dd><dt>api.podDisruptionBudget.*</dt><dd>if enabled, at least <code>minAvailable</code> API pods survive voluntary disruptions such as node drains</dd><dt>api.extraEnv</dt><dd>a map of extra environment variables; empty by default</dd><dt>web.*</dt><dd>the same pattern for the frontend; <code>web.service.port</code> is the port other pods use</dd><dt>ingress.*</dt><dd>off by default; prod turns it on with a real host and TLS</dd><dt>database.*</dt><dd>connection settings for the built-in Postgres; the password is empty on purpose and <b>required</b> by the template</dd><dt>builtinPostgres.*</dt><dd>option A: the single Postgres StatefulSet from the Kubernetes lab, rendered by this chart</dd><dt>postgresql.*</dt><dd>option B: settings passed to the Bitnami PostgreSQL subchart (chapter 10). Unused until the dependency exists</dd></dl>
+  </div>
+  <div class="note tip"><span class="k">Tip: values are an API</span><p>Other people (and your CI) will write values files against this structure. Renaming <code>api.replicaCount</code> later breaks them silently: the old key is just ignored. Pick names carefully, document them with comments, and add a <code>values.schema.json</code> when the chart matures (stretch goal).</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Step 4</div><h2>_helpers.tpl: one place for names and labels</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>define</code>, <code>include</code> and why helpers live in a file starting with <code>_</code></li><li>Release-unique names that fit the 63-character limit</li><li>Component-aware labels using a <code>dict</code> argument</li><li>Helpers that hide "which database are we using?" from every template</li></ul></div>
+  <div class="watchrow"><a class="watch" href="custom-charts.html">Lesson 4.5 · Custom charts</a><a class="watch" href="https://helm.sh/docs/chart_template_guide/named_templates/">Read · Named templates</a><a class="watch" href="https://helm.sh/docs/chart_best_practices/labels/">Read · Labels best practices</a></div>
+
+  <p>Every object needs a name and a set of labels, and they must be consistent: the Service's selector has to match the Deployment's pod labels exactly. Writing them by hand in 12 files invites typos. A <b>named template</b> (made with <code>define</code>) is a reusable snippet; <code>include "name" context</code> inserts its output. Files whose names start with an underscore are not rendered as manifests, so <code>_helpers.tpl</code> is where named templates live.</p>
+  <div class="story"><p>Think of a rubber stamp with your company's address. Instead of hand-writing the address on every envelope (and misspelling it on one), you stamp it. Change the stamp once, and every future envelope is right.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>taskboard/templates/_helpers.tpl</code>: names, labels, the image string and the database connection details.</p>
+    <div class="code"><pre><code>{{/* Chart name, or nameOverride. Max 63 chars (DNS label limit). */}}
+{{- define "taskboard.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/* Release-unique base name: "&lt;release&gt;-taskboard", or just "&lt;release&gt;" if it already contains the chart name. */}}
+{{- define "taskboard.fullname" -}}
+{{- if .Values.fullnameOverride }}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- $name := default .Chart.Name .Values.nameOverride }}
+{{- if contains $name .Release.Name }}
+{{- .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* "taskboard-0.1.0", used in the helm.sh/chart label. */}}
+{{- define "taskboard.chart" -}}
+{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Selector labels for one component. Call with a dict:
+  include "taskboard.selectorLabels" (dict "ctx" $ "component" "api")
+*/}}
+{{- define "taskboard.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "taskboard.name" .ctx }}
+app.kubernetes.io/instance: {{ .ctx.Release.Name }}
+app.kubernetes.io/component: {{ .component }}
+{{- end }}
+
+{{/* All labels: selector labels plus version and ownership. */}}
+{{- define "taskboard.labels" -}}
+helm.sh/chart: {{ include "taskboard.chart" .ctx }}
+{{ include "taskboard.selectorLabels" . }}
+app.kubernetes.io/version: {{ .ctx.Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .ctx.Release.Service }}
+{{- end }}
+
+{{/* "repository:tag", where an empty tag falls back to appVersion. Call with an image block and $. */}}
+{{- define "taskboard.image" -}}
+{{- printf "%s:%s" .image.repository (default .ctx.Chart.AppVersion .image.tag | toString) }}
+{{- end }}
+
+{{/* Where the database lives, for either database option. */}}
+{{- define "taskboard.dbHost" -}}
+{{- if .Values.postgresql.enabled }}
+{{- printf "%s-postgresql" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- printf "%s-postgres" (include "taskboard.fullname" .) }}
+{{- end }}
+{{- end }}
+
+{{- define "taskboard.dbSecretName" -}}
+{{- if .Values.postgresql.enabled }}
+{{- printf "%s-postgresql" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- printf "%s-db" (include "taskboard.fullname" .) }}
+{{- end }}
+{{- end }}
+
+{{/* Key inside that Secret that holds the app user's password. */}}
+{{- define "taskboard.dbSecretKey" -}}
+{{- if .Values.postgresql.enabled }}password{{ else }}DB_PASSWORD{{ end }}
+{{- end }}
+
+{{- define "taskboard.dbUser" -}}
+{{- if .Values.postgresql.enabled }}{{ .Values.postgresql.auth.username }}{{ else }}{{ .Values.database.user }}{{ end }}
+{{- end }}
+
+{{- define "taskboard.dbName" -}}
+{{- if .Values.postgresql.enabled }}{{ .Values.postgresql.auth.database }}{{ else }}{{ .Values.database.name }}{{ end }}
+{{- end }}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>{{/* … */}}</dt><dd>a template comment; produces no output</dd><dt>{{- … -}}</dt><dd>the dashes trim whitespace and newlines on that side, so helpers don't leave blank lines</dd><dt>taskboard.name</dt><dd>the chart name (or <code>nameOverride</code>). <code>trunc 63 | trimSuffix "-"</code> keeps it a valid DNS label: at most 63 characters, not ending in a dash</dd><dt>taskboard.fullname</dt><dd>the base for every resource name. Release <code>taskboard</code> → <code>taskboard</code> (it already contains the chart name); release <code>my-release</code> → <code>my-release-taskboard</code>. Two releases in one namespace therefore never collide</dd><dt>taskboard.chart</dt><dd><code>taskboard-0.1.0</code> for the <code>helm.sh/chart</code> label; <code>replace "+" "_"</code> because <code>+</code> isn't allowed in label values</dd><dt>taskboard.selectorLabels</dt><dd>takes a <b>dict</b> with <code>ctx</code> (the root context, <code>$</code>) and <code>component</code> (<code>api</code>, <code>web</code>, <code>database</code>). Produces the three standard labels <code>app.kubernetes.io/name</code>, <code>/instance</code>, <code>/component</code>. These go in selectors, so they must never change between releases</dd><dt>taskboard.labels</dt><dd>selector labels plus <code>helm.sh/chart</code>, <code>app.kubernetes.io/version</code> and <code>app.kubernetes.io/managed-by: Helm</code>. Safe to change, because they are not used in selectors</dd><dt>taskboard.image</dt><dd><code>repository:tag</code>, falling back to <code>appVersion</code> when the tag is empty; <code>toString</code> guards against a tag written as a number</dd><dt>taskboard.dbHost / dbSecretName / dbSecretKey / dbUser / dbName</dt><dd>answer "where is the database and where is its password?" for both options. Bitnami names its Service and Secret <code>&lt;release&gt;-postgresql</code> and stores the app user's password under the key <code>password</code>; the built-in option uses <code>&lt;fullname&gt;-postgres</code> and our own <code>&lt;fullname&gt;-db</code> Secret</dd></dl>
+  </div>
+  <div class="note careful"><span class="k">Careful: <code>.</code> versus <code>$</code></span><p>Inside a template, <code>.</code> is the current context. At the top of a file it is the root (with <code>.Values</code>, <code>.Release</code>, <code>.Chart</code>), but inside <code>range</code> or <code>with</code> it changes to the current item. <code>$</code> always means the root. That's why we pass <code>(dict "ctx" $ "component" "api")</code>: the helper gets both the root and the extra argument.</p></div>
+  <div class="note careful"><span class="k">Never change selector labels on a live release</span><p>A Deployment's <code>spec.selector</code> is immutable. If an upgrade renders different selector labels, it fails with <code>field is immutable</code>, and the only fix is deleting and recreating the Deployment. That's why <code>version</code> and <code>helm.sh/chart</code> are in <code>labels</code> but not in <code>selectorLabels</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Step 5</div><h2>Turning the manifests into templates</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The API Deployment and Service, with <code>include</code>, <code>nindent</code>, <code>toYaml</code>, <code>range</code> and <code>if</code></li><li>The frontend with a templated nginx config and a checksum that restarts pods when it changes</li><li>The built-in Postgres and its Secret, with a <code>required</code> password</li><li>Optional HPA, PodDisruptionBudget and Ingress</li><li>A guard file that stops impossible settings, and NOTES.txt</li></ul></div>
+  <div class="watchrow"><a class="watch" href="custom-charts.html">Lesson 4.5 · Converting YAML</a><a class="watch" href="https://helm.sh/docs/chart_template_guide/function_list/">Read · Template function list</a><a class="watch" href="https://helm.sh/docs/howto/charts_tips_and_tricks/">Read · Chart tips and tricks</a></div>
+
+  <p>The method is always the same. Take a working manifest, copy it into <code>templates/</code>, then replace each hard-coded value with <code>{{ .Values.something }}</code>, each name with a helper, and each label block with an <code>include</code>. The diagram shows one line being rendered.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 310" role="img" aria-label="Rendering: a template line with include taskboard.selectorLabels piped to nindent 6, plus the values and release name, becomes three indented label lines in the output YAML">
+      <defs><marker id="hl-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="26" class="d-th">TEMPLATE (api-deployment.yaml)</text>
+      <rect x="20" y="36" width="660" height="66" rx="10" class="d-box"/>
+      <text x="36" y="62" class="d-tm">matchLabels:</text>
+      <text x="52" y="86" class="d-tm">{{- include "taskboard.selectorLabels" (dict "ctx" $ "component" "api") | nindent 6 }}</text>
+      <rect x="20" y="122" width="200" height="56" rx="10" class="d-soft"/><text x="120" y="146" text-anchor="middle" class="d-tb">.Release.Name</text><text x="120" y="164" text-anchor="middle" class="d-tm">taskboard</text>
+      <rect x="250" y="122" width="200" height="56" rx="10" class="d-soft"/><text x="350" y="146" text-anchor="middle" class="d-tb">.Chart.Name</text><text x="350" y="164" text-anchor="middle" class="d-tm">taskboard</text>
+      <rect x="480" y="122" width="200" height="56" rx="10" class="d-soft"/><text x="580" y="146" text-anchor="middle" class="d-tb">component</text><text x="580" y="164" text-anchor="middle" class="d-tm">api</text>
+      <line x1="350" y1="104" x2="350" y2="118" class="d-line" marker-end="url(#hl-ar2)"/>
+      <line x1="350" y1="180" x2="350" y2="196" class="d-hue" marker-end="url(#hl-ar2)"/>
+      <rect x="20" y="200" width="660" height="98" rx="10" class="d-box"/>
+      <text x="36" y="222" class="d-th">OUTPUT</text>
+      <text x="120" y="222" class="d-tm">matchLabels:</text>
+      <text x="144" y="244" class="d-tm">app.kubernetes.io/name: taskboard</text>
+      <text x="144" y="264" class="d-tm">app.kubernetes.io/instance: taskboard</text>
+      <text x="144" y="284" class="d-tm">app.kubernetes.io/component: api</text>
+      <text x="664" y="284" text-anchor="end" class="d-ts">6 spaces in</text>
+    </svg>
+    <figcaption><code>include</code> runs the helper with the values it needs; <code>nindent 6</code> adds a newline and indents every line by six spaces so the YAML stays valid; <code>{{-</code> removes the whitespace before the tag so no blank line is left. Wrong indentation is the most common Helm error.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The API</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>templates/api-deployment.yaml</code></p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "taskboard.fullname" . }}-api
+  labels:
+    {{- include "taskboard.labels" (dict "ctx" $ "component" "api") | nindent 4 }}
+spec:
+  {{- if not .Values.api.autoscaling.enabled }}
+  replicas: {{ .Values.api.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "taskboard.selectorLabels" (dict "ctx" $ "component" "api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "taskboard.selectorLabels" (dict "ctx" $ "component" "api") | nindent 8 }}
+    spec:
+      containers:
+        - name: api
+          image: {{ include "taskboard.image" (dict "image" .Values.api.image "ctx" $) | quote }}
+          imagePullPolicy: {{ .Values.api.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.api.port }}
+          env:
+            - name: DB_HOST
+              value: {{ include "taskboard.dbHost" . | quote }}
+            - name: DB_NAME
+              value: {{ include "taskboard.dbName" . | quote }}
+            - name: DB_USER
+              value: {{ include "taskboard.dbUser" . | quote }}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "taskboard.dbSecretName" . }}
+                  key: {{ include "taskboard.dbSecretKey" . }}
+            {{- range $key, $value := .Values.api.extraEnv }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>name: {{ include "taskboard.fullname" . }}-api</dt><dd>e.g. <code>taskboard-api</code>; release-unique</dd><dt>labels … nindent 4</dt><dd>all labels, indented under <code>metadata.labels</code></dd><dt>{{- if not .Values.api.autoscaling.enabled }} replicas</dt><dd>only set <code>replicas</code> when no HPA owns the count; otherwise every upgrade would reset the HPA's choice</dd><dt>selector / template labels</dt><dd>both from <code>selectorLabels</code> with component <code>api</code>, so they always match</dd><dt>image … | quote</dt><dd>the helper builds <code>taskboard-api:1.0</code>; <code>quote</code> wraps it in double quotes</dd><dt>ports name: http</dt><dd>a named port, so probes and the Service can say <code>http</code> instead of repeating 8000</dd><dt>DB_HOST / DB_NAME / DB_USER</dt><dd>from the database helpers, so this file doesn't care which database option is on</dd><dt>DB_PASSWORD valueFrom secretKeyRef</dt><dd>the password is read from a Secret at run time; it never appears in the Deployment</dd><dt>{{- range $key, $value := .Values.api.extraEnv }}</dt><dd>loop over the map and emit one <code>- name/value</code> pair per entry; <code>$key</code> and <code>$value</code> are loop variables</dd><dt>readinessProbe /readyz, livenessProbe /healthz</dt><dd>part of the app, so not values</dd><dt>toYaml .Values.api.resources | nindent 12</dt><dd>turn the values map back into YAML and indent it 12 spaces under <code>resources:</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>templates/api-service.yaml</code></p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "taskboard.fullname" . }}-api
+  labels:
+    {{- include "taskboard.labels" (dict "ctx" $ "component" "api") | nindent 4 }}
+spec:
+  selector:
+    {{- include "taskboard.selectorLabels" (dict "ctx" $ "component" "api") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.api.port }}
+      targetPort: http</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>selector</dt><dd>the same selector labels as the API pods</dd><dt>port / targetPort: http</dt><dd>Service port from values; <code>targetPort</code> refers to the pod's named port</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>templates/api-hpa.yaml</code>: only rendered when autoscaling is enabled.</p>
+    <div class="code"><pre><code>{{- if .Values.api.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "taskboard.fullname" . }}-api
+  labels:
+    {{- include "taskboard.labels" (dict "ctx" $ "component" "api") | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "taskboard.fullname" . }}-api
+  minReplicas: {{ .Values.api.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.api.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.api.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>{{- if … }} … {{- end }}</dt><dd>the whole file produces nothing when the condition is false; Helm skips empty output</dd><dt>scaleTargetRef name</dt><dd>must equal the Deployment's name, so it uses the same helper</dd><dt>minReplicas / maxReplicas / averageUtilization</dt><dd>from values (see the <a href="../k8s-advanced/lab-k8s-advanced.html#ch5">HPA chapter of the previous lab</a>)</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>templates/api-pdb.yaml</code>: an optional PodDisruptionBudget.</p>
+    <div class="code"><pre><code>{{- if .Values.api.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "taskboard.fullname" . }}-api
+  labels:
+    {{- include "taskboard.labels" (dict "ctx" $ "component" "api") | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.api.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "taskboard.selectorLabels" (dict "ctx" $ "component" "api") | nindent 6 }}
+{{- end }}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>policy/v1 PodDisruptionBudget</dt><dd>tells Kubernetes how many pods must stay up during voluntary disruptions (node drains, upgrades)</dd><dt>minAvailable</dt><dd>prod uses 2: a drain waits rather than taking the API below two pods</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>The web frontend</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>templates/web-configmap.yaml</code>: the nginx config, with the API's real Service name filled in.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "taskboard.fullname" . }}-web
+  labels:
+    {{- include "taskboard.labels" (dict "ctx" $ "component" "web") | nindent 4 }}
+data:
+  default.conf: |
+    server {
+      listen {{ .Values.web.port }};
+      location / {
+        root /usr/share/nginx/html;
+        index index.html;
+      }
+      location /api/ {
+        proxy_pass http://{{ include "taskboard.fullname" . }}-api:{{ .Values.api.port }}/;
+      }
+    }</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>data.default.conf: |</dt><dd>a multi-line string; the <code>|</code> keeps line breaks</dd><dt>listen {{ .Values.web.port }}</dt><dd>stays in step with the container port</dd><dt>proxy_pass http://{{ fullname }}-api:{{ api.port }}/</dt><dd>for release <code>my-release</code> this becomes <code>my-release-taskboard-api</code>; a hard-coded name would break any release not called <code>taskboard</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>templates/web-deployment.yaml</code>: mounts the ConfigMap over nginx's config folder and restarts pods when it changes.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "taskboard.fullname" . }}-web
+  labels:
+    {{- include "taskboard.labels" (dict "ctx" $ "component" "web") | nindent 4 }}
+spec:
+  replicas: {{ .Values.web.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "taskboard.selectorLabels" (dict "ctx" $ "component" "web") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "taskboard.selectorLabels" (dict "ctx" $ "component" "web") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/web-configmap.yaml") . | sha256sum }}
+    spec:
+      containers:
+        - name: web
+          image: {{ include "taskboard.image" (dict "image" .Values.web.image "ctx" $) | quote }}
+          imagePullPolicy: {{ .Values.web.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.web.port }}
+          readinessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d
+      volumes:
+        - name: nginx-conf
+          configMap:
+            name: {{ include "taskboard.fullname" . }}-web</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>annotations checksum/config</dt><dd>renders the ConfigMap template and takes its SHA-256 hash. A changed config gives a new hash, which changes the pod template, which triggers a rolling restart. Without it, pods keep the old config until something else restarts them</dd><dt>$.Template.BasePath</dt><dd>the path of the chart's <code>templates</code> folder, so <code>include</code> can render another template file</dd><dt>volumeMounts /etc/nginx/conf.d + volumes configMap</dt><dd>the ConfigMap's <code>default.conf</code> key appears as a file and replaces the one baked into the image</dd><dt>readinessProbe path /</dt><dd>ready once nginx serves the page</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>templates/web-service.yaml</code></p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "taskboard.fullname" . }}-web
+  labels:
+    {{- include "taskboard.labels" (dict "ctx" $ "component" "web") | nindent 4 }}
+spec:
+  type: {{ .Values.web.service.type }}
+  selector:
+    {{- include "taskboard.selectorLabels" (dict "ctx" $ "component" "web") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.web.service.port }}
+      targetPort: http</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>type</dt><dd><code>ClusterIP</code> by default; you could set <code>NodePort</code> or <code>LoadBalancer</code> per environment</dd><dt>port 80 → targetPort http (8080)</dt><dd>the usual web port outside the pod</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>templates/ingress.yaml</code>: optional, with optional TLS.</p>
+    <div class="code"><pre><code>{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "taskboard.fullname" . }}
+  labels:
+    {{- include "taskboard.labels" (dict "ctx" $ "component" "web") | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls }}
+  tls:
+    - hosts: [{{ .Values.ingress.host | quote }}]
+      secretName: {{ include "taskboard.fullname" . }}-tls
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "taskboard.fullname" . }}-web
+                port:
+                  name: http
+{{- end }}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ingressClassName</dt><dd>which ingress controller handles it</dd><dt>{{- if .Values.ingress.tls }} tls</dt><dd>serve HTTPS with a certificate stored in the Secret <code>&lt;fullname&gt;-tls</code> (created by cert-manager or by hand)</dd><dt>host | quote</dt><dd>the public name, e.g. <code>taskboard.example.com</code></dd><dt>backend service name / port name http</dt><dd>route everything to the web Service</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>The built-in database</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>templates/db-secret.yaml</code>: the credentials, refusing to render without a password.</p>
+    <div class="code"><pre><code>{{- if .Values.builtinPostgres.enabled }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "taskboard.fullname" . }}-db
+  labels:
+    {{- include "taskboard.labels" (dict "ctx" $ "component" "database") | nindent 4 }}
+type: Opaque
+stringData:
+  DB_NAME: {{ .Values.database.name | quote }}
+  DB_USER: {{ .Values.database.user | quote }}
+  DB_PASSWORD: {{ required "database.password is required (set it in values-dev.yaml or with --set)" .Values.database.password | quote }}
+{{- end }}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>{{- if .Values.builtinPostgres.enabled }}</dt><dd>only for option A</dd><dt>stringData</dt><dd>plain text in, base64 stored</dd><dt>required "message" value</dt><dd>stops rendering with your message if the value is empty: better than deploying a database with no password</dd><dt>| quote</dt><dd>passwords with special characters stay valid YAML</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>templates/postgres.yaml</code>: the Kubernetes-lab StatefulSet and Service, templated.</p>
+    <div class="code"><pre><code>{{- if .Values.builtinPostgres.enabled }}
+{{- $fullname := include "taskboard.fullname" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-postgres
+  labels:
+    {{- include "taskboard.labels" (dict "ctx" $ "component" "database") | nindent 4 }}
+spec:
+  selector:
+    {{- include "taskboard.selectorLabels" (dict "ctx" $ "component" "database") | nindent 4 }}
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-postgres
+  labels:
+    {{- include "taskboard.labels" (dict "ctx" $ "component" "database") | nindent 4 }}
+spec:
+  serviceName: {{ $fullname }}-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "taskboard.selectorLabels" (dict "ctx" $ "component" "database") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "taskboard.selectorLabels" (dict "ctx" $ "component" "database") | nindent 8 }}
+    spec:
+      containers:
+        - name: postgres
+          image: {{ .Values.builtinPostgres.image }}
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              valueFrom: {secretKeyRef: {name: {{ $fullname }}-db, key: DB_NAME}}
+            - name: POSTGRES_USER
+              valueFrom: {secretKeyRef: {name: {{ $fullname }}-db, key: DB_USER}}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ $fullname }}-db, key: DB_PASSWORD}}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", {{ .Values.database.user | quote }}, "-d", {{ .Values.database.name | quote }}]
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.builtinPostgres.storage }}
+{{- end }}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>{{- $fullname := include … }}</dt><dd>a template variable, so the long <code>include</code> isn't repeated</dd><dt>---</dt><dd>separates two YAML documents in one template file</dd><dt>component "database"</dt><dd>its own selector labels, so the API Service never selects the database pod</dd><dt>secretKeyRef name: {{ $fullname }}-db</dt><dd>reads the Secret from <code>db-secret.yaml</code></dd><dt>storage: {{ .Values.builtinPostgres.storage }}</dt><dd>disk size per environment</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Guards and notes</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>templates/validate.yaml</code>: renders nothing; fails fast on impossible combinations.</p>
+    <div class="code"><pre><code>{{- /* Renders nothing. Stops bad value combinations before anything reaches the cluster. */ -}}
+{{- if and .Values.builtinPostgres.enabled .Values.postgresql.enabled }}
+{{- fail "Pick one database: set builtinPostgres.enabled=false when postgresql.enabled=true" }}
+{{- end }}
+{{- if not (or .Values.builtinPostgres.enabled .Values.postgresql.enabled) }}
+{{- fail "No database: enable builtinPostgres or postgresql" }}
+{{- end }}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>{{- /* … */ -}}</dt><dd>a comment with whitespace trimming on both sides</dd><dt>if and A B</dt><dd>both database options on: two databases, the API would use one and the other would waste resources</dd><dt>fail "message"</dt><dd>stops <code>helm template</code>/<code>install</code>/<code>upgrade</code> with that message</dd><dt>if not (or A B)</dt><dd>neither option on: the API would have nothing to connect to</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>templates/NOTES.txt</code>: printed after every install and upgrade.</p>
+    <div class="code"><pre><code>TaskBoard {{ .Chart.AppVersion }} is installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+Revision: {{ .Release.Revision }}. Database: {{ if .Values.postgresql.enabled }}Bitnami PostgreSQL{{ else }}built-in pod{{ end }} ({{ include "taskboard.dbHost" . }}).
+
+{{ if .Values.ingress.enabled -}}
+Open: http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}/
+{{- else -}}
+Open the web UI:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "taskboard.fullname" . }}-web 8080:{{ .Values.web.service.port }}
+  then browse http://localhost:8080
+{{- end }}
+
+Smoke-test the release:
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }} --logs</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>.Release.Name / Namespace / Revision</dt><dd>built-in objects describing this release</dd><dt>{{ if … -}} / {{- else -}} / {{- end }}</dt><dd>show the URL when an ingress exists, otherwise a port-forward command; the dashes keep exactly one blank line</dd><dt>helm test … --logs</dt><dd>reminds the reader how to verify the release (chapter 11)</dd></dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Step 6</div><h2>Check before you ship: lint, template, dry-run</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>helm lint</code>: chart structure and best-practice checks</li><li><code>helm template</code>: see the exact YAML, one file at a time if you like</li><li><code>--dry-run=client</code> and <code>--dry-run=server</code></li><li>Seeing the guards from chapter 6 fire</li></ul></div>
+  <div class="watchrow"><a class="watch" href="helm-commands.html">Lesson 4.3 · lint, template, dry-run</a><a class="watch" href="https://helm.sh/docs/chart_template_guide/debugging/">Read · Debugging templates</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Lint the chart with the dev values, treating warnings as errors.</p>
+    <div class="code"><pre><code>helm lint taskboard -f taskboard/values-dev.yaml --strict</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm lint CHART</dt><dd>checks <code>Chart.yaml</code>, renders every template and checks the output is valid YAML and follows conventions</dd><dt>-f values-dev.yaml</dt><dd>lint with real environment values (create the file in chapter 8 first, or drop this flag for now)</dd><dt>--strict</dt><dd>fail on warnings too; good for CI</dd></dl>
+    <div class="result"><p><b>You'll see</b> (real output from this chart):</p><pre><code>==&gt; Linting taskboard
+[INFO] Chart.yaml: icon is recommended
+
+1 chart(s) linted, 0 chart(s) failed</code></pre></div>
+  </div>
+  <div class="note careful"><span class="k">Lint is not enough</span><p>In our test with Helm 4.3, <code>helm lint taskboard</code> <i>without</i> a password also passed: lint does not stop on <code>required</code>. Always run <code>helm template</code> (or a dry run) with each environment's values as well.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Render the whole chart for dev, then just one template.</p>
+    <div class="code"><pre><code>helm template taskboard ./taskboard -n taskboard-dev -f taskboard/values-dev.yaml &gt; rendered-dev.yaml
+grep -E '^(kind|  name):' rendered-dev.yaml | paste - -
+helm template taskboard ./taskboard -f taskboard/values-dev.yaml -s templates/api-deployment.yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm template RELEASE CHART</dt><dd>renders locally, contacts no cluster, installs nothing. The release name matters, because names are built from it</dd><dt>-n taskboard-dev</dt><dd>sets <code>.Release.Namespace</code></dd><dt>&gt; rendered-dev.yaml</dt><dd>save it to read, diff or feed to other tools (kubeconform, kube-linter)</dd><dt>grep … | paste - -</dt><dd>a quick table of kind + name for each object</dd><dt>-s templates/api-deployment.yaml</dt><dd><code>--show-only</code>: print only that template's output</dd></dl>
+    <div class="result"><p><b>You'll see</b> (real output):</p><pre><code>kind: Secret        name: taskboard-db
+kind: ConfigMap     name: taskboard-web
+kind: Service       name: taskboard-api
+kind: Service       name: taskboard-postgres
+kind: Service       name: taskboard-web
+kind: Deployment    name: taskboard-api
+kind: Deployment    name: taskboard-web
+kind: StatefulSet   name: taskboard-postgres
+kind: Pod           name: taskboard-test-api</code></pre></div>
+  </div>
+  <p>Notice the order: Helm sorts objects by kind (Secrets and ConfigMaps before the workloads that use them), not by file name. The test Pod appears in <code>helm template</code> output but is <i>not</i> created by <code>install</code>; it is a hook (chapter 11).</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Watch the guards fire.</p>
+    <div class="code"><pre><code>helm template taskboard ./taskboard
+helm template taskboard ./taskboard -f taskboard/values-dev.yaml --set postgresql.enabled=true
+helm template my-release ./taskboard -f taskboard/values-dev.yaml | grep -E '^  name:'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>no -f</dt><dd>no password</dd><dt>--set postgresql.enabled=true</dt><dd>both database options at once</dd><dt>release my-release</dt><dd>shows how names change with the release name</dd></dl>
+    <div class="result"><p><b>You'll see</b> (real output):</p><pre><code>Error: execution error at (taskboard/templates/db-secret.yaml:12:18): database.password is required (set it in values-dev.yaml or with --set)
+
+Error: execution error at (taskboard/templates/validate.yaml:3:4): Pick one database: set builtinPostgres.enabled=false when postgresql.enabled=true
+
+  name: my-release-taskboard-db
+  name: my-release-taskboard-web
+  name: my-release-taskboard-api
+  ...</code></pre></div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Simulate an install. <code>client</code> needs no cluster; <code>server</code> asks the real API server to validate everything without saving it.</p>
+    <div class="code"><pre><code>helm install taskboard ./taskboard -n taskboard-dev -f taskboard/values-dev.yaml --dry-run=client --hide-secret
+helm install taskboard ./taskboard -n taskboard-dev --create-namespace -f taskboard/values-dev.yaml --dry-run=server</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--dry-run=client</dt><dd>render and print as <code>install</code> would, including hooks and NOTES, with no cluster contact</dd><dt>--hide-secret</dt><dd>leave Secrets out of the printed output (only allowed with <code>--dry-run</code>), so passwords don't end up in CI logs</dd><dt>--dry-run=server</dt><dd>also sends the objects to the API server in dry-run mode: catches schema errors, missing CRDs and admission-policy rejections that local rendering can't</dd></dl>
+    <div class="result"><p><b>You'll see</b> (real output, shortened):</p><pre><code>NAME: taskboard
+LAST DEPLOYED: Sat Dec  5 06:47:08 2026
+NAMESPACE: taskboard-dev
+STATUS: pending-install
+REVISION: 1
+DESCRIPTION: Dry run complete
+HOOKS:
+---
+# Source: taskboard/templates/tests/test-api.yaml
+...
+NOTES:
+TaskBoard 1.0 is installed as release "taskboard" in namespace "taskboard-dev".
+Revision: 1. Database: built-in pod (taskboard-postgres).
+
+Open the web UI:
+  kubectl -n taskboard-dev port-forward svc/taskboard-web 8080:80
+  then browse http://localhost:8080</code></pre></div>
+  </div>
+  <div class="note tip"><span class="k">Debugging a broken template</span><p>When output isn't valid YAML, add <code>--debug</code> to <code>helm template</code>: it prints the broken rendered text so you can see the bad indentation. For a value you can't find, temporarily add <code>{{ .Values | toYaml }}</code> to <code>NOTES.txt</code> and dry-run.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Step 7</div><h2>Three environments from one chart</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Small override files: only what differs from the defaults</li><li>How Helm merges defaults, several <code>-f</code> files and <code>--set</code></li><li>Layering staging on top of prod</li><li>Keeping passwords out of values files</li></ul></div>
+  <div class="watchrow"><a class="watch" href="values-environments.html">Lesson 4.4 · Values &amp; environments</a><a class="watch" href="https://helm.sh/docs/chart_template_guide/values_files/">Read · Values files</a></div>
+
+  <p>An override file contains <b>only the keys that differ</b>. Helm deep-merges maps: in <code>values-dev.yaml</code>, <code>api.image.tag: "1.0"</code> changes that one key and keeps <code>api.image.repository</code> and <code>pullPolicy</code> from the defaults. Lists are not merged; a list in an override replaces the whole list.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>taskboard/values-dev.yaml</code>: a laptop: one API pod, debug logging, the chart's own Postgres, a throw-away password.</p>
+    <div class="code"><pre><code># Local kind cluster: one of everything, the chart's own Postgres pod.
+api:
+  replicaCount: 1
+  image:
+    tag: "1.0"
+  extraEnv:
+    LOG_LEVEL: debug
+
+database:
+  password: devpass
+
+builtinPostgres:
+  enabled: true
+  storage: 1Gi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>api.image.tag "1.0"</dt><dd>pin the image explicitly, even though it equals appVersion</dd><dt>extraEnv LOG_LEVEL: debug</dt><dd>becomes an environment variable via the <code>range</code> loop</dd><dt>database.password: devpass</dt><dd>fine for a laptop only; real environments never store passwords in Git</dd><dt>builtinPostgres.enabled: true</dt><dd>option A, quick to start</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>taskboard/values-prod.yaml</code>: bigger pods, autoscaling 3–10, a disruption budget, two web pods, an ingress with TLS, and the Bitnami database with 8 GiB.</p>
+    <div class="code"><pre><code># Production-like: more replicas, autoscaling, a disruption budget,
+# an ingress, and the Bitnami PostgreSQL chart instead of the single pod.
+api:
+  image:
+    tag: "1.1"
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {cpu: "1", memory: 512Mi}
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 60
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 2
+
+web:
+  replicaCount: 2
+
+ingress:
+  enabled: true
+  host: taskboard.example.com
+  tls: true
+
+builtinPostgres:
+  enabled: false
+
+# LAB ONLY: if the Bitnami Postgres pod shows ImagePullBackOff (Bitnami moved
+# its old versioned images in 2025), uncomment the global block AND the
+# image block under postgresql below.
+# global:
+#   security:
+#     allowInsecureImages: true
+
+postgresql:
+  enabled: true
+  # image:
+  #   repository: bitnamilegacy/postgresql
+  auth:
+    password: ""      # never commit it: pass --set postgresql.auth.password=... from your CI secret store
+  primary:
+    persistence:
+      size: 8Gi
+    resources:
+      requests: {cpu: 250m, memory: 512Mi}
+      limits: {memory: 1Gi}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>api.image.tag "1.1"</dt><dd>prod runs the newer image</dd><dt>resources</dt><dd>more CPU and memory per pod; <code>cpu: "1"</code> is one full core, quoted to keep it a string</dd><dt>autoscaling enabled 3–10</dt><dd>renders the HPA and drops <code>replicas</code></dd><dt>podDisruptionBudget minAvailable 2</dt><dd>never fewer than two API pods during drains</dd><dt>ingress enabled, tls true</dt><dd>a public HTTPS entry point</dd><dt>builtinPostgres false / postgresql true</dt><dd>switch to option B (chapter 10)</dd><dt>postgresql.auth.password ""</dt><dd>left empty on purpose; passed at deploy time from a secret store</dd><dt>postgresql.primary.persistence.size / resources</dt><dd>Bitnami's own value names: 8 GiB disk, more memory</dd><dt>commented global / image blocks</dt><dd>a lab-only workaround for Bitnami image changes (chapter 10)</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>taskboard/values-staging.yaml</code>: used <i>together with</i> <code>values-prod.yaml</code>, so staging is shaped like prod, just smaller.</p>
+    <div class="code"><pre><code># Layered ON TOP of values-prod.yaml: same shape as prod, smaller.
+api:
+  autoscaling:
+    minReplicas: 1
+    maxReplicas: 3
+  podDisruptionBudget:
+    enabled: false
+
+web:
+  replicaCount: 1
+
+ingress:
+  host: taskboard.staging.example.com</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>autoscaling 1–3</dt><dd>overrides only the min and max; <code>enabled: true</code> and the target come from prod</dd><dt>podDisruptionBudget off</dt><dd>with one pod, <code>minAvailable: 2</code> would block every drain</dd><dt>ingress.host</dt><dd>a staging host name; TLS stays on from prod</dd></dl>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 320" role="img" aria-label="Values precedence: the subchart's own values are lowest, then the chart's values.yaml, then values-prod.yaml, then values-staging.yaml, then --set flags, which win; example key api.autoscaling.minReplicas is 2, then 3, then 1, final value 1">
+      <defs><marker id="hl-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <line x1="34" y1="270" x2="34" y2="34" class="d-hue" marker-end="url(#hl-ar3)"/>
+      <text x="20" y="300" class="d-th">later wins</text>
+      <rect x="60" y="30" width="380" height="40" rx="8" class="d-soft"/><text x="76" y="55" class="d-tm">--set postgresql.auth.password=…</text>
+      <rect x="60" y="80" width="380" height="40" rx="8" class="d-box"/><text x="76" y="105" class="d-tm">-f values-staging.yaml (2nd -f)</text>
+      <rect x="60" y="130" width="380" height="40" rx="8" class="d-box"/><text x="76" y="155" class="d-tm">-f values-prod.yaml (1st -f)</text>
+      <rect x="60" y="180" width="380" height="40" rx="8" class="d-box"/><text x="76" y="205" class="d-tm">taskboard/values.yaml (chart defaults)</text>
+      <rect x="60" y="230" width="380" height="40" rx="8" class="d-box"/><text x="76" y="255" class="d-tm">charts/postgresql values.yaml (subchart)</text>
+      <text x="470" y="26" class="d-th">api.autoscaling.minReplicas</text>
+      <text x="470" y="105" class="d-t">1   ← final value</text>
+      <text x="470" y="155" class="d-t">3</text>
+      <text x="470" y="205" class="d-t">2</text>
+      <text x="470" y="255" class="d-ts">(only postgresql.* keys)</text>
+      <rect x="460" y="282" width="220" height="30" rx="8" class="d-soft"/><text x="570" y="302" text-anchor="middle" class="d-tb">result: minReplicas = 1</text>
+    </svg>
+    <figcaption>Merge order, lowest to highest: the subchart's own defaults (only for keys under <code>postgresql:</code>), the chart's <code>values.yaml</code>, each <code>-f</code> file from left to right, and finally <code>--set</code>. For staging, <code>minReplicas</code> is 2 by default, 3 in prod and 1 in staging: the last file wins.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Compare what each environment would deploy, without a cluster. (The Bitnami subchart isn't declared until chapter 10; our own templates already render for prod.)</p>
+    <div class="code"><pre><code>helm template taskboard ./taskboard -f taskboard/values-dev.yaml | grep -E 'replicas:|image:'
+helm template taskboard ./taskboard -f taskboard/values-prod.yaml --set postgresql.auth.password=x \
+  | grep -E 'minReplicas|maxReplicas|minAvailable|host:'
+helm template taskboard ./taskboard -f taskboard/values-prod.yaml -f taskboard/values-staging.yaml \
+  --set postgresql.auth.password=x | grep -E 'minReplicas|maxReplicas|host:|PodDisruptionBudget'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>two -f flags</dt><dd>prod first, staging second, so staging's keys win</dd><dt>--set postgresql.auth.password=x</dt><dd>any value, just so rendering doesn't stop; never a real password on a command line in shared shells (it lands in shell history)</dd></dl>
+    <div class="result"><p><b>You'll see</b> (real output): dev renders <code>replicas: 1</code> three times (API, web, Postgres) and the images <code>taskboard-api:1.0</code>, <code>taskboard-web:1.0</code>, <code>postgres:16-alpine</code> and the test's <code>busybox:1.36</code>. Prod: <code>minAvailable: 2</code>, <code>minReplicas: 3</code>, <code>maxReplicas: 10</code>, host <code>taskboard.example.com</code>. Staging (no PodDisruptionBudget line, because staging turns it off):</p><pre><code>  minReplicas: 1
+  maxReplicas: 3
+    - host: "taskboard.staging.example.com"</code></pre></div>
+  </div>
+  <div class="note key"><span class="k">Secrets never live in values files in Git</span><p>Pass them at deploy time: <code>--set postgresql.auth.password="$DB_PASSWORD"</code> from your CI's secret store, a values file decrypted on the fly (the helm-secrets plugin with SOPS), or better, keep the password in a Secret created by something else (External Secrets Operator, Vault) and point the chart at it (Bitnami's <code>auth.existingSecret</code>). See the <a href="../vault/index.html">Vault topic</a>.</p></div>
+  <div class="note careful"><span class="k">Careful with <code>--reuse-values</code></span><p>On <code>helm upgrade</code>, <code>--reuse-values</code> keeps the last release's values and ignores new defaults added to the chart, which surprises people after a chart upgrade. The safest habit is to pass the same <code>-f</code> files every time, from Git. Helm 4 also offers <code>--reset-then-reuse-values</code>: start from the new chart defaults, then apply last release's values and your new flags.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Step 8</div><h2>Install, upgrade, history and rollback</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Installing dev and finding what Helm stored</li><li>A good upgrade (1.0 → 1.1) and a bad one (a tag that doesn't exist)</li><li>Reading <code>helm history</code> and rolling back by revision number</li><li>Automatic rollback with <code>--rollback-on-failure</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="helm-commands.html">Lesson 4.3 · upgrade &amp; rollback</a><a class="watch" href="https://helm.sh/docs/helm/helm_upgrade/">Read · helm upgrade</a><a class="watch" href="https://helm.sh/docs/helm/helm_rollback/">Read · helm rollback</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Install the dev release into its own namespace and wait until everything is ready.</p>
+    <div class="code"><pre><code>helm install taskboard ./taskboard -n taskboard-dev --create-namespace \
+  -f taskboard/values-dev.yaml --wait --timeout 5m
+helm list -n taskboard-dev
+kubectl -n taskboard-dev get pods</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm install RELEASE CHART</dt><dd>release name <code>taskboard</code>, chart from the local folder</dd><dt>-n taskboard-dev --create-namespace</dt><dd>the release (and its objects) live in this namespace, created if missing</dd><dt>--wait</dt><dd>don't report success until the resources are ready (Helm 4's default strategy here is the kstatus "watcher")</dd><dt>--timeout 5m</dt><dd>how long to wait before calling it a failure</dd><dt>helm list</dt><dd>releases in the namespace (<code>-A</code> for all namespaces)</dd></dl>
+    <div class="result"><p><b>You'll see</b> (shape; dates differ):</p><pre><code>NAME: taskboard
+LAST DEPLOYED: Sat Dec  5 10:02:11 2026
+NAMESPACE: taskboard-dev
+STATUS: deployed
+REVISION: 1
+DESCRIPTION: Install complete
+TEST SUITE: None
+NOTES:
+TaskBoard 1.0 is installed as release "taskboard" in namespace "taskboard-dev".
+...
+NAME        NAMESPACE       REVISION   UPDATED                    STATUS     CHART             APP VERSION
+taskboard   taskboard-dev   1          2026-12-05 10:02:11 …      deployed   taskboard-0.1.0   1.0
+NAME                             READY   STATUS    RESTARTS   AGE
+taskboard-api-5f7d8c9b6c-7n2qx   1/1     Running   0          60s
+taskboard-postgres-0             1/1     Running   0          60s
+taskboard-web-6b9c7d5f4d-k8w2m   1/1     Running   0          60s</code></pre></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Look at what Helm remembers about the release.</p>
+    <div class="code"><pre><code>helm get values taskboard -n taskboard-dev
+helm get manifest taskboard -n taskboard-dev | head -20
+kubectl -n taskboard-dev get secrets -l owner=helm
+kubectl -n taskboard-dev port-forward svc/taskboard-web 8080:80</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get values</dt><dd>the values <i>you</i> supplied (add <code>--all</code> for the fully merged set)</dd><dt>get manifest</dt><dd>the exact YAML Helm applied for the current revision</dd><dt>secrets -l owner=helm</dt><dd>Helm's release records: one Secret per revision, type <code>helm.sh/release.v1</code>, named <code>sh.helm.release.v1.taskboard.v1</code>. Deleting them makes Helm forget the release</dd><dt>port-forward</dt><dd>open <a href="http://localhost:8080">localhost:8080</a> and add a task</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>A good upgrade</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Upgrade the API to image 1.1 and check which version answers.</p>
+    <div class="code"><pre><code>helm upgrade taskboard ./taskboard -n taskboard-dev -f taskboard/values-dev.yaml \
+  --set api.image.tag=1.1 --wait --timeout 3m
+kubectl -n taskboard-dev exec deploy/taskboard-api -- \
+  python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8000/healthz').read().decode())"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm upgrade</dt><dd>render with the new values, compare with the current revision, apply only the differences, record revision 2</dd><dt>-f values-dev.yaml again</dt><dd>always pass the full set of values; an upgrade without <code>-f</code> starts from the chart defaults (and here would fail on the missing password)</dd><dt>--set api.image.tag=1.1</dt><dd>override one value for this upgrade</dd><dt>exec … urlopen(/healthz)</dt><dd>ask the API itself which version it is</dd></dl>
+    <p class="result"><b>You'll see</b> <code>Release "taskboard" has been upgraded. Happy Helming!</code>, <code>REVISION: 2</code>, then <code>{"status":"ok",<wbr>"version":"v2",<wbr>"pod":"taskboard-api-…"}</code>. Your tasks are still there: the database pod wasn't touched because its template didn't change.</p>
+  </div>
+
+  <h3><span class="dot"></span>A bad upgrade, and a rollback</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Upgrade to a tag that doesn't exist, look at the damage, read the history and roll back to revision 2.</p>
+    <div class="code"><pre><code>helm upgrade taskboard ./taskboard -n taskboard-dev -f taskboard/values-dev.yaml \
+  --set api.image.tag=9.9 --wait --timeout 90s
+kubectl -n taskboard-dev get pods
+helm history taskboard -n taskboard-dev
+helm rollback taskboard 2 -n taskboard-dev --wait
+helm history taskboard -n taskboard-dev</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--set api.image.tag=9.9</dt><dd>a typo-style mistake: no such image exists</dd><dt>--timeout 90s</dt><dd>give up after 90 seconds and mark the revision <code>failed</code></dd><dt>helm history</dt><dd>every revision with its status, chart, app version and description</dd><dt>helm rollback taskboard 2</dt><dd>re-apply revision 2's manifests and values as a <b>new</b> revision (4). Leave the number out to go back one revision</dd></dl>
+    <div class="result"><p><b>You'll see</b> an error beginning <code>Error: UPGRADE FAILED:</code> that says the Deployment did not become ready before the timeout (exact wording varies by version). The new pod is in <code>ErrImagePull</code>/<code>ImagePullBackOff</code>, but the old pod is still <code>Running</code>: with one replica, the rolling update never removes the old pod before the new one is ready, so users noticed nothing. Then:</p><pre><code>REVISION  UPDATED    STATUS      CHART            APP VERSION  DESCRIPTION
+1         …          superseded  taskboard-0.1.0  1.0          Install complete
+2         …          superseded  taskboard-0.1.0  1.0          Upgrade complete
+3         …          failed      taskboard-0.1.0  1.0          Upgrade "taskboard" failed: …
+4         …          deployed    taskboard-0.1.0  1.0          Rollback to 2
+Rollback was a success! Happy Helming!</code></pre></div>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 250" role="img" aria-label="Revision history: revision 1 install with 1.0, revision 2 upgrade to 1.1, revision 3 failed upgrade to 9.9, revision 4 rollback that copies revision 2">
+      <defs><marker id="hl-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="40" width="140" height="84" rx="10" class="d-box"/><text x="90" y="66" text-anchor="middle" class="d-tb">rev 1</text><text x="90" y="86" text-anchor="middle" class="d-tm">install · 1.0</text><text x="90" y="108" text-anchor="middle" class="d-ts">superseded</text>
+      <line x1="162" y1="82" x2="196" y2="82" class="d-line" marker-end="url(#hl-ar4)"/>
+      <rect x="200" y="40" width="140" height="84" rx="10" class="d-box"/><text x="270" y="66" text-anchor="middle" class="d-tb">rev 2</text><text x="270" y="86" text-anchor="middle" class="d-tm">upgrade · 1.1</text><text x="270" y="108" text-anchor="middle" class="d-ts">superseded</text>
+      <line x1="342" y1="82" x2="376" y2="82" class="d-line" marker-end="url(#hl-ar4)"/>
+      <rect x="380" y="40" width="140" height="84" rx="10" class="d-box"/><rect x="380" y="40" width="140" height="84" rx="10" class="d-bad"/><text x="450" y="66" text-anchor="middle" class="d-tb">rev 3</text><text x="450" y="86" text-anchor="middle" class="d-tm">upgrade · 9.9</text><text x="450" y="108" text-anchor="middle" class="d-ts">failed</text>
+      <line x1="522" y1="82" x2="556" y2="82" class="d-line" marker-end="url(#hl-ar4)"/>
+      <rect x="560" y="40" width="120" height="84" rx="10" class="d-soft"/><text x="620" y="66" text-anchor="middle" class="d-tb">rev 4</text><text x="620" y="86" text-anchor="middle" class="d-tm">rollback</text><text x="620" y="108" text-anchor="middle" class="d-ts">deployed</text>
+      <path d="M270,126 C270,200 620,200 620,130" class="d-hue d-dash" marker-end="url(#hl-ar4)"/>
+      <text x="445" y="214" text-anchor="middle" class="d-th">rev 4 = a copy of rev 2's values and manifests</text>
+      <text x="350" y="240" text-anchor="middle" class="d-ts">history only grows: a rollback never deletes revisions (Helm keeps the last 10 by default, --history-max)</text>
+    </svg>
+    <figcaption>Revisions are an append-only log. Rolling back to 2 creates revision 4 with revision 2's content; the failed revision 3 stays visible, which is exactly what you want when explaining an incident afterwards.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Let Helm undo a failed upgrade by itself.</p>
+    <div class="code"><pre><code>helm upgrade taskboard ./taskboard -n taskboard-dev -f taskboard/values-dev.yaml \
+  --set api.image.tag=9.9 --rollback-on-failure --timeout 90s
+helm history taskboard -n taskboard-dev --max 3</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--rollback-on-failure</dt><dd>Helm 4's name for Helm 3's <code>--atomic</code>: if the upgrade fails, roll back to the last successful revision automatically. It turns on <code>--wait</code> for you</dd><dt>--max 3</dt><dd>show only the newest three revisions</dd></dl>
+    <p class="result"><b>You'll see</b> the upgrade fail, then revision 5 <code>failed</code> and revision 6 <code>deployed</code> with description <code>Rollback to 4</code>. In CI pipelines, use this flag so a broken deploy cleans up after itself.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"What does <code>helm rollback</code> do with the database?" Nothing. It re-applies Kubernetes objects. Data in volumes, and any schema migration the new version ran, stay as they are. That's why database migrations must be backward compatible, or rolled back by their own tool.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Step 9</div><h2>A real database: the Bitnami PostgreSQL dependency</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Declaring a dependency in <code>Chart.yaml</code> with a version range and a condition</li><li><code>helm dependency update</code>, <code>charts/</code> and <code>Chart.lock</code></li><li>Configuring a subchart from the parent's values</li><li>Installing the prod-like release on kind, and the Bitnami image caveat</li></ul></div>
+  <div class="watchrow"><a class="watch" href="repos-plugins-wordpress.html">Lesson 4.6 · Repositories</a><a class="watch" href="https://helm.sh/docs/helm/helm_dependency/">Read · helm dependency</a><a class="watch" href="https://github.com/bitnami/charts/tree/main/bitnami/postgresql">Read · Bitnami PostgreSQL chart</a></div>
+
+  <p>Running a database well is hard: backups, replication, upgrades, tuning. Rather than grow our little StatefulSet, we can reuse a chart someone else maintains. A chart can declare other charts as <b>dependencies</b>; they are installed as <b>subcharts</b> inside the same release. Values under a key with the subchart's name (<code>postgresql:</code>) are passed to it.</p>
+  <div class="story"><p>Like a recipe that says "use ready-made puff pastry (brand X, 500 g)". You don't explain how to make pastry; you name the product, the size, and you adjust it ("roll to 3 mm") with a few settings.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>taskboard/Chart.yaml</code> (final): the same as chapter 4 plus a <code>dependencies</code> list.</p>
+    <div class="code"><pre><code>apiVersion: v2
+name: taskboard
+description: TaskBoard, a tiny to-do app (FastAPI API, nginx web, PostgreSQL)
+type: application
+version: 0.1.0
+appVersion: "1.0"
+keywords: [taskboard, fastapi, postgres]
+maintainers:
+  - name: Your Name
+    email: you@example.com
+dependencies:
+  - name: postgresql
+    version: "16.x.x"
+    repository: oci://registry-1.docker.io/bitnamicharts
+    condition: postgresql.enabled</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>dependencies[].name</dt><dd>the chart's name in that repository; also the values key (<code>postgresql:</code>)</dd><dt>version: "16.x.x"</dt><dd>a SemVer range: any 16.x release. Ranges let you pick up patch fixes; <code>Chart.lock</code> records the exact one you got, so builds stay repeatable</dd><dt>repository: oci://registry-1.docker.io/bitnamicharts</dt><dd>Bitnami publishes its charts as OCI artifacts on Docker Hub; no <code>helm repo add</code> needed</dd><dt>condition: postgresql.enabled</dt><dd>the subchart is only rendered when this value is true; dev keeps it off</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Download the dependency, see what changed, and look at the subchart's own values.</p>
+    <div class="code"><pre><code>helm dependency update taskboard
+helm dependency list taskboard
+ls taskboard/charts
+cat taskboard/Chart.lock
+helm show values oci://registry-1.docker.io/bitnamicharts/postgresql --version 16.x.x | grep -A12 '^auth:'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>dependency update</dt><dd>resolves the range, downloads the chart archive into <code>charts/</code> and writes <code>Chart.lock</code></dd><dt>dependency list</dt><dd>status per dependency: <code>missing</code> before, <code>ok</code> after</dd><dt>Chart.lock</dt><dd>exact versions and a digest; commit it. <code>helm dependency build</code> later re-downloads exactly those versions</dd><dt>helm show values</dt><dd>prints a chart's default values without installing it; that's where names like <code>auth.username</code> and <code>primary.persistence.size</code> come from</dd></dl>
+    <div class="result"><p><b>You'll see</b> (version numbers differ):</p><pre><code>Pulled: registry-1.docker.io/bitnamicharts/postgresql:16.7.27
+Digest: sha256:…
+Saving 1 charts
+Deleting outdated charts
+NAME        VERSION   REPOSITORY                                 STATUS
+postgresql  16.x.x    oci://registry-1.docker.io/bitnamicharts   ok
+postgresql-16.7.27.tgz
+dependencies:
+- name: postgresql
+  repository: oci://registry-1.docker.io/bitnamicharts
+  version: 16.7.27
+digest: sha256:…
+generated: "…"</code></pre></div>
+  </div>
+  <div class="note careful"><span class="k">Careful: Bitnami images changed in 2025</span><p>In 2025 Bitnami moved most of its free, versioned container images out of the <code>docker.io/bitnami</code> namespace (old versions went to a frozen <code>bitnamilegacy</code> namespace that gets no updates). Depending on which chart version you pull, the Postgres pod may fail with <code>ImagePullBackOff</code>. For this <b>lab only</b>, uncomment the two marked blocks in <code>values-prod.yaml</code>: they point the subchart at <code>bitnamilegacy/postgresql</code> and set <code>global.security.allowInsecureImages: true</code>, which recent Bitnami charts require before they accept a substituted image. For production, use a supported image source or another maintained Postgres chart or operator (for example CloudNativePG), and pin both chart and image versions.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Install the prod-like release into its own namespace on kind. Generate the database password once and keep it: you need the same one on every upgrade.</p>
+    <div class="code"><pre><code>export TB_PROD_DB_PASSWORD=$(openssl rand -hex 16)
+helm lint taskboard -f taskboard/values-prod.yaml --set postgresql.auth.password="$TB_PROD_DB_PASSWORD" --with-subcharts
+helm upgrade --install taskboard ./taskboard -n taskboard-prod --create-namespace \
+  -f taskboard/values-prod.yaml \
+  --set postgresql.auth.password="$TB_PROD_DB_PASSWORD" \
+  --set ingress.enabled=false \
+  --wait --timeout 8m
+kubectl -n taskboard-prod get pods,hpa,pdb</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>openssl rand -hex 16</dt><dd>32 random hex characters; kept in an environment variable for this terminal only</dd><dt>lint --with-subcharts</dt><dd>also lints the downloaded Postgres chart</dd><dt>upgrade --install</dt><dd>"install if it doesn't exist, otherwise upgrade": the one command CI pipelines use for both cases</dd><dt>--set ingress.enabled=false</dt><dd>kind has no ingress controller or TLS certificate here; real prod keeps it on</dd><dt>--timeout 8m</dt><dd>the Bitnami image is large; the first pull takes a while</dd><dt>get pods,hpa,pdb</dt><dd>several kinds at once</dd></dl>
+    <div class="result"><p><b>You'll see</b> (shape):</p><pre><code>NAME                                 READY   STATUS    RESTARTS   AGE
+pod/taskboard-api-7c4b9d8f6b-2jxkq   1/1     Running   0          2m
+pod/taskboard-api-7c4b9d8f6b-9wq4l   1/1     Running   0          2m
+pod/taskboard-api-7c4b9d8f6b-tz8vn   1/1     Running   0          2m
+pod/taskboard-postgresql-0           1/1     Running   0          2m
+pod/taskboard-web-5d8c6b7f9c-4pl2s   1/1     Running   0          2m
+pod/taskboard-web-5d8c6b7f9c-hx7mn   1/1     Running   0          2m
+NAME                                                REFERENCE                  TARGETS              MINPODS   MAXPODS   REPLICAS
+horizontalpodautoscaler.autoscaling/taskboard-api   Deployment/taskboard-api   cpu: &lt;unknown&gt;/60%   3         10        3
+NAME                                       MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS
+poddisruptionbudget.policy/taskboard-api   2               N/A               1</code></pre></div>
+  </div>
+  <p>Three API pods (the HPA's minimum), two web pods, and <code>taskboard-postgresql-0</code> from the Bitnami chart. The API connects to <code>taskboard-postgresql</code> with the password from the Secret <code>taskboard-postgresql</code>, exactly as the helpers in chapter 5 promised. The HPA shows <code>&lt;unknown&gt;</code> because this cluster has no metrics-server; install it as in the <a href="../k8s-advanced/lab-k8s-advanced.html#ch4">previous lab</a> if you want numbers.</p>
+  <div class="note careful"><span class="k">Careful: changing the database password on upgrade</span><p>Postgres sets the password once, when its data volume is first initialised. If a later upgrade passes a different <code>auth.password</code>, the Secret changes but the database doesn't, and the API fails with "password authentication failed". Reuse the same password (or use <code>auth.existingSecret</code>). Changing it means changing it inside Postgres first.</p></div>
+  <div class="note tip"><span class="k">Optional: staging</span><p>Install staging the same way, with both files (prod first, then staging):</p><pre><code>helm upgrade --install taskboard ./taskboard -n taskboard-staging --create-namespace \
+  -f taskboard/values-prod.yaml -f taskboard/values-staging.yaml \
+  --set postgresql.auth.password="$TB_PROD_DB_PASSWORD" \
+  --set ingress.enabled=false --wait --timeout 8m</code></pre><p>You now have one chart running as three releases in three namespaces.</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Step 10</div><h2>A test hook: prove the release works</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What hooks are and when each one runs</li><li>A smoke-test pod that checks the API, the database path and the web page</li><li>Running <code>helm test</code> and reading its logs</li></ul></div>
+  <div class="watchrow"><a class="watch" href="helmfile-hooks-tests.html">Lesson 4.7 · Hooks &amp; tests</a><a class="watch" href="https://helm.sh/docs/topics/charts_hooks/">Read · Chart hooks</a><a class="watch" href="https://helm.sh/docs/topics/chart_tests/">Read · Chart tests</a></div>
+
+  <p>A <b>hook</b> is a template with a special annotation. Instead of being created with the rest of the release, Helm creates it at a particular moment: before install, after upgrade, before delete, and so on. A <b>test</b> is a hook of type <code>test</code>: a pod that Helm only runs when you type <code>helm test</code>. If the pod exits with code 0 the test passes.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 290" role="img" aria-label="Top: Chart.yaml dependencies are resolved by helm dependency update from the Bitnami OCI registry into charts and Chart.lock. Bottom: an install renders, runs pre-install hooks, creates resources including the subchart, runs post-install hooks, and later helm test runs test hooks">
+      <defs><marker id="hl-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="22" class="d-th">helm dependency update</text>
+      <rect x="20" y="34" width="180" height="58" rx="10" class="d-box"/><text x="110" y="58" text-anchor="middle" class="d-tb">Chart.yaml</text><text x="110" y="77" text-anchor="middle" class="d-tm">postgresql 16.x.x</text>
+      <line x1="202" y1="63" x2="256" y2="63" class="d-line" marker-end="url(#hl-ar5)"/>
+      <rect x="260" y="34" width="180" height="58" rx="10" class="d-box"/><text x="350" y="58" text-anchor="middle" class="d-tb">OCI registry</text><text x="350" y="77" text-anchor="middle" class="d-tm">bitnamicharts</text>
+      <line x1="442" y1="63" x2="496" y2="63" class="d-line" marker-end="url(#hl-ar5)"/>
+      <rect x="500" y="34" width="180" height="58" rx="10" class="d-soft"/><text x="590" y="58" text-anchor="middle" class="d-tm">charts/postgresql-…tgz</text><text x="590" y="77" text-anchor="middle" class="d-tm">+ Chart.lock</text>
+      <text x="20" y="146" class="d-th">helm install / upgrade, then helm test</text>
+      <rect x="20" y="160" width="110" height="70" rx="10" class="d-box"/><text x="75" y="200" text-anchor="middle" class="d-tb">render</text>
+      <line x1="132" y1="195" x2="146" y2="195" class="d-line" marker-end="url(#hl-ar5)"/>
+      <rect x="150" y="160" width="120" height="70" rx="10" class="d-box"/><text x="210" y="190" text-anchor="middle" class="d-tb">pre-install</text><text x="210" y="208" text-anchor="middle" class="d-ts">hooks</text>
+      <line x1="272" y1="195" x2="286" y2="195" class="d-line" marker-end="url(#hl-ar5)"/>
+      <rect x="290" y="160" width="150" height="70" rx="10" class="d-soft"/><text x="365" y="190" text-anchor="middle" class="d-tb">resources</text><text x="365" y="208" text-anchor="middle" class="d-ts">app + subchart</text>
+      <line x1="442" y1="195" x2="456" y2="195" class="d-line" marker-end="url(#hl-ar5)"/>
+      <rect x="460" y="160" width="110" height="70" rx="10" class="d-box"/><text x="515" y="190" text-anchor="middle" class="d-tb">post-install</text><text x="515" y="208" text-anchor="middle" class="d-ts">hooks</text>
+      <line x1="572" y1="195" x2="586" y2="195" class="d-hue d-dash" marker-end="url(#hl-ar5)"/>
+      <rect x="590" y="160" width="90" height="70" rx="10" class="d-soft"/><text x="635" y="190" text-anchor="middle" class="d-tb">helm test</text><text x="635" y="208" text-anchor="middle" class="d-ts">test hooks</text>
+      <text x="350" y="268" text-anchor="middle" class="d-ts">hooks with a lower helm.sh/hook-weight run first; Helm waits for each hook Job or Pod to finish</text>
+    </svg>
+    <figcaption>Top: how a dependency arrives (chapter 10). Bottom: where hooks run during an install. Test hooks are never run by install or upgrade; only <code>helm test</code> runs them, whenever you like, for example right after a deploy in CI.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>templates/tests/test-api.yaml</code>: a busybox pod that calls the API's <code>/healthz</code> and <code>/tasks</code> and checks the web page contains "TaskBoard".</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "taskboard.fullname" . }}-test-api
+  labels:
+    {{- include "taskboard.labels" (dict "ctx" $ "component" "test") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  containers:
+    - name: smoke
+      image: busybox:1.36
+      command: ["/bin/sh", "-c"]
+      args:
+        - |
+          set -e
+          API=http://{{ include "taskboard.fullname" . }}-api:{{ .Values.api.port }}
+          echo "health:"; wget -qO- "$API/healthz"; echo
+          echo "tasks:";  wget -qO- "$API/tasks"; echo
+          echo "web:";    wget -qO- http://{{ include "taskboard.fullname" . }}-web:{{ .Values.web.service.port }}/ | grep -q TaskBoard
+          echo "all checks passed"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>"helm.sh/hook": test</dt><dd>makes this pod a test, run only by <code>helm test</code></dd><dt>"helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded</dt><dd>delete an old copy before creating a new one, and delete the pod after it passes; a failed pod is kept so you can inspect it</dd><dt>restartPolicy: Never</dt><dd>run once; a failure must stay a failure</dd><dt>set -e</dt><dd>stop at the first failing command, so the pod exits non-zero</dd><dt>wget -qO- "$API/healthz"</dt><dd>the API process answers</dd><dt>wget -qO- "$API/tasks"</dt><dd>the API can read from the database (the full data path)</dd><dt>… /web | grep -q TaskBoard</dt><dd>the frontend serves the right page</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Run the tests for dev and prod and print the test pod's logs.</p>
+    <div class="code"><pre><code>helm test taskboard -n taskboard-dev --logs
+helm test taskboard -n taskboard-prod --logs</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm test RELEASE</dt><dd>creates every test hook of the release and waits for them</dd><dt>--logs</dt><dd>prints the test pods' logs after they finish (before cleanup deletes them)</dd></dl>
+    <div class="result"><p><b>You'll see</b> (shape):</p><pre><code>NAME: taskboard
+LAST DEPLOYED: …
+NAMESPACE: taskboard-dev
+STATUS: deployed
+REVISION: 6
+TEST SUITE:     taskboard-test-api
+Last Started:   …
+Last Completed: …
+Phase:          Succeeded
+
+POD LOGS: taskboard-test-api
+health:
+{"status":"ok","version":"v2","pod":"taskboard-api-…"}
+tasks:
+[{"id":1,"title":"learn helm","done":false}]
+web:
+all checks passed</code></pre></div>
+  </div>
+  <p>Make it fail once to see the other side: <code>kubectl -n taskboard-dev scale deploy/taskboard-api --replicas=0</code>, run <code>helm test</code> again (Phase: <code>Failed</code>, and the pod stays for <code>kubectl logs</code>), then scale back to 1.</p>
+  <div class="tbl"><table>
+    <tr><th>Hook</th><th>Runs</th><th>Typical use</th></tr>
+    <tr><td><code>pre-install</code> / <code>post-install</code></td><td>Before / after the resources of a new release are created</td><td>Create a database; register with a service</td></tr>
+    <tr><td><code>pre-upgrade</code> / <code>post-upgrade</code></td><td>Before / after an upgrade</td><td>Run schema migrations as a Job; warm caches</td></tr>
+    <tr><td><code>pre-rollback</code> / <code>post-rollback</code></td><td>Around a rollback</td><td>Notify, restore something</td></tr>
+    <tr><td><code>pre-delete</code> / <code>post-delete</code></td><td>Around <code>helm uninstall</code></td><td>Back up data before deletion</td></tr>
+    <tr><td><code>test</code></td><td>Only on <code>helm test</code></td><td>Smoke tests like ours</td></tr>
+  </table></div>
+  <div class="note careful"><span class="k">Hooks are not managed like normal resources</span><p>Helm doesn't track hook resources as part of the release. Without a delete policy they pile up (or block the next run with "already exists"). Always set <code>helm.sh/hook-delete-policy</code>, and use <code>helm.sh/hook-weight</code> to order several hooks.</p></div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Step 11</div><h2>Package and share the chart</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>helm package</code>: a versioned <code>.tgz</code></li><li>A classic HTTP chart repository with <code>index.yaml</code> (e.g. on GitHub Pages)</li><li>Pushing to and installing from an OCI registry, using a local one</li></ul></div>
+  <div class="watchrow"><a class="watch" href="repos-plugins-wordpress.html">Lesson 4.6 · Repositories</a><a class="watch" href="https://helm.sh/docs/topics/registries/">Read · OCI registries</a><a class="watch" href="https://helm.sh/docs/topics/chart_repository/">Read · Chart repository guide</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Package the chart as it is, then a new version with a new app version.</p>
+    <div class="code"><pre><code>helm package taskboard -d dist
+helm package taskboard -d dist --version 0.2.0 --app-version 1.1
+ls dist
+tar -tzf dist/taskboard-0.1.0.tgz | head
+helm show chart dist/taskboard-0.2.0.tgz</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm package CHART -d dist</dt><dd>bundle the folder (minus <code>.helmignore</code> patterns, plus <code>charts/</code>) into <code>dist/taskboard-&lt;version&gt;.tgz</code></dd><dt>--version / --app-version</dt><dd>override <code>version</code> and <code>appVersion</code> in the package only; CI uses this to stamp the build number</dd><dt>tar -tzf</dt><dd>list the archive's contents</dd><dt>helm show chart</dt><dd>prints the packaged <code>Chart.yaml</code></dd></dl>
+    <p class="result"><b>You'll see</b> <code>Successfully packaged chart and saved it to: dist/taskboard-0.1.0.tgz</code> (and 0.2.0); the archive lists <code>taskboard/Chart.yaml</code>, <code>taskboard/values.yaml</code>, every template and, after chapter 10, <code>taskboard/charts/postgresql-….tgz</code>. <code>helm show chart</code> prints <code>version: 0.2.0</code> and <code>appVersion: "1.1"</code>.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Build the <code>index.yaml</code> of a classic chart repository. Upload <code>dist/</code> to any static web host (GitHub Pages, S3) and it is a Helm repository.</p>
+    <div class="code"><pre><code>helm repo index dist --url https://YOUR-USER.github.io/charts
+head -20 dist/index.yaml
+# users would then run:
+# helm repo add yourcharts https://YOUR-USER.github.io/charts
+# helm install taskboard yourcharts/taskboard --version 0.2.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm repo index DIR --url</dt><dd>scans the <code>.tgz</code> files and writes <code>index.yaml</code>, a catalogue with each version's digest and download URL</dd><dt>helm repo add / install repo/chart</dt><dd>how others consume it</dd></dl>
+    <div class="result"><p><b>You'll see</b> (real output, shortened):</p><pre><code>apiVersion: v1
+entries:
+  taskboard:
+  - apiVersion: v2
+    appVersion: "1.1"
+    created: "2026-12-05T06:46:59.731557+05:30"
+    description: TaskBoard, a tiny to-do app (FastAPI API, nginx web, PostgreSQL)
+    digest: 9e4a7ccff778c57e77ab5558e52c0b125600a01e95e737b286569283b61f3ac1
+    ...
+    urls:
+    - https://YOUR-USER.github.io/charts/taskboard-0.2.0.tgz
+    version: 0.2.0</code></pre></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Start a local OCI registry, push the chart, inspect it and install a release straight from the registry.</p>
+    <div class="code"><pre><code>docker run -d --name registry -p 5001:5000 registry:2
+helm push dist/taskboard-0.2.0.tgz oci://localhost:5001/charts --plain-http
+helm show chart oci://localhost:5001/charts/taskboard --version 0.2.0 --plain-http
+helm install tb-from-oci oci://localhost:5001/charts/taskboard --version 0.2.0 --plain-http \
+  -n taskboard-oci --create-namespace --set database.password=ocipass --wait
+helm list -A</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>registry:2</dt><dd>the open-source container registry; it stores Helm charts as OCI artifacts too. Port 5001 because macOS often uses 5000</dd><dt>helm push FILE oci://HOST/PATH</dt><dd>uploads the package; the chart name and version become the artifact's name and tag</dd><dt>--plain-http</dt><dd>our local registry has no TLS; never use this for a real registry</dd><dt>install … oci://…/taskboard --version</dt><dd>no <code>helm repo add</code> step for OCI: the reference is the address</dd><dt>release tb-from-oci</dt><dd>a different release name, so resource names become <code>tb-from-oci-taskboard-…</code> and nothing collides</dd></dl>
+    <p class="result"><b>You'll see</b> <code>Pushed: localhost:5001/charts/taskboard:0.2.0</code> and a <code>Digest: sha256:…</code>, the chart metadata, and a fourth release in <code>helm list -A</code>. Real registries work the same way: <code>helm registry login ghcr.io</code>, then <code>helm push … oci://ghcr.io/YOUR-USER/charts</code>.</p>
+  </div>
+  <div class="note key"><span class="k">Version rules</span><ul><li>Change anything in the chart → bump <code>version</code> (patch for fixes, minor for new values, major for breaking changes).</li><li>New app release with no chart change → bump <code>appVersion</code> (and usually the chart's patch version).</li><li>Never re-push a different chart under an existing version: caches and lock files expect a version to be immutable.</li></ul></div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">When it breaks</div><h2>Troubleshooting</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The errors you are most likely to hit, with the fix for each</li></ul></div>
+  <div class="watchrow"><a class="watch" href="helm-troubleshooting.html">Lesson 4.8 · Fixing Helm errors</a><a class="watch" href="https://helm.sh/docs/faq/troubleshooting/">Read · Helm troubleshooting</a></div>
+
+  <div class="tbl"><table>
+    <tr><th>Message or symptom</th><th>Cause</th><th>Fix</th></tr>
+    <tr><td><code>found in Chart.yaml, but missing in charts/ directory: postgresql</code></td><td>Dependency declared but not downloaded</td><td><code>helm dependency update taskboard</code> (or <code>build</code> to use <code>Chart.lock</code>)</td></tr>
+    <tr><td><code>execution error at (…/db-secret.yaml…): database.password is required</code></td><td>Rendering without the environment's values</td><td>Pass <code>-f taskboard/values-dev.yaml</code> on every install <i>and</i> upgrade</td></tr>
+    <tr><td><code>Pick one database …</code></td><td>Both database options enabled</td><td>Set <code>builtinPostgres.enabled=false</code> with <code>postgresql.enabled=true</code></td></tr>
+    <tr><td><code>YAML parse error on taskboard/templates/…: error converting YAML to JSON</code></td><td>Wrong indentation, usually <code>nindent</code> with the wrong number</td><td><code>helm template … --debug</code>, find the line, fix the number</td></tr>
+    <tr><td><code>cannot re-use a name that is still in use</code></td><td>A release with that name already exists in the namespace</td><td>Use <code>helm upgrade --install</code>, or another name</td></tr>
+    <tr><td><code>another operation (install/upgrade/rollback) is in progress</code></td><td>A previous command was interrupted; the release is stuck <code>pending-*</code></td><td><code>helm history</code>, then <code>helm rollback</code> to the last deployed revision</td></tr>
+    <tr><td><code>UPGRADE FAILED: … field is immutable</code></td><td>Selector labels changed between revisions</td><td>Keep <code>selectorLabels</code> stable; otherwise delete the Deployment and upgrade again</td></tr>
+    <tr><td>Bitnami pod <code>ImagePullBackOff</code></td><td>Image moved (chapter 10)</td><td>Lab: uncomment the <code>bitnamilegacy</code> blocks; production: supported image source</td></tr>
+    <tr><td>API <code>0/1</code> Ready in prod, logs say <code>password authentication failed</code></td><td>A different <code>postgresql.auth.password</code> than at first install</td><td>Reuse the original password; or, lab only, uninstall and delete the PVC <code>data-taskboard-postgresql-0</code> (destroys data)</td></tr>
+    <tr><td>Web pods still serve the old nginx config</td><td>ConfigMap changed but pods didn't restart</td><td>Keep the <code>checksum/config</code> annotation (chapter 6)</td></tr>
+    <tr><td><code>helm test</code> Phase <code>Failed</code></td><td>The app isn't healthy, or names in the test are wrong</td><td><code>kubectl -n NS logs taskboard-test-api</code> (kept on failure)</td></tr>
+    <tr><td><code>Kubernetes cluster unreachable</code></td><td>kubectl context points elsewhere, or the cluster was deleted</td><td><code>kubectl config current-context</code> should be <code>kind-taskboard</code></td></tr>
+    <tr><td><code>Error: unknown flag: --atomic</code> or <code>--force</code></td><td>Helm 3 flags on Helm 4</td><td>Use <code>--rollback-on-failure</code> / <code>--force-replace</code></td></tr>
+  </table></div>
+</section>
+
+<!-- ============ CHAPTER 14 ============ -->
+<section class="chapter" id="ch14" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">14</div><div class="ch-label">Finish</div><h2>Done when, clean-up, and stretch goals</h2></div>
+  <div class="ch-bar"></div>
+
+  <h3><span class="dot"></span>Done when</h3>
+  <ul>
+    <li><code>helm lint taskboard -f taskboard/values-dev.yaml --strict</code> passes and <code>helm template</code> renders dev, staging and prod.</li>
+    <li>You saw both guard messages (missing password, two databases).</li>
+    <li>Dev is installed; you upgraded it to 1.1, broke it with 9.9, and rolled back with <code>helm rollback taskboard 2</code>; <code>helm history</code> shows all of it.</li>
+    <li><code>helm dependency list taskboard</code> shows <code>ok</code>, and the prod-like release runs three API pods against <code>taskboard-postgresql-0</code>.</li>
+    <li><code>helm test</code> passes for dev and prod.</li>
+    <li>You packaged 0.2.0, pushed it to the local registry and installed a release from <code>oci://</code>.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Clean up</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Remove the releases, the persistent volumes Helm leaves behind, the registry and the cluster.</p>
+    <div class="code"><pre><code>helm uninstall taskboard -n taskboard-dev
+helm uninstall taskboard -n taskboard-prod
+helm uninstall taskboard -n taskboard-staging     # if you installed it
+helm uninstall tb-from-oci -n taskboard-oci
+kubectl delete namespace taskboard-dev taskboard-prod taskboard-staging taskboard-oci --ignore-not-found
+docker rm -f registry
+kind delete cluster --name taskboard</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm uninstall</dt><dd>deletes every object of the release and its history Secrets (add <code>--keep-history</code> to keep the records)</dd><dt>delete namespace</dt><dd>also removes PersistentVolumeClaims created by StatefulSets, which <code>helm uninstall</code> deliberately leaves so data isn't lost by accident</dd><dt>docker rm -f registry</dt><dd>stops and removes the local registry</dd><dt>kind delete cluster</dt><dd>removes the whole cluster</dd></dl>
+    <p class="result"><b>You'll see</b> <code>release "taskboard" uninstalled</code> for each release, the namespaces deleted, and <code>Deleting cluster "taskboard" ...</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Stretch goals</h3>
+  <ol class="steps">
+    <li><b>A values schema.</b> Add <code>values.schema.json</code> requiring <code>api.replicaCount</code> to be an integer ≥ 1 and <code>ingress.host</code> to be a string. Pass <code>--set api.replicaCount=zero</code> and watch install refuse it.</li>
+    <li><b>Gateway API.</b> Bring back an <code>httproute.yaml</code> template (as in Helm 4's scaffold) behind <code>httpRoute.enabled</code>, as the successor to the Ingress.</li>
+    <li><b>A migration hook.</b> Add a <code>pre-upgrade</code> Job with <code>hook-weight: "-5"</code> that runs a schema migration, and a delete policy.</li>
+    <li><b>Helmfile.</b> Describe the three releases (dev, staging, prod) in one <code>helmfile.yaml</code> and deploy them with <code>helmfile apply</code> (<a href="helmfile-hooks-tests.html">lesson 4.7</a>).</li>
+    <li><b>CI.</b> In a GitHub Actions workflow, run <code>helm lint --strict</code>, <code>helm template</code> for each environment piped into a schema validator (kubeconform), and <code>helm package</code> + <code>helm push</code> on tags.</li>
+  </ol>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>This lab has no video of its own. It applies the Helm lessons of this topic and follows the official Helm documentation; every command was run with Helm 4.3.0 (lint, template, dry-run, package, repo index), and the outputs marked "real" are copied from those runs.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>7 lessons · 9 official guides</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>The lessons this lab builds on</b><small>Topics 2 and 4 of this course</small></span></summary>
+    <div class="vbody">
+      <p>Each chapter puts one lesson into practice.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>A chart is templates plus values; a release is an installed copy; revisions are its history.</li><li>Convert YAML by replacing hard-coded values, names and labels step by step.</li><li>Environments are small override files merged in order.</li><li>Hooks run at lifecycle moments; tests are hooks run by <code>helm test</code>.</li></ul>
+      <div class="tbl"><table><tr><th>Lesson</th><th>What it covers</th><th>Used in</th></tr>
+        <tr><td><a href="../kubernetes/lab-kubernetes.html">2.12</a></td><td>The TaskBoard manifests</td><td><a href="#ch2">ch 2</a>, <a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="why-helm.html">4.1</a></td><td>Charts, releases, repositories</td><td><a href="#ch1">ch 1</a>, <a href="#ch9">ch 9</a></td></tr>
+        <tr><td><a href="first-chart.html">4.2</a></td><td><code>helm create</code>, chart layout</td><td><a href="#ch3">ch 3</a></td></tr>
+        <tr><td><a href="helm-commands.html">4.3</a></td><td>upgrade, rollback, lint, template, dry-run</td><td><a href="#ch7">ch 7</a>, <a href="#ch9">ch 9</a></td></tr>
+        <tr><td><a href="values-environments.html">4.4</a></td><td>Multiple values files, env vars</td><td><a href="#ch8">ch 8</a></td></tr>
+        <tr><td><a href="custom-charts.html">4.5</a></td><td>Converting YAML into a chart</td><td><a href="#ch4">ch 4</a>–<a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="repos-plugins-wordpress.html">4.6</a></td><td>Repositories and community charts</td><td><a href="#ch10">ch 10</a>, <a href="#ch12">ch 12</a></td></tr>
+        <tr><td><a href="helmfile-hooks-tests.html">4.7</a></td><td>Helmfile, hooks, tests</td><td><a href="#ch11">ch 11</a>, <a href="#ch14">ch 14</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Official documentation used</b><small>helm.sh · Bitnami charts</small></span></summary>
+    <div class="vbody">
+      <p>Flags were checked against <code>helm --help</code> on Helm 4.3.0; concepts against these pages.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Named templates in <code>_helpers.tpl</code>; standard <code>app.kubernetes.io/*</code> labels.</li><li>Values precedence: subchart defaults &lt; chart values &lt; <code>-f</code> files &lt; <code>--set</code>.</li><li>Dependencies via <code>Chart.yaml</code>, <code>Chart.lock</code> and <code>charts/</code>; OCI repositories.</li><li>Hooks and their delete policies; <code>helm test</code>.</li></ul>
+      <div class="tbl"><table><tr><th>Guide</th><th>What it covers</th><th>Used in</th></tr>
+        <tr><td><a href="https://helm.sh/docs/intro/install/">Installing Helm</a></td><td>Homebrew, binary releases</td><td><a href="#ch1">ch 1</a></td></tr>
+        <tr><td><a href="https://helm.sh/docs/topics/charts/">Charts</a></td><td>Chart.yaml, layout, dependencies</td><td><a href="#ch3">ch 3</a>, <a href="#ch4">ch 4</a>, <a href="#ch10">ch 10</a></td></tr>
+        <tr><td><a href="https://helm.sh/docs/chart_template_guide/named_templates/">Named templates</a></td><td><code>define</code>, <code>include</code>, scope</td><td><a href="#ch5">ch 5</a></td></tr>
+        <tr><td><a href="https://helm.sh/docs/chart_best_practices/">Best practices</a></td><td>Values naming, labels, templates</td><td><a href="#ch4">ch 4</a>–<a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="https://helm.sh/docs/howto/charts_tips_and_tricks/">Tips and tricks</a></td><td><code>required</code>, checksum annotations</td><td><a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="https://helm.sh/docs/chart_template_guide/values_files/">Values files</a></td><td>Merging and precedence</td><td><a href="#ch8">ch 8</a></td></tr>
+        <tr><td><a href="https://helm.sh/docs/topics/charts_hooks/">Chart hooks</a> · <a href="https://helm.sh/docs/topics/chart_tests/">Chart tests</a></td><td>Hook types, weights, delete policies</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://helm.sh/docs/topics/registries/">OCI registries</a></td><td><code>helm push</code>, <code>oci://</code> installs</td><td><a href="#ch10">ch 10</a>, <a href="#ch12">ch 12</a></td></tr>
+        <tr><td><a href="https://github.com/bitnami/charts/tree/main/bitnami/postgresql">Bitnami PostgreSQL chart</a></td><td><code>auth.*</code>, <code>primary.persistence.*</code></td><td><a href="#ch10">ch 10</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>appVersion</dt><dd>The version of the application packaged by a chart; informational, often used as the default image tag.</dd>
+    <dt>Chart</dt><dd>A Helm package: <code>Chart.yaml</code>, templates and default values.</dd>
+    <dt>Chart.lock</dt><dd>The exact resolved versions of a chart's dependencies.</dd>
+    <dt>Chart version</dt><dd>The SemVer version of the chart itself (<code>version</code> in Chart.yaml).</dd>
+    <dt>Dependency / subchart</dt><dd>Another chart installed as part of yours, configured under a key with its name.</dd>
+    <dt>Dry run</dt><dd>Simulating an install or upgrade: <code>--dry-run=client</code> (local) or <code>=server</code> (validated by the API server).</dd>
+    <dt>Hook</dt><dd>A template annotated with <code>helm.sh/hook</code>, created at a lifecycle moment instead of with the release.</dd>
+    <dt>include</dt><dd>Inserts a named template's output, so it can be piped (e.g. to <code>nindent</code>).</dd>
+    <dt>Named template</dt><dd>A reusable snippet made with <code>define</code>, usually in <code>_helpers.tpl</code>.</dd>
+    <dt>nindent</dt><dd>Adds a newline and indents every line by N spaces.</dd>
+    <dt>OCI registry</dt><dd>A container registry that also stores Helm charts; addressed as <code>oci://host/path</code>.</dd>
+    <dt>Release</dt><dd>One installed copy of a chart, with a name, in a namespace.</dd>
+    <dt>Revision</dt><dd>A numbered entry in a release's history, created by every install, upgrade and rollback.</dd>
+    <dt>required</dt><dd>A template function that stops rendering with a message when a value is empty.</dd>
+    <dt>Selector labels</dt><dd>Labels used in selectors; must never change for a live release.</dd>
+    <dt>Server-side apply</dt><dd>Sending objects to the API server, which merges them and tracks field ownership; Helm 4's default.</dd>
+    <dt>toYaml</dt><dd>Converts a values map back into YAML text.</dd>
+    <dt>Values</dt><dd>The settings that fill a chart's templates: defaults plus your overrides.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>What is the difference between <code>version</code> and <code>appVersion</code> in Chart.yaml?</summary><div><p><code>version</code> is the chart's own SemVer version, bumped on every chart change. <code>appVersion</code> is the version of the app it deploys; in this chart it is also the default image tag.</p></div></details>
+  <details class="q"><summary>What command shows exactly which YAML the dev environment would deploy, without a cluster?</summary><div><p><code>helm template taskboard ./taskboard -n taskboard-dev -f taskboard/values-dev.yaml</code> (add <code>-s templates/&lt;file&gt;</code> to see one template).</p></div></details>
+  <details class="q"><summary>Staging is installed with <code>-f values-prod.yaml -f values-staging.yaml</code>. Prod says <code>minReplicas: 3</code>, staging says <code>1</code>, values.yaml says <code>2</code>. Which wins, and what would <code>--set api.autoscaling.minReplicas=4</code> do?</summary><div><p>Staging's 1 wins, because later <code>-f</code> files override earlier ones and both override the defaults. <code>--set</code> beats every file, so it would be 4.</p></div></details>
+  <details class="q"><summary>Why does the API Deployment template leave out <code>replicas</code> when autoscaling is enabled?</summary><div><p>Because the HPA owns the replica count. If the template set <code>replicas</code>, every upgrade would reset the count to that number, undoing the HPA's decision.</p></div></details>
+  <details class="q"><summary>What does <code>{{- include "taskboard.selectorLabels" (dict "ctx" $ "component" "api") | nindent 6 }}</code> do, piece by piece?</summary><div><p><code>{{-</code> trims whitespace before; <code>dict</code> builds an argument with the root context and the component name; <code>include</code> renders the helper to a string; <code>nindent 6</code> starts a new line and indents each line 6 spaces so it sits correctly under <code>matchLabels:</code>.</p></div></details>
+  <details class="q"><summary>Your upgrade to a bad image failed. Which two commands show what happened and restore the last good state?</summary><div><p><code>helm history taskboard -n taskboard-dev</code> to find the last good revision, then <code>helm rollback taskboard &lt;revision&gt; -n taskboard-dev --wait</code>. In CI, <code>--rollback-on-failure</code> does it automatically.</p></div></details>
+  <details class="q"><summary>Where does Helm keep a release's history, and what happens if you delete it?</summary><div><p>In Secrets of type <code>helm.sh/release.v1</code> named <code>sh.helm.release.v1.&lt;release&gt;.v&lt;n&gt;</code> in the release namespace. Deleting them makes Helm forget the release (the objects remain, unmanaged).</p></div></details>
+  <details class="q"><summary>Why does <code>helm template</code> fail with "missing in charts/ directory" even when <code>postgresql.enabled</code> is false, and how do you fix it?</summary><div><p>Helm checks that every declared dependency is present before rendering, whatever its condition. Run <code>helm dependency update</code> (or <code>helm dependency build</code> with an existing <code>Chart.lock</code>).</p></div></details>
+  <details class="q"><summary>Why must the prod database password stay the same across upgrades?</summary><div><p>Postgres stores the password when the data volume is first initialised. A new value only changes the Kubernetes Secret, so the API would use a password the database doesn't accept.</p></div></details>
+  <details class="q"><summary>What makes a template a test, and why add a delete policy?</summary><div><p>The annotation <code>"helm.sh/hook": test</code>. Hook resources aren't managed as part of the release, so without <code>helm.sh/hook-delete-policy</code> old test pods remain and the next run fails with "already exists".</p></div></details>
+  <details class="q"><summary>Why does the web Deployment have a <code>checksum/config</code> annotation?</summary><div><p>Pods don't restart when a mounted ConfigMap changes. The annotation holds a hash of the rendered ConfigMap, so a config change alters the pod template and triggers a rolling restart.</p></div></details>
+  <details class="q"><summary>How do you share the chart through an OCI registry, and install it from there?</summary><div><p><code>helm package taskboard</code>, <code>helm registry login HOST</code> (if needed), <code>helm push taskboard-0.2.0.tgz oci://HOST/charts</code>, then <code>helm install NAME oci://HOST/charts/taskboard --version 0.2.0</code>.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://helm.sh/docs/intro/install/">Installing Helm</a><small>helm.sh · official docs</small></li>
+    <li><a href="https://helm.sh/docs/topics/charts/">Charts</a><small>helm.sh · Chart.yaml, layout, dependencies</small></li>
+    <li><a href="https://helm.sh/docs/chart_template_guide/">Chart Template Guide</a><small>helm.sh · templates, values, functions, flow control</small></li>
+    <li><a href="https://helm.sh/docs/chart_template_guide/named_templates/">Named Templates</a><small>helm.sh · define, include, scope</small></li>
+    <li><a href="https://helm.sh/docs/chart_template_guide/function_list/">Template Function List</a><small>helm.sh · Sprig and Helm functions</small></li>
+    <li><a href="https://helm.sh/docs/chart_best_practices/">Chart Best Practices</a><small>helm.sh · values, labels, templates</small></li>
+    <li><a href="https://helm.sh/docs/howto/charts_tips_and_tricks/">Chart Development Tips and Tricks</a><small>helm.sh · required, checksum annotations</small></li>
+    <li><a href="https://helm.sh/docs/topics/charts_hooks/">Chart Hooks</a><small>helm.sh · hook types, weights, delete policies</small></li>
+    <li><a href="https://helm.sh/docs/topics/chart_tests/">Chart Tests</a><small>helm.sh · helm test</small></li>
+    <li><a href="https://helm.sh/docs/topics/registries/">Use OCI-based registries</a><small>helm.sh · helm push, oci:// installs</small></li>
+    <li><a href="https://helm.sh/docs/topics/chart_repository/">The Chart Repository Guide</a><small>helm.sh · index.yaml, GitHub Pages</small></li>
+    <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a> · <a href="https://helm.sh/docs/helm/helm_rollback/">helm rollback</a><small>helm.sh · command reference</small></li>
+    <li><a href="https://github.com/helm/helm/releases">Helm releases</a><small>GitHub · Helm 4 release notes</small></li>
+    <li><a href="https://github.com/bitnami/charts/tree/main/bitnami/postgresql">Bitnami PostgreSQL chart</a><small>GitHub · values reference</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/">Recommended Labels</a><small>kubernetes.io · app.kubernetes.io/* labels</small></li>
+    <li><a href="https://kind.sigs.k8s.io/docs/user/quick-start/">kind quick start</a><small>Kubernetes SIGs · local clusters</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="helm-troubleshooting.html"><small>← Previous</small><b>Fixing common Helm errors</b></a>
+  <a class="next" href="../observability/index.html"><small>Next →</small><b>Topic 5 · Monitoring with Prometheus &amp; Grafana</b></a>
+</nav>
+</main>
+</div>
+
+<footer>A hands-on lab for complete beginners, built on the lessons and official documentation listed under References. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,1725 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Pushgateway &amp; Alertmanager · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Metrics from short-lived batch jobs with the Prometheus Pushgateway, alerting rules, Alertmanager routing, grouping, Slack and email receivers, silences and inhibition, explained for complete beginners with complete config files.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c6)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 5 · Monitoring with Prometheus &amp; Grafana</a><span>/</span>Pushgateway &amp; Alertmanager</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 5 · Lesson 4</div>
+  <h1>Catch the short jobs, then <em>wake</em> the right person</h1>
+  <p class="lede">Prometheus normally goes and fetches numbers from your programs. That breaks for programs that run for three seconds and exit. The <b>Pushgateway</b> fixes that: the job drops its numbers off, and Prometheus picks them up later. Once the numbers are stored, you want to be told when something goes wrong. <b>Alert rules</b> inside Prometheus decide <i>when</i> something is wrong; <b>Alertmanager</b> decides <i>who</i> hears about it, <i>how</i> (Slack, email, webhook), and <i>when to stay quiet</i> (grouping, silences, inhibition). Every config file on this page is complete and every line is explained.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">17 chapters</span><span class="chip">~90 min read</span><span class="chip">no experience needed</span><span class="chip">6 diagrams</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/ewA8hb0w314"><img src="https://i.ytimg.com/vi/ewA8hb0w314/hqdefault.jpg" alt="" loading="lazy"><span><b>Prometheus Push Gateway</b><small>Pavan Elthepu · 7:11 · whole video (0:00–7:11)</small></span></a>
+    <a class="source" href="https://youtu.be/h78tYrW8IJU"><img src="https://i.ytimg.com/vi/h78tYrW8IJU/hqdefault.jpg" alt="" loading="lazy"><span><b>Prometheus Alertmanager</b><small>Pavan Elthepu · 13:55 · whole video (0:00–13:55)</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Pull, and the short-job problem</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>The Pushgateway: a metrics cache</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>When not to use it</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Pushgateway on Kubernetes</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Pushing metrics over HTTP</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Pushing from a real batch job</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Prometheus scrapes the Pushgateway</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Alerting: the big picture</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Your first alert rule</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>A complete alert rule file</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Alertmanager and a Slack webhook</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Routes and grouping</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>Receivers and the full alertmanager.yml</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch14"><span class="n">14</span>Testing it: break the app</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch15"><span class="n">15</span>Silences and quiet hours</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch16"><span class="n">16</span>Inhibition: the MongoDB case</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch17"><span class="n">17</span>Production, debugging, interviews</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The problem</div><h2>Prometheus pulls, and short jobs slip through</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What "pull-based monitoring" means, in plain words</li><li>Why a job that lives for a few seconds is invisible to it</li><li>Which programs are "short-lived": batch jobs, cron jobs, serverless functions</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/ewA8hb0w314?t=0">Pavan Elthepu · 0:00</a></div>
+
+  <p>In the earlier lessons you met <b>Prometheus</b>: a program that collects numbers about your systems (how many requests, how much memory) and stores them with a time stamp. Each number with its time stamps is a <b>time series</b>, and the numbers are called <b>metrics</b>.</p>
+  <p>Prometheus is <b>pull-based</b>. Your program (the <b>target</b>) only has to show its current numbers on a web page, usually at <code>/metrics</code>. Prometheus visits that page every few seconds (every <b>scrape interval</b>, often 15 s) and copies the numbers. That visit is called a <b>scrape</b>. The heavy work of fetching is done by Prometheus, not by your program.</p>
+
+  <div class="story"><p>Think of a meter reader for electricity. Your house just has a meter on the wall. Once a month the reader walks by and writes down the number. You never send anything. That works well, as long as the house is still there when the reader comes. Now imagine a food truck that parks on the street for ten minutes and drives off. The meter reader comes once a day and never sees it.</p></div>
+
+  <p>Some programs are exactly like that food truck. The video names two kinds:</p>
+  <ul>
+    <li><b>Batch jobs</b>: a program that starts, does one piece of work (send the nightly report, clean old rows from a database, take a backup), and exits. A <b>cron job</b> is a batch job started on a schedule.</li>
+    <li><b>Serverless functions</b> such as AWS <b>Lambda</b>: code that runs for a few seconds when an event arrives, and then disappears.</li>
+  </ul>
+  <p>If a job lives for 3 seconds and Prometheus scrapes every 15 seconds, the job is very likely to start and finish <i>between</i> two scrapes. Its <code>/metrics</code> page is gone before Prometheus comes back. Even if it was scraped once, its final numbers (how many rows it deleted, whether it succeeded) are only known at the very end, after the last scrape. Those numbers are lost.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 320" role="img" aria-label="Top: a long-running API is visible at every scrape, but a batch job that runs for three seconds starts and ends between two scrapes and is never seen. Bottom: the batch job pushes its metrics to the Pushgateway, and Prometheus scrapes the Pushgateway instead.">
+      <defs><marker id="pa-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="22" class="d-th">PULL ONLY: PROMETHEUS SCRAPES EVERY 15 s</text>
+      <text x="20" y="46" class="d-ts">API server: always running, always visible</text>
+      <rect x="20" y="54" width="660" height="26" rx="6" class="d-soft"/>
+      <text x="20" y="108" class="d-ts">Batch job: runs 3 seconds, then exits</text>
+      <rect x="290" y="116" width="60" height="26" rx="6" class="d-box"/>
+      <line x1="100" y1="50" x2="100" y2="152" class="d-line d-dash"/><line x1="250" y1="50" x2="250" y2="152" class="d-line d-dash"/><line x1="400" y1="50" x2="400" y2="152" class="d-line d-dash"/><line x1="550" y1="50" x2="550" y2="152" class="d-line d-dash"/>
+      <text x="100" y="168" text-anchor="middle" class="d-tm">scrape</text><text x="250" y="168" text-anchor="middle" class="d-tm">scrape</text><text x="400" y="168" text-anchor="middle" class="d-tm">scrape</text><text x="550" y="168" text-anchor="middle" class="d-tm">scrape</text>
+      <line x1="285" y1="150" x2="355" y2="108" class="d-bad"/><line x1="285" y1="108" x2="355" y2="150" class="d-bad"/>
+      <text x="20" y="192" class="d-ts">The job started and ended between two scrapes, so Prometheus never saw its numbers.</text>
+      <line x1="20" y1="204" x2="680" y2="204" class="d-line"/>
+      <text x="20" y="226" class="d-th">WITH A PUSHGATEWAY</text>
+      <rect x="20" y="242" width="150" height="56" rx="10" class="d-box"/><text x="95" y="266" text-anchor="middle" class="d-tb">batch job</text><text x="95" y="285" text-anchor="middle" class="d-ts">pushes, then exits</text>
+      <line x1="170" y1="270" x2="266" y2="270" class="d-line" marker-end="url(#pa-ar1)"/><text x="218" y="260" text-anchor="middle" class="d-tm">HTTP push</text>
+      <rect x="270" y="242" width="170" height="56" rx="10" class="d-soft"/><text x="355" y="266" text-anchor="middle" class="d-tb">Pushgateway :9091</text><text x="355" y="285" text-anchor="middle" class="d-ts">keeps the last values</text>
+      <line x1="530" y1="270" x2="444" y2="270" class="d-line" marker-end="url(#pa-ar1)"/><text x="487" y="260" text-anchor="middle" class="d-tm">scrape</text>
+      <rect x="530" y="242" width="150" height="56" rx="10" class="d-box"/><text x="605" y="266" text-anchor="middle" class="d-tb">Prometheus</text><text x="605" y="285" text-anchor="middle" class="d-ts">pulls as usual</text>
+    </svg>
+    <figcaption>The short-job problem and its fix. With pull only, a job that lives between two scrapes is never recorded. With a Pushgateway, the job pushes its numbers to a long-running cache before it exits, and Prometheus scrapes the cache on its normal schedule.</figcaption>
+  </figure>
+
+  <div class="note key"><span class="k">Remember this</span><p>Pull works when the target is <b>alive at scrape time</b>. A program that may not be alive at scrape time needs somewhere to leave its numbers. In Prometheus, that place is the Pushgateway.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Pushgateway, part 1</div><h2>The Pushgateway: a mailbox for metrics</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What the Pushgateway is and what it stores</li><li>Why it acts as a scrape target "standing in" for the job</li><li>Why the metrics survive after the job exits</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/ewA8hb0w314?t=27">Pavan Elthepu · 0:27</a><a class="watch" href="https://youtu.be/ewA8hb0w314?t=53">Pavan Elthepu · 0:53</a><a class="watch" href="https://youtu.be/ewA8hb0w314?t=78">Pavan Elthepu · 1:18</a></div>
+
+  <p>The <b>Pushgateway</b> is a small, separate program from the Prometheus project. It runs all the time and listens on port <b>9091</b>. Short-lived programs send their metrics to it with an ordinary <b>HTTP request</b> (the same kind of request a browser sends when you submit a form). The Pushgateway keeps the latest numbers in memory and shows them on its own <code>/metrics</code> page. Prometheus scrapes that page like any other target.</p>
+
+  <div class="story"><p>The Pushgateway is a mailbox at the end of the street. The food truck can't wait for the meter reader, so it drops a note in the mailbox: "Sold 120 meals, ran out of fries." The meter reader comes by on schedule, reads the note, and copies it. The note stays in the mailbox until someone replaces or removes it.</p></div>
+
+  <p>The video describes it in three ways, and each one is useful:</p>
+  <ul>
+    <li><b>An intermediate store, like a metrics cache.</b> It holds the values between the push and the scrape.</li>
+    <li><b>An HTTP endpoint that accepts pushes.</b> Jobs send their metrics in an HTTP <code>POST</code> (or <code>PUT</code>) request; chapter 5 shows the exact request.</li>
+    <li><b>A scrape target that represents the short-lived jobs.</b> From Prometheus's point of view there is only one target, the Pushgateway, and it contains the numbers of many jobs.</li>
+  </ul>
+  <p>Because the values live in the Pushgateway, <b>the job can exit and nothing is lost</b>: Prometheus reads them at its next scrape, and the one after that, and so on.</p>
+
+  <div class="note careful"><span class="k">Careful</span><p>The Pushgateway is <b>not</b> a way to turn Prometheus into a push system. It is a narrow tool for jobs that don't have a long-running HTTP endpoint. The video stresses that it is recommended only in limited cases. Chapter 3 explains why.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How do you monitor a cron job with Prometheus?" Say: the job pushes a few gauges (duration, last success time, items processed) to a Pushgateway at the end of its run, with the job name as the grouping key, and Prometheus scrapes the Pushgateway with <code>honor_labels: true</code>. Then alert on <code>time() - last_success_timestamp &gt; threshold</code>. Chapters 6, 7 and 10 show each piece.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Pushgateway, part 2</div><h2>When not to use the Pushgateway</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The one good use case: service-level batch jobs</li><li>Four problems if you use it for everything</li><li>What to use instead for long-running programs and serverless</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/ewA8hb0w314?t=78">Pavan Elthepu · 1:18</a><a class="watch" href="https://youtu.be/ewA8hb0w314?t=106">Pavan Elthepu · 1:46</a></div>
+
+  <p>The video says the Pushgateway is particularly useful for jobs that don't have long-running HTTP endpoints, and that there are disadvantages when you use it blindly instead of Prometheus's usual pull model. It names one: <b>duplicate storage</b>, because the metrics are stored both in the Pushgateway and in Prometheus. The official Prometheus documentation lists the others. Here are all of them in plain words.</p>
+
+  <div class="tbl"><table>
+    <tr><th>Problem</th><th>What it means</th><th>Why it hurts</th></tr>
+    <tr><td><b>Duplicate storage</b></td><td>Values sit in the Pushgateway's memory and in Prometheus's database.</td><td>Extra memory, and two places that can disagree.</td></tr>
+    <tr><td><b>It never forgets</b></td><td>A pushed value stays until it is replaced or deleted. It has no expiry.</td><td>If a job is removed or renamed, its last numbers are scraped forever, and look fresh.</td></tr>
+    <tr><td><b>No automatic health signal</b></td><td>Prometheus creates an <code>up</code> metric for every target. With a Pushgateway, <code>up</code> only says the Pushgateway is alive, not your job.</td><td>You must build your own "did the job run?" check (a last-success time stamp).</td></tr>
+    <tr><td><b>Single point of failure</b></td><td>Many jobs depend on one Pushgateway.</td><td>If it restarts without persistence, every job's numbers vanish at once.</td></tr>
+  </table></div>
+
+  <div class="compare">
+    <div style="--hue:var(--c6)"><h4>Good fit</h4><ul><li>A nightly backup, report or cleanup job</li><li>A database migration run by a pipeline</li><li>Any <b>service-level batch job</b>: its result is not tied to one machine</li></ul></div>
+    <div style="--hue:var(--c1)"><h4>Bad fit</h4><ul><li>A web API that runs all day: expose <code>/metrics</code> and let Prometheus pull</li><li>Per-machine numbers: use the Node Exporter</li><li>Firewall in the way: run Prometheus closer, or use remote-write or an agent</li></ul></div>
+  </div>
+  <p>For serverless functions with very many short runs, a Pushgateway can work, but it holds only the <i>last</i> push per group. Many concurrent invocations would overwrite each other. Teams often send those metrics through the cloud provider's own metrics (for Lambda, CloudWatch) or an OpenTelemetry collector instead.</p>
+  <div class="note key"><span class="k">Remember this</span><p>Use the Pushgateway for <b>a small number of batch jobs</b>, push <b>a few summary numbers</b> at the end of each run, and always push a <b>last-success time stamp</b> so you can alert when a job stops running.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Hands-on, part 1</div><h2>The Pushgateway on Kubernetes</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The Pushgateway comes with the <code>prometheus</code> Helm chart</li><li>Finding its pod and service with kubectl</li><li>Opening its web page with <code>kubectl port-forward</code></li><li>The Status and Metrics tabs</li><li>Running it with Docker instead, if you don't have Kubernetes</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/ewA8hb0w314?t=106">Pavan Elthepu · 1:46</a><a class="watch" href="https://youtu.be/ewA8hb0w314?t=131">Pavan Elthepu · 2:11</a><a class="watch" href="https://youtu.be/ewA8hb0w314?t=157">Pavan Elthepu · 2:37</a></div>
+
+  <p>In the earlier lessons of this series, Prometheus was installed on <b>Kubernetes</b> (a system that runs containers on a group of machines) with <b>Helm</b> (a package manager for Kubernetes; a package is called a <b>chart</b>). The <code>prometheus-community/prometheus</code> chart already includes the Pushgateway as a sub-chart, switched on by default. So you don't install anything extra; you just check that it is there.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>List the pods (running containers) and services (stable network names) in the <code>monitoring</code> namespace, where Prometheus was installed.</p>
+    <div class="code"><pre><code>kubectl get pods -n monitoring
+kubectl get svc -n monitoring</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl</dt><dd>the Kubernetes command-line tool (the captions say "cctl" or "Cube CTL")</dd><dt>get pods</dt><dd>show the pods</dd><dt>get svc</dt><dd>show the services (<code>svc</code> is short for service)</dd><dt>-n monitoring</dt><dd>look in the <code>monitoring</code> <b>namespace</b>, a named folder inside the cluster</dd></dl>
+    <p class="result"><b>You see</b> (names depend on the Helm release name, here <code>prometheus</code>):</p>
+    <div class="code"><pre><code>NAME                                                 READY   STATUS    RESTARTS   AGE
+prometheus-alertmanager-0                            1/1     Running   0          3d
+prometheus-kube-state-metrics-6b8f9c7d5-x2kqp        1/1     Running   0          3d
+prometheus-prometheus-node-exporter-7hc2m            1/1     Running   0          3d
+prometheus-prometheus-pushgateway-5d9c8b8b7f-qm4lz   1/1     Running   0          3d
+prometheus-server-7f6d8c9b6-9wz8t                    2/2     Running   0          3d
+
+NAME                                  TYPE        CLUSTER-IP      PORT(S)    AGE
+prometheus-alertmanager               ClusterIP   10.96.120.14    9093/TCP   3d
+prometheus-prometheus-pushgateway     ClusterIP   10.96.88.201    9091/TCP   3d
+prometheus-server                     ClusterIP   10.96.45.7      80/TCP     3d</code></pre><button class="copy" type="button">Copy</button></div>
+    <div class="foot"><a class="watch" href="https://youtu.be/ewA8hb0w314?t=131">Pavan Elthepu · 2:11</a></div>
+  </div>
+  <p>The service listens on port <b>9091</b> (the auto-captions say "1991"; the real port is 9091). A <b>ClusterIP</b> service is only reachable from inside the cluster. To open it from your laptop's browser, you use <b>port-forwarding</b>: kubectl opens a tunnel from a port on your laptop to the service.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Make <code>http://localhost:9091</code> on your laptop reach the Pushgateway service inside the cluster.</p>
+    <div class="code"><pre><code>kubectl port-forward svc/prometheus-prometheus-pushgateway 9091:9091 -n monitoring</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>port-forward</dt><dd>open a tunnel; it stays open while this command runs (stop it with <kbd>Ctrl</kbd>+<kbd>C</kbd>)</dd><dt>svc/…pushgateway</dt><dd>the target: a service, by name (<code>svc/</code> or <code>service/</code> both work)</dd><dt>9091:9091</dt><dd><i>local port</i>:<i>service port</i></dd><dt>-n monitoring</dt><dd>the namespace of the service</dd></dl>
+    <p class="result"><b>You see:</b> <code>Forwarding from 127.0.0.1:9091 -&gt; 9091</code>. Now open <code>http://localhost:9091</code> in a browser.</p>
+  </div>
+
+  <p>The Pushgateway UI has two tabs that matter:</p>
+  <ul>
+    <li><b>Status</b>: when it started, its version and its command-line flags.</li>
+    <li><b>Metrics</b>: every <b>group</b> of metrics that has been pushed, with the time of the last push. It is empty right after installation.</li>
+  </ul>
+
+  <h3><span class="dot"></span>No Kubernetes? Run it with Docker</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Start a Pushgateway in a container on your laptop (Pushgateway v1.11.0).</p>
+    <div class="code"><pre><code>docker run -d --name pushgateway -p 9091:9091 prom/pushgateway:v1.11.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker run</dt><dd>create and start a container</dd><dt>-d</dt><dd>run it in the background ("detached")</dd><dt>--name pushgateway</dt><dd>a name, so you can stop it later with <code>docker rm -f pushgateway</code></dd><dt>-p 9091:9091</dt><dd>publish container port 9091 on laptop port 9091</dd><dt>prom/pushgateway:v1.11.0</dt><dd>the official image and an exact version tag</dd></dl>
+    <p class="result"><b>You see</b> a long container ID. <code>http://localhost:9091</code> now shows the same UI.</p>
+  </div>
+  <div class="note tip"><span class="k">Tip</span><p>By default the Pushgateway keeps everything in memory and loses it on restart. Add <code>--persistence.<wbr>file=/<wbr>data/<wbr>pushgateway.<wbr>db --persistence.<wbr>interval=5m</code> (and a volume for <code>/data</code>) to save pushed metrics to disk. In the Helm chart, set <code>prometheus-pushgateway.<wbr>persistentVolume.<wbr>enabled=true</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Hands-on, part 2</div><h2>Pushing metrics with a plain HTTP request</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The push URL and the <b>grouping key</b> (job, instance, extra labels)</li><li>The text format: counter, gauge and histogram in one request</li><li>The Postman demo from the video, rewritten as a <code>curl</code> command you can paste</li><li>PUT vs POST vs DELETE</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/ewA8hb0w314?t=182">Pavan Elthepu · 3:02</a><a class="watch" href="https://youtu.be/ewA8hb0w314?t=208">Pavan Elthepu · 3:28</a><a class="watch" href="https://youtu.be/ewA8hb0w314?t=233">Pavan Elthepu · 3:53</a><a class="watch" href="https://youtu.be/ewA8hb0w314?t=258">Pavan Elthepu · 4:18</a><a class="watch" href="https://youtu.be/ewA8hb0w314?t=285">Pavan Elthepu · 4:45</a></div>
+
+  <p>You can push to the Pushgateway in two ways: with a <b>client library</b> (an SDK for your programming language, chapter 6) or with its <b>HTTP API</b> directly. The video uses <b>Postman</b>, a desktop app for sending HTTP requests by hand. Real jobs push from code; Postman is just for testing.</p>
+
+  <h3><span class="dot"></span>The URL tells the Pushgateway "whose numbers are these?"</h3>
+  <p>The address you send to is built from pieces. Everything after <code>/metrics</code> is pairs of <i>label name</i>/<i>label value</i>. The first pair must be <code>job</code>. Together, these labels form the <b>grouping key</b>: the name of the "slot" in the mailbox where these numbers are kept. The video adds <code>instance=batch-server</code> (the captions say "patch server") and then <code>label1=value1</code>, to show you can keep adding labels.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 720 310" role="img" aria-label="The push URL split into parts: base URL, /metrics, /job/todo_batch, /instance/batch-server, /label1/value1. Together the labels form the grouping key. Below, three boxes compare PUT, POST and DELETE.">
+      <rect x="12" y="36" width="170" height="40" rx="6" class="d-box"/><text x="97" y="61" text-anchor="middle" class="d-tm">http://localhost:9091</text>
+      <rect x="186" y="36" width="80" height="40" rx="6" class="d-box"/><text x="226" y="61" text-anchor="middle" class="d-tm">/metrics</text>
+      <rect x="270" y="36" width="130" height="40" rx="6" class="d-soft"/><text x="335" y="61" text-anchor="middle" class="d-tm">/job/todo_batch</text>
+      <rect x="404" y="36" width="175" height="40" rx="6" class="d-soft"/><text x="491" y="61" text-anchor="middle" class="d-tm">/instance/batch-server</text>
+      <rect x="583" y="36" width="125" height="40" rx="6" class="d-soft"/><text x="645" y="61" text-anchor="middle" class="d-tm">/label1/value1</text>
+      <text x="12" y="22" class="d-th">THE PUSH URL</text>
+      <text x="97" y="96" text-anchor="middle" class="d-ts">Pushgateway address</text>
+      <text x="226" y="96" text-anchor="middle" class="d-ts">push API</text>
+      <text x="335" y="96" text-anchor="middle" class="d-ts">job label (required)</text>
+      <text x="491" y="96" text-anchor="middle" class="d-ts">extra label</text>
+      <text x="645" y="96" text-anchor="middle" class="d-ts">extra label</text>
+      <rect x="270" y="112" width="438" height="40" rx="8" class="d-soft"/>
+      <text x="489" y="137" text-anchor="middle" class="d-tm">grouping key = {job, instance, label1}</text>
+      <text x="12" y="137" class="d-ts">These three labels name one group:</text>
+      <text x="12" y="186" class="d-th">WHAT EACH HTTP METHOD DOES TO THAT GROUP</text>
+      <rect x="12" y="198" width="222" height="96" rx="10" class="d-box"/><text x="123" y="222" text-anchor="middle" class="d-tb">PUT</text><text x="123" y="244" text-anchor="middle" class="d-ts">replaces the whole group:</text><text x="123" y="262" text-anchor="middle" class="d-ts">metrics not in this push</text><text x="123" y="280" text-anchor="middle" class="d-ts">are deleted</text>
+      <rect x="249" y="198" width="222" height="96" rx="10" class="d-soft"/><text x="360" y="222" text-anchor="middle" class="d-tb">POST</text><text x="360" y="244" text-anchor="middle" class="d-ts">replaces only metrics with</text><text x="360" y="262" text-anchor="middle" class="d-ts">the same names; others</text><text x="360" y="280" text-anchor="middle" class="d-ts">in the group stay</text>
+      <rect x="486" y="198" width="222" height="96" rx="10" class="d-box"/><text x="597" y="222" text-anchor="middle" class="d-tb">DELETE</text><text x="597" y="244" text-anchor="middle" class="d-ts">removes the whole group</text><text x="597" y="262" text-anchor="middle" class="d-ts">(send no body)</text>
+    </svg>
+    <figcaption>Anatomy of a push. The labels in the URL are the grouping key. A later push with the same key overwrites the earlier one; a push with a different key creates a separate group. The method decides how much is overwritten.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The body: Prometheus text format</h3>
+  <p>In Postman the video picks <b>Body → raw → Text</b> and pastes metric lines in the <b>Prometheus text exposition format</b>, the same format you see on any <code>/metrics</code> page. It pushes three types at once: a <b>counter</b> (a number that only goes up) with a <code>status</code> label set to <code>success</code> and <code>failure</code>, a <b>histogram</b> (counts of values falling into ranges called <b>buckets</b>), and a <b>gauge</b> (a number that can go up and down). The exact metric names in the video are hard to read in the captions, so the example below uses clear to-do-themed names with the same shape.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>The Postman request from the video as one <code>curl</code> command: push a counter, a histogram and a gauge under job <code>todo_batch</code>, instance <code>batch-server</code>, label <code>label1=value1</code>.</p>
+    <div class="code"><pre><code>cat &lt;&lt;'EOF' | curl -i --data-binary @- \
+  http://localhost:9091/metrics/job/todo_batch/instance/batch-server/label1/value1
+# TYPE todo_batch_tasks_processed_total counter
+# HELP todo_batch_tasks_processed_total Tasks processed by the batch run.
+todo_batch_tasks_processed_total{status="success"} 100
+todo_batch_tasks_processed_total{status="failure"} 3
+# TYPE todo_batch_duration_seconds histogram
+# HELP todo_batch_duration_seconds Time spent per task.
+todo_batch_duration_seconds_bucket{le="0.1"} 40
+todo_batch_duration_seconds_bucket{le="0.5"} 95
+todo_batch_duration_seconds_bucket{le="1"} 102
+todo_batch_duration_seconds_bucket{le="+Inf"} 103
+todo_batch_duration_seconds_sum 21.7
+todo_batch_duration_seconds_count 103
+# TYPE todo_batch_queue_size gauge
+# HELP todo_batch_queue_size Tasks still waiting when the run ended.
+todo_batch_queue_size 7
+EOF</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>cat &lt;&lt;'EOF' … EOF</dt><dd>a <b>here-document</b>: everything up to the line <code>EOF</code> is fed to the next command as text</dd><dt>| curl</dt><dd>pipe that text into curl, a command-line HTTP client</dd><dt>-i</dt><dd>print the response status line and headers, so you see <code>200 OK</code></dd><dt>--data-binary @-</dt><dd>send the body exactly as given (keep the newlines), reading it from standard input (<code>@-</code>). Using <code>--data-binary</code> makes curl send a <code>POST</code></dd><dt>/metrics/job/todo_batch</dt><dd>the required <code>job</code> label</dd><dt>/instance/batch-server</dt><dd>an <code>instance</code> label, as in the video</dd><dt>/label1/value1</dt><dd>any extra label you like</dd><dt># TYPE name counter</dt><dd>declares the metric type; the Pushgateway checks it</dd><dt># HELP name …</dt><dd>a one-line description shown in UIs</dd><dt>{status="success"} 100</dt><dd>one sample: labels in braces, then the value</dd><dt>_bucket{le="0.5"} 95</dt><dd>95 tasks took 0.5 s or less (<code>le</code> = "less than or equal"); buckets are cumulative</dd><dt>le="+Inf"</dt><dd>the last bucket counts everything; it must equal <code>_count</code></dd><dt>_sum / _count</dt><dd>total seconds and number of observations</dd></dl>
+    <p class="result"><b>You see:</b> <code>HTTP/1.1 200 OK</code>, as in the video. In the UI's <b>Metrics</b> tab a new group appears with the labels <code>job="todo_batch"</code>, <code>instance="batch-server"</code>, <code>label1="value1"</code>. Click it to see the three metrics; each sample carries the group's labels plus its own (<code>status</code>). Two extra metrics appear too: <code>push_time_seconds</code> and <code>push_failure_time_seconds</code>, the time of the last successful and failed push for that group.</p>
+    <div class="foot"><a class="watch" href="https://youtu.be/ewA8hb0w314?t=258">Pavan Elthepu · 4:18</a></div>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>The body must end with a newline, and every sample of one metric must come right after its <code>TYPE</code> line. If you get <code>400 Bad Request</code> with "text format parsing error", look for a missing final newline, a typo in the type, or the same metric declared twice. A histogram's buckets must not decrease.</p></div>
+
+  <h3><span class="dot"></span>The rest of the API</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Replace a group, delete a group, and wipe everything.</p>
+    <div class="code"><pre><code># PUT: replace the whole group with just this one metric
+echo 'todo_batch_queue_size 0' | curl -X PUT --data-binary @- \
+  http://localhost:9091/metrics/job/todo_batch/instance/batch-server/label1/value1
+
+# DELETE: remove the group completely
+curl -X DELETE http://localhost:9091/metrics/job/todo_batch/instance/batch-server/label1/value1
+
+# Wipe every group (only if started with --web.enable-admin-api)
+curl -X PUT http://localhost:9091/api/v1/admin/wipe
+
+# Read all groups as JSON
+curl -s http://localhost:9091/api/v1/metrics</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-X PUT</dt><dd>force the HTTP method; PUT replaces every metric in the group</dd><dt>-X DELETE</dt><dd>delete the group named by the URL; it does not touch other groups</dd><dt>/api/v1/admin/wipe</dt><dd>removes all groups; disabled unless the admin API flag is set</dd><dt>/api/v1/metrics</dt><dd>machine-readable list of groups and their last push times</dd></dl>
+    <p class="result"><b>You see:</b> <code>202 Accepted</code> for the delete and the wipe; the group disappears from the UI.</p>
+    <div class="foot"><a class="watch" href="https://youtu.be/ewA8hb0w314?t=392">Pavan Elthepu · 6:32 · other APIs</a></div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Hands-on, part 3</div><h2>Pushing from a real batch job</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A complete Python batch job that pushes its metrics with <code>prometheus-client</code></li><li>Why you push <b>gauges</b> about the last run, not ever-growing counters</li><li>Why the failure path must use <code>pushadd</code> (POST), not <code>push</code> (PUT)</li><li>Running it on a schedule as a Kubernetes CronJob</li><li>A bash version for shell scripts</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/ewA8hb0w314?t=233">Pavan Elthepu · 3:53 · "in real time our short-lived applications push these metrics"</a></div>
+
+  <p>The video pushes by hand and notes that in real life the short-lived program pushes the metrics itself. Here is what that looks like. The job pretends to clean up old to-do items, then reports four numbers about <b>this run</b>.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>cleanup_job.py</code>: a batch job that does its work, then pushes duration, items deleted and a success or failure time stamp to the Pushgateway, and exits. Uses <code>prometheus-client</code> 0.21.1 on Python 3.12.</p>
+    <div class="code"><pre><code>#!/usr/bin/env python3
+"""Nightly cleanup job for the to-do app. Pushes metrics, then exits."""
+import os
+import random
+import sys
+import time
+
+from prometheus_client import CollectorRegistry, Gauge, pushadd_to_gateway
+
+GATEWAY = os.environ.get("PUSHGATEWAY_URL", "localhost:9091")
+JOB = "todo_cleanup"
+GROUPING_KEY = {"instance": os.environ.get("HOSTNAME", "batch-server")}
+
+
+def push(values):
+    """Push a dict of {metric_name: (help_text, value)} as gauges."""
+    registry = CollectorRegistry()
+    for name, (help_text, value) in values.items():
+        Gauge(name, help_text, registry=registry).set(value)
+    # POST: replace only these metric names, keep the others in the group
+    pushadd_to_gateway(GATEWAY, job=JOB, registry=registry,
+                       grouping_key=GROUPING_KEY, timeout=10)
+
+
+def cleanup():
+    """Pretend to delete finished tasks older than 30 days."""
+    time.sleep(random.uniform(0.5, 2.0))
+    if os.environ.get("FAIL") == "1":
+        raise RuntimeError("database not reachable")
+    return random.randint(0, 50)
+
+
+def main():
+    start = time.time()
+    try:
+        deleted = cleanup()
+    except Exception as exc:
+        push({
+            "todo_cleanup_duration_seconds": ("Duration of the last run", time.time() - start),
+            "todo_cleanup_last_failure_timestamp_seconds": ("Unix time of the last failed run", time.time()),
+        })
+        print(f"cleanup failed: {exc}", file=sys.stderr)
+        return 1
+
+    push({
+        "todo_cleanup_duration_seconds": ("Duration of the last run", time.time() - start),
+        "todo_cleanup_deleted_tasks": ("Tasks deleted by the last run", deleted),
+        "todo_cleanup_last_success_timestamp_seconds": ("Unix time of the last successful run", time.time()),
+    })
+    print(f"cleanup ok: deleted {deleted} tasks")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>CollectorRegistry()</dt><dd>a fresh, empty box of metrics. We don't use the global default registry, because that also contains Python process metrics we don't want to push</dd><dt>Gauge(name, help, registry=…)</dt><dd>create a gauge inside that box; <code>.set(value)</code> stores the number</dd><dt>pushadd_to_gateway</dt><dd>send the box with HTTP <b>POST</b>: metrics with these names are replaced, other metrics in the group are kept</dd><dt>GATEWAY</dt><dd>host:port of the Pushgateway, from the <code>PUSHGATEWAY_URL</code> environment variable</dd><dt>job=JOB</dt><dd>becomes <code>/metrics/job/todo_cleanup</code> in the URL</dd><dt>grouping_key</dt><dd>extra URL labels; here <code>instance</code> = the machine or pod name</dd><dt>timeout=10</dt><dd>give up after 10 seconds, so a dead Pushgateway can't hang the job</dd><dt>FAIL=1</dt><dd>an environment switch to test the failure path</dd><dt>except … push({… last_failure …})</dt><dd>on failure, push only the duration and the failure time</dd><dt>return 1</dt><dd>a non-zero exit code tells cron or Kubernetes that the job failed</dd><dt>last_success_timestamp_seconds</dt><dd>the most useful number: alert when <code>time()</code> minus this is too large (chapter 10)</dd></dl>
+    <p class="result"><b>Run it:</b> <code>pip install prometheus-client==0.21.1 &amp;&amp; python3 cleanup_job.py</code> prints <code>cleanup ok: deleted 23 tasks</code>. Then <code>curl -s localhost:9091/metrics | grep todo_cleanup</code> shows lines like <code>todo_cleanup_last_success_timestamp_seconds{<wbr>instance="batch-server",<wbr>job="todo_cleanup"} 1.<wbr>7649e+09</code>. Run <code>FAIL=1 python3 cleanup_job.py</code>: the failure time appears, and the old success time is <b>still there</b>.</p>
+  </div>
+
+  <div class="note careful"><span class="k">Careful: PUT would erase your success time</span><p>The library also has <code>push_to_gateway</code>, which uses HTTP <b>PUT</b> and replaces the <b>whole group</b>. If the failure path used it, the push containing only the failure time would delete <code>last_success_timestamp_seconds</code>, and your "job hasn't succeeded for 2 hours" alert would see no data instead of an old time stamp. Use <code>pushadd_to_gateway</code> (POST) for both paths, and use <code>delete_from_gateway(GATEWAY, job=JOB, grouping_key=…)</code> when you retire a job.</p></div>
+
+  <h3><span class="dot"></span>Why gauges and not counters?</h3>
+  <p>A counter is meant to grow for the whole life of a process. A batch job's process lives a few seconds, so each run starts again at zero, and each push overwrites the previous value. The pushed "counter" is really "how many in <i>this</i> run". Calling it a gauge says that honestly, and lets you graph each run's value directly. If you really need a running total across runs, compute it in PromQL, or keep it in a database the job reads.</p>
+
+  <h3><span class="dot"></span>Run it every night as a Kubernetes CronJob</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>cronjob.yaml</code>: run the script at 02:00 every day inside the cluster, pushing to the Pushgateway service from chapter 4.</p>
+    <div class="code"><pre><code>apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: todo-cleanup
+  namespace: todo
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 600
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: cleanup
+              image: python:3.12-slim
+              command: ["sh", "-c", "pip install --quiet prometheus-client==0.21.1 &amp;&amp; python /app/cleanup_job.py"]
+              env:
+                - name: PUSHGATEWAY_URL
+                  value: prometheus-prometheus-pushgateway.monitoring.svc.cluster.local:9091
+              volumeMounts:
+                - name: app
+                  mountPath: /app
+          volumes:
+            - name: app
+              configMap:
+                name: todo-cleanup-script</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: CronJob</dt><dd>a Kubernetes object that creates a Job on a schedule</dd><dt>schedule: "0 2 * * *"</dt><dd>cron syntax: minute 0, hour 2, every day, every month, every weekday</dd><dt>concurrencyPolicy: Forbid</dt><dd>don't start a new run if the previous one is still going</dd><dt>…HistoryLimit: 3</dt><dd>keep the last 3 finished Jobs for <code>kubectl logs</code></dd><dt>backoffLimit: 2</dt><dd>retry a failed run at most twice</dd><dt>activeDeadlineSeconds: 600</dt><dd>kill the run if it takes over 10 minutes</dd><dt>restartPolicy: Never</dt><dd>a failed container is not restarted in place; the Job makes a new pod instead</dd><dt>image: python:3.12-slim</dt><dd>a small official Python image (in real life, build your own image with the library pre-installed)</dd><dt>PUSHGATEWAY_URL</dt><dd>the service's full DNS name: <i>service</i>.<i>namespace</i>.svc.cluster.local:<i>port</i></dd><dt>configMap: todo-cleanup-script</dt><dd>the script file, mounted at <code>/app</code></dd></dl>
+    <p class="result"><b>Apply and test:</b></p>
+    <div class="code"><pre><code>kubectl create namespace todo
+kubectl create configmap todo-cleanup-script -n todo --from-file=cleanup_job.py
+kubectl apply -f cronjob.yaml
+kubectl create job --from=cronjob/todo-cleanup todo-cleanup-manual -n todo   # run once now
+kubectl logs -n todo job/todo-cleanup-manual</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>You see:</b> <code>cleanup ok: deleted 17 tasks</code>, and a <code>job="todo_cleanup"</code> group in the Pushgateway UI with the pod's name as <code>instance</code>.</p>
+  </div>
+  <div class="note tip"><span class="k">Tip: pick a stable instance label</span><p>Every CronJob run gets a new pod name. If you use the pod name as <code>instance</code>, each run creates a <b>new group</b> that never goes away, and old groups pile up. For a service-level batch job, leave <code>instance</code> out or set it to a fixed value (for example <code>GROUPING_KEY = {}</code>), so each run overwrites the last.</p></div>
+
+  <h3><span class="dot"></span>The same thing from a shell script</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>backup.sh</code>: a cron-run backup script that reports its size and success time.</p>
+    <div class="code"><pre><code>#!/usr/bin/env bash
+set -euo pipefail
+
+PUSHGATEWAY="${PUSHGATEWAY:-http://localhost:9091}"
+START=$(date +%s)
+
+pg_dump --format=custom --file=/backups/todo.dump todo   # the real work
+SIZE=$(stat -c %s /backups/todo.dump)                     # bytes (Linux)
+
+cat &lt;&lt;EOF | curl --fail --silent --show-error --data-binary @- \
+  "$PUSHGATEWAY/metrics/job/todo_backup"
+# TYPE todo_backup_size_bytes gauge
+todo_backup_size_bytes $SIZE
+# TYPE todo_backup_duration_seconds gauge
+todo_backup_duration_seconds $(( $(date +%s) - START ))
+# TYPE todo_backup_last_success_timestamp_seconds gauge
+todo_backup_last_success_timestamp_seconds $(date +%s)
+EOF</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>set -euo pipefail</dt><dd>stop at the first failing command, so a failed backup never pushes a success time</dd><dt>${PUSHGATEWAY:-…}</dt><dd>use the environment variable if set, otherwise the default</dd><dt>pg_dump</dt><dd>PostgreSQL's backup tool, the "work" of this job</dd><dt>stat -c %s</dt><dd>file size in bytes (on macOS use <code>stat -f %z</code>)</dd><dt>&lt;&lt;EOF (no quotes)</dt><dd>unquoted here-document, so <code>$SIZE</code> and <code>$(date +%s)</code> are filled in</dd><dt>--fail</dt><dd>exit non-zero if the Pushgateway answers with an error</dd><dt>$(( … ))</dt><dd>shell arithmetic: now minus start = duration</dd></dl>
+    <p class="result"><b>You see</b> nothing on success (silent), and a new <code>job="todo_backup"</code> group in the UI.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Hands-on, part 4</div><h2>Letting Prometheus scrape the Pushgateway</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The scrape job the Helm chart already created, and how it finds the Pushgateway</li><li>Why <code>honor_labels: true</code> is essential</li><li>Checking the pushed metrics in the Prometheus UI and watching a value change</li><li>The equivalent config without Kubernetes</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/ewA8hb0w314?t=285">Pavan Elthepu · 4:45</a><a class="watch" href="https://youtu.be/ewA8hb0w314?t=313">Pavan Elthepu · 5:13</a><a class="watch" href="https://youtu.be/ewA8hb0w314?t=338">Pavan Elthepu · 5:38</a><a class="watch" href="https://youtu.be/ewA8hb0w314?t=365">Pavan Elthepu · 6:05</a><a class="watch" href="https://youtu.be/ewA8hb0w314?t=392">Pavan Elthepu · 6:32</a></div>
+
+  <p>Pushing is only half the trip. Prometheus must also <i>scrape</i> the Pushgateway, so it has to be listed as a target in Prometheus's configuration. With the Helm chart, that configuration lives in a <b>ConfigMap</b> (a Kubernetes object that holds config files) named <code>prometheus-server</code>.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Print the Prometheus server's configuration as YAML.</p>
+    <div class="code"><pre><code>kubectl get configmap prometheus-server -n monitoring -o yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>configmap prometheus-server</dt><dd>the ConfigMap created by the chart (captions: "Prometheus iphon server")</dd><dt>-o yaml</dt><dd>print the full object as YAML, including the file contents</dd></dl>
+    <p class="result"><b>You see</b> a key <code>prometheus.yml</code> with many scrape jobs. One of them is already for the Pushgateway:</p>
+    <div class="code"><pre><code>    - job_name: prometheus-pushgateway
+      honor_labels: true
+      kubernetes_sd_configs:
+        - role: service
+      relabel_configs:
+        - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_probe]
+          action: keep
+          regex: pushgateway</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>job_name</dt><dd>the <code>job</code> label Prometheus would normally put on scraped samples</dd><dt>honor_labels: true</dt><dd>if a scraped sample already has a <code>job</code> or <code>instance</code> label, <b>keep it</b> instead of overwriting it (explained below)</dd><dt>kubernetes_sd_configs: role: service</dt><dd><b>service discovery</b>: ask Kubernetes for every service in the cluster (covered in the Service Discovery lesson)</dd><dt>relabel_configs … keep</dt><dd>keep only services whose annotation <code>prometheus.io/probe</code> equals <code>pushgateway</code>; drop the rest</dd></dl>
+    <div class="foot"><a class="watch" href="https://youtu.be/ewA8hb0w314?t=313">Pavan Elthepu · 5:13</a></div>
+  </div>
+  <p>The video then checks that the Pushgateway service really carries that <b>annotation</b> (a note attached to a Kubernetes object):</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Show the annotations on the Pushgateway service.</p>
+    <div class="code"><pre><code>kubectl get svc prometheus-prometheus-pushgateway -n monitoring -o jsonpath='{.metadata.annotations}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-o jsonpath='…'</dt><dd>print only one field of the object</dd><dt>{.metadata.annotations}</dt><dd>the annotations map</dd></dl>
+    <p class="result"><b>You see:</b> <code>{"prometheus.io/probe":"pushgateway"}</code>, so the scrape job keeps this service. Nothing extra to configure.</p>
+  </div>
+
+  <h3><span class="dot"></span>Why <code>honor_labels: true</code> matters</h3>
+  <p>When Prometheus scrapes a target, it attaches two labels to every sample: <code>job</code> (the scrape job's name) and <code>instance</code> (the target's address). For the Pushgateway that would be <code>job="prometheus-pushgateway"</code> and <code>instance="10.244.0.12:9091"</code>, which overwrite the <code>job="todo_batch"</code>, <code>instance="batch-server"</code> your job pushed. With <code>honor_labels: true</code>, the pushed labels win. Without it, Prometheus renames the pushed ones to <code>exported_job</code> and <code>exported_instance</code>, and every query and alert you wrote against <code>job="todo_batch"</code> finds nothing.</p>
+
+  <h3><span class="dot"></span>Check it in Prometheus</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Open the Prometheus UI and query the pushed metrics.</p>
+    <div class="code"><pre><code>kubectl port-forward svc/prometheus-server 9090:80 -n monitoring
+# then open http://localhost:9090 and run, in the query box:
+todo_batch_tasks_processed_total</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>svc/prometheus-server</dt><dd>the Prometheus service; in this chart it listens on port 80</dd><dt>9090:80</dt><dd>reach it at <code>localhost:9090</code> (captions: "1990")</dd><dt>todo_batch_tasks_processed_total</dt><dd>a metric name typed alone returns all its series</dd></dl>
+    <p class="result"><b>You see</b> two series, <code>{instance="batch-server", job="todo_batch", label1="value1", status="success"} 100</code> and the same with <code>status="failure"</code> and 3.</p>
+  </div>
+  <p>The video then changes the pushed counter value (to 105) in Postman and sends again. The Pushgateway UI shows 105 right away. After the next scrape, executing the query again in Prometheus also shows <b>105</b>. That is the whole data path working: job → Pushgateway → Prometheus. The video ends by pointing at the other APIs, such as deleting one group or all metrics, which chapter 5 already showed.</p>
+
+  <h3><span class="dot"></span>Without Kubernetes</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span>The part of a plain <code>prometheus.yml</code> that scrapes a Pushgateway at a fixed address.</p>
+    <div class="code"><pre><code>scrape_configs:
+  - job_name: pushgateway
+    honor_labels: true
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["pushgateway:9091"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>job_name: pushgateway</dt><dd>name of this scrape job</dd><dt>honor_labels: true</dt><dd>keep the pushed <code>job</code>/<code>instance</code> labels</dd><dt>scrape_interval: 30s</dt><dd>batch results change rarely; no need to scrape every 15 s</dd><dt>targets</dt><dd>host:port of the Pushgateway (the Docker container name, an IP, or a DNS name)</dd></dl>
+    <p class="result"><b>Check:</b> <code>http://localhost:9090/targets</code> shows the <code>pushgateway</code> job as <b>UP</b>.</p>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p>A pushed value keeps its <b>scrape time</b>, not its push time: Prometheus stores it again at every scrape, so a graph of a job that ran once at 02:00 shows a flat line all day. To know when the job last ran, use <code>push_time_seconds</code> or, better, your own <code>last_success_timestamp_seconds</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Alerting, part 1</div><h2>Alerting: who decides what</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Alert rules: PromQL questions Prometheus asks again and again</li><li>Alertmanager: the separate program that turns alerts into messages</li><li>Receivers, routing, grouping, silencing and inhibition in one sentence each</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=0">Pavan Elthepu · 0:00</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=27">Pavan Elthepu · 0:27</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=52">Pavan Elthepu · 0:52</a></div>
+
+  <p>Metrics in a database are only useful if someone looks at them. Nobody watches graphs all night. You want to be <b>told</b> when something goes wrong, for example when your service goes down. That is <b>alerting</b>.</p>
+  <p>Prometheus stores metrics in its <b>TSDB</b> (time-series database). On top of that data you write <b>alerting rules</b>. A rule is a <b>PromQL</b> expression (the query language from the previous lesson) that Prometheus evaluates at a regular interval, the <b>evaluation interval</b>. If the expression returns any series, the condition is met and an <b>alert</b> becomes active. Prometheus then sends the alert to <b>Alertmanager</b>.</p>
+  <p>Alertmanager is a separate program (port <b>9093</b>). When it receives an alert, it <b>routes</b> it to the right <b>receiver</b>: an integration such as <b>email</b>, <b>webhooks</b>, <b>Slack</b>, Microsoft Teams or PagerDuty. It also handles <b>silencing</b> (mute alerts for a while) and <b>inhibition</b> (mute some alerts while a more important one is firing).</p>
+
+  <div class="story"><p>Think of a building's fire system. Smoke detectors in every room (alert rules in Prometheus) only decide "there is smoke here". They all report to one control panel at the front desk (Alertmanager). The panel decides whom to call: the fire brigade for a fire, the caretaker for a low battery. If ten detectors on one floor go off, it makes one call, not ten (grouping). During a planned fire drill, the panel is told to stay quiet (silence). If the whole building has lost power, it doesn't also report every dead detector (inhibition).</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Targets are scraped by Prometheus, which stores samples in its TSDB and evaluates alert rules every evaluation interval. Firing alerts are sent to Alertmanager, which deduplicates, groups, routes, silences and inhibits them and then notifies Slack, email, a webhook or PagerDuty.">
+      <defs><marker id="pa-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="16" y="100" width="122" height="72" rx="10" class="d-box"/><text x="77" y="130" text-anchor="middle" class="d-tb">targets</text><text x="77" y="150" text-anchor="middle" class="d-tm">/metrics</text>
+      <line x1="176" y1="136" x2="142" y2="136" class="d-line" marker-end="url(#pa-ar2)"/><text x="159" y="126" text-anchor="middle" class="d-tm">scrape</text>
+      <rect x="180" y="50" width="210" height="170" rx="12" class="d-box"/><text x="285" y="74" text-anchor="middle" class="d-tb">Prometheus server</text>
+      <rect x="196" y="88" width="178" height="40" rx="8" class="d-soft"/><text x="285" y="113" text-anchor="middle" class="d-t">TSDB (samples)</text>
+      <rect x="196" y="140" width="178" height="62" rx="8" class="d-soft"/><text x="285" y="164" text-anchor="middle" class="d-t">alert rules (PromQL)</text><text x="285" y="186" text-anchor="middle" class="d-ts">run every evaluation_interval</text>
+      <line x1="390" y1="136" x2="436" y2="136" class="d-line" marker-end="url(#pa-ar2)"/><text x="413" y="126" text-anchor="middle" class="d-tm">alerts</text>
+      <rect x="440" y="50" width="120" height="170" rx="12" class="d-soft"/><text x="500" y="74" text-anchor="middle" class="d-tb">Alertmanager</text>
+      <text x="500" y="100" text-anchor="middle" class="d-ts">deduplicate</text><text x="500" y="122" text-anchor="middle" class="d-ts">group</text><text x="500" y="144" text-anchor="middle" class="d-ts">route</text><text x="500" y="166" text-anchor="middle" class="d-ts">silence</text><text x="500" y="188" text-anchor="middle" class="d-ts">inhibit</text>
+      <rect x="590" y="50" width="96" height="34" rx="8" class="d-box"/><text x="638" y="72" text-anchor="middle" class="d-t">Slack</text>
+      <rect x="590" y="96" width="96" height="34" rx="8" class="d-box"/><text x="638" y="118" text-anchor="middle" class="d-t">email</text>
+      <rect x="590" y="142" width="96" height="34" rx="8" class="d-box"/><text x="638" y="164" text-anchor="middle" class="d-t">webhook</text>
+      <rect x="590" y="188" width="96" height="34" rx="8" class="d-box"/><text x="638" y="210" text-anchor="middle" class="d-t">PagerDuty</text>
+      <line x1="560" y1="100" x2="588" y2="67" class="d-line" marker-end="url(#pa-ar2)"/><line x1="560" y1="122" x2="588" y2="113" class="d-line" marker-end="url(#pa-ar2)"/><line x1="560" y1="150" x2="588" y2="159" class="d-line" marker-end="url(#pa-ar2)"/><line x1="560" y1="172" x2="588" y2="205" class="d-line" marker-end="url(#pa-ar2)"/>
+      <text x="16" y="262" class="d-tb">Prometheus decides WHEN something is wrong.</text>
+      <text x="16" y="284" class="d-t">Alertmanager decides WHO hears about it, HOW, and WHEN TO STAY QUIET.</text>
+    </svg>
+    <figcaption>The alerting pipeline. Rules run inside Prometheus because that is where the data is. Everything about notifications (deduplication, grouping, routing, silences, inhibition, retries) happens in Alertmanager, so many Prometheus servers can share one notification system.</figcaption>
+  </figure>
+
+  <div class="tbl"><table>
+    <tr><th>Word</th><th>Plain meaning</th><th>Lives in</th></tr>
+    <tr><td><b>Alert rule</b></td><td>"Fire when this PromQL query returns something for this long."</td><td>Prometheus rule file</td></tr>
+    <tr><td><b>Receiver</b></td><td>A named destination: a Slack channel, an email address, a webhook URL.</td><td><code>alertmanager.yml</code></td></tr>
+    <tr><td><b>Route</b></td><td>"Alerts with these labels go to that receiver."</td><td><code>alertmanager.yml</code></td></tr>
+    <tr><td><b>Grouping</b></td><td>Bundle similar alerts into one message.</td><td><code>alertmanager.yml</code></td></tr>
+    <tr><td><b>Silence</b></td><td>Mute matching alerts for a time window (maintenance).</td><td>Alertmanager UI / API</td></tr>
+    <tr><td><b>Inhibition</b></td><td>Mute alert B while alert A is firing (A causes B).</td><td><code>alertmanager.yml</code></td></tr>
+  </table></div>
+  <p>The video's plan, which the next chapters follow: the to-do API from the earlier lessons runs in <b>minikube</b> (a one-machine Kubernetes cluster on your laptop), Prometheus already scrapes it through service discovery, and the goal is a <b>Slack message when the to-do API goes down</b>.</p>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Alerting, part 2</div><h2>Your first alert rule: "the to-do API is down"</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The special <code>up</code> metric</li><li>Writing the <code>InstanceDown</code> rule: <code>expr</code>, <code>for</code>, <code>labels</code>, <code>annotations</code></li><li>Where the rule goes when Prometheus was installed with Helm</li><li>Alert states: inactive, pending, firing</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=79">Pavan Elthepu · 1:19</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=105">Pavan Elthepu · 1:45</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=131">Pavan Elthepu · 2:11</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=156">Pavan Elthepu · 2:36</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=181">Pavan Elthepu · 3:01</a></div>
+
+  <p>First, Prometheus must know what "the service is down" <i>means</i>. For that, it has a special metric: <b><code>up</code></b>. Prometheus writes it itself, once per target per scrape: <code>1</code> if the scrape worked, <code>0</code> if it failed (connection refused, timeout, bad response).</p>
+  <div class="term">
+    <p class="does"><span class="tag">PromQL</span>Ask whether the to-do API target is up. The video copies the label that identifies the service from the <code>up</code> results and pastes it into the selector.</p>
+    <div class="code"><pre><code>up{service="todo-api"}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>up</dt><dd>the built-in health metric, one series per target</dd><dt>{service="todo-api"}</dt><dd>keep only the series of the to-do API. The label name depends on your scrape config; run plain <code>up</code> first and copy the label you see</dd></dl>
+    <p class="result"><b>You see:</b> <code>up{instance="10.244.0.15:8000", job="kubernetes-service-endpoints", namespace="todo", service="todo-api"} 1</code>. 1 means up.</p>
+  </div>
+  <p>So the rule is simply: <b>alert when this is 0</b>. Rules are evaluated by the Prometheus <i>server</i>, so they belong in the server's configuration. With the Helm chart, that is the <code>prometheus-server</code> ConfigMap again, under the key <code>alerting_rules.yml</code>.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Open the server ConfigMap in your editor to add a rule.</p>
+    <div class="code"><pre><code>kubectl get configmaps -n monitoring
+kubectl edit configmap prometheus-server -n monitoring</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get configmaps</dt><dd>list the ConfigMaps; you see <code>prometheus-server</code> and <code>prometheus-alertmanager</code></dd><dt>edit configmap …</dt><dd>opens the object in your terminal editor (set <code>KUBE_EDITOR=nano</code> if vi is unfamiliar); saving applies the change</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The rule the video pastes under <code>alerting_rules.yml</code>: one group with an <code>InstanceDown</code> alert.</p>
+    <div class="code"><pre><code>  alerting_rules.yml: |
+    groups:
+      - name: todo-alerts
+        rules:
+          - alert: InstanceDown
+            expr: up{service="todo-api"} == 0
+            for: 5s
+            labels:
+              severity: critical
+              team: todo
+            annotations:
+              summary: "Instance {{ $labels.instance }} is down"
+              description: "{{ $labels.service }} in namespace {{ $labels.namespace }} has been down for more than 5 seconds."</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>alerting_rules.yml: |</dt><dd>the ConfigMap key; <code>|</code> means "the following indented lines are one block of text", i.e. the file content</dd><dt>groups</dt><dd>rules come in named <b>groups</b>; rules in a group are evaluated in order, at the same interval</dd><dt>alert: InstanceDown</dt><dd>the alert's name; it becomes the label <code>alertname="InstanceDown"</code></dd><dt>expr</dt><dd>the PromQL condition. Every series it returns becomes one alert</dd><dt>== 0</dt><dd>a comparison <b>filter</b>: keep only series whose value is 0</dd><dt>for: 5s</dt><dd>the condition must stay true this long before the alert fires. Shorter blips don't alert. 5 s is for the demo; use 1–5 minutes in real life</dd><dt>labels</dt><dd>extra labels added to the alert; Alertmanager routes on them (chapter 12)</dd><dt>severity: critical</dt><dd>a common convention: <code>critical</code> wakes someone, <code>warning</code> can wait</dd><dt>annotations</dt><dd>human text that travels with the alert; not used for routing</dd><dt>{{ $labels.instance }}</dt><dd>a <b>template</b>: filled with the alert's <code>instance</code> label. <code>{{ $value }}</code> gives the expression's value</dd></dl>
+    <p class="result"><b>You see:</b> <code>configmap/prometheus-server edited</code>. The chart runs a small reloader container next to Prometheus that notices the change and reloads it (this can take a minute, because Kubernetes refreshes mounted ConfigMaps periodically). Then open <b>Alerts</b> in the Prometheus UI: <code>InstanceDown</code> is listed, green (inactive).</p>
+    <div class="foot"><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=156">Pavan Elthepu · 2:36</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=181">Pavan Elthepu · 3:01</a></div>
+  </div>
+  <div class="note careful"><span class="k">Careful: kubectl edit vs Helm</span><p>Editing the ConfigMap by hand works, and is what the video does, but the next <code>helm upgrade</code> overwrites it. Put rules in your Helm values file under <code>serverFiles: alerting_rules.yml:</code> and run <code>helm upgrade prometheus prometheus-community/prometheus -n monitoring -f values.yaml</code>. Then the rules are in Git and reviewed like code.</p></div>
+
+  <h3><span class="dot"></span>Inactive, pending, firing</h3>
+  <p>An alert moves through three <b>states</b>. <b>Inactive</b>: the expression returns nothing. <b>Pending</b>: the expression returns something, but not yet for the full <code>for</code> time. <b>Firing</b>: it has been true for at least <code>for</code>; only now is it sent to Alertmanager. When the expression stops returning the series, the alert is <b>resolved</b> and Prometheus tells Alertmanager so.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 340" role="img" aria-label="Timeline: up drops from 1 to 0. At the next rule evaluation the alert becomes pending. After the for duration of one minute it becomes firing and is sent to Alertmanager. Alertmanager waits group_wait of 30 seconds and sends a FIRING message to Slack. When up returns to 1 the alert becomes inactive and a RESOLVED message follows.">
+      <defs><marker id="pa-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="60" y="30" class="d-th">up{service="todo-api"}</text>
+      <text x="44" y="64" text-anchor="end" class="d-tm">1</text><text x="44" y="104" text-anchor="end" class="d-tm">0</text>
+      <polyline points="60,60 130,60 130,100 520,100 520,60 680,60" class="d-hue"/>
+      <line x1="60" y1="130" x2="680" y2="130" class="d-line"/>
+      <line x1="60" y1="124" x2="60" y2="136" class="d-line"/><line x1="100" y1="124" x2="100" y2="136" class="d-line"/><line x1="140" y1="124" x2="140" y2="136" class="d-line"/><line x1="180" y1="124" x2="180" y2="136" class="d-line"/><line x1="220" y1="124" x2="220" y2="136" class="d-line"/><line x1="260" y1="124" x2="260" y2="136" class="d-line"/><line x1="300" y1="124" x2="300" y2="136" class="d-line"/><line x1="340" y1="124" x2="340" y2="136" class="d-line"/><line x1="380" y1="124" x2="380" y2="136" class="d-line"/><line x1="420" y1="124" x2="420" y2="136" class="d-line"/><line x1="460" y1="124" x2="460" y2="136" class="d-line"/><line x1="500" y1="124" x2="500" y2="136" class="d-line"/><line x1="540" y1="124" x2="540" y2="136" class="d-line"/><line x1="580" y1="124" x2="580" y2="136" class="d-line"/><line x1="620" y1="124" x2="620" y2="136" class="d-line"/><line x1="660" y1="124" x2="660" y2="136" class="d-line"/>
+      <text x="60" y="152" class="d-ts">each tick = one rule evaluation (every 15 s)</text>
+      <rect x="60" y="166" width="80" height="36" rx="6" class="d-box"/><text x="100" y="189" text-anchor="middle" class="d-t">inactive</text>
+      <rect x="140" y="166" width="160" height="36" rx="6" class="d-soft"/><text x="220" y="189" text-anchor="middle" class="d-t">pending (for: 1m)</text>
+      <rect x="300" y="166" width="240" height="36" rx="6" class="d-box"/><rect x="300" y="166" width="240" height="36" rx="6" class="d-bad"/><text x="420" y="189" text-anchor="middle" class="d-tb">firing</text>
+      <rect x="540" y="166" width="140" height="36" rx="6" class="d-box"/><text x="610" y="189" text-anchor="middle" class="d-t">inactive</text>
+      <line x1="300" y1="204" x2="300" y2="246" class="d-line" marker-end="url(#pa-ar3)"/><text x="308" y="228" class="d-ts">sent to Alertmanager</text>
+      <text x="60" y="262" class="d-th">ALERTMANAGER</text>
+      <line x1="300" y1="256" x2="380" y2="256" class="d-hue"/><line x1="300" y1="250" x2="300" y2="262" class="d-hue"/><line x1="380" y1="250" x2="380" y2="262" class="d-hue"/>
+      <text x="300" y="278" class="d-tm">group_wait 30 s</text>
+      <line x1="380" y1="262" x2="380" y2="290" class="d-line" marker-end="url(#pa-ar3)"/>
+      <rect x="330" y="294" width="130" height="30" rx="6" class="d-soft"/><text x="395" y="314" text-anchor="middle" class="d-tm">Slack: FIRING</text>
+      <rect x="530" y="294" width="150" height="30" rx="6" class="d-box"/><text x="605" y="314" text-anchor="middle" class="d-tm">Slack: RESOLVED</text>
+      <text x="530" y="284" class="d-ts">at the next group flush</text>
+    </svg>
+    <figcaption>The life of one alert with <code>for: 1m</code>. The target goes down; the next evaluation turns the alert pending; one minute later it fires and is sent to Alertmanager; Alertmanager waits <code>group_wait</code> to collect related alerts and then notifies. When <code>up</code> is 1 again, the alert resolves and, with <code>send_resolved: true</code>, a RESOLVED message follows.</figcaption>
+  </figure>
+  <div class="note careful"><span class="k">Careful: <code>for</code> can't be faster than evaluation</span><p>Rules are checked only every <code>evaluation_interval</code> (the Prometheus default is 1 minute; the Helm chart sets it lower). A rule with <code>for: 5s</code> still waits for the next evaluation, so in practice it fires after one or two evaluation intervals. Fast <code>for</code> values need a short <code>evaluation_interval</code> too.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Why use <code>for</code>?" To avoid <b>flapping</b>: one failed scrape or a 10-second restart shouldn't wake anyone. The trade-off is slower detection. Typical values: 1–5 minutes for "down", 10–15 minutes for slow trends like high CPU.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Alerting, part 3</div><h2>A complete alert rule file, tested before it ships</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A full <code>alerts.yml</code>: availability, error rate, latency, hosts, batch jobs, MongoDB, a heartbeat</li><li>Recording rules: pre-computed queries</li><li>Checking rules with <code>promtool check rules</code></li><li>Unit-testing an alert with <code>promtool test rules</code></li><li>Pointing Prometheus at the rule file and at Alertmanager</li></ul></div>
+
+  <p>One rule is a demo. A real service has a small set of rules, each answering "is a user or a job hurt right now, or about to be?". Below is a complete rule file for the to-do app, built on the metrics from this series: <code>up</code>, the API's HTTP metrics, Node Exporter's host metrics, the Pushgateway batch metrics from chapter 6, and the MongoDB exporter used in chapter 16. It works on Prometheus 2.x and 3.x.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>alerts.yml</code>: the complete alerting rule file.</p>
+    <div class="code"><pre><code>groups:
+  - name: availability
+    rules:
+      - alert: InstanceDown
+        expr: up{service="todo-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: todo
+        annotations:
+          summary: "Instance {{ $labels.instance }} is down"
+          description: "{{ $labels.service }} ({{ $labels.instance }}) has been unreachable for more than 1 minute."
+          runbook_url: "https://runbooks.example.com/todo/instance-down"
+
+      - alert: TodoApiAbsent
+        expr: absent(up{service="todo-api"})
+        for: 5m
+        labels:
+          severity: critical
+          team: todo
+        annotations:
+          summary: "No todo-api target is being scraped"
+          description: "Prometheus has no up series for todo-api. The service or its discovery is gone."
+
+  - name: todo-api-slo
+    rules:
+      - alert: TodoApiHighErrorRate
+        expr: |
+          sum by (namespace) (rate(http_requests_total{service="todo-api", status=~"5.."}[5m]))
+            /
+          sum by (namespace) (rate(http_requests_total{service="todo-api"}[5m]))
+            &gt; 0.05
+        for: 10m
+        labels:
+          severity: critical
+          team: todo
+        annotations:
+          summary: "todo-api 5xx error rate above 5%"
+          description: "{{ $value | humanizePercentage }} of requests in {{ $labels.namespace }} fail with 5xx."
+
+      - alert: TodoApiSlowP99
+        expr: |
+          histogram_quantile(0.99,
+            sum by (le, namespace) (rate(http_request_duration_seconds_bucket{service="todo-api"}[5m]))
+          ) &gt; 0.5
+        for: 10m
+        labels:
+          severity: warning
+          team: todo
+        annotations:
+          summary: "todo-api p99 latency above 500 ms"
+          description: "p99 latency is {{ $value | humanizeDuration }} in {{ $labels.namespace }}."
+
+  - name: hosts
+    rules:
+      - alert: HostHighCpu
+        expr: 100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) &gt; 90
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CPU above 90% on {{ $labels.instance }}"
+          description: "CPU usage is {{ $value | printf \"%.0f\" }}% for 15 minutes."
+
+      - alert: HostLowMemory
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes * 100 &lt; 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Less than 10% memory available on {{ $labels.instance }}"
+          description: "Only {{ $value | printf \"%.1f\" }}% of memory is available."
+
+      - alert: HostDiskWillFillIn4h
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"}[1h], 4 * 3600) &lt; 0
+          and
+          node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes &lt; 0.2
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Disk {{ $labels.mountpoint }} on {{ $labels.instance }} will be full within 4 hours"
+          description: "At the current write rate the filesystem runs out of space soon."
+
+  - name: batch-jobs
+    rules:
+      - alert: TodoCleanupNotSucceeded
+        expr: time() - todo_cleanup_last_success_timestamp_seconds &gt; 26 * 3600
+        for: 10m
+        labels:
+          severity: warning
+          team: todo
+        annotations:
+          summary: "Nightly cleanup has not succeeded for over 26 hours"
+          description: "Last success was {{ $value | humanizeDuration }} ago."
+
+      - alert: TodoCleanupNeverReported
+        expr: absent(todo_cleanup_last_success_timestamp_seconds)
+        for: 30h
+        labels:
+          severity: warning
+          team: todo
+        annotations:
+          summary: "Nightly cleanup has never pushed a success metric"
+          description: "No todo_cleanup_last_success_timestamp_seconds in the Pushgateway."
+
+  - name: mongodb
+    rules:
+      - alert: MongoDBDown
+        expr: mongodb_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: todo
+        annotations:
+          summary: "MongoDB is down in {{ $labels.namespace }}"
+          description: "The MongoDB exporter cannot reach the database."
+
+  - name: meta
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: "Always firing. If this stops arriving, alerting itself is broken."</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>InstanceDown</dt><dd>the chapter 9 rule with a realistic <code>for: 1m</code> and a <code>runbook_url</code>: a link to "what to do" for whoever is paged</dd><dt>absent(…)</dt><dd>returns a series only when <i>no</i> series match. <code>up == 0</code> can't fire if the target disappeared completely; <code>absent</code> covers that case</dd><dt>rate(…[5m])</dt><dd>per-second increase of a counter over the last 5 minutes</dd><dt>status=~"5.."</dt><dd>regex match: status codes 500–599</dd><dt>sum by (namespace) … / sum by (namespace) …</dt><dd>failed requests divided by all requests = error ratio, per namespace</dd><dt>&gt; 0.05</dt><dd>above 5 %</dd><dt>humanizePercentage</dt><dd>template function: 0.071 → "7.1%". <code>humanizeDuration</code> turns seconds into "2h 3m"</dd><dt>histogram_quantile(0.99, …)</dt><dd>estimate the 99th percentile from histogram buckets; must keep <code>le</code> in the <code>by</code></dd><dt>HostHighCpu</dt><dd>CPU % = 100 minus the idle percentage, averaged over cores</dd><dt>predict_linear(…[1h], 4 * 3600)</dt><dd>fit a straight line through the last hour and predict the value 4 hours ahead; &lt; 0 means "full"</dd><dt>and</dt><dd>both conditions must hold for the same series: predicted full <i>and</i> already under 20 % free (avoids noise on huge empty disks)</dd><dt>fstype!~"tmpfs|overlay"</dt><dd>ignore in-memory and container filesystems</dd><dt>time() - …timestamp &gt; 26 * 3600</dt><dd>the job's last success is more than 26 hours old: a nightly job missed a run (2 hours of slack)</dd><dt>for: 30h</dt><dd>for <code>absent</code> on a nightly job, wait longer than one schedule period before complaining</dd><dt>mongodb_up == 0</dt><dd>the MongoDB exporter's own health metric (chapter 16)</dd><dt>Watchdog: vector(1)</dt><dd>an alert that is <b>always</b> firing. It is routed to an outside "dead man's switch" service that pages you when the heartbeat <i>stops</i>, which means Prometheus or Alertmanager is broken</dd><dt>severity: none</dt><dd>keeps the heartbeat out of normal channels</dd></dl>
+    <p class="result"><b>Result:</b> eleven alerts in six groups. Each fires only when users or jobs are affected, and each carries enough text to act on.</p>
+  </div>
+
+  <h3><span class="dot"></span>Check the file before Prometheus reads it</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Validate the syntax and PromQL of every rule. <code>promtool</code> ships in the Prometheus download and in the <code>prom/prometheus</code> image.</p>
+    <div class="code"><pre><code>promtool check rules alerts.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>promtool</dt><dd>Prometheus's helper tool for checking configs and rules</dd><dt>check rules</dt><dd>parse the file and every <code>expr</code>; it does not need a running server</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>Checking alerts.yml
+  SUCCESS: 11 rules found</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result">A typo such as <code>up = 0</code> gives <code>FAILED: … could not parse expression: … unexpected "="</code>, and you fix it before anything is deployed.</p>
+  </div>
+
+  <h3><span class="dot"></span>Unit-test an alert</h3>
+  <p>You can feed fake series into a rule and assert which alerts fire. This catches wrong label names and wrong thresholds.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>alerts_test.yml</code>: the API is up for 2 minutes and then down; after 5 minutes <code>InstanceDown</code> must be firing with these labels and texts.</p>
+    <div class="code"><pre><code>rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{service="todo-api", instance="10.244.0.15:8000", namespace="todo"}'
+        values: '1 1 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: InstanceDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: InstanceDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              team: todo
+              service: todo-api
+              instance: 10.244.0.15:8000
+              namespace: todo
+            exp_annotations:
+              summary: "Instance 10.244.0.15:8000 is down"
+              description: "todo-api (10.244.0.15:8000) has been unreachable for more than 1 minute."
+              runbook_url: "https://runbooks.example.com/todo/instance-down"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>rule_files</dt><dd>the rule file under test</dd><dt>interval: 1m</dt><dd>the spacing between the fake samples</dd><dt>series / values</dt><dd>one fake series: 1 at minute 0 and 1, then 0 from minute 2 on</dd><dt>eval_time: 1m, exp_alerts: []</dt><dd>at minute 1 nothing may fire</dd><dt>eval_time: 5m</dt><dd>at minute 5 the target has been down 3 minutes, more than <code>for: 1m</code></dd><dt>exp_labels</dt><dd>all labels the alert must carry: the series' labels plus the rule's labels</dd><dt>exp_annotations</dt><dd>the annotations after templates are filled in</dd></dl>
+    <p class="result"><b>Run</b> <code>promtool test rules alerts_test.yml</code>. <b>You see:</b> <code>Unit Testing: alerts_test.yml  SUCCESS</code>. Run it in your CI pipeline on every change.</p>
+  </div>
+
+  <h3><span class="dot"></span>Recording rules: save a query's answer</h3>
+  <p>A <b>recording rule</b> runs a query on the same schedule and stores the result as a new metric. Dashboards and alerts then read the cheap stored metric instead of recomputing a heavy query. The naming convention is <code>level:metric:operations</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>recording.yml</code>: pre-compute the error ratio, then alert on it.</p>
+    <div class="code"><pre><code>groups:
+  - name: todo-api-recording
+    interval: 30s
+    rules:
+      - record: namespace:http_requests:rate5m
+        expr: sum by (namespace) (rate(http_requests_total{service="todo-api"}[5m]))
+      - record: namespace:http_requests_errors:ratio_rate5m
+        expr: |
+          sum by (namespace) (rate(http_requests_total{service="todo-api", status=~"5.."}[5m]))
+            /
+          namespace:http_requests:rate5m</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>interval: 30s</dt><dd>evaluate this group every 30 s instead of the global interval</dd><dt>record:</dt><dd>the name of the new metric (instead of <code>alert:</code>)</dd><dt>namespace:…:rate5m</dt><dd>aggregation level : base metric : what was done to it</dd><dt>second rule</dt><dd>reuses the first recorded metric</dd></dl>
+    <p class="result"><b>Then</b> the error alert's <code>expr</code> becomes simply <code>namespace:<wbr>http_requests_errors:<wbr>ratio_rate5m &gt; 0.<wbr>05</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Wire the files into Prometheus</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span>The parts of <code>prometheus.yml</code> that load rule files and send alerts to Alertmanager (outside Helm; the chart writes these for you).</p>
+    <div class="code"><pre><code>global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+  - /etc/prometheus/recording.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>evaluation_interval: 15s</dt><dd>check all rule groups every 15 seconds</dd><dt>rule_files</dt><dd>paths (globs allowed, e.g. <code>/etc/prometheus/rules/*.yml</code>)</dd><dt>alerting.alertmanagers</dt><dd>where to send firing alerts; list every Alertmanager replica here (chapter 17)</dd></dl>
+    <p class="result"><b>Check</b> with <code>promtool check config prometheus.yml</code> (it also checks the rule files), reload, and open <code>/rules</code> in the UI: each rule shows its health and last evaluation time.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Alertmanager, part 1</div><h2>Alertmanager on Kubernetes, and a Slack webhook</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Alertmanager is installed by the same Helm chart</li><li>Opening its UI with port-forwarding</li><li>The <code>prometheus-alertmanager</code> ConfigMap and its default receiver</li><li>Creating a Slack app with an incoming webhook, click by click</li><li>Adding a <code>slack</code> receiver</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=206">Pavan Elthepu · 3:26</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=235">Pavan Elthepu · 3:55</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=261">Pavan Elthepu · 4:21</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=287">Pavan Elthepu · 4:47</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=314">Pavan Elthepu · 5:14</a></div>
+
+  <p>The rule exists, but where should the notification go: Slack, email, Teams? Sending is the job of Alertmanager, and the Helm chart installed it automatically. The video lists the services and finds <code>prometheus-alertmanager</code> on port 9093 (captions: "19993").</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Open the Alertmanager UI on your laptop.</p>
+    <div class="code"><pre><code>kubectl get svc -n monitoring
+kubectl port-forward svc/prometheus-alertmanager 9093:9093 -n monitoring</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>svc/prometheus-alertmanager</dt><dd>the Alertmanager service</dd><dt>9093:9093</dt><dd>Alertmanager's standard port</dd></dl>
+    <p class="result"><b>You see</b> the Alertmanager UI at <code>http://localhost:9093</code>: the <b>Alerts</b> tab lists received alerts grouped by labels; <b>Silences</b> lists mutes; <b>Status</b> shows the version, cluster status and the loaded config.</p>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p>Prometheus <b>only evaluates rules</b>. Once a rule fires, it hands the alert to Alertmanager, which takes care of the <b>entire alert life cycle</b>: grouping, routing, repeating, resolving. So notification settings go in Alertmanager's config, not in Prometheus's.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Find and open Alertmanager's ConfigMap.</p>
+    <div class="code"><pre><code>kubectl get configmaps -n monitoring
+kubectl edit configmap prometheus-alertmanager -n monitoring</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>prometheus-alertmanager</dt><dd>holds one file, <code>alertmanager.yml</code></dd></dl>
+    <p class="result"><b>You see</b> the chart's default, which has only a receiver called <code>default-receiver</code> that sends nowhere:</p>
+    <div class="code"><pre><code>  alertmanager.yml: |
+    global: {}
+    receivers:
+      - name: default-receiver
+    route:
+      group_interval: 5m
+      group_wait: 10s
+      receiver: default-receiver
+      repeat_interval: 3h
+    templates:
+      - /etc/alertmanager/*.tmpl</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <h3><span class="dot"></span>Get a Slack webhook URL</h3>
+  <p>An <b>incoming webhook</b> is a secret URL. Anything that sends an HTTP POST with a JSON message to it makes a post appear in one Slack channel. Here are the clicks from the video:</p>
+  <ol class="steps">
+    <li>Open <code>https://api.slack.com/apps</code> while logged in to Slack, and click <b>Create New App</b>.</li>
+    <li>Choose <b>From scratch</b>. Name it, for example <b>demo alerts</b>, pick your workspace, and click <b>Create App</b>.</li>
+    <li>In the left menu, open <b>Incoming Webhooks</b> and switch <b>Activate Incoming Webhooks</b> to <b>On</b>.</li>
+    <li>Click <b>Add New Webhook to Workspace</b>, pick the channel that should get alerts (the video uses <code>#alerts</code>), and click <b>Allow</b>.</li>
+    <li>In Slack, the channel shows that an integration was added.</li>
+    <li>Back on the app page, copy the <b>Webhook URL</b>. It looks like <code>https:<wbr>/<wbr>/<wbr>hooks.<wbr>slack.<wbr>com/<wbr>services/<wbr>T0000/<wbr>B0000/<wbr>XXXXXXXX</code>.</li>
+  </ol>
+  <div class="note careful"><span class="k">Careful: the webhook URL is a password</span><p>Anyone with the URL can post into your channel. Don't paste it in Git, screenshots or chat. In production, store it in a Kubernetes Secret, mount it as a file, and point to it with <code>api_url_file</code> (chapter 13). Slack revokes webhooks it finds in public repositories.</p></div>
+
+  <h3><span class="dot"></span>Add a Slack receiver</h3>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The receiver the video adds next to the default one: post to <code>#alerts</code> with a message built from the rule's annotations.</p>
+    <div class="code"><pre><code>    receivers:
+      - name: default-receiver
+      - name: slack
+        slack_configs:
+          - channel: "#alerts"
+            api_url: "https://hooks.slack.com/services/T0000/B0000/XXXXXXXX"
+            send_resolved: true
+            title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+            text: |-
+              {{ range .Alerts }}*{{ .Annotations.summary }}*
+              {{ .Annotations.description }}
+              {{ end }}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>name: slack</dt><dd>the receiver's name; routes refer to it</dd><dt>slack_configs</dt><dd>a list, so one receiver can post to several channels</dd><dt>channel</dt><dd>channel to post to (a webhook is tied to one channel anyway)</dd><dt>api_url</dt><dd>the webhook URL you copied</dd><dt>send_resolved: true</dt><dd>also post when the alert stops firing</dd><dt>title</dt><dd>a Go template. <code>.Status</code> is <code>firing</code> or <code>resolved</code>; <code>toUpper</code> makes it upper case; <code>.CommonLabels</code> are labels shared by all alerts in this message</dd><dt>text</dt><dd>loops over every alert in the group (<code>range .Alerts</code>) and prints its <code>summary</code> and <code>description</code> annotations, the ones written in the Prometheus rule</dd><dt>|-</dt><dd>YAML block text without a trailing newline</dd></dl>
+    <div class="foot"><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=261">Pavan Elthepu · 4:21</a></div>
+  </div>
+  <p>The video notes that you can define many receivers like this one, for email, Slack, Teams and others. The next question is: which alert goes to which receiver?</p>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Alertmanager, part 2</div><h2>The routing tree and grouping</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The <code>route</code> block: matchers, child routes, the default receiver</li><li><code>group_by</code>, <code>group_wait</code>, <code>group_interval</code>, <code>repeat_interval</code> with a worked example</li><li><code>continue: true</code></li><li>Reloading Alertmanager and checking the loaded config</li><li>Testing routes with <code>amtool</code> before deploying</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=340">Pavan Elthepu · 5:40</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=366">Pavan Elthepu · 6:06</a></div>
+
+  <p>The <b>route</b> section decides which receiver gets which alert. It is a <b>tree</b>. The top route (the <b>root</b>) catches everything and names the default receiver. Under it, <b>child routes</b> have <b>matchers</b>: conditions on the alert's labels, such as <code>severity="critical"</code>. An alert walks down the tree and goes to the first child whose matchers fit. If no child fits, the root's receiver gets it. The labels you match on are exactly the ones you put in the Prometheus rule.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The route the video pastes: critical alerts from the to-do team go to Slack; everything else goes to the default receiver.</p>
+    <div class="code"><pre><code>    route:
+      receiver: default-receiver
+      group_by: ["alertname", "namespace"]
+      group_wait: 10s
+      group_interval: 5m
+      repeat_interval: 3h
+      routes:
+        - receiver: slack
+          matchers:
+            - severity = "critical"
+            - team = "todo"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>receiver: default-receiver</dt><dd>the fallback for alerts no child route matches</dd><dt>group_by</dt><dd>alerts with the same values for these labels are bundled into one notification</dd><dt>group_wait: 10s</dt><dd>when a new group starts, wait 10 s for more alerts of the same group before sending the first message</dd><dt>group_interval: 5m</dt><dd>after a group has notified, wait at least 5 min before sending an update about <i>new or resolved</i> alerts in it</dd><dt>repeat_interval: 3h</dt><dd>if nothing changed and the alert is still firing, remind every 3 h</dd><dt>routes</dt><dd>the child routes, tested top to bottom</dd><dt>matchers</dt><dd>all must match. Operators: <code>=</code>, <code>!=</code>, <code>=~</code> (regex), <code>!~</code>. They replace the older <code>match:</code> and <code>match_re:</code> keys</dd></dl>
+    <div class="foot"><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=340">Pavan Elthepu · 5:40</a></div>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 340" role="img" aria-label="A routing tree. The root route uses default-email and groups by alertname and namespace. Four child routes: Watchdog to the dead man's switch, severity critical to Slack with continue true, team db to the database team's email, and severity warning to a Slack warnings channel during business hours. An InstanceDown critical alert follows the highlighted path to Slack.">
+      <rect x="200" y="16" width="300" height="60" rx="10" class="d-soft"/>
+      <text x="350" y="40" text-anchor="middle" class="d-tb">root route → default-email</text>
+      <text x="350" y="62" text-anchor="middle" class="d-tm">group_by: [alertname, namespace]</text>
+      <line x1="350" y1="76" x2="90" y2="140" class="d-line"/><line x1="350" y1="76" x2="260" y2="140" class="d-hue"/><line x1="350" y1="76" x2="430" y2="140" class="d-line"/><line x1="350" y1="76" x2="600" y2="140" class="d-line"/>
+      <rect x="12" y="140" width="156" height="78" rx="10" class="d-box"/><text x="90" y="162" text-anchor="middle" class="d-tm">alertname="Watchdog"</text><text x="90" y="184" text-anchor="middle" class="d-t">→ deadmans-switch</text><text x="90" y="204" text-anchor="middle" class="d-ts">repeat every 1m</text>
+      <rect x="182" y="140" width="156" height="78" rx="10" class="d-soft"/><text x="260" y="162" text-anchor="middle" class="d-tm">severity="critical"</text><text x="260" y="184" text-anchor="middle" class="d-t">→ slack-critical</text><text x="260" y="204" text-anchor="middle" class="d-ts">continue: true</text>
+      <rect x="352" y="140" width="156" height="78" rx="10" class="d-box"/><text x="430" y="162" text-anchor="middle" class="d-tm">team="db"</text><text x="430" y="184" text-anchor="middle" class="d-t">→ db-team-email</text><text x="430" y="204" text-anchor="middle" class="d-ts">group_wait 1m</text>
+      <rect x="522" y="140" width="156" height="78" rx="10" class="d-box"/><text x="600" y="162" text-anchor="middle" class="d-tm">severity="warning"</text><text x="600" y="184" text-anchor="middle" class="d-t">→ slack-warnings</text><text x="600" y="204" text-anchor="middle" class="d-ts">business hours only</text>
+      <rect x="12" y="242" width="666" height="84" rx="10" class="d-box"/>
+      <text x="28" y="266" class="d-tm">alert {alertname="InstanceDown", severity="critical", team="todo"}</text>
+      <text x="28" y="290" class="d-t">Tested left to right: route 2 matches → Slack. continue: true → keep testing;</text>
+      <text x="28" y="312" class="d-t">nothing else matches → done. An alert matching no child → default-email.</text>
+    </svg>
+    <figcaption>A routing tree (the first four child routes of the full config in chapter 13; its fifth route sends <code>severity="none"</code> to a blackhole receiver). Children are tried in order; the first match wins unless it says <code>continue: true</code>. Each child inherits the parent's grouping and timing settings unless it overrides them.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Grouping, worked out</h3>
+  <p>Imagine a node dies and 20 pods of the to-do API in namespace <code>todo</code> go down within 15 seconds. With <code>group_by: [alertname, namespace]</code>, all 20 <code>InstanceDown</code> alerts share <code>alertname="InstanceDown", namespace="todo"</code>, so they form <b>one group</b>.</p>
+  <ol class="steps">
+    <li><b>0 s:</b> the first alert arrives; a new group starts; Alertmanager waits <code>group_wait</code> (10 s).</li>
+    <li><b>10 s:</b> one Slack message: "[FIRING:14] InstanceDown" listing the 14 alerts that arrived so far.</li>
+    <li><b>15 s:</b> the remaining 6 arrive. They wait for <code>group_interval</code>.</li>
+    <li><b>5 min 10 s:</b> one update message with all 20.</li>
+    <li><b>Every 3 h</b> after that, if nothing changes: one reminder (<code>repeat_interval</code>).</li>
+    <li>When the pods come back, the next group flush sends one RESOLVED message.</li>
+  </ol>
+  <p>Without grouping you'd get 20 messages in 15 seconds. Use <code>group_by: ['...']</code> (three dots) to disable grouping entirely, which you almost never want.</p>
+  <div class="note tip"><span class="k">Tip: sensible timing defaults</span><p>Alertmanager's own defaults are <code>group_wait: 30s</code>, <code>group_interval: 5m</code>, <code>repeat_interval: 4h</code>. Keep <code>repeat_interval</code> long (hours) so people don't learn to ignore reminders, and shorter for the most critical routes only.</p></div>
+
+  <h3><span class="dot"></span>Reload, then check what was loaded</h3>
+  <p>After editing the ConfigMap, the video reloads Alertmanager with an API call; otherwise the change isn't picked up. The <b>Status</b> tab of the Alertmanager UI then shows the new config at the bottom.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Tell Alertmanager to re-read its config file (with the port-forward from chapter 11 running).</p>
+    <div class="code"><pre><code>curl -X POST http://localhost:9093/-/reload</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-X POST</dt><dd>the reload endpoint only accepts POST</dd><dt>/-/reload</dt><dd>reload <code>alertmanager.yml</code> and templates without restarting</dd></dl>
+    <p class="result"><b>You see</b> no output on success. If the new file is invalid, Alertmanager keeps the old config, logs the error and returns <code>failed to reload config</code>. A mounted ConfigMap can take up to a minute to update inside the pod, so if the Status page still shows the old config, wait and reload again.</p>
+    <div class="foot"><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=366">Pavan Elthepu · 6:06</a></div>
+  </div>
+
+  <h3><span class="dot"></span>Test routes before you deploy</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span><code>amtool</code> (shipped with Alertmanager) checks the file and tells you which receiver an alert with given labels would reach.</p>
+    <div class="code"><pre><code>amtool check-config alertmanager.yml
+amtool config routes show --config.file=alertmanager.yml
+amtool config routes test --config.file=alertmanager.yml alertname=InstanceDown severity=critical team=todo</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>check-config</dt><dd>validate syntax, receivers referenced by routes, and templates</dd><dt>config routes show</dt><dd>print the routing tree</dd><dt>config routes test … labels</dt><dd>simulate an alert with these labels and print the receiver(s) it reaches</dd></dl>
+    <p class="result"><b>You see</b> (for the full config of chapter 13):</p>
+    <div class="code"><pre><code>Checking 'alertmanager.yml'  SUCCESS
+Found:
+ - global config
+ - route
+ - 2 inhibit rules
+ - 6 receivers
+ - 1 templates
+  SUCCESS
+...
+slack-critical</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">Alertmanager, part 3</div><h2>Receivers, templates and the complete alertmanager.yml</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A complete, production-shaped <code>alertmanager.yml</code>: email, two Slack channels, a team mailbox, a heartbeat webhook, inhibition, business hours</li><li>A notification template file</li><li>Keeping secrets out of the config with <code>*_file</code> settings and a Kubernetes Secret</li><li>What a webhook receiver gets</li><li>Firing a test alert by hand</li></ul></div>
+
+  <p>The video's config has two receivers and one route. Real teams need a few more pieces. Here is everything together, so you can see how the parts fit. It is valid for Alertmanager 0.27 and newer (0.28 is current).</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>alertmanager.yml</code>: the complete Alertmanager configuration.</p>
+    <div class="code"><pre><code>global:
+  resolve_timeout: 5m
+  smtp_smarthost: "smtp.gmail.com:587"
+  smtp_from: "alerts@example.com"
+  smtp_auth_username: "alerts@example.com"
+  smtp_auth_password_file: /etc/alertmanager/secrets/smtp_password
+  smtp_require_tls: true
+  slack_api_url_file: /etc/alertmanager/secrets/slack_webhook
+
+templates:
+  - /etc/alertmanager/*.tmpl
+
+route:
+  receiver: default-email
+  group_by: ["alertname", "namespace"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - receiver: deadmans-switch
+      matchers:
+        - alertname = "Watchdog"
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 1m
+
+    - receiver: slack-critical
+      matchers:
+        - severity = "critical"
+      continue: true
+
+    - receiver: db-team-email
+      matchers:
+        - team = "db"
+      group_wait: 1m
+
+    - receiver: slack-warnings
+      matchers:
+        - severity = "warning"
+      active_time_intervals:
+        - business-hours
+
+    - receiver: blackhole
+      matchers:
+        - severity = "none"
+
+receivers:
+  - name: default-email
+    email_configs:
+      - to: "oncall@example.com"
+        send_resolved: true
+
+  - name: slack-critical
+    slack_configs:
+      - channel: "#alerts"
+        send_resolved: true
+        title: '{{ template "todo.slack.title" . }}'
+        text: '{{ template "todo.slack.text" . }}'
+
+  - name: slack-warnings
+    slack_configs:
+      - channel: "#alerts-warnings"
+        send_resolved: true
+        title: '{{ template "todo.slack.title" . }}'
+        text: '{{ template "todo.slack.text" . }}'
+
+  - name: db-team-email
+    email_configs:
+      - to: "db-team@example.com"
+        send_resolved: true
+        headers:
+          Subject: '{{ template "todo.slack.title" . }}'
+
+  - name: deadmans-switch
+    webhook_configs:
+      - url: "https://heartbeat.example.com/ping/todo-prod"
+        send_resolved: false
+
+  - name: blackhole
+
+inhibit_rules:
+  - source_matchers:
+      - alertname = "MongoDBDown"
+    target_matchers:
+      - alertname = "InstanceDown"
+    equal: ["namespace"]
+
+  - source_matchers:
+      - severity = "critical"
+    target_matchers:
+      - severity = "warning"
+    equal: ["alertname", "instance"]
+
+time_intervals:
+  - name: business-hours
+    time_intervals:
+      - weekdays: ["monday:friday"]
+        times:
+          - start_time: "09:00"
+            end_time: "18:00"
+        location: "Europe/London"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>global</dt><dd>defaults shared by all receivers</dd><dt>resolve_timeout: 5m</dt><dd>if an alert arrives without an end time and isn't refreshed for 5 min, consider it resolved (Prometheus always sends end times, so this mostly matters for other senders)</dd><dt>smtp_smarthost</dt><dd>the mail server and port used to send email (587 = SMTP with STARTTLS)</dd><dt>smtp_from / smtp_auth_username</dt><dd>sender address and login</dd><dt>smtp_auth_password_file</dt><dd>read the SMTP password from a file instead of writing it here (for Gmail, an <b>app password</b>)</dd><dt>smtp_require_tls: true</dt><dd>refuse to send mail over an unencrypted connection</dd><dt>slack_api_url_file</dt><dd>the default Slack webhook URL, read from a file; every <code>slack_configs</code> without its own <code>api_url</code> uses it</dd><dt>templates</dt><dd>files with named message templates (next card)</dd><dt>route.receiver: default-email</dt><dd>anything no child route catches goes to the on-call mailbox</dd><dt>Watchdog route</dt><dd>the always-firing heartbeat goes to the dead-man's-switch webhook every minute (<code>repeat_interval: 1m</code>)</dd><dt>severity="critical" + continue: true</dt><dd>post critical alerts to <code>#alerts</code> and <b>keep evaluating</b> the next routes, so a critical DB alert also reaches the DB team</dd><dt>team="db"</dt><dd>database alerts to the DB team's mailbox, waiting 1 min to bundle more</dd><dt>active_time_intervals</dt><dd>this route only sends during <code>business-hours</code>; outside them warnings are held, and are sent when the interval opens if still firing</dd><dt>blackhole</dt><dd>a receiver with no integrations: matching alerts are dropped silently</dd><dt>email_configs.to</dt><dd>recipient; <code>headers.Subject</code> overrides the default subject</dd><dt>slack_configs.title / text</dt><dd>use the named templates instead of inline ones</dd><dt>webhook_configs.url</dt><dd>Alertmanager POSTs a JSON document here (shape below)</dd><dt>inhibit_rules</dt><dd>while a source alert fires, mute target alerts that share the <code>equal</code> labels (chapter 16)</dd><dt>second inhibit rule</dt><dd>a critical alert mutes the warning version of the same alert on the same instance</dd><dt>time_intervals</dt><dd>named time windows used by routes; <code>monday:friday</code> is a range; <code>location</code> is the time zone</dd></dl>
+    <p class="result"><b>Check:</b> <code>amtool check-config alertmanager.yml</code> prints <code>SUCCESS</code> with 6 receivers and 2 inhibit rules, as shown in chapter 12.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>todo.tmpl</code>: the named templates used above. Alertmanager templates use Go's template language.</p>
+    <div class="code"><pre><code>{{ define "todo.slack.title" -}}
+[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .CommonLabels.alertname }} ({{ .CommonLabels.namespace }})
+{{- end }}
+
+{{ define "todo.slack.text" -}}
+{{ range .Alerts -}}
+*{{ .Labels.severity | toUpper }}* {{ .Annotations.summary }}
+{{ .Annotations.description }}
+{{ if .Annotations.runbook_url }}Runbook: {{ .Annotations.runbook_url }}{{ end }}
+Started: {{ .StartsAt.Format "2006-01-02 15:04:05 MST" }}
+{{ end -}}
+{{- end }}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>{{ define "name" }} … {{ end }}</dt><dd>declare a reusable named template</dd><dt>{{- and -}}</dt><dd>trim the whitespace and newline on that side</dd><dt>.Status</dt><dd><code>firing</code> or <code>resolved</code> for the whole group</dd><dt>.Alerts.Firing | len</dt><dd>how many alerts in the group are firing</dd><dt>.CommonLabels</dt><dd>labels with the same value on every alert in the group</dd><dt>range .Alerts</dt><dd>repeat the block for each alert</dd><dt>.Labels / .Annotations</dt><dd>the alert's labels and annotations from the Prometheus rule</dd><dt>.StartsAt.Format "2006-01-02 …"</dt><dd>format the start time; Go uses that exact reference date as the pattern</dd></dl>
+    <p class="result"><b>A Slack message looks like:</b><br><code>[FIRING:1] InstanceDown (todo)</code><br><code>CRITICAL Instance 10.244.0.15:8000 is down</code><br><code>todo-api (10.244.0.15:8000) has been unreachable for more than 1 minute.</code><br><code>Runbook: https:<wbr>/<wbr>/<wbr>runbooks.<wbr>example.<wbr>com/<wbr>todo/<wbr>instance-down</code></p>
+  </div>
+
+  <h3><span class="dot"></span>Secrets on Kubernetes</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands + values</span>Store the Slack URL and SMTP password in a Secret, and have the Helm chart mount it at <code>/etc/alertmanager/secrets</code>.</p>
+    <div class="code"><pre><code>kubectl create secret generic alertmanager-secrets -n monitoring \
+  --from-literal=slack_webhook='https://hooks.slack.com/services/T0000/B0000/XXXXXXXX' \
+  --from-literal=smtp_password='your-app-password'
+
+# values.yaml for the prometheus chart (Alertmanager is a sub-chart)
+alertmanager:
+  extraSecretMounts:
+    - name: alertmanager-secrets
+      mountPath: /etc/alertmanager/secrets
+      secretName: alertmanager-secrets
+      readOnly: true
+  templates:
+    todo.tmpl: |
+      {{ define "todo.slack.title" }}...{{ end }}
+  config:
+    # paste the whole alertmanager.yml from above here, indented
+
+helm upgrade prometheus prometheus-community/prometheus -n monitoring -f values.yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create secret generic</dt><dd>a Secret with plain key/value pairs (stored base64-encoded; enable encryption at rest or use an external secret store)</dd><dt>--from-literal=key=value</dt><dd>each key becomes a file name when mounted</dd><dt>extraSecretMounts</dt><dd>mount the Secret into the Alertmanager pod as files</dd><dt>templates:</dt><dd>files the chart writes into <code>/etc/alertmanager/</code>, matched by <code>*.tmpl</code></dd><dt>config:</dt><dd>the chart renders this into the <code>prometheus-alertmanager</code> ConfigMap</dd><dt>helm upgrade … -f values.yaml</dt><dd>apply the values; the change is now in Git, not in a hand edit</dd></dl>
+    <p class="result"><b>Check:</b> <code>kubectl exec -n monitoring prometheus-alertmanager-0 -- ls /etc/alertmanager/secrets</code> lists <code>slack_webhook</code> and <code>smtp_password</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>What a webhook receiver gets</h3>
+  <p>A <b>webhook</b> receiver lets you connect anything: your own service, a ticket system, a chat bot. Alertmanager sends an HTTP POST with this JSON body (shortened):</p>
+  <div class="term">
+    <p class="does"><span class="tag">JSON</span>The webhook payload (format version 4).</p>
+    <div class="code"><pre><code>{
+  "version": "4",
+  "groupKey": "{}/{severity=\"critical\"}:{alertname=\"InstanceDown\", namespace=\"todo\"}",
+  "status": "firing",
+  "receiver": "slack-critical",
+  "groupLabels": { "alertname": "InstanceDown", "namespace": "todo" },
+  "commonLabels": { "alertname": "InstanceDown", "namespace": "todo", "severity": "critical", "team": "todo" },
+  "commonAnnotations": { "summary": "Instance 10.244.0.15:8000 is down" },
+  "externalURL": "http://alertmanager.example.com",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": { "alertname": "InstanceDown", "instance": "10.244.0.15:8000", "severity": "critical" },
+      "annotations": { "summary": "Instance 10.244.0.15:8000 is down" },
+      "startsAt": "2026-12-05T10:02:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "generatorURL": "http://prometheus:9090/graph?g0.expr=up%7Bservice%3D%22todo-api%22%7D+%3D%3D+0",
+      "fingerprint": "8e1a3c0d2b4f5a6e"
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>groupKey</dt><dd>identifies the group; use it to de-duplicate on your side</dd><dt>status</dt><dd><code>firing</code> or <code>resolved</code></dd><dt>groupLabels</dt><dd>the <code>group_by</code> labels</dd><dt>alerts[].endsAt</dt><dd>zero time while firing; the resolve time once resolved</dd><dt>generatorURL</dt><dd>link back to the rule's query in Prometheus</dd><dt>fingerprint</dt><dd>a stable ID for one alert (one label set)</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Fire a test alert without breaking anything</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Send a fake alert straight to Alertmanager to test routes, templates and the Slack webhook.</p>
+    <div class="code"><pre><code>curl -X POST http://localhost:9093/api/v2/alerts \
+  -H 'Content-Type: application/json' \
+  -d '[{"labels":{"alertname":"TestAlert","severity":"critical","team":"todo","namespace":"todo"},
+        "annotations":{"summary":"Test alert","description":"Sent by hand with curl"}}]'
+
+# the same with amtool
+amtool alert add alertname=TestAlert severity=critical team=todo namespace=todo \
+  --annotation=summary="Test alert" --alertmanager.url=http://localhost:9093</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>/api/v2/alerts</dt><dd>the same endpoint Prometheus uses to deliver alerts</dd><dt>-H 'Content-Type: …'</dt><dd>say the body is JSON</dd><dt>-d '[…]'</dt><dd>a JSON list of alerts; without <code>endsAt</code> the alert stays active for <code>resolve_timeout</code></dd><dt>amtool alert add</dt><dd>the same, with labels as arguments</dd></dl>
+    <p class="result"><b>You see:</b> after <code>group_wait</code> (30 s), a <code>[FIRING:1] TestAlert (todo)</code> message in <code>#alerts</code>, and the alert in the Alertmanager UI. About 5 minutes later, a RESOLVED message.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 14 ============ -->
+<section class="chapter" id="ch14" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">14</div><div class="ch-label">Hands-on, part 5</div><h2>Testing end to end: break the app on purpose</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Making the to-do API go down with a wrong liveness probe</li><li>Watching the alert turn red in Prometheus and arrive in Slack</li><li>Fixing it and seeing it turn green; breaking it again</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=391">Pavan Elthepu · 6:31</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=418">Pavan Elthepu · 6:58</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=444">Pavan Elthepu · 7:24</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=469">Pavan Elthepu · 7:49</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=494">Pavan Elthepu · 8:14</a></div>
+
+  <p>So far you have the rule, the receivers and the routes. Now prove they work. The video makes the to-do API fail on purpose by adding a wrong <b>liveness probe</b>: a health check Kubernetes runs against the container. If it fails, Kubernetes kills and restarts the container. Pointing it at a path that doesn't exist makes it fail every time, so the app keeps restarting and is down. (Probes are covered in the probes chapter of the Kubernetes topic.)</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The probe the video adds to the to-do API's container, inside <code>kubectl edit deployment todo-api -n todo</code>.</p>
+    <div class="code"><pre><code>        livenessProbe:
+          httpGet:
+            path: /this-path-does-not-exist
+            port: 8000
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          failureThreshold: 1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>livenessProbe</dt><dd>"is the container still healthy?"</dd><dt>httpGet.path</dt><dd>the URL path to call; this one returns 404, which counts as a failure</dd><dt>port: 8000</dt><dd>the API's container port</dd><dt>initialDelaySeconds: 5</dt><dd>wait 5 s after start before the first check</dd><dt>periodSeconds: 5</dt><dd>check every 5 s</dd><dt>failureThreshold: 1</dt><dd>restart after one failure (default is 3)</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>The same change without an editor, then watch the pods. The second command removes the probe again.</p>
+    <div class="code"><pre><code># break it
+kubectl patch deployment todo-api -n todo --type=json -p='[
+  {"op":"add","path":"/spec/template/spec/containers/0/livenessProbe",
+   "value":{"httpGet":{"path":"/this-path-does-not-exist","port":8000},
+            "initialDelaySeconds":5,"periodSeconds":5,"failureThreshold":1}}]'
+kubectl get pods -n todo -w
+
+# fix it
+kubectl patch deployment todo-api -n todo --type=json \
+  -p='[{"op":"remove","path":"/spec/template/spec/containers/0/livenessProbe"}]'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>patch --type=json</dt><dd>apply a JSON Patch: a list of precise operations</dd><dt>"op":"add"</dt><dd>add the field at that path</dd><dt>containers/0</dt><dd>the first container in the pod template</dd><dt>-w</dt><dd>watch: keep printing changes</dd><dt>"op":"remove"</dt><dd>delete the probe field again</dd></dl>
+    <p class="result"><b>You see</b> the new pod's <code>RESTARTS</code> climb and its status change to <code>CrashLoopBackOff</code>:</p>
+    <div class="code"><pre><code>NAME                        READY   STATUS             RESTARTS     AGE
+todo-api-6c7d9f8b5-k2xqz    0/1     CrashLoopBackOff   4 (12s ago)  1m</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <ol class="steps">
+    <li><b>Prometheus → Alerts:</b> after refreshing, <code>InstanceDown</code> turns <b>red</b>: it is firing (it may show yellow, pending, for a moment first).</li>
+    <li><b>Slack → #alerts:</b> a message arrives with the summary and description you wrote as annotations in the Prometheus rule.</li>
+    <li><b>Alertmanager UI → Alerts:</b> the same alert is listed, grouped by its labels.</li>
+    <li><b>Remove the probe:</b> the pods come back; after a while the Prometheus alert turns <b>green</b>, and with <code>send_resolved: true</code> a RESOLVED message appears.</li>
+    <li><b>Add the probe again:</b> the pods go down, the alert turns red, and Slack receives the alert again. The video concludes that this works for any number of applications.</li>
+  </ol>
+  <div class="note careful"><span class="k">Careful: a target that disappears doesn't make <code>up</code> zero</span><p>Here the pod still exists (it restarts), so Prometheus keeps a target for it and records <code>up = 0</code>. If you instead <i>delete</i> the Deployment or scale it to 0, service discovery removes the target, and there is no <code>up</code> series at all. <code>up == 0</code> returns nothing and never fires. That is why chapter 10's file also has <code>absent(up{service="todo-api"})</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 15 ============ -->
+<section class="chapter" id="ch15" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">15</div><div class="ch-label">Staying quiet, part 1</div><h2>Silences and quiet hours</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a silence is and when to use one (planned maintenance)</li><li>Creating one in the UI, click by click</li><li>Creating, listing and expiring silences with <code>amtool</code> and the API</li><li>Recurring quiet windows with <code>mute_time_intervals</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=494">Pavan Elthepu · 8:14</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=521">Pavan Elthepu · 8:41</a></div>
+
+  <p>Suppose you plan maintenance. You <i>know</i> the service will be down, and you don't want to be disturbed by alerts the whole time. A <b>silence</b> mutes every alert that matches a set of label matchers, for a fixed time window. The alerts still exist and still show in the UI; Alertmanager just doesn't send notifications for them.</p>
+  <div class="story"><p>A silence is the "do not disturb" sign you hang on a hotel door. Room service still exists and still knows you're there; it just doesn't knock until the time on the sign has passed.</p></div>
+
+  <ol class="steps">
+    <li>Open the Alertmanager UI (<code>http://localhost:9093</code>) and go to the <b>Alerts</b> tab.</li>
+    <li>Next to the alert (here <code>InstanceDown</code>), click <b>Silence</b>. A form opens with the alert's labels already filled in as matchers.</li>
+    <li>Set the <b>Duration</b> (or the start and end times). The video uses a short one, so you can watch it expire.</li>
+    <li>Fill in <b>Creator</b> (your name) and <b>Comment</b> (the video writes "maintenance period").</li>
+    <li>Click <b>Create</b>. The silence appears in the <b>Silences</b> tab. Matching alerts are not notified until it ends; test it by triggering the alert again.</li>
+  </ol>
+  <div class="note tip"><span class="k">Tip: narrow matchers</span><p>Remove matchers you don't need, but keep enough to target only what's under maintenance. A silence on <code>severity="critical"</code> alone mutes every critical alert in the company.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>The same from a terminal with <code>amtool</code>.</p>
+    <div class="code"><pre><code># add: mute InstanceDown in namespace todo for 1 hour
+amtool silence add alertname=InstanceDown namespace=todo \
+  --duration=1h --author="pavan" --comment="maintenance period" \
+  --alertmanager.url=http://localhost:9093
+
+# list active silences
+amtool silence query --alertmanager.url=http://localhost:9093
+
+# end it early when the work is done
+amtool silence expire 3f6c1c2e-8a0b-4c55-9d3e-2b1f0e7a9c41 --alertmanager.url=http://localhost:9093</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>silence add &lt;matchers&gt;</dt><dd>label matchers, like route matchers (<code>name=value</code>, <code>name=~regex</code>)</dd><dt>--duration=1h</dt><dd>how long; or use <code>--start</code>/<code>--end</code> with RFC 3339 times</dd><dt>--author / --comment</dt><dd>who and why; required for a good audit trail</dd><dt>--alertmanager.url</dt><dd>which Alertmanager; save it once in <code>~/.config/amtool/config.yml</code> as <code>alertmanager.url: http://localhost:9093</code></dd><dt>silence query</dt><dd>list silences</dd><dt>silence expire &lt;ID&gt;</dt><dd>end a silence now</dd></dl>
+    <p class="result"><b>You see:</b> <code>add</code> prints the new silence ID. <code>query</code> prints a table:</p>
+    <div class="code"><pre><code>ID                                    Matchers                                  Ends At                  Created By  Comment
+3f6c1c2e-8a0b-4c55-9d3e-2b1f0e7a9c41  alertname="InstanceDown" namespace="todo"  2026-12-05 11:30:00 UTC  pavan       maintenance period</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">API</span>Create a silence from a script or pipeline (for example, at the start of a deploy).</p>
+    <div class="code"><pre><code>curl -X POST http://localhost:9093/api/v2/silences \
+  -H 'Content-Type: application/json' \
+  -d '{"matchers":[{"name":"alertname","value":"InstanceDown","isRegex":false,"isEqual":true},
+                   {"name":"namespace","value":"todo","isRegex":false,"isEqual":true}],
+       "startsAt":"2026-12-05T22:00:00Z","endsAt":"2026-12-05T23:00:00Z",
+       "createdBy":"deploy-pipeline","comment":"database migration"}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>/api/v2/silences</dt><dd>create (POST), list (GET); <code>DELETE /api/v2/silence/&lt;id&gt;</code> expires one</dd><dt>matchers[]</dt><dd>each with <code>isRegex</code> and <code>isEqual</code> (false = "not equal")</dd><dt>startsAt / endsAt</dt><dd>UTC times; a silence can be scheduled for the future</dd></dl>
+    <p class="result"><b>You see:</b> <code>{"silenceID":"…"}</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Recurring quiet windows</h3>
+  <p>Silences are one-off. For a <b>weekly</b> maintenance window, define a time interval and mute a route during it:</p>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>Every Sunday 02:00–04:00, don't send the to-do team's warnings.</p>
+    <div class="code"><pre><code>time_intervals:
+  - name: sunday-maintenance
+    time_intervals:
+      - weekdays: ["sunday"]
+        times:
+          - start_time: "02:00"
+            end_time: "04:00"
+        location: "UTC"
+
+route:
+  receiver: default-email
+  routes:
+    - receiver: slack-warnings
+      matchers:
+        - team = "todo"
+        - severity = "warning"
+      mute_time_intervals:
+        - sunday-maintenance</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>time_intervals</dt><dd>named windows (also usable as <code>active_time_intervals</code>, the opposite: send only inside)</dd><dt>weekdays / times / location</dt><dd>day names or ranges, clock times, time zone; <code>days_of_month</code>, <code>months</code>, <code>years</code> also exist</dd><dt>mute_time_intervals</dt><dd>this route sends nothing during the window</dd></dl>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Silences and mutes hide problems. Always give silences an end time and a comment, prefer short durations, and expire them as soon as the work finishes. Review the Silences tab regularly; a forgotten month-long silence is a classic way to miss an outage.</p></div>
+</section>
+
+<!-- ============ CHAPTER 16 ============ -->
+<section class="chapter" id="ch16" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">16</div><div class="ch-label">Staying quiet, part 2</div><h2>Inhibition: when MongoDB is down, don't also page about the API</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The idea: suppress alerts caused by another, higher-priority alert</li><li>Scraping MongoDB with the MongoDB exporter (Helm)</li><li>A <code>MongoDBDown</code> rule</li><li>The inhibit rule: <code>source_matchers</code>, <code>target_matchers</code>, <code>equal</code></li><li>Proving it: scale MongoDB to zero and get exactly one alert</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=548">Pavan Elthepu · 9:08</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=574">Pavan Elthepu · 9:34</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=599">Pavan Elthepu · 9:59</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=627">Pavan Elthepu · 10:27</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=654">Pavan Elthepu · 10:54</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=681">Pavan Elthepu · 11:21</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=708">Pavan Elthepu · 11:48</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=734">Pavan Elthepu · 12:14</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=761">Pavan Elthepu · 12:41</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=788">Pavan Elthepu · 13:08</a></div>
+
+  <p>The to-do API stores its data in <b>MongoDB</b>. If MongoDB is down, the API is <i>certainly</i> down too. Receiving two alerts (one for MongoDB, one for the API) doesn't help: fix MongoDB, and the API comes back by itself. <b>Inhibition</b> suppresses an alert while another, higher-priority alert that explains it is firing.</p>
+  <div class="story"><p>When the power goes out in a house, you don't need separate warnings that the fridge, the TV and the router stopped. One message, "power is out", says everything. Inhibition is the rule "while <i>power is out</i> is active, don't report the appliances".</p></div>
+
+  <h3><span class="dot"></span>Step 1: get MongoDB metrics</h3>
+  <p>Prometheus can't read MongoDB directly. An <b>exporter</b> (covered in the exporters lesson) connects to MongoDB and translates its status into Prometheus metrics. The video installs the community Helm chart quickly, since the exporter idea was already explained with the Node Exporter.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Install the MongoDB exporter next to the database in the <code>todo</code> namespace.</p>
+    <div class="code"><pre><code>helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo update
+helm install mongodb-exporter prometheus-community/prometheus-mongodb-exporter \
+  --namespace todo \
+  --set mongodb.uri="mongodb://mongodb.todo.svc.cluster.local:27017"
+kubectl get svc -n todo</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm repo add …</dt><dd>register the community chart repository under the name <code>prometheus-community</code></dd><dt>helm repo update</dt><dd>download the latest chart index</dd><dt>helm install mongodb-exporter …</dt><dd>install the chart as a release called <code>mongodb-exporter</code></dd><dt>--set mongodb.uri=…</dt><dd>the database connection string (add <code>user:password@</code> if auth is on, preferably via an existing Secret)</dd><dt>kubectl get svc -n todo</dt><dd>confirm the exporter's service exists</dd></dl>
+    <p class="result"><b>You see</b> a service <code>mongodb-exporter-prometheus-mongodb-exporter</code> on port <b>9216</b> (captions: "92164").</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The scrape job the video adds to <code>prometheus.yml</code> in the <code>prometheus-server</code> ConfigMap, as a static target.</p>
+    <div class="code"><pre><code>      - job_name: mongodb
+        static_configs:
+          - targets:
+              - mongodb-exporter-prometheus-mongodb-exporter.todo.svc.cluster.local:9216
+            labels:
+              namespace: todo</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>job_name: mongodb</dt><dd>the <code>job</code> label for these samples</dd><dt>targets</dt><dd>the exporter's service DNS name and port</dd><dt>labels: namespace: todo</dt><dd>add a <code>namespace</code> label by hand. Static targets don't get one from service discovery, and the inhibit rule below compares <code>namespace</code> on both alerts</dd></dl>
+    <p class="result"><b>Check:</b> Prometheus UI → <b>Status → Targets</b>, filter "mongodb": the target is <b>UP</b>. In the query box, <code>mongodb_up</code> returns <code>1</code>: MongoDB is reachable.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 2: a rule for MongoDB</h3>
+  <p>Just like <code>InstanceDown</code>, the video adds a MongoDB rule to <code>alerting_rules.yml</code> (it is in chapter 10's complete file):</p>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>Fire when the exporter reports MongoDB unreachable.</p>
+    <div class="code"><pre><code>          - alert: MongoDBDown
+            expr: mongodb_up == 0
+            for: 5s
+            labels:
+              severity: critical
+              team: todo
+            annotations:
+              summary: "MongoDB is down in {{ $labels.namespace }}"
+              description: "The MongoDB exporter cannot reach the database."</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mongodb_up == 0</dt><dd>the exporter is alive but MongoDB doesn't answer</dd><dt>for: 5s</dt><dd>demo value, as in the video; use 1m in real life</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Step 3: the inhibit rule</h3>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>Added to <code>alertmanager.yml</code> in the <code>prometheus-alertmanager</code> ConfigMap: while <code>MongoDBDown</code> fires, mute <code>InstanceDown</code> in the same namespace.</p>
+    <div class="code"><pre><code>    inhibit_rules:
+      - source_matchers:
+          - alertname = "MongoDBDown"
+        target_matchers:
+          - alertname = "InstanceDown"
+        equal: ["namespace"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>source_matchers</dt><dd>the alert that, while firing, causes muting (the "cause")</dd><dt>target_matchers</dt><dd>the alerts that get muted (the "symptoms")</dd><dt>equal: ["namespace"]</dt><dd>only mute a target whose <code>namespace</code> label has the <b>same value</b> as the source's. A MongoDB outage in <code>staging</code> must not hide an API outage in <code>prod</code>. (The video describes <code>equal</code> loosely as "both alerts should have the same name"; precisely, it lists the labels whose values must be identical on both. A label missing on both counts as equal.)</dd></dl>
+    <p class="result"><b>Then</b> reload Alertmanager: <code>curl -X POST http://localhost:9093/-/reload</code>.</p>
+    <div class="foot"><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=708">Pavan Elthepu · 11:48</a></div>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 320" role="img" aria-label="MongoDB goes down, so both MongoDBDown and InstanceDown fire in Prometheus and reach Alertmanager. The inhibit rule matches MongoDBDown as source and InstanceDown as target with equal namespace todo, so InstanceDown is marked inhibited and only MongoDBDown is sent to Slack.">
+      <defs><marker id="pa-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="16" y="30" width="150" height="56" rx="10" class="d-box"/><text x="91" y="54" text-anchor="middle" class="d-tb">MongoDB</text><text x="91" y="74" text-anchor="middle" class="d-ts">scaled to 0</text>
+      <line x1="91" y1="86" x2="91" y2="136" class="d-line" marker-end="url(#pa-ar4)"/><text x="100" y="116" class="d-ts">API can't reach DB</text>
+      <rect x="16" y="140" width="150" height="56" rx="10" class="d-box"/><text x="91" y="164" text-anchor="middle" class="d-tb">todo-api</text><text x="91" y="184" text-anchor="middle" class="d-ts">down too</text>
+      <rect x="220" y="30" width="190" height="56" rx="10" class="d-soft"/><text x="315" y="54" text-anchor="middle" class="d-tm">MongoDBDown</text><text x="315" y="74" text-anchor="middle" class="d-ts">namespace=todo · firing</text>
+      <rect x="220" y="140" width="190" height="56" rx="10" class="d-soft"/><text x="315" y="164" text-anchor="middle" class="d-tm">InstanceDown</text><text x="315" y="184" text-anchor="middle" class="d-ts">namespace=todo · firing</text>
+      <line x1="166" y1="58" x2="216" y2="58" class="d-line" marker-end="url(#pa-ar4)"/><line x1="166" y1="168" x2="216" y2="168" class="d-line" marker-end="url(#pa-ar4)"/>
+      <text x="220" y="20" class="d-th">PROMETHEUS FIRES BOTH</text>
+      <rect x="450" y="30" width="230" height="166" rx="12" class="d-box"/>
+      <text x="565" y="54" text-anchor="middle" class="d-tb">Alertmanager</text>
+      <text x="466" y="80" class="d-tm">inhibit_rules:</text>
+      <text x="466" y="100" class="d-tm"> source: MongoDBDown</text>
+      <text x="466" y="120" class="d-tm"> target: InstanceDown</text>
+      <text x="466" y="140" class="d-tm"> equal: [namespace]</text>
+      <text x="466" y="170" class="d-ts">todo = todo → target muted</text>
+      <line x1="410" y1="58" x2="446" y2="58" class="d-line" marker-end="url(#pa-ar4)"/><line x1="410" y1="168" x2="446" y2="168" class="d-line" marker-end="url(#pa-ar4)"/>
+      <rect x="450" y="240" width="230" height="56" rx="10" class="d-soft"/><text x="565" y="264" text-anchor="middle" class="d-tb">Slack #alerts</text><text x="565" y="284" text-anchor="middle" class="d-ts">1 message: MongoDBDown</text>
+      <line x1="565" y1="196" x2="565" y2="236" class="d-hue" marker-end="url(#pa-ar4)"/>
+      <rect x="16" y="240" width="394" height="56" rx="10" class="d-box"/><rect x="16" y="240" width="394" height="56" rx="10" class="d-bad d-dash"/>
+      <text x="213" y="264" text-anchor="middle" class="d-t">InstanceDown: inhibited, not sent</text><text x="213" y="284" text-anchor="middle" class="d-ts">still visible in the UI with the "Inhibited" box ticked</text>
+    </svg>
+    <figcaption>Inhibition in action. Both alerts reach Alertmanager, because Prometheus evaluated both rules. Alertmanager finds a firing source alert with the same <code>namespace</code> and mutes the target, so only the root cause is notified.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Step 4: prove it</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Take MongoDB away and watch.</p>
+    <div class="code"><pre><code>kubectl scale deployment mongodb -n todo --replicas=0
+kubectl get pods -n todo
+
+# afterwards, bring it back
+kubectl scale deployment mongodb -n todo --replicas=1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>scale … --replicas=0</dt><dd>run zero copies: the database is gone (if yours is a StatefulSet, use <code>statefulset mongodb</code>)</dd><dt>get pods</dt><dd>no MongoDB pod listed any more</dd></dl>
+    <p class="result"><b>You see,</b> in order: Prometheus → Alerts shows <code>MongoDBDown</code> red. With a proper readiness probe on the to-do API, after a while it goes down too and <code>InstanceDown</code> also turns red. <b>Slack gets only one alert</b>, the MongoDB one. The Alertmanager UI also lists only one alert; tick the <b>Inhibited</b> checkbox and the to-do API alert appears, marked as inhibited. Prometheus did evaluate and send it; Alertmanager suppressed it.</p>
+    <div class="foot"><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=761">Pavan Elthepu · 12:41</a><a class="watch" href="https://youtu.be/h78tYrW8IJU?t=788">Pavan Elthepu · 13:08</a></div>
+  </div>
+  <div class="compare">
+    <div style="--hue:var(--c3)"><h4>Silence</h4><p>Set by a <b>person</b> (UI, amtool, API) for a <b>time window</b>. "Quiet during maintenance."</p></div>
+    <div style="--hue:var(--c4)"><h4>Inhibition</h4><p>Set in <b>config</b>, active <b>while another alert fires</b>. "Quiet about symptoms while the cause is known."</p></div>
+    <div style="--hue:var(--c9)"><h4>Grouping</h4><p>Nothing is muted; many alerts are <b>bundled</b> into one message.</p></div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 17 ============ -->
+<section class="chapter" id="ch17" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">17</div><div class="ch-label">Going further</div><h2>Production, debugging and interview angles</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>High availability for Alertmanager and the Pushgateway</li><li>Good alert design: symptoms, actionability, runbooks, severity</li><li>A debugging checklist when "the alert didn't come"</li><li>How kube-prometheus-stack does the same with CRDs</li><li>Questions interviewers ask</li></ul></div>
+
+  <h3><span class="dot"></span>High availability</h3>
+  <ul>
+    <li><b>Alertmanager cluster.</b> Run 3 replicas that talk to each other over a <b>gossip</b> protocol (port 9094) with <code>--cluster.peer=alertmanager-1:9094 --cluster.peer=alertmanager-2:9094</code>. They share silences and notification state, so one notification goes out even though every replica received the alert. The Helm charts set this up when you raise <code>replicaCount</code>.</li>
+    <li><b>Send to every replica.</b> In Prometheus, list all Alertmanager instances under <code>alerting.alertmanagers</code>. Don't put a load balancer in front; deduplication depends on each replica receiving every alert.</li>
+    <li><b>Two Prometheus servers</b> with the same rules both send the same alerts. Alertmanager deduplicates identical label sets. Give each server a different <code>external_labels: {replica: a}</code> and drop it with <code>alert_relabel_configs</code>, or the alerts won't look identical.</li>
+    <li><b>Pushgateway</b> can't be clustered. Turn on <code>--persistence.file</code>, keep it stateless otherwise, and alert on <code>up{job="pushgateway"} == 0</code>.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Good alerts</h3>
+  <div class="tbl"><table>
+    <tr><th>Rule of thumb</th><th>Why</th></tr>
+    <tr><td>Page on <b>symptoms</b> users feel (errors, latency, the service down), not on every cause (CPU 80 %)</td><td>High CPU with happy users needs no one awake at 3 a.m.</td></tr>
+    <tr><td>Every page must be <b>actionable</b> and urgent</td><td>Alerts nobody acts on train people to ignore alerts (<b>alert fatigue</b>)</td></tr>
+    <tr><td>Two or three <b>severities</b>: critical (page), warning (ticket/channel), info</td><td>Routing and inhibition become simple</td></tr>
+    <tr><td>Add <code>summary</code>, <code>description</code> and <code>runbook_url</code></td><td>Whoever is paged knows what broke and what to do</td></tr>
+    <tr><td>Always use <code>for</code></td><td>No pages for one failed scrape</td></tr>
+    <tr><td>Keep a <b>Watchdog</b> heartbeat to an outside service</td><td>Detects that alerting itself is broken</td></tr>
+    <tr><td>Review alerts after incidents; delete noisy ones</td><td>The alert set should shrink as well as grow</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>"The alert didn't come": debug it step by step</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Walk the pipeline from the data to the message.</p>
+    <div class="code"><pre><code># 1. Is the rule loaded and healthy? (or open /rules in the UI)
+curl -s localhost:9090/api/v1/rules | jq '.data.groups[].rules[] | {name, health, lastError}'
+
+# 2. Does the expression return anything right now?
+curl -s 'localhost:9090/api/v1/query' --data-urlencode 'query=up{service="todo-api"} == 0' | jq '.data.result'
+
+# 3. Is the alert pending or firing in Prometheus?
+curl -s localhost:9090/api/v1/alerts | jq '.data.alerts[] | {labels, state}'
+
+# 4. Does Prometheus know an Alertmanager, and can it reach it?
+curl -s localhost:9090/api/v1/alertmanagers | jq '.data.activeAlertmanagers'
+#    PromQL: rate(prometheus_notifications_errors_total[5m]) &gt; 0
+
+# 5. Did Alertmanager receive it? Is it silenced or inhibited?
+amtool alert query --alertmanager.url=http://localhost:9093
+amtool alert query --inhibited --silenced --alertmanager.url=http://localhost:9093
+
+# 6. Where would it be routed?
+amtool config routes test --config.file=alertmanager.yml alertname=InstanceDown severity=critical team=todo
+
+# 7. Did sending fail?
+kubectl logs -n monitoring statefulset/prometheus-alertmanager | grep -i -E 'notify|error'
+#    PromQL: rate(alertmanager_notifications_failed_total[5m]) &gt; 0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>/api/v1/rules</dt><dd>every rule with <code>health</code> (ok/err/unknown) and the last evaluation error</dd><dt>jq</dt><dd>a command-line JSON filter, used to print only the useful fields</dd><dt>--data-urlencode 'query=…'</dt><dd>run an instant query via the HTTP API</dd><dt>/api/v1/alerts</dt><dd>alerts Prometheus currently holds, with <code>pending</code> or <code>firing</code></dd><dt>/api/v1/alertmanagers</dt><dd>the Alertmanagers Prometheus will send to</dd><dt>prometheus_notifications_errors_total</dt><dd>failed sends from Prometheus to Alertmanager</dd><dt>--inhibited --silenced</dt><dd>also show muted alerts</dd><dt>alertmanager_notifications_failed_total</dt><dd>failed sends to Slack, email etc., labelled by <code>integration</code></dd></dl>
+    <p class="result"><b>Typical findings:</b> rule file not loaded (YAML indentation, reloader not finished); stuck in pending (<code>for</code> longer than the outage); label mismatch (route expects <code>team="todo"</code>, rule sets <code>team: backend</code>); a forgotten silence; a revoked Slack webhook (<code>invalid_token</code> or <code>404</code> in logs); SMTP blocked by the cloud provider on port 25/587.</p>
+  </div>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr>
+    <tr><td>Same alert twice in Slack</td><td>Alertmanager replicas not clustered, or two Prometheus servers with different external labels</td><td>Check <b>Status → Cluster</b>; drop replica labels with <code>alert_relabel_configs</code></td></tr>
+    <tr><td>A flood of messages</td><td><code>group_by</code> includes <code>instance</code> or <code>pod</code></td><td>Group by <code>alertname</code> plus service/namespace</td></tr>
+    <tr><td>Reminders too often or never</td><td><code>repeat_interval</code> too short, or longer than the outage</td><td>Hours for most routes</td></tr>
+    <tr><td>Pushgateway metric looks fresh, job is dead</td><td>The Pushgateway never forgets</td><td>Alert on the last-success time stamp</td></tr>
+    <tr><td>Pushed labels became <code>exported_job</code></td><td><code>honor_labels</code> missing</td><td>Set <code>honor_labels: true</code> on the scrape job</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>The same thing with kube-prometheus-stack</h3>
+  <p>The other popular chart, <code>kube-prometheus-stack</code> (used in the <a href="real-setups.html">Real setups</a> lesson), runs the <b>Prometheus Operator</b>. Instead of editing ConfigMaps, you create Kubernetes objects: a <b>PrometheusRule</b> holds alert rules, and an <b>AlertmanagerConfig</b> holds routes and receivers for one namespace.</p>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The <code>InstanceDown</code> rule as a PrometheusRule object.</p>
+    <div class="code"><pre><code>apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: todo-alerts
+  namespace: todo
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: todo-alerts
+      rules:
+        - alert: InstanceDown
+          expr: up{service="todo-api"} == 0
+          for: 1m
+          labels:
+            severity: critical
+            team: todo
+          annotations:
+            summary: "Instance {{ $labels.instance }} is down"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: PrometheusRule</dt><dd>a custom resource the Operator watches</dd><dt>labels.release</dt><dd>the Operator only picks up rules whose labels match its <code>ruleSelector</code>; by default the Helm release name</dd><dt>spec.groups</dt><dd>exactly the same structure as a rule file</dd></dl>
+    <p class="result"><b>Apply</b> with <code>kubectl apply -f todo-alerts.yaml</code>; the Operator adds it to Prometheus and reloads it, no ConfigMap editing.</p>
+  </div>
+
+  <div class="note interview"><span class="k">Interview angle</span><ul><li><b>"Pull vs push, and when push?"</b> Pull gives a free health signal (<code>up</code>) and central control; push only for short batch jobs via the Pushgateway, with its caveats (never forgets, single point of failure, no per-job <code>up</code>).</li><li><b>"Where are alerts evaluated?"</b> In Prometheus. Alertmanager never runs PromQL; it only routes, groups, silences and inhibits.</li><li><b>"group_wait vs group_interval vs repeat_interval?"</b> First message delay; delay between updates for changed groups; reminder interval for unchanged groups.</li><li><b>"Silence vs inhibition?"</b> Manual and time-boxed vs automatic and dependent on another alert.</li><li><b>"How do you know alerting works?"</b> A Watchdog alert to a dead-man's switch, <code>promtool test rules</code> in CI, and monitoring <code>alertmanager_notifications_failed_total</code>.</li></ul></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of both videos, in order, and where this page explains it. Tap a time to open the video there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>2 videos · 21 min</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Prometheus Push Gateway</b><small>Pavan Elthepu · 7:11 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>Explains why pull-based Prometheus can miss short-lived batch jobs and Lambda functions, introduces the Pushgateway as an intermediate metrics cache and scrape target, and warns to use it only in limited cases (duplicate storage). Hands-on on minikube: the Pushgateway already comes with the Prometheus Helm chart; it is port-forwarded on 9091, metrics (counter, histogram, gauge) are pushed from Postman with job, instance and extra labels, viewed in the Pushgateway UI, found in Prometheus thanks to the chart's annotation-based scrape job, and updated to show the value flowing through.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Pull misses programs that aren't alive at scrape time.</li><li>The Pushgateway accepts HTTP pushes and is scraped like a normal target.</li><li>URL labels (job, instance, …) form the grouping key.</li><li>The Helm chart scrapes services annotated <code>prometheus.io/probe: pushgateway</code>.</li><li>Use it sparingly; there are delete APIs for groups and all metrics.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=0">0:00</a></td><td>Prometheus is pull-based; batch jobs and Lambda functions that run seconds may not be scraped in time (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=27">0:27</a></td><td>Topic: what the Pushgateway is, when and how to use it; short-lived apps don't exist after their work (<a href="#ch1">ch 1</a>, <a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=53">0:53</a></td><td>Apps push to the Pushgateway, an intermediate store like a metrics cache, via HTTP POST (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=78">1:18</a></td><td>It is a scrape target representing the short jobs; metrics survive the job's exit; for jobs without long-running HTTP endpoints; limited cases only (<a href="#ch2">ch 2</a>, <a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=106">1:46</a></td><td>Disadvantage: duplicate storage. Demo: the Pushgateway is already part of the Prometheus Helm chart (<a href="#ch3">ch 3</a>, <a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=131">2:11</a></td><td><code>kubectl get pods</code> / services in <code>monitoring</code>; Pushgateway service on 9091 (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=157">2:37</a></td><td><code>kubectl port-forward</code> the service; open localhost:9091 (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=182">3:02</a></td><td>Pushgateway UI: Status and Metrics tabs; push via SDK or API; Postman request: base URL and push endpoint (<a href="#ch4">ch 4</a>, <a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=208">3:28</a></td><td>Job name in the URL; label <code>instance=batch-server</code>; <code>label1=value1</code>; Body → raw → Text (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=233">3:53</a></td><td>Body in Prometheus format: counter with status success/failure, then histogram and gauge; real short-lived apps push these themselves (<a href="#ch5">ch 5</a>, <a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=258">4:18</a></td><td>Send → 200; a group with job, instance and label1 appears; it holds histogram, counter and gauge (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=285">4:45</a></td><td>Each sample carries all group labels plus <code>status</code>; Prometheus must have the Pushgateway as a target (<a href="#ch5">ch 5</a>, <a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=313">5:13</a></td><td><code>kubectl get configmap prometheus-server -o yaml</code>: a Pushgateway job already exists; see the service discovery chapter (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=338">5:38</a></td><td>The job keeps services annotated <code>prometheus.io/probe: pushgateway</code>; the service has it; port-forward Prometheus (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=365">6:05</a></td><td>Prometheus on localhost:9090; query the pushed metric; values visible; change the value in Postman (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=392">6:32</a></td><td>Pushgateway shows 105, Prometheus too after a scrape; other APIs: delete a group or all metrics (<a href="#ch5">ch 5</a>, <a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/ewA8hb0w314?t=417">6:57</a></td><td>Outro and channel subscription request (not covered)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c8)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Prometheus Alertmanager</b><small>Pavan Elthepu · 13:55 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>Explains alert rules (PromQL evaluated by Prometheus) and Alertmanager (routing to receivers, silencing, inhibition), then builds it all on minikube: an <code>InstanceDown</code> rule on <code>up</code> in the <code>prometheus-server</code> ConfigMap, a Slack receiver with an incoming webhook in the <code>prometheus-alertmanager</code> ConfigMap, a route with matchers, a config reload, an end-to-end test by breaking the app with a wrong liveness probe, a silence for maintenance, and an inhibition rule that hides the to-do API alert while MongoDB (scraped through the MongoDB exporter) is down.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li><code>up == 0</code> is the simplest "service down" rule; <code>for</code> avoids blips.</li><li>Rules live with Prometheus; notifications live with Alertmanager.</li><li>Routes match on rule labels; unmatched alerts go to the default receiver.</li><li>Reload Alertmanager after editing its config.</li><li>Silences are for maintenance; inhibition suppresses symptom alerts while the cause fires.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=0">0:00</a></td><td>Why notifications matter; topic: Alertmanager with complete hands-on (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=27">0:27</a></td><td>Metrics in the TSDB; rules are PromQL evaluated at intervals; when met, Prometheus triggers Alertmanager, which routes to receivers (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=52">0:52</a></td><td>Email, webhooks, Slack; silencing and inhibition; setup: to-do app on minikube, scraped via service discovery (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=79">1:19</a></td><td>Goal: Slack message when the to-do API is down; the special <code>up</code> metric, 0 down, 1 up (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=105">1:45</a></td><td>Query <code>up</code> for the to-do service = 1; rules go in the server ConfigMap; <code>kubectl get configmaps</code> (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=131">2:11</a></td><td><code>kubectl edit configmap prometheus-server</code>; paste an alert group (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=156">2:36</a></td><td><code>InstanceDown</code>: expression on <code>up</code> == 0, labels, <code>for</code> 5 seconds (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=181">3:01</a></td><td>Annotations feed the message; save; the rule shows in Prometheus's Alerts tab (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=206">3:26</a></td><td>Sending is Alertmanager's job; installed with the Helm chart; service on 9093 (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=235">3:55</a></td><td>Port-forward and open the UI; Prometheus only checks rules, Alertmanager owns the life cycle; edit its ConfigMap (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=261">4:21</a></td><td>Alertmanager ConfigMap: default receiver; new <code>slack</code> receiver to <code>#alerts</code> with a message using the annotations (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=287">4:47</a></td><td>Webhook URL: api.slack.com → your apps → create app → from scratch → "demo alerts" → workspace → Incoming Webhooks on (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=314">5:14</a></td><td>Add new webhook to workspace, choose <code>#alerts</code>; integration added; paste the URL; many receivers possible (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=340">5:40</a></td><td>The route section: which alert to which receiver; matchers on rule labels; fallback to the default receiver (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=366">6:06</a></td><td>Save; reload via the API or changes aren't applied; Status tab shows the config (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=391">6:31</a></td><td>Test plan: add a wrong liveness probe so the app goes down (<a href="#ch14">ch 14</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=418">6:58</a></td><td>Probe path doesn't exist; pods go down; check the Prometheus UI (<a href="#ch14">ch 14</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=444">7:24</a></td><td>Alert turns red (firing); the Slack message arrives with the configured text; also visible in the Alertmanager UI (<a href="#ch14">ch 14</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=469">7:49</a></td><td>Remove the probe; app back; alert green; add the probe again (<a href="#ch14">ch 14</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=494">8:14</a></td><td>Down again, red, Slack alert again; maintenance periods need silences (<a href="#ch14">ch 14</a>, <a href="#ch15">ch 15</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=521">8:41</a></td><td>Create a silence in the Alertmanager UI: duration, creator, comment "maintenance period"; test it as homework (<a href="#ch15">ch 15</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=548">9:08</a></td><td>Inhibition scenario: the to-do API depends on MongoDB; two alerts make no sense (<a href="#ch16">ch 16</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=574">9:34</a></td><td>Suppress the API alert while MongoDB's fires; scrape MongoDB with an exporter (<a href="#ch16">ch 16</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=599">9:59</a></td><td>Add the prometheus-community Helm repo, update, install the MongoDB exporter chart (<a href="#ch16">ch 16</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=627">10:27</a></td><td><code>kubectl get svc</code>; add a static scrape job for the exporter on 9216 to the server ConfigMap (<a href="#ch16">ch 16</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=654">10:54</a></td><td>Status → Targets: exporter UP; <code>mongodb_up</code> = 1 (<a href="#ch16">ch 16</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=681">11:21</a></td><td>A MongoDB-down rule like <code>InstanceDown</code> (<a href="#ch16">ch 16</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=708">11:48</a></td><td>Inhibit rule in the Alertmanager ConfigMap: source = MongoDB alert, target = <code>InstanceDown</code>, plus <code>equal</code> (<a href="#ch16">ch 16</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=734">12:14</a></td><td>Reload Alertmanager; both services up; scale MongoDB down (<a href="#ch16">ch 16</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=761">12:41</a></td><td>No MongoDB pod; MongoDB alert fires; with a readiness probe the API goes down too; expect one alert (<a href="#ch16">ch 16</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=788">13:08</a></td><td>Slack shows one alert; Alertmanager shows one; the Inhibited checkbox reveals the suppressed API alert (<a href="#ch16">ch 16</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/h78tYrW8IJU?t=813">13:33</a></td><td>Summary; outro and subscription request (not covered)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>absent()</dt><dd>PromQL function that returns a series only when no matching series exist; catches vanished targets.</dd>
+    <dt>active_time_intervals</dt><dd>Route setting: send only inside these named time windows.</dd>
+    <dt>Alert</dt><dd>One firing (or pending) instance of a rule, with its own label set.</dd>
+    <dt>Alert fatigue</dt><dd>People ignoring alerts because too many are noisy or not actionable.</dd>
+    <dt>Alerting rule</dt><dd>A PromQL condition plus <code>for</code>, labels and annotations, evaluated by Prometheus.</dd>
+    <dt>Alertmanager</dt><dd>Separate program (port 9093) that deduplicates, groups, routes, silences and inhibits alerts and sends notifications.</dd>
+    <dt>amtool</dt><dd>Alertmanager's command-line tool: check config, test routes, manage silences and alerts.</dd>
+    <dt>Annotation (alert)</dt><dd>Human text attached to an alert (summary, description, runbook_url); not used for routing.</dd>
+    <dt>Annotation (Kubernetes)</dt><dd>A key/value note on a Kubernetes object, e.g. <code>prometheus.io/probe: pushgateway</code>.</dd>
+    <dt>Batch job</dt><dd>A program that starts, does one task and exits.</dd>
+    <dt>continue</dt><dd>Route setting: after matching, keep testing the following sibling routes.</dd>
+    <dt>CronJob</dt><dd>Kubernetes object that runs a Job on a cron schedule.</dd>
+    <dt>Dead man's switch</dt><dd>An outside service that alerts when an expected heartbeat (the Watchdog alert) stops.</dd>
+    <dt>equal (inhibition)</dt><dd>Labels whose values must be identical on source and target alerts.</dd>
+    <dt>Evaluation interval</dt><dd>How often Prometheus evaluates rule groups.</dd>
+    <dt>Exporter</dt><dd>A program that translates another system's status (MongoDB, Linux) into Prometheus metrics.</dd>
+    <dt>Firing</dt><dd>Alert state: the condition held for at least <code>for</code>; sent to Alertmanager.</dd>
+    <dt>for</dt><dd>How long a rule's condition must hold before the alert fires.</dd>
+    <dt>group_by</dt><dd>Labels that decide which alerts are bundled into one notification.</dd>
+    <dt>group_interval</dt><dd>Minimum wait before notifying about changes in an already-notified group.</dd>
+    <dt>group_wait</dt><dd>Wait before the first notification of a new group, to collect related alerts.</dd>
+    <dt>Grouping key (Pushgateway)</dt><dd>The labels in the push URL (job, instance, …) that name one group of pushed metrics.</dd>
+    <dt>honor_labels</dt><dd>Scrape setting: keep the target's own <code>job</code>/<code>instance</code> labels instead of overwriting them.</dd>
+    <dt>Incoming webhook</dt><dd>A secret Slack URL that posts any JSON message it receives into one channel.</dd>
+    <dt>Inhibition</dt><dd>Muting target alerts while a matching source alert fires.</dd>
+    <dt>Liveness probe</dt><dd>Kubernetes health check; on failure the container is restarted.</dd>
+    <dt>Matcher</dt><dd>A label condition such as <code>severity="critical"</code> or <code>team=~"db|todo"</code>.</dd>
+    <dt>mute_time_intervals</dt><dd>Route setting: send nothing during these named time windows.</dd>
+    <dt>Pending</dt><dd>Alert state: condition true but not yet for the full <code>for</code> duration.</dd>
+    <dt>PrometheusRule</dt><dd>Prometheus Operator custom resource that holds rule groups.</dd>
+    <dt>Pull model</dt><dd>The monitoring system fetches metrics from targets on a schedule.</dd>
+    <dt>Pushgateway</dt><dd>A metrics cache (port 9091) that accepts pushes from short-lived jobs and is scraped by Prometheus.</dd>
+    <dt>push / pushadd</dt><dd>Client-library calls using HTTP PUT (replace the group) / POST (replace same-named metrics only).</dd>
+    <dt>Receiver</dt><dd>A named notification destination in Alertmanager (Slack, email, webhook…).</dd>
+    <dt>Recording rule</dt><dd>A rule that stores a query's result as a new metric.</dd>
+    <dt>repeat_interval</dt><dd>How often to re-send a notification for an unchanged, still-firing group.</dd>
+    <dt>Resolved</dt><dd>An alert whose condition is no longer true.</dd>
+    <dt>Route</dt><dd>A node in Alertmanager's routing tree: matchers plus a receiver and settings.</dd>
+    <dt>Runbook</dt><dd>A page explaining how to respond to a specific alert.</dd>
+    <dt>Severity</dt><dd>A label convention (critical, warning, info) used for routing and inhibition.</dd>
+    <dt>Silence</dt><dd>A time-boxed mute for alerts matching given labels, created by a person.</dd>
+    <dt>up</dt><dd>Metric Prometheus writes per target per scrape: 1 = scrape succeeded, 0 = failed.</dd>
+    <dt>Watchdog</dt><dd>An always-firing alert used as a heartbeat for the alerting pipeline.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Why can't Prometheus reliably monitor a 3-second cron job by scraping it?</summary><div><p>Prometheus scrapes on a schedule (e.g. every 15 s). The job usually starts and exits between two scrapes, so its <code>/metrics</code> page is gone when Prometheus comes; and its final results exist only at the very end. The job should push its numbers to a Pushgateway before exiting.</p></div></details>
+  <details class="q"><summary>What curl command pushes a gauge <code>backup_size_bytes 1024</code> for job <code>backup</code> to a Pushgateway on localhost?</summary><div><p><code>echo 'backup_size_bytes 1024' | curl --data-binary @- http:<wbr>/<wbr>/<wbr>localhost:<wbr>9091/<wbr>metrics/<wbr>job/<wbr>backup</code>. The body must end with a newline (echo adds one).</p></div></details>
+  <details class="q"><summary>Your batch job's failure path uses <code>push_to_gateway</code> and only pushes a failure time stamp. What goes wrong?</summary><div><p><code>push_to_gateway</code> uses PUT, which replaces the whole group, so the <code>last_success_timestamp_seconds</code> metric is deleted. Your "no success for 26 h" alert then sees no data. Use <code>pushadd_to_gateway</code> (POST) so only the pushed metric names are replaced.</p></div></details>
+  <details class="q"><summary>Pushed metrics show up in Prometheus as <code>exported_job="todo_batch"</code>. Why, and how do you fix it?</summary><div><p>The scrape job overwrote the pushed <code>job</code> label with its own and renamed the original. Set <code>honor_labels: true</code> on the Pushgateway scrape job.</p></div></details>
+  <details class="q"><summary>Name three reasons not to route all metrics through a Pushgateway.</summary><div><p>Duplicate storage; it never forgets old groups (stale data looks fresh); <code>up</code> no longer tells you whether each job is healthy; and it's a single point of failure that loses everything on restart without persistence.</p></div></details>
+  <details class="q"><summary>What are the three alert states, and what moves an alert from one to the next?</summary><div><p>Inactive (expression returns nothing) → pending (returns the series, but not yet for <code>for</code>) → firing (true for at least <code>for</code>; sent to Alertmanager). When the expression no longer returns it, it is resolved.</p></div></details>
+  <details class="q"><summary>Which command validates a rule file before you deploy it, and which one unit-tests it?</summary><div><p><code>promtool check rules alerts.yml</code> and <code>promtool test rules alerts_test.yml</code>.</p></div></details>
+  <details class="q"><summary>20 pods fail within 15 seconds. With <code>group_by: [alertname, namespace]</code>, <code>group_wait: 10s</code>, <code>group_interval: 5m</code>, how many messages arrive in the first 6 minutes?</summary><div><p>Two: one after 10 s with the alerts collected so far, and one update about 5 minutes later including the rest. Without grouping it would be 20.</p></div></details>
+  <details class="q"><summary>You edited the <code>prometheus-alertmanager</code> ConfigMap but nothing changed. What do you run?</summary><div><p>Wait for the ConfigMap to sync into the pod, then <code>curl -X POST http://localhost:9093/-/reload</code> (with a port-forward) and check the Status tab. If the reload fails, run <code>amtool check-config</code> on the file and read the Alertmanager logs.</p></div></details>
+  <details class="q"><summary>How do you check, without sending anything, which receiver an alert with <code>severity=critical team=todo</code> reaches?</summary><div><p><code>amtool config routes test --config.file=alertmanager.yml severity=critical team=todo</code>.</p></div></details>
+  <details class="q"><summary>Silence or inhibition: (a) a planned DB migration tonight, (b) the API alert whenever MongoDB is down?</summary><div><p>(a) A silence, with an end time and comment. (b) An inhibit rule with MongoDBDown as source, InstanceDown as target and <code>equal: [namespace]</code>.</p></div></details>
+  <details class="q"><summary>Your inhibit rule uses <code>equal: [namespace]</code> but the API alert is not muted. The MongoDB target is a static scrape config. Why?</summary><div><p>Static targets have no <code>namespace</code> label, so the source alert's namespace is empty while the target's is <code>todo</code>; the values differ. Add <code>labels: {namespace: todo}</code> to the static config (or relabel).</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/ewA8hb0w314">Prometheus Push Gateway</a><small>Pavan Elthepu · YouTube · 7:11 · a source of this page</small></li>
+    <li><a href="https://youtu.be/h78tYrW8IJU">Prometheus Alertmanager</a><small>Pavan Elthepu · YouTube · 13:55 · a source of this page</small></li>
+    <li><a href="https://prometheus.io/docs/practices/pushing/">When to use the Pushgateway</a><small>Prometheus docs · best practices</small></li>
+    <li><a href="https://github.com/prometheus/pushgateway">prometheus/pushgateway README</a><small>GitHub · push API, grouping key, PUT/POST/DELETE, persistence</small></li>
+    <li><a href="https://prometheus.github.io/client_python/exporting/pushgateway/">Exporting to a Pushgateway</a><small>prometheus-client (Python) docs · push_to_gateway, pushadd_to_gateway, delete_from_gateway</small></li>
+    <li><a href="https://prometheus.io/docs/instrumenting/exposition_formats/">Exposition formats</a><small>Prometheus docs · the text format used in the push body</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/">Alerting rules</a><small>Prometheus docs · expr, for, labels, annotations, templating</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/">Recording rules</a><small>Prometheus docs</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/">Unit testing for rules</a><small>Prometheus docs · promtool test rules</small></li>
+    <li><a href="https://prometheus.io/docs/alerting/latest/alertmanager/">Alertmanager overview</a><small>Prometheus docs · grouping, inhibition, silences, high availability</small></li>
+    <li><a href="https://prometheus.io/docs/alerting/latest/configuration/">Alertmanager configuration</a><small>Prometheus docs · route, receivers, inhibit_rules, time_intervals</small></li>
+    <li><a href="https://prometheus.io/docs/alerting/latest/notifications/">Notification template reference</a><small>Prometheus docs · .Status, .Alerts, .CommonLabels</small></li>
+    <li><a href="https://prometheus.io/docs/alerting/latest/clients/">Sending alerts</a><small>Prometheus docs · the /api/v2/alerts format</small></li>
+    <li><a href="https://github.com/prometheus/alertmanager#amtool">amtool</a><small>prometheus/alertmanager README</small></li>
+    <li><a href="https://prometheus.io/docs/practices/alerting/">Alerting best practices</a><small>Prometheus docs</small></li>
+    <li><a href="https://sre.google/sre-book/monitoring-distributed-systems/">Monitoring Distributed Systems</a><small>Google SRE book · symptoms vs causes, actionable pages</small></li>
+    <li><a href="https://api.slack.com/messaging/webhooks">Sending messages using incoming webhooks</a><small>Slack API docs</small></li>
+    <li><a href="https://github.com/prometheus-community/helm-charts/tree/main/charts/prometheus">prometheus Helm chart</a><small>prometheus-community · values for serverFiles, alertmanager, prometheus-pushgateway</small></li>
+    <li><a href="https://github.com/prometheus-community/helm-charts/tree/main/charts/prometheus-mongodb-exporter">prometheus-mongodb-exporter Helm chart</a><small>prometheus-community</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/">CronJob</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/">Configure liveness, readiness and startup probes</a><small>Kubernetes docs</small></li>
+    <li><a href="https://prometheus-operator.dev/docs/developer/alerting/">Alerting with the Prometheus Operator</a><small>prometheus-operator.dev · PrometheusRule and AlertmanagerConfig</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="custom-metrics-promql.html"><small>← Previous</small><b>Custom metrics &amp; PromQL</b></a>
+  <a class="next" href="grafana.html"><small>Next →</small><b>Grafana: data sources, dashboards &amp; alerts</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the videos listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,1870 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Data sources, workspaces &amp; meta-arguments · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Terraform data sources, workspaces and meta-arguments for complete beginners: reading existing AWS objects, the 'does it exist?' trap, dev and test workspaces from one configuration, depends_on, count, for_each, provider aliases, lifecycle rules, -target, state rm and refresh-only, with real output from Terraform 1.17.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c8)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 6 · Terraform</a><span>/</span>Data sources, workspaces &amp; meta-arguments</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 6 · Lesson 8</div>
+  <h1>Read, separate, and <em>steer</em> Terraform</h1>
+  <p class="lede">Three tools that every real Terraform project uses. <b>Data sources</b> let Terraform read things that already exist (an Ubuntu image, the default network, a server someone made by hand) instead of only creating things. <b>Workspaces</b> let one folder of code keep several separate states, for example a dev copy and a test copy. <b>Meta-arguments</b> are special settings that work on any resource: <code>depends_on</code> for ordering, <code>count</code> and <code>for_each</code> for copies, <code>provider</code> for a second region, and <code>lifecycle</code> for "never delete this" and "build the new one first". The lesson ends with the emergency tools: <code>-target</code>, <code>terraform state rm</code> and refresh-only plans. The outputs were captured with Terraform 1.17.3, AWS provider 6.75.0 and a local AWS emulator (LocalStack), so they are real, not retyped.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">13 chapters</span><span class="chip">~100 min read</span><span class="chip">no experience needed</span><span class="chip">5 diagrams</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/OHzZ7KuioMA?t=13200"><img src="https://i.ytimg.com/vi/OHzZ7KuioMA/hqdefault.jpg" alt="" loading="lazy"><span><b>HashiCorp Terraform Associate Certification Course (003) - Full Course | Pass Exam</b><small>Rahul Wagh · 5:25:40 · this lesson uses 3:40:00 → 4:16:21 (data sources, workspaces)</small></span></a>
+    <a class="source" href="https://youtu.be/OHzZ7KuioMA?t=16090"><img src="https://i.ytimg.com/vi/OHzZ7KuioMA/hqdefault.jpg" alt="" loading="lazy"><span><b>HashiCorp Terraform Associate Certification Course (003) - Full Course | Pass Exam</b><small>Rahul Wagh · 5:25:40 · this lesson also uses 4:28:10 → 4:36:35 (the depends_on meta-argument)</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-data-sources/"><span><b>Terraform data sources</b><small>jhooq · Rahul Wagh · article · ~6 min · aws_instance data source, filter, depends_on, all attributes, public_ip</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-workspaces/"><span><b>Terraform workspaces</b><small>jhooq · Rahul Wagh · article · ~5 min · new, list, show, select, terraform.workspace, tfstate.d, when to use</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-depends-on/"><span><b>Terraform depends_on meta argument</b><small>jhooq · Rahul Wagh · article · ~7 min · multiple resources, modules, five considerations, last resort, alternatives</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-resource-meta-argument/"><span><b>Terraform resource meta-arguments</b><small>jhooq · Rahul Wagh · article · ~5 min · count, for_each, provider alias, lifecycle</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-check-if-resource-exist/"><span><b>Terraform: check if a resource exists</b><small>jhooq · Rahul Wagh · article · ~4 min · why not, data source alternative, Terraform's linear rules</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-run-specific-resource/"><span><b>Terraform: run a specific resource with -target</b><small>jhooq · Rahul Wagh · article · ~3 min · single, module and multiple targets</small></span></a>
+    <a class="source" href="https://jhooq.com/terraform-destroy-before-apply/"><span><b>Terraform destroy before apply?</b><small>jhooq · Rahul Wagh · article · ~4 min · destroy -target, state rm, prevent_destroy, nuke, refresh</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Data sources: reading what exists</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>The data source demo</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Data sources you will really use</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>"Does this resource exist?"</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Workspaces: one code, many states</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>The workspace demo: dev and test</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Where workspace state lives</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Meta-arguments and depends_on</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>depends_on in depth</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>count and for_each</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>provider: a second region</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>lifecycle rules</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>-target, state rm, refresh-only</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">Data sources</div><h2>Data sources: asking the cloud what already exists</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why a resource block only sends instructions and gets nothing back</li><li>What a data source is: a read-only question to the provider</li><li>The parts of a <code>data</code> block: type, name, filter, and the output that prints the answer</li><li>How to write <code>data.<wbr>TYPE.<wbr>NAME.<wbr>ATTRIBUTE</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=13201">Rahul Wagh · 3:40:01</a><a class="watch" href="https://jhooq.com/terraform-data-sources/">Read · jhooq · data sources</a></div>
+
+  <p>Everything you have written so far with Terraform has been an instruction going <i>to</i> the cloud: "create an EC2 instance of type t2.micro with the tag Terraform EC2". The video points out that this instruction gives you nothing back. Suppose you now want the <b>public IP</b>, the <b>instance ID</b> or the <b>tags</b> of that machine. You could log in to the AWS console and copy them. But what if you want them inside Terraform?</p>
+  <p>A <b>data source</b> is the answer. It is a block that <i>reads</i> information from the provider (AWS, Azure, Google Cloud) and hands it to the rest of your configuration. It never creates, changes or deletes anything. The article calls it "a kind of API" that fetches data about resources running in your cloud and brings it back into Terraform.</p>
+  <div class="story"><p>A <code>resource</code> block is like posting a letter to a builder: "please build a shed". The letter doesn't come back with the shed's address. A <code>data</code> block is a phone call to the land registry: "what is the address of the shed with the green door?" The registry tells you; nothing gets built or knocked down.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="A resource block sends a create instruction to AWS and AWS builds an EC2 instance. A data block sends a read query with a filter to AWS and AWS answers with attributes such as public IP, instance ID and tags, which flow into an output block.">
+      <defs><marker id="dw-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="26" class="d-th">YOUR .tf FILE</text>
+      <rect x="20" y="40" width="230" height="64" rx="10" class="d-box"/>
+      <text x="36" y="66" class="d-tb">resource "aws_instance"</text>
+      <text x="36" y="88" class="d-ts">an instruction: build this</text>
+      <rect x="20" y="130" width="230" height="64" rx="10" class="d-soft"/>
+      <text x="36" y="156" class="d-tb">data "aws_instance"</text>
+      <text x="36" y="178" class="d-ts">a question: filter tag:Name</text>
+      <rect x="20" y="220" width="230" height="56" rx="10" class="d-box"/>
+      <text x="36" y="244" class="d-tb">output</text>
+      <text x="36" y="264" class="d-tm">data.aws_instance.x.public_ip</text>
+      <rect x="450" y="40" width="230" height="236" rx="12" class="d-box"/>
+      <text x="565" y="66" text-anchor="middle" class="d-th">AWS</text>
+      <rect x="470" y="80" width="190" height="60" rx="8" class="d-soft"/>
+      <text x="565" y="106" text-anchor="middle" class="d-t">EC2 instance</text>
+      <text x="565" y="126" text-anchor="middle" class="d-ts">tag Name = Terraform EC2</text>
+      <line x1="250" y1="72" x2="466" y2="100" class="d-line" marker-end="url(#dw-ar1)"/>
+      <text x="356" y="74" text-anchor="middle" class="d-tm">create (write)</text>
+      <line x1="250" y1="150" x2="466" y2="126" class="d-hue" marker-end="url(#dw-ar1)"/>
+      <text x="356" y="128" text-anchor="middle" class="d-tm">describe (read)</text>
+      <line x1="466" y1="180" x2="254" y2="176" class="d-hue" marker-end="url(#dw-ar1)"/>
+      <text x="356" y="196" text-anchor="middle" class="d-tm">answer: id, public_ip…</text>
+      <line x1="134" y1="194" x2="134" y2="216" class="d-line" marker-end="url(#dw-ar1)"/>
+      <text x="470" y="176" class="d-ts">read-only: nothing</text>
+      <text x="470" y="194" class="d-ts">is created or changed</text>
+    </svg>
+    <figcaption>A resource writes to the cloud; a data source reads from it. The data source's answer can be printed by an <code>output</code> or used by any other block in the configuration.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The parts of a data block</h3>
+  <p>The video's slide has two blocks: a <b>data</b> block (the question) and an <b>output</b> block (prints the answer on your console).</p>
+  <div class="term">
+    <p class="does"><span class="tag">HCL</span>The shape of the video's data source and output. The full, runnable file is in chapter 2.</p>
+    <div class="code"><pre><code>data "aws_instance" "myawsinstance" {
+  filter {
+    name   = "tag:Name"
+    values = ["Terraform EC2"]
+  }
+
+  depends_on = [aws_instance.ec2_example]
+}
+
+output "fetched_info_from_aws" {
+  value = data.aws_instance.myawsinstance.public_ip
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>data</dt><dd>the keyword: this block reads, it does not create</dd><dt>"aws_instance"</dt><dd>the <b>type</b> of thing to look up; each provider documents which data sources it has (here: one EC2 instance)</dd><dt>"myawsinstance"</dt><dd>a <b>name</b> you choose, used to refer to the answer</dd><dt>filter { name, values }</dt><dd>which object you mean. If your account has many instances, the filter picks only the one whose tag <code>Name</code> is <code>Terraform EC2</code>, and ignores the rest</dd><dt>depends_on</dt><dd>"read only after <code>aws_instance.<wbr>ec2_example</code> exists"; the video uses it so the data source looks up the instance this same file creates (chapter 2 explains when you don't need it)</dd><dt>output "fetched_info_from_aws"</dt><dd>any name you like</dd><dt>data.aws_instance.myawsinstance.public_ip</dt><dd>the keyword <code>data</code>, the type, the name, then the attribute you want; here the public IP</dd></dl>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p>Resources are addressed <code>TYPE.NAME</code> (<code>aws_instance.<wbr>ec2_example</code>); data sources always start with <code>data.</code> (<code>data.<wbr>aws_instance.<wbr>myawsinstance</code>). A data source returns many attributes; <code>public_ip</code> is one of them, and you could equally ask for <code>id</code>, <code>private_ip</code>, <code>subnet_id</code> or <code>tags</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Demo</div><h2>The demo: create an instance, then read it back</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The complete file from the video and article</li><li>Step 1 with the data source commented out; step 2 with it enabled</li><li>Why the second apply adds nothing yet prints the IP</li><li>Reading the whole object versus one attribute</li><li>Two real errors: no match, and more than one match</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=13623">Rahul Wagh · 3:47:03</a><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=13861">Rahul Wagh · 3:51:01 · enable data source</a><a class="watch" href="https://jhooq.com/terraform-data-sources/">Read · jhooq · steps 1–5</a></div>
+
+  <p>Here is the demo file. The video and article put the AWS access key and secret key straight into the provider block, with a clear disclaimer: plain-text keys are strongly discouraged and never acceptable in production. I left them out; configure credentials with <code>aws configure</code> or environment variables (see <a href="terraform-on-aws.html">Terraform on AWS</a>). The AMI ID is the one from the source; AMI IDs are per-region and get retired, so look up a current one or use the <code>aws_ami</code> data source from chapter 3.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf</span>An EC2 instance, a data source that finds it by tag, and an output with its public IP.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+resource "aws_instance" "ec2_example" {
+  ami           = "ami-0767046d1677be5a0"
+  instance_type = "t3.micro"
+
+  tags = {
+    Name = "Terraform EC2"
+  }
+}
+
+data "aws_instance" "myawsinstance" {
+  filter {
+    name   = "tag:Name"
+    values = ["Terraform EC2"]
+  }
+
+  depends_on = [aws_instance.ec2_example]
+}
+
+output "fetched_info_from_aws" {
+  value = data.aws_instance.myawsinstance.public_ip
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>provider "aws" { region }</dt><dd>Frankfurt (<code>eu-central-1</code>), as in the source</dd><dt>resource "aws_instance" "ec2_example"</dt><dd>the instance to create; <code>t3.micro</code> instead of the source's <code>t2.micro</code> (today's free-tier size in most regions)</dd><dt>tags = { Name = "Terraform EC2" }</dt><dd>the tag the data source will search for</dd><dt>data "aws_instance" "myawsinstance"</dt><dd>look up one instance</dd><dt>filter tag:Name</dt><dd>EC2's filter syntax: <code>tag:</code> plus the tag key</dd><dt>depends_on = [aws_instance.ec2_example]</dt><dd>wait for the instance. The article writes it in quotes, <code>"aws_instance.<wbr>ec2_example"</code>, the Terraform 0.11 style; today that still works but prints <code>Warning: Quoted references are deprecated</code></dd><dt>output ... .public_ip</dt><dd>print just the public IP</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Step 1: only the instance</h3>
+  <p>To show what a data source adds, the video first comments out the data block and the output (put <code>#</code> before each line, or wrap them in <code>/* ... */</code>). Then the file is just "make an instance", which returns nothing.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands and output</span>Create the instance with the data source commented out.</p>
+    <div class="code"><pre><code>$ terraform init
+$ terraform plan
+Plan: 1 to add, 0 to change, 0 to destroy.
+$ terraform apply          # type yes
+aws_instance.ec2_example: Creation complete after 10s [id=i-f03afe71201058602]
+Apply complete! Resources: 1 added, 0 changed, 0 destroyed.</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Check in the console:</b> search <b>EC2</b> → <b>Instances</b>; the instance tagged <b>Terraform EC2</b> is running. Click its ID and note the <b>Public IPv4 address</b> (the video's was 3.70.199.241). No IP was printed by Terraform: a resource on its own gives nothing back.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 2: enable the data source</h3>
+  <p>Uncomment the data block and the output, save, and apply again. Terraform does not start a second instance: it compares the file with what already exists, sees one new thing (the data source), and reads it.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>The second apply (LocalStack, Terraform 1.17.3, AWS provider 6.75.0).</p>
+    <div class="code"><pre><code>$ terraform apply -auto-approve
+data.aws_instance.myawsinstance: Read complete after 0s [id=i-f03afe71201058602]
+Changes to Outputs:
+  + fetched_info_from_aws = "54.214.71.182"
+You can apply this plan to save these new output values to the Terraform
+state, without changing any real infrastructure.
+Apply complete! Resources: 0 added, 0 changed, 0 destroyed.
+Outputs:
+fetched_info_from_aws = "54.214.71.182"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Read complete</dt><dd>the data source asked AWS and got an answer; the <code>id</code> is the instance it found</dd><dt>0 added</dt><dd>a data source is a logical block; nothing is created on AWS</dd><dt>fetched_info_from_aws</dt><dd>the public IP, the same one the console shows</dd></dl>
+  </div>
+  <p>The same idea works with any provider (Google Cloud, Azure) and any attribute: tag name, private IP, subnet and more.</p>
+
+  <h3><span class="dot"></span>Reading everything, or one attribute</h3>
+  <p>The article first set the output to the whole object, <code>value = data.<wbr>aws_instance.<wbr>myawsinstance</code>, to see every attribute AWS returns. Then it narrowed it to <code>.public_ip</code>. The whole object is long; here are its most useful lines (from the article's run):</p>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>Part of the full data source object.</p>
+    <div class="code"><pre><code>fetched_info_from_aws = {
+  "ami" = "ami-0767046d1677be5a0"
+  "arn" = "arn:aws:ec2:eu-central-1:242396018804:instance/i-0eda1c6a59790eb7d"
+  "availability_zone" = "eu-central-1c"
+  "id" = "i-0eda1c6a59790eb7d"
+  "instance_state" = "running"
+  "instance_type" = "t2.micro"
+  "private_dns" = "ip-172-31-9-122.eu-central-1.compute.internal"
+  "private_ip" = "172.31.9.122"
+  "public_dns" = "ec2-3-122-249-219.eu-central-1.compute.amazonaws.com"
+  "public_ip" = "3.122.249.219"
+  "root_block_device" = toset([ { "volume_size" = 8, "volume_type" = "gp2", ... } ])
+  "security_groups" = toset([ "default" ])
+  "subnet_id" = "subnet-2183316d"
+  "tags" = tomap({ "Name" = "Terraform EC2" })
+  "vpc_security_group_ids" = toset([ "sg-272bd157" ])
+  ...
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> one data source gives you dozens of attributes: ARN, zone, state, DNS names, disk details, security groups, metadata options. Ask for exactly the one you need with <code>.public_ip</code>, <code>.private_ip</code>, <code>.subnet_id</code> and so on.</p>
+  </div>
+
+  <h3><span class="dot"></span>What the demo really teaches (and what to do at work)</h3>
+  <p>The demo reads back an instance that the <i>same file</i> just created. That is a good way to see a data source work, but in real code you would not do it: you can read <code>aws_instance.<wbr>ec2_example.<wbr>public_ip</code> directly from the resource. Data sources are for things this configuration does <b>not</b> manage: an image published by Canonical, a network another team built, the account you are logged into.</p>
+  <p>The <code>depends_on</code> also has a cost. It tells Terraform it cannot read the data source until the instance is finished, so every plan shows this:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span><code>terraform plan</code> on an empty state with the full demo file.</p>
+    <div class="code"><pre><code>  # data.aws_instance.myawsinstance will be read during apply
+  # (depends on a resource or a module with changes pending)
+  # aws_instance.ec2_example will be created
+Plan: 1 to add, 0 to change, 0 to destroy.</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Meaning:</b> the data source's values are unknown during plan, so anything built from them shows <code>(known after apply)</code>. Without <code>depends_on</code>, data sources are read during <i>plan</i>, which is usually what you want.</p>
+  </div>
+
+  <h3><span class="dot"></span>Two errors you will meet</h3>
+  <p>A data source like <code>aws_instance</code> must find <b>exactly one</b> object. Zero or two is an error. Both messages are real (AWS provider 6.75.0):</p>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>The filter matches nothing (tag <code>Does Not Exist</code>).</p>
+    <div class="code"><pre><code>Error: no matching EC2 Instance found
+
+  with data.aws_instance.myawsinstance,
+  on main.tf line 15, in data "aws_instance" "myawsinstance":
+  15: data "aws_instance" "myawsinstance" {</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Fix:</b> check the region, the exact tag spelling and case, and whether the object is in a state the data source looks at (terminated instances are skipped).</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>The filter matches two instances. I applied the demo twice from two empty states, so two instances carried the tag <code>Terraform EC2</code>.</p>
+    <div class="code"><pre><code>aws_instance.ec2_example: Creation complete after 10s [id=i-e725fe8170a2335cb]
+data.aws_instance.myawsinstance: Reading...
+
+Error: multiple EC2 Instances matched; use additional constraints to reduce matches to a single EC2 Instance
+
+  with data.aws_instance.myawsinstance,
+  on main.tf line 23, in data "aws_instance" "myawsinstance":
+  23: data "aws_instance" "myawsinstance" {</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Fix:</b> add more filters (for example <code>instance-state-name = running</code>, a second tag, a VPC ID), or use the plural data source <code>aws_instances</code>, which returns a list (chapter 4). This is the production trap the article warns about when it says you filter because many instances may be running.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">In practice</div><h2>Data sources you will really use</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The newest Ubuntu image, availability zones, the default VPC and its subnets</li><li>Who am I and where am I: <code>aws_caller_identity</code> and <code>aws_region</code></li><li>IAM policies written in HCL with <code>aws_iam_policy_document</code></li><li>Reading another configuration's outputs with <code>terraform_remote_state</code></li><li>When data sources are read, and what that costs</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=13965">Rahul Wagh · 3:52:45 · any attribute</a></div>
+
+  <p>The video ends by saying you can fetch "the tag name, private IP, subnet and any other details". Here are the data sources that real projects use every day. All of them are read-only and safe to try.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf</span>Seven common data sources feeding one instance and four outputs. Checked with <code>terraform validate</code>.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+# Who am I, and where am I?
+data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
+
+# The newest Ubuntu 24.04 image published by Canonical
+data "aws_ami" "ubuntu" {
+  most_recent = true
+  owners      = ["099720109477"]
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+}
+
+# Zones that are up in this region
+data "aws_availability_zones" "available" {
+  state = "available"
+}
+
+# The default VPC and its subnets (made by AWS, not by us)
+data "aws_vpc" "default" {
+  default = true
+}
+
+data "aws_subnets" "default" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.default.id]
+  }
+}
+
+# An IAM policy written in HCL instead of a JSON string
+data "aws_iam_policy_document" "read_logs" {
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = ["arn:aws:s3:::my-log-bucket/*"]
+  }
+}
+
+resource "aws_instance" "web" {
+  ami           = data.aws_ami.ubuntu.id
+  instance_type = "t3.micro"
+  subnet_id     = data.aws_subnets.default.ids[0]
+
+  tags = {
+    Name = "web-${data.aws_region.current.region}"
+  }
+}
+
+output "account_id" {
+  value = data.aws_caller_identity.current.account_id
+}
+
+output "ami_id" {
+  value = data.aws_ami.ubuntu.id
+}
+
+output "zones" {
+  value = data.aws_availability_zones.available.names
+}
+
+output "policy_json" {
+  value = data.aws_iam_policy_document.read_logs.json
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_caller_identity.current</dt><dd>the account ID, user ID and ARN of the credentials Terraform is using; <code>{}</code> means "no arguments"</dd><dt>aws_region.current</dt><dd>the provider's region; in AWS provider 6.x read <code>.region</code> (the older <code>.name</code> is deprecated)</dd><dt>aws_ami "ubuntu"</dt><dd><code>most_recent = true</code> picks the newest image matching the filters</dd><dt>owners = ["099720109477"]</dt><dd>Canonical's account; without an owner filter anyone could publish a look-alike image</dd><dt>filter name / virtualization-type</dt><dd>the image name pattern (<code>*</code> = anything) and HVM images only</dd><dt>aws_availability_zones</dt><dd>the zones currently available in the region, as <code>.names</code></dd><dt>aws_vpc "default" { default = true }</dt><dd>the network AWS created for you in every region</dd><dt>aws_subnets</dt><dd>plural: a list of subnet IDs in that VPC (<code>.ids</code>)</dd><dt>aws_iam_policy_document</dt><dd>builds IAM policy JSON from HCL blocks; output as <code>.json</code></dd><dt>ami = data.aws_ami.ubuntu.id</dt><dd>a resource using a data source: no hard-coded AMI ID</dd><dt>data.aws_subnets.default.ids[0]</dt><dd>the first subnet of the default VPC</dd></dl>
+    <p class="result"><b>You see (shape):</b> <code>account_id = "123456789012"</code>, <code>ami_id = "ami-0…"</code> (changes as Canonical publishes new images), <code>zones = tolist([<wbr>"eu-central-1a", "eu-central-1b", "eu-central-1c"])</code> and <code>policy_json</code> containing <code>"Action": "s3:<wbr>GetObject"</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p><code>most_recent = true</code> means a new Ubuntu release changes the AMI ID, and a changed <code>ami</code> on an instance forces it to be <b>replaced</b>. For long-lived servers, either pin the AMI, or add <code>lifecycle { ignore_changes = [<wbr>ami] }</code> (chapter 12) and roll images deliberately.</p></div>
+
+  <h3><span class="dot"></span>Reading another configuration's outputs</h3>
+  <p>Big setups are split into several root configurations (network, database, apps), each with its own state. The <code>terraform_remote_state</code> data source reads the <b>root outputs</b> of another configuration's state:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf</span>Read the VPC ID published by a separate "network" configuration stored in S3.</p>
+    <div class="code"><pre><code>data "terraform_remote_state" "network" {
+  backend = "s3"
+
+  config = {
+    bucket = "my-terraform-state-bucket"
+    key    = "network/terraform.tfstate"
+    region = "eu-central-1"
+  }
+}
+
+output "vpc_id_from_network_stack" {
+  value = data.terraform_remote_state.network.outputs.vpc_id
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>backend = "s3"</dt><dd>where the other state lives (the <a href="state.html">state lesson</a> explains backends)</dd><dt>config = { bucket, key, region }</dt><dd>the same settings that configuration uses in its own backend block</dd><dt>.outputs.vpc_id</dt><dd>only <i>root outputs</i> of the other configuration are visible, never its resources</dd></dl>
+    <p class="result"><b>Trade-off:</b> the reader needs permission to read the whole state file, secrets included. Many teams prefer publishing values to SSM Parameter Store and reading them with <code>data "aws_ssm_parameter"</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>When are data sources read?</h3>
+  <ul>
+    <li><b>During every plan</b> (and apply), if all their arguments are known. That means every <code>terraform plan</code> makes API calls for each data source: many data sources = slower plans and possible API rate limits.</li>
+    <li><b>During apply</b>, if an argument depends on something not yet created, or the block has <code>depends_on</code> pointing at pending changes (chapter 2).</li>
+    <li>The results are stored in state, but they are re-read each run; a data source is not a cache.</li>
+  </ul>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Resource or data source?" A resource is something this configuration owns: it creates it, tracks it in state and destroys it. A data source is something it only reads; destroying the configuration never touches it. If two configurations both need a VPC, one owns it as a resource and the other reads it with a data source or remote state.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">A common question</div><h2>"Can Terraform create it only if it doesn't exist?"</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why Terraform has no "if not exists" switch</li><li>A real run of the anti-pattern: create, then destroy on the next plan</li><li>What you can do: plural data sources, a clean "exists?" flag, and <code>import</code> blocks</li><li>Terraform's simple rules that keep state predictable</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-check-if-resource-exist/">Read · jhooq · check if resource exists</a></div>
+
+  <p>People often want Terraform to check first: "if this bucket or project already exists, skip it; otherwise create it". The article explains why Terraform doesn't support this. A configuration has to mean the same thing every time it runs. If a resource were created "only when missing", then after the first apply it is no longer missing, so the next run would decide it should not be managed, and <code>terraform destroy</code> could not decide whether to delete it or keep it. The article calls that a <b>non-deterministic</b> state.</p>
+  <div class="story"><p>Imagine a rule for a shared fridge: "buy milk only if there is no milk". You buy milk. Tomorrow you read the rule again: there <i>is</i> milk, so the rule says "you should not have bought milk", and you throw yours away. The day after, there is no milk, so you buy it again. A rule that depends on its own result flips back and forth.</p></div>
+  <p>Here is that exact flip, on a real run. Do not use this pattern; it is shown so you recognise it.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf (anti-pattern)</span>Create the instance only when no instance with the tag exists.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+# ANTI-PATTERN: "create it only if it does not exist yet"
+data "aws_instances" "existing" {
+  filter {
+    name   = "tag:Name"
+    values = ["flip-demo"]
+  }
+}
+
+resource "aws_instance" "maybe" {
+  count         = length(data.aws_instances.existing.ids) == 0 ? 1 : 0
+  ami           = "ami-0767046d1677be5a0"
+  instance_type = "t3.micro"
+
+  tags = {
+    Name = "flip-demo"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>data "aws_instances"</dt><dd>plural: a list of matching IDs, possibly empty</dd><dt>count = ... == 0 ? 1 : 0</dt><dd>one copy if none found, zero copies otherwise</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>First apply, then the very next plan (LocalStack, Terraform 1.17.3).</p>
+    <div class="code"><pre><code>## apply 1
+Plan: 1 to add, 0 to change, 0 to destroy.
+aws_instance.maybe[0]: Creation complete after 10s [id=i-0bb404b8a0a12b425]
+Apply complete! Resources: 1 added, 0 changed, 0 destroyed.
+## plan 2
+  # aws_instance.maybe[0] will be destroyed
+  # (because index [0] is out of range for count)
+Plan: 0 to add, 0 to change, 1 to destroy.</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the instance Terraform just made now counts as "already exists", so the second run wants to delete it. Run three would create it again. Never let a resource's <code>count</code> depend on a lookup of that same resource.</p>
+  </div>
+
+  <h3><span class="dot"></span>What you can do instead</h3>
+  <p><b>1. Look it up and report.</b> The article's alternative is a data source plus a local value. Its snippet has a typo (a stray <code>)</code> inside <code>${...}</code>) and, as the article admits, an <code>aws_instance</code> data source <i>fails</i> when nothing matches. The plural data source gives a clean true/false instead:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf</span>A safe "does it exist?" flag that never fails.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.5"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+# Plural data source: returns a list, which may be empty. It never fails
+# just because nothing matched.
+data "aws_instances" "tagged" {
+  filter {
+    name   = "tag:Name"
+    values = ["Terraform EC2"]
+  }
+
+  instance_state_names = ["running", "stopped"]
+}
+
+locals {
+  instance_exists = length(data.aws_instances.tagged.ids) &gt; 0
+}
+
+output "instance_exists" {
+  value = local.instance_exists
+}
+
+output "matching_ids" {
+  value = data.aws_instances.tagged.ids
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_instances (plural)</dt><dd>returns <code>ids</code>, an empty list when nothing matches</dd><dt>instance_state_names</dt><dd>also count stopped instances, not only running ones</dd><dt>length(...) &gt; 0</dt><dd>true if at least one matched</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>Applied while two instances with the tag existed.</p>
+    <div class="code"><pre><code>Apply complete! Resources: 0 added, 0 changed, 0 destroyed.
+
+Outputs:
+
+instance_exists = true
+matching_ids = tolist([
+  "i-4ff39ed3d3037589b",
+  "i-e725fe8170a2335cb",
+])</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Use it for:</b> decisions about <i>other</i> things (a warning output, a <code>check</code> block, choosing which ID to pass to a module), never for the <code>count</code> of the looked-up resource itself. For logic no data source covers, the <code>external</code> data source can run a script that returns JSON, but it is a last resort.</p>
+  </div>
+  <p><b>2. Adopt it.</b> If the object exists and Terraform should manage it from now on, <b>import</b> it. Since Terraform 1.5 you write an <code>import</code> block and the next plan adopts it into state:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf</span>Bring a hand-made instance under Terraform's control.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.5"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+# Adopt an instance someone created by hand in the console.
+import {
+  to = aws_instance.legacy
+  id = "i-0eda1c6a59790eb7d"
+}
+
+resource "aws_instance" "legacy" {
+  ami           = "ami-0767046d1677be5a0"
+  instance_type = "t2.micro"
+
+  tags = {
+    Name = "Terraform EC2"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>import { to, id }</dt><dd>"the real object with this ID belongs to this address"</dd><dt>resource "aws_instance" "legacy"</dt><dd>describe it as it is; the plan shows any differences</dd></dl>
+    <p class="result"><b>You see:</b> <code>aws_instance.<wbr>legacy: Preparing import.<wbr>.<wbr>. [<wbr>id=<wbr>i-0eda1c6a59790eb7d]</code> and <code>Plan: 1 to import, 0 to add, 0 to change, 0 to destroy.</code> Running <code>terraform plan -generate-config-out=<wbr>generated.<wbr>tf</code> can even write the resource block for you. The debugging lesson covers import in detail.</p>
+  </div>
+  <p><b>3. Follow Terraform's simple rules</b>, as the article lists them: if a resource is in your code, Terraform makes sure it exists; if you remove it from your code, Terraform deletes what it created; <code>terraform destroy</code> removes everything it manages; and the state is always one definite answer.</p>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Workspaces</div><h2>Workspaces: one folder of code, several separate states</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The idea, compared with git branches</li><li>The <code>default</code> workspace and the star that marks the active one</li><li>The four everyday commands: <code>new</code>, <code>list</code>, <code>show</code>, <code>select</code></li><li>The <code>terraform.workspace</code> value</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=13998">Rahul Wagh · 3:53:18</a><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=14438">Rahul Wagh · 4:00:38 · commands</a><a class="watch" href="https://jhooq.com/terraform-workspaces/">Read · jhooq · workspaces</a></div>
+
+  <p>Normally one folder of Terraform code has one <b>state</b>: one record of what it built. A <b>workspace</b> is a named, separate state for the same code. Switch workspace, and the same <code>main.tf</code> manages a completely different set of real objects. The article sums up the benefit: <b>more than one state for a single configuration</b>.</p>
+  <p>The video compares it with <b>git</b> or SVN branches: a developer works on a development branch and merges into master when done. In the same way you can try your infrastructure in a <code>dev</code> or <code>test</code> workspace before running it in production. (The comparison is about isolation. Unlike branches, workspaces never merge; each one is just its own state.)</p>
+  <div class="story"><p>Think of one recipe card and three kitchens. The card (your <code>.tf</code> files) is the same, but each kitchen keeps its own notebook of what it has cooked (its state). Cooking in the "dev" kitchen never touches the pans in the "test" kitchen. Which kitchen you are standing in is the active workspace.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 320" role="img" aria-label="One folder with main.tf, dev.tfvars and test.tfvars. Three workspaces, default, dev and test, each point to their own state file: terraform.tfstate, terraform.tfstate.d/dev/terraform.tfstate and terraform.tfstate.d/test/terraform.tfstate. Each state tracks its own EC2 instance tagged dev-instance or test-instance.">
+      <defs><marker id="dw-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="110" width="170" height="100" rx="12" class="d-soft"/>
+      <text x="105" y="136" text-anchor="middle" class="d-tb">one folder</text>
+      <text x="105" y="158" text-anchor="middle" class="d-tm">main.tf</text>
+      <text x="105" y="176" text-anchor="middle" class="d-tm">dev.tfvars</text>
+      <text x="105" y="194" text-anchor="middle" class="d-tm">test.tfvars</text>
+      <line x1="190" y1="140" x2="236" y2="62" class="d-line" marker-end="url(#dw-ar2)"/>
+      <line x1="190" y1="160" x2="236" y2="160" class="d-line" marker-end="url(#dw-ar2)"/>
+      <line x1="190" y1="180" x2="236" y2="258" class="d-line" marker-end="url(#dw-ar2)"/>
+      <rect x="240" y="36" width="250" height="52" rx="10" class="d-box"/>
+      <text x="252" y="58" class="d-tb">default</text>
+      <text x="252" y="78" class="d-tm">terraform.tfstate</text>
+      <rect x="240" y="134" width="250" height="52" rx="10" class="d-soft"/>
+      <text x="252" y="156" class="d-tb">dev  (* active)</text>
+      <text x="252" y="176" class="d-tm">terraform.tfstate.d/dev/…</text>
+      <rect x="240" y="232" width="250" height="52" rx="10" class="d-box"/>
+      <text x="252" y="254" class="d-tb">test</text>
+      <text x="252" y="274" class="d-tm">terraform.tfstate.d/test/…</text>
+      <line x1="490" y1="160" x2="536" y2="160" class="d-line" marker-end="url(#dw-ar2)"/>
+      <line x1="490" y1="258" x2="536" y2="258" class="d-line" marker-end="url(#dw-ar2)"/>
+      <rect x="540" y="134" width="140" height="52" rx="10" class="d-box"/>
+      <text x="610" y="156" text-anchor="middle" class="d-t">EC2</text>
+      <text x="610" y="176" text-anchor="middle" class="d-tm">dev-instance</text>
+      <rect x="540" y="232" width="140" height="52" rx="10" class="d-box"/>
+      <text x="610" y="254" text-anchor="middle" class="d-t">EC2</text>
+      <text x="610" y="274" text-anchor="middle" class="d-tm">test-instance</text>
+      <text x="540" y="62" class="d-ts">nothing yet</text>
+      <text x="20" y="30" class="d-ts">terraform.workspace = name of the active workspace</text>
+    </svg>
+    <figcaption>Same code, separate states. With the local backend the default workspace uses <code>terraform.tfstate</code> and every other workspace gets its own file under <code>terraform.tfstate.d/</code>. A plan or apply only ever looks at the active workspace's state.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The commands</h3>
+  <p>Every workspace command starts with <code>terraform workspace</code>, then a verb. Output below is real (Terraform 1.17.3), in the order the video runs them.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands and output</span>List, create two workspaces, show the active one, switch.</p>
+    <div class="code"><pre><code>$ terraform workspace list
+* default
+
+$ terraform workspace new dev
+Created and switched to workspace "dev"!
+
+You're now on a new, empty workspace. Workspaces isolate their state,
+so if you run "terraform plan" Terraform will not see any existing state
+for this configuration.
+
+$ terraform workspace new test
+Created and switched to workspace "test"!
+...
+
+$ terraform workspace list
+  default
+  dev
+* test
+
+$ terraform workspace show
+test
+
+$ terraform workspace select dev
+Switched to workspace "dev".</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>workspace list</dt><dd>all workspaces; the <b>star</b> marks the active one. A fresh project has only <code>default</code>, which always exists and is active until you switch</dd><dt>workspace new dev</dt><dd>three words: <code>terraform</code>, <code>workspace</code>, <code>new</code>, then a name you choose; creates it <i>and switches to it</i></dd><dt>workspace show</dt><dd>prints only the active workspace's name (the article's intro mistakenly says <code>show</code> lists them; <code>list</code> does)</dd><dt>workspace select dev</dt><dd>switch to an existing workspace. Since Terraform 1.4, <code>select -or-create dev</code> creates it if missing (handy in CI)</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>The terraform.workspace value</h3>
+  <p>Inside your code, <code>terraform.workspace</code> is a string holding the active workspace's name: <code>"dev"</code>, <code>"test"</code> or <code>"default"</code>. Use it to name or tag resources per environment, so the dev and test copies never get confused. The article writes it as <code>"${<wbr>terraform.<wbr>workspace}-instance"</code>, which gives <code>dev-instance</code> in dev.</p>
+  <div class="note tip"><span class="k">Tip</span><p>Many prompts and CI logs print the workspace so you always know where you are. Before any <code>apply</code> or <code>destroy</code> in a multi-workspace project, run <code>terraform workspace show</code>. Applying test changes to the wrong workspace is the classic workspace accident.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Demo</div><h2>The workspace demo: a dev instance and a test instance</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>One <code>main.tf</code> with a <code>locals</code> block that uses <code>terraform.workspace</code></li><li>One <code>.tfvars</code> file per workspace for the instance size</li><li>Apply in dev, then in test; check the tags in the console</li><li>Destroy in test leaves dev running; then destroy dev</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=14202">Rahul Wagh · 3:56:42</a><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=14779">Rahul Wagh · 4:06:19 · apply in dev</a><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=15152">Rahul Wagh · 4:12:32 · destroy</a></div>
+
+  <p>The video's goal: from <b>one</b> Terraform file, create an EC2 instance in a <code>dev</code> workspace tagged <b>dev-instance</b>, and another in a <code>test</code> workspace tagged <b>test-instance</b>, without writing a second file.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf</span>The provider, a variable for the size, a local for the tag, and the instance.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+variable "instance_type" {
+  type        = string
+  description = "EC2 size for this environment"
+}
+
+locals {
+  instance_name = "${terraform.workspace}-instance"
+}
+
+resource "aws_instance" "ec2_example" {
+  ami           = "ami-0767046d1677be5a0"
+  instance_type = var.instance_type
+
+  tags = {
+    Name = local.instance_name
+  }
+}
+
+output "instance_name" {
+  value = local.instance_name
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>provider "aws"</dt><dd>the video lists region, access key and secret key; keep keys out of the file</dd><dt>variable "instance_type"</dt><dd>no default: each workspace's <code>.tfvars</code> file sets it</dd><dt>locals { instance_name = ... }</dt><dd>a local value is like a variable private to this configuration. You could hard-code a string here; instead it joins the workspace name and <code>-instance</code></dd><dt>"${terraform.workspace}-instance"</dt><dd>in dev this becomes <code>dev-instance</code>, in test <code>test-instance</code></dd><dt>ami</dt><dd>the Ubuntu image from the video's region; replace with a current one for yours</dd><dt>tags = { Name = local.instance_name }</dt><dd>the tag that tells the two machines apart in the console</dd><dt>output "instance_name"</dt><dd>prints the tag after apply (my addition, to prove which workspace ran)</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Files · dev.tfvars and test.tfvars</span>One value file per workspace.</p>
+    <div class="code"><pre><code># ---- dev.tfvars ----
+instance_type = "t3.nano"
+
+# ---- test.tfvars ----
+instance_type = "t3.micro"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>t3.nano</dt><dd>a very small machine, fine for dev and testing (the video used <code>t2.nano</code>); choose bigger for production</dd><dt>t3.micro</dt><dd>a slightly larger size for test, to show the two files can differ</dd></dl>
+  </div>
+  <div class="note careful"><span class="k">Cost warning</span><p>Each workspace creates one real instance. <code>t3.nano</code> is not in the free tier (a fraction of a cent per hour, but not zero). Destroy both workspaces at the end, as below. To practise for free, point the provider at LocalStack as in the <a href="lab-terraform.html">Terraform lab</a>.</p></div>
+
+  <ol class="steps">
+    <li><b>Initialise</b> once: <code>terraform init</code>.</li>
+    <li><b>Create the workspaces</b> (chapter 5): <code>terraform workspace new dev</code>, <code>terraform workspace new test</code>.</li>
+    <li><b>Switch to dev</b>: <code>terraform workspace select dev</code>.</li>
+    <li><b>Plan and apply with dev's values</b>: <code>terraform plan -var-file=<wbr>dev.<wbr>tfvars</code>, then <code>terraform apply -var-file=<wbr>dev.<wbr>tfvars</code> and type <code>yes</code>.</li>
+    <li><b>Check</b>: EC2 → Instances shows <b>dev-instance</b> running; its <b>Tags</b> tab says <code>Name = dev-instance</code>.</li>
+    <li><b>Switch to test and repeat</b> with <code>test.tfvars</code>. After a refresh the console shows both <b>dev-instance</b> and <b>test-instance</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>Steps 3–6 (LocalStack, Terraform 1.17.3).</p>
+    <div class="code"><pre><code>$ terraform workspace select dev
+Switched to workspace "dev".
+$ terraform plan -var-file=dev.tfvars
+      + instance_type                        = "t3.nano"
+          + "Name" = "dev-instance"
+Plan: 1 to add, 0 to change, 0 to destroy.
+$ terraform apply -var-file=dev.tfvars
+...
+Outputs:
+
+instance_name = "dev-instance"
+
+$ terraform workspace select test
+Switched to workspace "test".
+$ terraform apply -var-file=test.tfvars
+...
+Outputs:
+
+instance_name = "test-instance"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-var-file=dev.tfvars</dt><dd>load variable values from that file (the <a href="variables-tfvars.html">variables lesson</a> covers tfvars)</dd><dt>Plan: 1 to add in test</dt><dd>the test workspace's state is empty, so it does not "see" dev's instance; it plans its own</dd></dl>
+  </div>
+  <p>Both machines came from the same file, and the two workspaces do not interfere with each other.</p>
+
+  <h3><span class="dot"></span>Destroying works per workspace too</h3>
+  <p><code>terraform destroy</code> only removes what the <b>active</b> workspace's state tracks. The video checks the active workspace first, destroys test, and shows that dev keeps running.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Destroy test, then switch and destroy dev.</p>
+    <div class="code"><pre><code>terraform workspace show                    # test
+terraform destroy -var-file=test.tfvars     # type yes; only test-instance goes
+terraform workspace select dev
+terraform destroy -var-file=dev.tfvars      # type yes; now dev-instance goes</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>workspace show</dt><dd>confirm where you are before a destroy</dd><dt>destroy -var-file=...</dt><dd>destroy still needs values for required variables, so pass the same file you applied with</dd></dl>
+    <p class="result"><b>You see:</b> <code>Destroy complete! Resources: 1 destroyed.</code> each time. In the console, test-instance turns <b>Terminated</b> while dev-instance stays <b>Running</b>; after the second destroy both are terminated.</p>
+  </div>
+  <div class="note tip"><span class="k">The video's advice</span><p>Use workspaces for your test, development or staging copies, but keep it to two or three. Dozens of workspaces become hard to track.</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Workspaces in production</div><h2>Where workspace state lives, deleting workspaces, and when not to use them</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>terraform.tfstate.d/</code> and <code>.terraform/environment</code></li><li>Workspaces with an S3 backend</li><li>The rules for <code>workspace delete</code>, with real messages</li><li>When workspaces fit, and when separate folders are better</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-workspaces/">Read · jhooq · tfstate.d and when to use</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Commands and output</span>Where the states from chapter 6 ended up, and how Terraform remembers the active workspace.</p>
+    <div class="code"><pre><code>$ find . -name "terraform.tfstate*" | sort
+./terraform.tfstate.d
+./terraform.tfstate.d/dev/terraform.tfstate
+./terraform.tfstate.d/test/terraform.tfstate
+
+$ cat .terraform/environment
+test</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terraform.tfstate.d/&lt;name&gt;/</dt><dd>one state file per non-default workspace (local backend)</dd><dt>terraform.tfstate</dt><dd>the <code>default</code> workspace's state; absent here because nothing was applied in default</dd><dt>.terraform/environment</dt><dd>a one-line file holding the active workspace's name; delete <code>.terraform/</code> and you are back in default</dd></dl>
+  </div>
+  <p>With a remote backend the idea is the same. The S3 backend stores the default workspace at your <code>key</code>, and other workspaces at <code>env:/&lt;workspace&gt;/&lt;key&gt;</code> (the <code>env:</code> prefix can be changed with <code>workspace_key_prefix</code>). The <a href="state.html">state lesson</a> shows backends.</p>
+
+  <h3><span class="dot"></span>Deleting workspaces</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>The three rules, as Terraform 1.17.3 states them.</p>
+    <div class="code"><pre><code>$ terraform workspace delete default
+Cannot delete the default workspace
+
+$ terraform workspace delete test        # while test is active
+Workspace "test" is your active workspace.
+
+You cannot delete the currently active workspace. Please switch
+to another workspace and try again.
+
+$ terraform workspace delete dev         # dev still tracks resources
+Error: Workspace is not empty
+
+Workspace "dev" is currently tracking the following resource instances:
+  - terraform_data.x
+
+$ terraform workspace delete -force dev
+Deleted workspace "dev"!
+WARNING: "dev" was non-empty.
+The resources managed by the deleted workspace may still exist,
+but are no longer manageable by Terraform since the state has
+been deleted.</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Rules:</b> you can never delete <code>default</code>; you cannot delete the active workspace; and you should <code>destroy</code> a workspace's resources before deleting it. <code>-force</code> deletes the state anyway and leaves the real objects running, unmanaged and still costing money.</p>
+  </div>
+
+  <h3><span class="dot"></span>When to use workspaces, and when not</h3>
+  <p>The article's guidance, with the reasons behind it:</p>
+  <ul>
+    <li><b>Use them</b> when you need a parallel, distinct copy of the same infrastructure to test and verify (dev, test, staging) before production.</li>
+    <li><b>Use them like feature branches</b>: treat <code>default</code> as main, and short-lived workspaces as places to try a change.</li>
+    <li><b>Don't use them to split up infrastructure.</b> Workspaces copy the <i>same</i> code; they don't divide a system into parts. For separate components (network, database, apps) use separate configurations with their own backends.</li>
+    <li><b>Don't use them when each environment needs different credentials</b> or accounts. All workspaces share one backend and one provider setup, so anyone who can reach dev's state can reach prod's.</li>
+  </ul>
+  <div class="compare">
+    <div style="--hue:var(--c6)"><h4>Workspaces</h4><p>One folder, one backend, many states. Quick to create. Same code and same providers everywhere; differences only through <code>terraform.workspace</code> and tfvars.</p><p>Good for: short-lived copies, feature testing, identical dev/test.</p></div>
+    <div style="--hue:var(--c11)"><h4>Separate folders per environment</h4><p><code>envs/dev</code>, <code>envs/prod</code>, each calling shared modules, each with its own backend, credentials and versions.</p><p>Good for: production isolation, different accounts, reviewing prod changes separately. Tools like Terragrunt (see <a href="terragrunt-onprem.html">Terragrunt</a>) reduce the repetition.</p></div>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Would you use workspaces for dev and prod?" A good answer: workspaces isolate <i>state</i> but not credentials, backends or code versions, and it is easy to apply in the wrong one. For prod most teams use separate root configurations (or accounts) that call the same modules; workspaces suit temporary or identical non-prod copies. HCP Terraform's "workspaces" are a different, bigger concept (each has its own variables, permissions and runs).</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Meta-arguments</div><h2>Meta-arguments, and the depends_on demo</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The five meta-arguments every resource accepts</li><li>The video's S3 bucket + EC2 instance with <code>depends_on</code></li><li>Resource name versus bucket name</li><li>The "bucket name taken" error, the creation order, and the cycle error</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=16090">Rahul Wagh · 4:28:10</a><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=16237">Rahul Wagh · 4:30:37 · demo</a><a class="watch" href="https://jhooq.com/terraform-resource-meta-argument/">Read · jhooq · meta-arguments</a></div>
+
+  <p>Most arguments in a resource block belong to that resource type: <code>ami</code> means something to <code>aws_instance</code> and nothing to <code>aws_s3_bucket</code>. <b>Meta-arguments</b> are different. They are understood by Terraform itself, so they work on <i>every</i> resource type:</p>
+  <div class="tbl"><table>
+    <tr><th>Meta-argument</th><th>What it does</th><th>Chapter</th></tr>
+    <tr><td><code>depends_on</code></td><td>Forces an order: create this only after those</td><td>8, 9</td></tr>
+    <tr><td><code>count</code></td><td>Makes N copies, numbered 0, 1, 2…</td><td>10</td></tr>
+    <tr><td><code>for_each</code></td><td>Makes one copy per item of a map or set, named by key</td><td>10</td></tr>
+    <tr><td><code>provider</code></td><td>Uses a non-default provider configuration, e.g. another region</td><td>11</td></tr>
+    <tr><td><code>lifecycle</code></td><td>Changes how create, update and destroy happen</td><td>12</td></tr>
+  </table></div>
+  <p>Module blocks accept <code>depends_on</code>, <code>count</code>, <code>for_each</code> and <code>providers</code> too (see <a href="modules.html">Modules</a>).</p>
+
+  <h3><span class="dot"></span>Why depends_on</h3>
+  <p>The video's opening: with Terraform you can create many resources (S3 buckets, EC2 instances, Kubernetes clusters on AWS; compute instances and cloud storage on Google Cloud). Sometimes one must exist before another. Say you want the <b>S3 bucket</b> created first and the <b>EC2 instance</b> only after the bucket succeeds. You write the bucket, then the instance, and in the instance you add <code>depends_on</code> with a reference to the bucket. Now Terraform knows the sequence.</p>
+  <div class="story"><p>Building a house: the electrician can't start until the walls are up, even though the wiring plan doesn't mention the walls. <code>depends_on</code> is the foreman's note on the electrician's job sheet: "after walls".</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf</span>The video's demo: an S3 bucket, then an EC2 instance that waits for it.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region                   = "eu-central-1"
+  shared_credentials_files = ["~/.aws/credentials"]
+}
+
+resource "aws_s3_bucket" "my_test_bucket" {
+  bucket = "test-bucket-2-for-import-a7k3"
+
+  tags = {
+    Name        = "My bucket"
+    Environment = "Dev"
+  }
+}
+
+resource "aws_instance" "ec2_example" {
+  ami           = "ami-0767046d1677be5a0"
+  instance_type = "t3.micro"
+
+  tags = {
+    Name = "Terraform EC2"
+  }
+
+  depends_on = [aws_s3_bucket.my_test_bucket]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>region = "eu-central-1"</dt><dd>the video deploys to EU Central (Frankfurt)</dd><dt>shared_credentials_files</dt><dd>read keys from the AWS credentials file, as the video does, instead of writing them in the code ("hard-code only for learning, never in production")</dd><dt>aws_s3_bucket "my_test_bucket"</dt><dd><code>my_test_bucket</code> is the <b>resource name</b>: Terraform's label, used in references such as <code>depends_on</code></dd><dt>bucket = "test-bucket-2-for-import-a7k3"</dt><dd>the <b>bucket name</b>: the real name the bucket gets in AWS. Don't confuse the two</dd><dt>tags</dt><dd>a few labels on the bucket</dd><dt>aws_instance "ec2_example"</dt><dd>machine image, <code>t3.micro</code> (the video: <code>t2.micro</code>), tag <code>Terraform EC2</code></dd><dt>depends_on = [aws_s3_bucket.my_test_bucket]</dt><dd>resource <b>type</b>, a dot, then resource <b>name</b>. It is a list: square brackets, commas between several items</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>The first apply in the video failed: S3 bucket names are global across all AWS accounts, and the name was already taken. On real AWS the error looks like this.</p>
+    <div class="code"><pre><code>Error: creating S3 Bucket (test-bucket-1-for-import): operation error S3: CreateBucket,
+https response error StatusCode: 409, RequestID: ..., api error BucketAlreadyExists:
+The requested bucket name is not available. The bucket namespace is shared by all
+users of the system. Please select a different name and try again.</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Fix:</b> pick another name (the video changed <code>1</code> to <code>2</code>). Add a random suffix, or use <code>bucket_prefix</code> and let AWS add one. If the name is taken by <i>your</i> account in another configuration, you get <code>BucketAlreadyOwnedByYou</code> instead.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span><code>init</code>, <code>plan</code>, <code>apply</code>, the graph, and <code>destroy</code> (LocalStack, Terraform 1.17.3).</p>
+    <div class="code"><pre><code>$ terraform plan
+Plan: 2 to add, 0 to change, 0 to destroy.
+
+$ terraform apply -auto-approve
+aws_s3_bucket.my_test_bucket: Creating...
+aws_s3_bucket.my_test_bucket: Creation complete after 0s [id=test-bucket-2-for-import-a7k3]
+aws_instance.ec2_example: Creating...
+aws_instance.ec2_example: Creation complete after 10s [id=i-150028d3955096787]
+Apply complete! Resources: 2 added, 0 changed, 0 destroyed.
+
+$ terraform graph | grep -- '-&gt;'
+  "aws_instance.ec2_example" -&gt; "aws_s3_bucket.my_test_bucket";
+
+$ terraform destroy -auto-approve
+aws_instance.ec2_example: Destroying... [id=i-150028d3955096787]
+aws_instance.ec2_example: Destruction complete after 10s
+aws_s3_bucket.my_test_bucket: Destroying... [id=test-bucket-2-for-import-a7k3]
+aws_s3_bucket.my_test_bucket: Destruction complete after 0s
+Destroy complete! Resources: 2 destroyed.</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>bucket first, instance second</dt><dd>the order the video points out in its apply output</dd><dt>the graph arrow</dt><dd>"the instance depends on the bucket"</dd><dt>destroy order</dt><dd>reversed: the instance goes first, the bucket last</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>No cycles</h3>
+  <p>The video's warning: keep dependencies linear, top to bottom. If the bucket depends on the instance <i>and</i> the instance depends on the bucket, nothing can go first. Terraform refuses:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>Two resources that depend on each other (<code>terraform validate</code>, 1.17.3).</p>
+    <div class="code"><pre><code>Error: Cycle:
+  terraform_data.bucket
+  terraform_data.server</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Fix:</b> remove one direction. Cycles also appear through references (A uses B's ID, B uses A's ID); then split one resource into two, e.g. a security group and a separate <code>aws_vpc_security_group_ingress_rule</code> that references both.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Ordering</div><h2>depends_on in depth: implicit, explicit, and when you truly need it</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Implicit dependencies (references) versus explicit ones (<code>depends_on</code>)</li><li>Several resources, and whole modules, in one <code>depends_on</code></li><li>Five things to keep in mind, with one correction to the article</li><li>Why it is a last resort, and a real example where you need it</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-depends-on/">Read · jhooq · depends_on</a><a class="watch" href="https://youtu.be/OHzZ7KuioMA?t=16393">Rahul Wagh · 4:33:13 · it is a list</a></div>
+
+  <p>Terraform already orders most things for you. Whenever one block <b>refers</b> to another (<code>vpc_id = aws_vpc.<wbr>main.<wbr>id</code>), that reference is an <b>implicit dependency</b>: the VPC must exist before its ID can be used. <code>depends_on</code> adds an <b>explicit dependency</b> for the rare case where one thing needs another but never reads any of its values. The S3 + EC2 demo is such a case only in spirit: nothing in the instance block mentions the bucket.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 320" role="img" aria-label="Dependency graph: aws_instance.app has an implicit edge to aws_iam_instance_profile.app, which has an implicit edge to aws_iam_role.app, and an explicit depends_on edge to aws_iam_role_policy.read_bucket, which references the role. Create order runs from the role to the instance; destroy order is the reverse.">
+      <defs><marker id="dw-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="120" width="160" height="50" rx="10" class="d-soft"/>
+      <text x="100" y="142" text-anchor="middle" class="d-tb">aws_iam_role</text>
+      <text x="100" y="160" text-anchor="middle" class="d-tm">.app</text>
+      <rect x="250" y="40" width="200" height="50" rx="10" class="d-box"/>
+      <text x="350" y="62" text-anchor="middle" class="d-tb">aws_iam_role_policy</text>
+      <text x="350" y="80" text-anchor="middle" class="d-tm">.read_bucket</text>
+      <rect x="250" y="200" width="200" height="50" rx="10" class="d-box"/>
+      <text x="350" y="222" text-anchor="middle" class="d-tb">aws_iam_instance_profile</text>
+      <text x="350" y="240" text-anchor="middle" class="d-tm">.app</text>
+      <rect x="520" y="120" width="160" height="50" rx="10" class="d-soft"/>
+      <text x="600" y="142" text-anchor="middle" class="d-tb">aws_instance</text>
+      <text x="600" y="160" text-anchor="middle" class="d-tm">.app</text>
+      <line x1="250" y1="70" x2="184" y2="132" class="d-line" marker-end="url(#dw-ar3)"/>
+      <text x="104" y="104" class="d-ts">role = …id</text>
+      <line x1="250" y1="222" x2="184" y2="160" class="d-line" marker-end="url(#dw-ar3)"/>
+      <text x="96" y="196" class="d-ts">role = …name</text>
+      <line x1="520" y1="160" x2="454" y2="222" class="d-line" marker-end="url(#dw-ar3)"/>
+      <text x="494" y="212" class="d-ts">implicit</text>
+      <line x1="520" y1="132" x2="454" y2="70" class="d-hue d-dash" marker-end="url(#dw-ar3)"/>
+      <text x="476" y="88" class="d-th">depends_on</text>
+      <text x="20" y="284" class="d-ts">Create: role → policy and profile (in parallel) → instance.   Destroy: the exact reverse.</text>
+      <text x="20" y="304" class="d-ts">Arrows point from a resource to what it needs. Solid = reference; dashed = depends_on (no data is read).</text>
+    </svg>
+    <figcaption>Most edges come from references. The one dashed edge is a hidden dependency: the instance's boot script needs the policy to be attached, but nothing in the instance block mentions the policy, so only <code>depends_on</code> can express it. Terraform destroys in the reverse order of creation.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Several resources and modules</h3>
+  <p>The article shows two forms. Several resources go in one list, in square brackets with commas: <code>depends_on = [<wbr>aws_s3_bucket.<wbr>example_bucket, aws_db_instance.<wbr>example_db]</code> (its example makes an S3 bucket, an RDS database and an EC2 instance that waits for both). The order inside the list doesn't matter; Terraform works it out. A whole module goes in the same way: <code>depends_on = [<wbr>module.<wbr>s3_bucket]</code> waits for <i>everything</i> in that module call. The complete file further down uses both forms in one list.</p>
+  <p>The article writes the module form as <code>module.<wbr>s3_bucket.<wbr>s3_bucket_resource</code>, saying you name the module and then the resource inside it. I tested it: Terraform 1.17.3 accepts it, even when no output of that name exists, because in <code>depends_on</code> it simply treats any <code>module.NAME.…</code> reference as the whole module. You cannot depend on a single resource inside a module. Write <code>[module.s3_bucket]</code> so the code says what it does.</p>
+
+  <h3><span class="dot"></span>A real hidden dependency</h3>
+  <p>Here is a case where you genuinely need <code>depends_on</code>. The instance's boot script downloads a file from the bucket using the instance's IAM role. The role's permissions come from <code>aws_iam_role_policy.<wbr>read_bucket</code>. Nothing in the <code>aws_instance</code> block refers to that policy, so without <code>depends_on</code> Terraform may start the instance before the policy exists, and the download fails at boot.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Files · main.tf and modules/s3-bucket/main.tf</span>An instance that must wait for a policy it never references. Checked with <code>terraform validate</code>.</p>
+    <div class="code"><pre><code># ---- modules/s3-bucket/main.tf ----
+variable "bucket_name" {
+  type = string
+}
+
+resource "aws_s3_bucket" "this" {
+  bucket = var.bucket_name
+}
+
+output "bucket_arn" {
+  value = aws_s3_bucket.this.arn
+}
+
+# ---- main.tf ----
+terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+module "s3_bucket" {
+  source      = "./modules/s3-bucket"
+  bucket_name = "example-bucket-q8w2"
+}
+
+data "aws_iam_policy_document" "assume_ec2" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["ec2.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "app" {
+  name               = "app-role"
+  assume_role_policy = data.aws_iam_policy_document.assume_ec2.json
+}
+
+data "aws_iam_policy_document" "read_bucket" {
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = ["${module.s3_bucket.bucket_arn}/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "read_bucket" {
+  name   = "read-bucket"
+  role   = aws_iam_role.app.id
+  policy = data.aws_iam_policy_document.read_bucket.json
+}
+
+resource "aws_iam_instance_profile" "app" {
+  name = "app-profile"
+  role = aws_iam_role.app.name
+}
+
+resource "aws_instance" "app" {
+  ami                  = "ami-0767046d1677be5a0"
+  instance_type        = "t3.micro"
+  iam_instance_profile = aws_iam_instance_profile.app.name
+
+  # The boot script reads from the bucket. Nothing in this block mentions the
+  # policy, so Terraform cannot see that the policy must exist first.
+  user_data = &lt;&lt;-EOT
+    #!/bin/bash
+    aws s3 cp s3://example-bucket-q8w2/app.conf /etc/app.conf
+  EOT
+
+  depends_on = [
+    aws_iam_role_policy.read_bucket,
+    module.s3_bucket,
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>module "s3_bucket"</dt><dd>a tiny module that makes the bucket and outputs its ARN</dd><dt>assume_ec2 policy document</dt><dd>lets EC2 instances use (assume) the role</dd><dt>read_bucket policy document</dt><dd>allows <code>s3:GetObject</code> on objects in the bucket; references the module's output, so the policy waits for the bucket automatically</dd><dt>aws_iam_role_policy</dt><dd>attaches those permissions to the role</dd><dt>aws_iam_instance_profile</dt><dd>the wrapper EC2 needs to carry a role</dd><dt>user_data</dt><dd>runs <code>aws s3 cp</code> at boot: needs the permissions to be in place</dd><dt>depends_on = [aws_iam_role_policy.read_bucket, module.s3_bucket]</dt><dd>the two hidden needs: the policy and the bucket itself</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Five things to keep in mind</h3>
+  <ol class="steps">
+    <li><b>Order inside the list doesn't matter.</b> Terraform computes the full order from the graph.</li>
+    <li><b>Destroy order is the reverse.</b> The article says <code>depends_on</code> does not affect destruction. That is not what Terraform does: dependencies are honoured in reverse during destroy. The real output in chapter 8 shows it: the instance (which depends on the bucket) was destroyed first, the bucket last.</li>
+    <li><b>No circular dependencies.</b> They fail with <code>Error: Cycle</code>.</li>
+    <li><b>Mind dependencies between resources and modules.</b> A module in <code>depends_on</code> makes everything in it a dependency, which can delay reads and cause extra changes.</li>
+    <li><b>Test the order.</b> Run <code>terraform plan</code> and <code>terraform graph</code> after changing dependencies.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Why it's a last resort</h3>
+  <ul>
+    <li><b>It hides intent.</b> A reference says <i>why</i> one thing needs another (it uses its ID); <code>depends_on</code> just says "after", and readers must guess.</li>
+    <li><b>It makes plans vaguer.</b> Anything depending on a resource with pending changes is planned more cautiously; data sources with <code>depends_on</code> are read only during apply, so values show as <code>(known after apply)</code> (chapter 2).</li>
+    <li><b>A wrong dependency causes wrong behaviour</b>, such as resources waiting needlessly or being updated when they need not be.</li>
+  </ul>
+  <p>The article suggests four alternatives. Honestly rated:</p>
+  <div class="tbl"><table>
+    <tr><th>Alternative from the article</th><th>Does it replace depends_on?</th></tr>
+    <tr><td><b>Data sources</b>: look up an existing object and reference it</td><td>Yes, when the object is managed elsewhere. (The article's snippet reads <code>aws_s3_bucket.<wbr>example_bucket.<wbr>id</code> after declaring <code>data "aws_s3_bucket"</code>; it should be <code>data.<wbr>aws_s3_bucket.<wbr>example_bucket.<wbr>id</code>.)</td></tr>
+    <tr><td><b>References</b> in general (the real alternative)</td><td>Yes. Pass the actual attribute you rely on (<code>bucket = aws_s3_bucket.<wbr>x.<wbr>id</code>) and the order follows.</td></tr>
+    <tr><td><b>count</b></td><td>No. <code>count</code> makes copies; it does not order resources.</td></tr>
+    <tr><td><b>Provisioners</b> (<code>file</code> + <code>remote-exec</code>)</td><td>Only for steps on <i>one</i> machine; provisioners are themselves a last resort (see the <a href="provisioners-userdata-templates.html">provisioners lesson</a>).</td></tr>
+    <tr><td><b>Modules</b></td><td>They group things; ordering between modules still comes from references (see <a href="modules.html">Modules</a>).</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">HCL</span>The data-source alternative from the article, corrected.</p>
+    <div class="code"><pre><code>data "aws_s3_bucket" "example_bucket" {
+  bucket = "example-bucket"
+}
+
+resource "aws_s3_bucket_acl" "example" {
+  bucket = data.aws_s3_bucket.example_bucket.id
+  acl    = "private"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>data "aws_s3_bucket"</dt><dd>read a bucket that already exists</dd><dt>data.aws_s3_bucket.example_bucket.id</dt><dd>the reference both orders the work and passes the real value</dd><dt>aws_s3_bucket_acl</dt><dd>note: new buckets have ACLs disabled by default; this resource only works on buckets with object ownership that allows ACLs</dd></dl>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"When do you use depends_on?" Only for hidden dependencies: one resource relies on another's side effect (IAM permissions, a DNS record, a service being enabled) without reading any of its attributes. Otherwise use references. Bonus: depends_on on a data source forces it to be read at apply time; on a module it waits for every resource in the module.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Copies</div><h2>count and for_each: many resources from one block</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>count</code>: N copies, numbered, with <code>count.index</code></li><li><code>for_each</code>: one copy per key, with <code>each.key</code> and <code>each.value</code></li><li>The addresses each one creates</li><li>A real run: removing an item from the middle of a list</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-resource-meta-argument/">Read · jhooq · count and for_each</a></div>
+
+  <p>The article's first two meta-arguments both make several similar resources from one block, so you don't copy the block. The <a href="loops-dynamic-blocks.html">loops lesson</a> goes deeper; here is what you need to choose between them.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf</span>Two instances with <code>count</code>, two with <code>for_each</code>. Checked with <code>terraform validate</code>.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+# count: N identical copies, addressed by number
+resource "aws_instance" "by_count" {
+  count         = 2
+  ami           = "ami-0767046d1677be5a0"
+  instance_type = "t3.micro"
+
+  tags = {
+    Name = "Terraform EC2 ${count.index}"
+  }
+}
+
+# for_each: one copy per map key, addressed by name
+resource "aws_instance" "by_each" {
+  for_each = {
+    instance1 = "t3.micro"
+    instance2 = "t3.small"
+  }
+
+  ami           = "ami-0767046d1677be5a0"
+  instance_type = each.value
+
+  tags = {
+    Name = "Terraform ${each.key}"
+  }
+}
+
+output "count_ids" {
+  value = aws_instance.by_count[*].id
+}
+
+output "each_ids" {
+  value = { for k, inst in aws_instance.by_each : k =&gt; inst.id }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>count = 2</dt><dd>make two copies; addresses <code>aws_instance.<wbr>by_count[<wbr>0]</code> and <code>[1]</code></dd><dt>count.index</dt><dd>0 for the first copy, 1 for the second; used here to make the Name tags different</dd><dt>for_each = { instance1 = "t3.micro", instance2 = "t3.small" }</dt><dd>one copy per key; addresses <code>aws_instance.<wbr>by_each[<wbr>"instance1"]</code> and <code>["instance2"]</code></dd><dt>each.value</dt><dd>the value for the current key (the instance type)</dd><dt>each.key</dt><dd>the current key, used in the Name tag (<code>Terraform instance1</code>)</dd><dt>aws_instance.by_count[*].id</dt><dd>a list of both IDs</dd><dt>{ for k, inst in ... : k =&gt; inst.id }</dt><dd>a map from key to ID</dd></dl>
+  </div>
+  <p>The article lists <code>count</code>'s benefits: you don't repeat the block, and it works with modules and every resource type. The same is true of <code>for_each</code>. The real difference shows up when the list changes.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf (offline)</span>Three items, made both ways, with <code>terraform_data</code> so it runs anywhere.</p>
+    <div class="code"><pre><code>variable "names" {
+  type    = list(string)
+  default = ["alpha", "beta", "gamma"]
+}
+
+resource "terraform_data" "by_count" {
+  count = length(var.names)
+  input = var.names[count.index]
+}
+
+resource "terraform_data" "by_each" {
+  for_each = toset(var.names)
+  input    = each.key
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>var.names[count.index]</dt><dd>copy 0 gets "alpha", 1 "beta", 2 "gamma"</dd><dt>toset(var.names)</dt><dd><code>for_each</code> needs a map or a set; <code>toset</code> turns the list into a set of strings</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>After applying, remove <code>"beta"</code> from the middle and plan (Terraform 1.17.3).</p>
+    <div class="code"><pre><code>$ terraform state list
+terraform_data.by_count[0]
+terraform_data.by_count[1]
+terraform_data.by_count[2]
+terraform_data.by_each["alpha"]
+terraform_data.by_each["beta"]
+terraform_data.by_each["gamma"]
+
+$ terraform plan -var='names=["alpha","gamma"]'
+  # terraform_data.by_count[1] will be updated in-place
+      ~ input  = "beta" -&gt; "gamma"
+  # terraform_data.by_count[2] will be destroyed
+  # (because index [2] is out of range for count)
+  # terraform_data.by_each["beta"] will be destroyed
+  # (because key ["beta"] is not in for_each map)
+Plan: 0 to add, 1 to change, 2 to destroy.</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Read it:</b> with <code>count</code>, removing item 1 shifts everything after it: copy [1] turns from beta into gamma and copy [2] is destroyed. With real servers that means changing or replacing a machine you didn't touch. With <code>for_each</code>, only <code>["beta"]</code> is destroyed. Rule: use <code>count</code> for identical copies or an on/off switch (<code>count = var.<wbr>enabled ? 1 : 0</code>); use <code>for_each</code> whenever items have identities.</p>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="count: list alpha beta gamma maps to indexes 0 1 2. Removing beta shifts gamma to index 1, so index 1 changes and index 2 is destroyed. for_each: keys alpha beta gamma; removing beta destroys only the beta instance.">
+      <text x="20" y="26" class="d-th">count (by position)</text>
+      <rect x="20" y="40" width="96" height="40" rx="8" class="d-box"/><text x="68" y="65" text-anchor="middle" class="d-tm">[0] alpha</text>
+      <rect x="126" y="40" width="96" height="40" rx="8" class="d-box"/><text x="174" y="65" text-anchor="middle" class="d-tm">[1] beta</text>
+      <rect x="232" y="40" width="96" height="40" rx="8" class="d-box"/><text x="280" y="65" text-anchor="middle" class="d-tm">[2] gamma</text>
+      <text x="20" y="110" class="d-ts">remove "beta" →</text>
+      <rect x="20" y="124" width="96" height="40" rx="8" class="d-box"/><text x="68" y="149" text-anchor="middle" class="d-tm">[0] alpha</text>
+      <rect x="126" y="124" width="96" height="40" rx="8" class="d-soft"/><text x="174" y="149" text-anchor="middle" class="d-tm">[1] gamma</text>
+      <rect x="232" y="124" width="96" height="40" rx="8" class="d-box"/><text x="280" y="149" text-anchor="middle" class="d-tm">[2] —</text>
+      <line x1="236" y1="128" x2="324" y2="160" class="d-bad"/>
+      <text x="20" y="192" class="d-ts">[1] changes beta → gamma, [2] destroyed</text>
+      <text x="372" y="26" class="d-th">for_each (by key)</text>
+      <rect x="372" y="40" width="96" height="40" rx="8" class="d-box"/><text x="420" y="65" text-anchor="middle" class="d-tm">["alpha"]</text>
+      <rect x="478" y="40" width="96" height="40" rx="8" class="d-box"/><text x="526" y="65" text-anchor="middle" class="d-tm">["beta"]</text>
+      <rect x="584" y="40" width="96" height="40" rx="8" class="d-box"/><text x="632" y="65" text-anchor="middle" class="d-tm">["gamma"]</text>
+      <text x="372" y="110" class="d-ts">remove "beta" →</text>
+      <rect x="372" y="124" width="96" height="40" rx="8" class="d-box"/><text x="420" y="149" text-anchor="middle" class="d-tm">["alpha"]</text>
+      <rect x="478" y="124" width="96" height="40" rx="8" class="d-box"/><text x="526" y="149" text-anchor="middle" class="d-tm">["beta"]</text>
+      <line x1="482" y1="128" x2="570" y2="160" class="d-bad"/>
+      <rect x="584" y="124" width="96" height="40" rx="8" class="d-box"/><text x="632" y="149" text-anchor="middle" class="d-tm">["gamma"]</text>
+      <text x="372" y="192" class="d-ts">only ["beta"] destroyed; others untouched</text>
+      <line x1="20" y1="226" x2="680" y2="226" class="d-line d-dash"/>
+      <text x="20" y="254" class="d-t">Plan: 0 to add, 1 to change, 2 to destroy  (1 change + 1 destroy from count, 1 destroy from for_each)</text>
+      <text x="20" y="280" class="d-ts">Addresses: count → resource[0], resource[1] · for_each → resource["key"]</text>
+    </svg>
+    <figcaption>Why <code>for_each</code> is safer for named things: <code>count</code> identifies copies by position, so deleting from the middle renumbers everything after it. <code>for_each</code> identifies copies by key, so only the removed key is affected.</figcaption>
+  </figure>
+  <div class="note careful"><span class="k">Careful</span><p>A resource can't have both <code>count</code> and <code>for_each</code>. <code>for_each</code> keys must be known at plan time (no IDs that only exist after apply; see <a href="modules.html#ch6">Modules, ch 6</a>). Switching an existing resource from <code>count</code> to <code>for_each</code> changes its addresses, so add <code>moved</code> blocks (<code>from = aws_instance.<wbr>web[<wbr>0]</code>, <code>to = aws_instance.<wbr>web[<wbr>"a"]</code>) to avoid replacements.</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Providers</div><h2>The provider meta-argument: two regions in one file</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Default and aliased provider configurations</li><li>Picking one per resource with <code>provider = aws.north</code></li><li>Why data sources need the alias too</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-resource-meta-argument/">Read · jhooq · provider</a></div>
+
+  <p>The article's favourite meta-argument. By default every AWS resource uses the one <code>provider "aws"</code> block, so everything lands in one region. "Can I create one instance in eu-central-1 and another in eu-north-1 from a single <code>main.tf</code>?" Yes: add a second provider block with an <b>alias</b>, and point a resource at it with the <code>provider</code> meta-argument. The same trick gives you two accounts (with different credentials or <code>assume_role</code> settings).</p>
+  <ol class="steps">
+    <li><b>Keep a normal provider block</b> (no alias). Resources without a <code>provider</code> argument use it.</li>
+    <li><b>Add a second block with <code>alias = "north"</code></b> and its own region. Its full name is now <code>aws.north</code>.</li>
+    <li><b>Set <code>provider = aws.north</code></b> on each resource (and data source) that should use it.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf</span>One instance in Frankfurt, one in Stockholm. Checked with <code>terraform validate</code>.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+# Default provider configuration: no alias
+provider "aws" {
+  region = "eu-central-1"
+}
+
+# Second configuration of the same provider, picked by name
+provider "aws" {
+  alias  = "north"
+  region = "eu-north-1"
+}
+
+data "aws_ami" "ubuntu_central" {
+  most_recent = true
+  owners      = ["099720109477"]
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"]
+  }
+}
+
+data "aws_ami" "ubuntu_north" {
+  provider    = aws.north
+  most_recent = true
+  owners      = ["099720109477"]
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"]
+  }
+}
+
+resource "aws_instance" "ec2_eu_central" {
+  ami           = data.aws_ami.ubuntu_central.id
+  instance_type = "t3.micro"
+
+  tags = {
+    Name = "Terraform EC2 central"
+  }
+}
+
+resource "aws_instance" "ec2_eu_north" {
+  provider      = aws.north
+  ami           = data.aws_ami.ubuntu_north.id
+  instance_type = "t3.micro"
+
+  tags = {
+    Name = "Terraform EC2 north"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>provider "aws" (first)</dt><dd>the default configuration: eu-central-1</dd><dt>alias = "north"</dt><dd>names the second configuration; referred to as <code>aws.north</code> (no quotes)</dd><dt>data "aws_ami" "ubuntu_north" { provider = aws.north }</dt><dd>AMI IDs differ per region, so look the image up <i>in</i> that region. The article hard-coded a different AMI ID per region for the same reason</dd><dt>resource ... "ec2_eu_north" { provider = aws.north }</dt><dd>create this instance in eu-north-1</dd><dt>ec2_eu_central (no provider line)</dt><dd>uses the default configuration</dd></dl>
+    <p class="result"><b>You see:</b> <code>Plan: 2 to add</code>; after apply, one instance appears in the console under <b>Europe (Frankfurt)</b> and the other under <b>Europe (Stockholm)</b>. Switch region at the top right to see each.</p>
+  </div>
+  <div class="note tip"><span class="k">Tip</span><p>The article's version also used <code>count = 1</code> on both instances; that's harmless but unnecessary. To send a whole <i>module</i> to the aliased region, pass <code>providers = { aws = aws.<wbr>north }</code> on the module call (shown in <a href="modules.html#ch11">Modules, ch 11</a>).</p></div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Lifecycle</div><h2>lifecycle: never delete this, build the new one first, ignore that change</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>create_before_destroy</code>, with real ordering output (and a correction to the article)</li><li><code>prevent_destroy</code> and its real error</li><li><code>ignore_changes</code> for things changed outside Terraform</li><li><code>replace_triggered_by</code>, <code>precondition</code> and <code>postcondition</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-resource-meta-argument/">Read · jhooq · lifecycle</a><a class="watch" href="https://jhooq.com/terraform-destroy-before-apply/">Read · jhooq · prevent_destroy</a></div>
+
+  <p>The article calls <code>lifecycle</code> a lifesaver in production, where you must not destroy anything by accident. It is a nested block inside any resource:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf</span>Every lifecycle setting on one instance. Checked with <code>terraform validate</code>.</p>
+    <div class="code"><pre><code>terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
+}
+
+variable "app_version" {
+  type    = string
+  default = "1.0.0"
+}
+
+resource "terraform_data" "release" {
+  input = var.app_version
+}
+
+resource "aws_instance" "ec2_example" {
+  ami           = "ami-0767046d1677be5a0"
+  instance_type = "t3.micro"
+
+  tags = {
+    Name = "Terraform EC2"
+  }
+
+  lifecycle {
+    create_before_destroy = true
+    prevent_destroy       = false
+    ignore_changes        = [tags["Owner"]]
+    replace_triggered_by  = [terraform_data.release]
+
+    precondition {
+      condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.app_version))
+      error_message = "app_version must look like 1.2.3."
+    }
+
+    postcondition {
+      condition     = self.public_ip != ""
+      error_message = "The instance did not get a public IP address."
+    }
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create_before_destroy = true</dt><dd>when this resource must be <i>replaced</i>, build the new one first, then delete the old one</dd><dt>prevent_destroy = false</dt><dd>set to <code>true</code> to make any plan that would destroy this resource fail</dd><dt>ignore_changes = [tags["Owner"]]</dt><dd>if someone changes the <code>Owner</code> tag in the console, don't try to change it back</dd><dt>replace_triggered_by = [terraform_data.release]</dt><dd>replace this instance whenever <code>terraform_data.release</code> changes (here: when <code>app_version</code> changes). Terraform 1.2+</dd><dt>precondition</dt><dd>checked before the resource is planned; may use variables and other objects (not <code>self</code>)</dd><dt>postcondition</dt><dd>checked after apply; may use <code>self</code>, the resource's own attributes</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>create_before_destroy</h3>
+  <p>Some changes can't be made in place; changing an instance's AMI, for example, forces a new instance. By default Terraform destroys the old one first and then creates the new one, which leaves a gap. With <code>create_before_destroy</code> the new one comes up first.</p>
+  <div class="note careful"><span class="k">Correction</span><p>The article describes <code>create_before_destroy</code> as "the resource will be created once again after you issue the terraform destroy command". That is not what it does. It has nothing to do with <code>terraform destroy</code>; it only changes the <b>order of a replacement</b> during apply, as the real output below shows.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">File · main.tf (offline)</span>Two identical placeholders, one with <code>create_before_destroy</code>. Changing <code>version_tag</code> forces both to be replaced.</p>
+    <div class="code"><pre><code>variable "version_tag" {
+  type    = string
+  default = "v1"
+}
+
+resource "terraform_data" "default_order" {
+  triggers_replace = var.version_tag
+}
+
+resource "terraform_data" "cbd_order" {
+  triggers_replace = var.version_tag
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>triggers_replace</dt><dd>a <code>terraform_data</code> argument: any change replaces the resource</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>Plan and apply with <code>-var version_tag=v2</code> (Terraform 1.17.3, run one at a time with <code>-parallelism=1</code> to make the order easy to read).</p>
+    <div class="code"><pre><code>-/+ destroy and then create replacement
++/- create replacement and then destroy
+  # terraform_data.cbd_order must be replaced
+      ~ triggers_replace = "v1" -&gt; "v2"
+  # terraform_data.default_order must be replaced
+      ~ triggers_replace = "v1" -&gt; "v2"
+Plan: 2 to add, 0 to change, 2 to destroy.
+
+terraform_data.cbd_order: Creating...
+terraform_data.cbd_order: Creation complete after 0s [id=e5369aa8-0d0a-77fe-2da8-3a1ff96a3a3b]
+terraform_data.default_order: Destroying... [id=690816a7-879c-af7f-26b5-1d7ed03ade48]
+terraform_data.default_order: Destruction complete after 0s
+terraform_data.cbd_order (deposed object edfaeb71): Destroying... [id=bcbad0aa-c63e-23f3-21e8-8334d8305ce8]
+terraform_data.cbd_order: Destruction complete after 0s
+terraform_data.default_order: Creating...
+terraform_data.default_order: Creation complete after 0s [id=19e67d7b-1e41-8f23-322c-ba17756ecbe1]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-/+</dt><dd>the default: destroy, then create</dd><dt>+/-</dt><dd>with <code>create_before_destroy</code>: create, then destroy</dd><dt>deposed object</dt><dd>the old copy, kept briefly after its replacement exists, then destroyed</dd></dl>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 260" role="img" aria-label="Timeline. Default replacement: old resource is destroyed, there is a gap with nothing running, then the new resource is created. With create_before_destroy: the new resource is created while the old one still runs, then the old one, now deposed, is destroyed; no gap.">
+      <text x="20" y="26" class="d-th">DEFAULT  (-/+)</text>
+      <rect x="20" y="40" width="200" height="36" rx="8" class="d-box"/><text x="120" y="63" text-anchor="middle" class="d-t">old running</text>
+      <line x1="226" y1="58" x2="254" y2="58" class="d-bad"/>
+      <text x="300" y="63" text-anchor="middle" class="d-ts">gap: nothing</text>
+      <rect x="350" y="40" width="200" height="36" rx="8" class="d-soft"/><text x="450" y="63" text-anchor="middle" class="d-t">new running</text>
+      <text x="20" y="98" class="d-ts">destroy old → create new. Downtime if anything depends on it.</text>
+      <text x="20" y="128" class="d-th">create_before_destroy  (+/-)</text>
+      <rect x="20" y="154" width="330" height="36" rx="8" class="d-box"/><text x="110" y="177" text-anchor="middle" class="d-t">old running</text><text x="275" y="177" text-anchor="middle" class="d-ts">deposed</text>
+      <rect x="200" y="196" width="350" height="36" rx="8" class="d-soft"/><text x="455" y="219" text-anchor="middle" class="d-t">new running</text>
+      <line x1="200" y1="150" x2="200" y2="236" class="d-good d-dash"/>
+      <text x="206" y="146" class="d-ts">new created</text>
+      <line x1="350" y1="150" x2="350" y2="236" class="d-hue d-dash"/>
+      <text x="356" y="146" class="d-ts">old destroyed</text>
+      <text x="20" y="252" class="d-ts">Overlap, no gap. Needs unique names: two copies exist at once.</text>
+    </svg>
+    <figcaption>Replacement order. <code>create_before_destroy</code> avoids the gap, but both copies exist for a moment, so names that must be unique (a security group <code>name</code>, an S3 bucket) must be generated, for example with <code>name_prefix</code>.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>prevent_destroy</h3>
+  <p>The destroy-before-apply article recommends it as a way to make sure a resource is not deleted by accident. Any plan that would destroy the resource (a <code>terraform destroy</code>, a change that forces replacement, or deleting its block) stops with an error:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span><code>terraform destroy</code> on a resource with <code>prevent_destroy = true</code> (Terraform 1.17.3).</p>
+    <div class="code"><pre><code>Error: Instance cannot be destroyed
+
+  on main.tf line 1:
+   1: resource "terraform_data" "database" {
+
+Resource terraform_data.database has lifecycle.prevent_destroy set, but the
+plan calls for this resource to be destroyed. To avoid this error and
+continue with the plan, either disable lifecycle.prevent_destroy or reduce
+the scope of the plan using the -target option.</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Limits:</b> it only protects while the block is in your code. If someone deletes the whole resource block, the setting goes with it and the next apply destroys the resource. For real safety add cloud-side protection too (<code>deletion_protection = true</code> on RDS, termination protection on EC2, versioning on S3).</p>
+  </div>
+
+  <h3><span class="dot"></span>ignore_changes</h3>
+  <p>The article's description: if something was changed manually in AWS or Google Cloud and you don't want Terraform to undo it, list it in <code>ignore_changes</code>. Precisely: Terraform still records the real value in state, but it no longer plans changes to bring that argument back to what your code says. Typical uses: tags added by other tools, an autoscaling group's <code>desired_capacity</code> changed by the autoscaler, a password rotated elsewhere, the AMI of a long-lived server. <code>ignore_changes = all</code> ignores every argument after creation; use sparingly.</p>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How do you make sure Terraform never deletes the production database?" <code>prevent_destroy = true</code> in its lifecycle, plus provider-side deletion protection, plus separate state and access for prod, plus reviewing every plan for <code>destroy</code> or <code>must be replaced</code>. "How do you avoid downtime when a replacement is needed?" <code>create_before_destroy</code> with generated names.</p></div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">Emergency tools</div><h2>-target, destroying safely, state rm, and refresh-only</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Applying one resource, one resource in a module, or several, with <code>-target</code></li><li>Why you don't need <code>destroy</code> before <code>apply</code>, and how to destroy just one thing</li><li>Keeping one resource out of a destroy with <code>terraform state rm</code></li><li>Syncing state after manual changes: <code>terraform refresh</code> and <code>-refresh-only</code></li><li>A production checklist</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://jhooq.com/terraform-run-specific-resource/">Read · jhooq · -target</a><a class="watch" href="https://jhooq.com/terraform-destroy-before-apply/">Read · jhooq · destroy and refresh</a></div>
+
+  <h3><span class="dot"></span>-target: apply only part of a configuration</h3>
+  <p>As a configuration grows, you may want to apply just one resource out of many. The <code>-target</code> option limits a plan, apply or destroy to the addresses you list (and whatever they depend on).</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>The article's three forms.</p>
+    <div class="code"><pre><code># one resource inside a module
+terraform apply -target=module.module-1.aws_instance.ec2_example
+
+# one resource with no modules
+terraform apply -target=aws_instance.ec2_example
+
+# several targets: repeat the option
+terraform apply -target=module.module-1.aws_instance.ec2_module_1 -target=module.module-2.aws_instance.ec2_module_2</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>module.</dt><dd>the prefix when the resource lives in a module</dd><dt>module-1</dt><dd>the module call's name</dd><dt>aws_instance</dt><dd>the resource type</dd><dt>ec2_example</dt><dd>the resource name</dd><dt>-target=module.module-1</dt><dd>(not shown) targets everything in that module</dd><dt>quoting</dt><dd>for addresses with brackets use quotes: <code>-target=<wbr>'aws_instance.<wbr>web[<wbr>"a"]'</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>What Terraform 1.17.3 prints around a targeted apply.</p>
+    <div class="code"><pre><code>Warning: Resource targeting is in effect
+You are creating a plan with the -target option, which means that the result
+of this plan may not represent all of the changes requested by the current
+configuration.
+The -target option is not for routine use, and is provided only for
+exceptional situations such as recovering from errors or mistakes, or when
+Terraform specifically suggests to use it as part of an error message.
+...
+Warning: Applied changes may be incomplete
+The plan was created with the -target option in effect, so some changes
+requested in the configuration may have been ignored and the output values
+may not be fully updated. Run the following command to verify that no other
+changes are pending:
+    terraform plan
+Apply complete! Resources: 1 added, 0 changed, 0 destroyed.</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Take the warning seriously:</b> <code>-target</code> is for recovery (a stuck resource, a two-step bootstrap that an error message tells you to do), not for daily work. Always follow it with a full <code>terraform plan</code>. If you target often, your configuration is probably too big and should be split.</p>
+  </div>
+
+  <h3><span class="dot"></span>Do you need destroy before apply?</h3>
+  <p>No. The article's main point: <code>terraform apply</code> already compares your code with reality and changes only what differs. Running <code>destroy</code> first gives a clean slate but is never required, and in production it can do serious damage. The article's "golden rule": never run a full <code>terraform destroy</code> in production, because there is no undo.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Narrower ways to remove things, from the article.</p>
+    <div class="code"><pre><code># destroy only one resource
+terraform destroy -target aws_instance.jhooq_hello
+
+# destroy everything EXCEPT one resource: forget it first, then destroy
+terraform state rm aws_instance.jhooq_hello
+terraform destroy</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>destroy -target ADDRESS</dt><dd>plan a destroy of just that resource (and anything that depends on it)</dd><dt>state rm ADDRESS</dt><dd>remove the resource from state only; the real object keeps running, and Terraform no longer manages it</dd><dt>destroy (after state rm)</dt><dd>destroys everything still in state</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span><code>state rm</code> in a three-file offline project, then destroy (Terraform 1.17.3).</p>
+    <div class="code"><pre><code>$ terraform state rm local_file.three
+Removed local_file.three
+Successfully removed 1 resource instance(s).
+
+$ terraform destroy -auto-approve
+...
+Destroy complete! Resources: 2 destroyed.
+
+$ ls files
+three.txt</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>So:</b> the forgotten file survived the destroy. Remember to re-import it (<code>import</code> block, chapter 4) or delete it by hand later; an unmanaged resource is easy to forget and keeps costing money. In Terraform 1.7+ the reviewable way is a <code>removed</code> block with <code>lifecycle { destroy = false }</code>.</p>
+  </div>
+  <p>The article also mentions <b>nuke</b> tools (such as <code>aws-nuke</code>) that delete everything in an account in one command. They are only for throw-away development accounts, never for anything shared.</p>
+
+  <h3><span class="dot"></span>Keeping state in sync with manual changes</h3>
+  <p>What if someone deletes or edits a resource in the console? The article's example: three instances, and someone deletes <code>ec2_example2</code> by hand. The state still lists it. The article recommends <code>terraform refresh</code> to sync state with reality. That command still works but is <b>deprecated</b>, because it updates state without showing you what changed. Use a <b>refresh-only</b> plan instead:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Output</span>Three files managed by Terraform; <code>two.txt</code> deleted by hand; then a refresh-only plan (Terraform 1.17.3).</p>
+    <div class="code"><pre><code>$ rm files/two.txt
+$ terraform plan -refresh-only
+local_file.three: Refreshing state... [id=b802f384302cb24fbab0a44997e820bf2e8507bb]
+local_file.one: Refreshing state... [id=fe05bcdcdc4928012781a5f1a2a77cbb5398e106]
+local_file.two: Refreshing state... [id=ad782ecdac770fc6eb9a62e44f90873fb97fb26b]
+Note: Objects have changed outside of Terraform
+Terraform detected the following changes made outside of Terraform since the
+last "terraform apply" which may have affected this plan:
+  # local_file.two has been deleted
+  - resource "local_file" "two" {
+      - content              = "two" -&gt; null
+      - filename             = "files/two.txt" -&gt; null
+      ...
+    }
+This is a refresh-only plan, so Terraform will not take any actions to undo
+these. If you were expecting these changes then you can apply this plan to
+record the updated values in the Terraform state without changing any remote
+objects.
+
+$ terraform plan
+  # local_file.two will be created
+Plan: 1 to add, 0 to change, 0 to destroy.</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>plan -refresh-only</dt><dd>shows drift (changes made outside Terraform) without planning any fixes</dd><dt>apply -refresh-only</dt><dd>accepts the drift into state (the safe replacement for <code>terraform refresh</code>)</dd><dt>plain plan</dt><dd>Terraform wants to put reality back to match your code: it will re-create <code>two.txt</code></dd></dl>
+    <p class="result"><b>Which one?</b> If the manual change was a mistake, run a normal <code>apply</code> to restore it. If it was intended, update your code to match (or remove the block), or accept it with <code>apply -refresh-only</code>. Every normal plan refreshes first anyway.</p>
+  </div>
+  <div class="note tip"><span class="k">Related</span><p>To force a replacement of a healthy-looking but broken resource, use <code>terraform apply -replace=<wbr>aws_instance.<wbr>web</code>. It replaced the old <code>terraform taint</code> command.</p></div>
+
+  <h3><span class="dot"></span>Production checklist for this lesson</h3>
+  <div class="tbl"><table>
+    <tr><th>Situation</th><th>Do</th><th>Avoid</th></tr>
+    <tr><td>Need a value from something you don't manage</td><td>A data source with tight filters, or remote state / SSM</td><td>Hard-coded IDs; data sources that can match many objects</td></tr>
+    <tr><td>"Create only if missing"</td><td>Decide ownership; <code>import</code> existing objects</td><td><code>count</code> based on a lookup of the same resource</td></tr>
+    <tr><td>dev / test copies</td><td>Workspaces with <code>terraform.workspace</code> names; check <code>workspace show</code> first</td><td>Workspaces as the only wall between dev and prod</td></tr>
+    <tr><td>Ordering</td><td>References; <code>depends_on</code> only for hidden needs</td><td><code>depends_on</code> "just in case"; cycles</td></tr>
+    <tr><td>Many similar resources</td><td><code>for_each</code> with stable keys</td><td><code>count</code> over a list you will edit</td></tr>
+    <tr><td>Critical data</td><td><code>prevent_destroy</code> + provider deletion protection</td><td>Full <code>destroy</code> in prod</td></tr>
+    <tr><td>Something broke</td><td><code>-target</code> or <code>-replace</code>, then a full plan</td><td>Routine <code>-target</code>; <code>terraform refresh</code></td></tr>
+  </table></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Someone changed a security group in the console. What happens on the next apply, and how do you see it first?" The next plan refreshes, notices the difference, and plans to change it back to the code. <code>terraform plan -refresh-only</code> shows just the drift. Then either revert the manual change with a normal apply, or update the code. If the change is expected to keep happening (another tool owns that field), use <code>ignore_changes</code>.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the two video segments and every section of the seven articles, in order, and where this page explains it. Tap a time or a section name to open the original there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>2 video segments · 45 min · 7 articles</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>HashiCorp Terraform Associate Certification Course (003) - Full Course | Pass Exam</b><small>Rahul Wagh · 5:25:40 · English · this lesson: 3:40:00 → 4:16:21 (course chapters 12 "Data Source" and 13 "Workspace")</small></span></summary>
+    <div class="vbody">
+      <p>Two sessions. The data source session explains that a resource block is an input instruction that returns nothing, so to get the public IP, instance ID or tags back you write a data source: a <code>data "aws_instance"</code> block with a tag filter and <code>depends_on</code>, plus an output. The demo applies the instance with the data source commented out, checks the IP in the console, then enables it; the second apply creates nothing and prints the same IP. The workspace session compares workspaces with git branches, creates <code>dev</code> and <code>test</code>, explains <code>list</code> (star = active), <code>show</code> and <code>select</code>, uses <code>terraform.workspace</code> in a local for the Name tag, applies with a per-workspace tfvars file in each, shows both instances in the console, and destroys test without touching dev, then destroys dev. The next session (user data) belongs to another lesson.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Data sources read information back; they create nothing.</li><li>A filter picks the right object when many exist.</li><li>Never put access keys in code outside of learning.</li><li>Workspaces = several states for one configuration; default always exists; star = active.</li><li>terraform.workspace names resources per environment; destroy only affects the active workspace.</li><li>Keep to two or three workspaces.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13201">3:40:01</a></td><td>Topic: what data sources are and how to use them; demo fetching information from AWS (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13227">3:40:27</a></td><td>Example: a script that starts a t2.micro tagged "terraform ec2" with an AMI (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13252">3:40:52</a></td><td>Applying creates the instance, but how to get its public IP, ID or tags? Logging into the console is one way (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13306">3:41:46</a></td><td>A resource is an input instruction that returns nothing; data sources get information back (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13332">3:42:12</a></td><td>A resource has many attributes; a data source returns them (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13359">3:42:39</a></td><td>Syntax: the data block and the output block that prints to the console (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13386">3:43:06</a></td><td>Data source type <code>aws_instance</code>, a name of your choice (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13413">3:43:33</a></td><td>Why a filter: many EC2 instances, which one? (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13439">3:43:59</a></td><td>Filter on the tag name; it matches the tag in the resource block (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13465">3:44:25</a></td><td>Discard every other instance; why define a dependency (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13493">3:44:53</a></td><td><code>depends_on</code> with <code>aws_instance.<wbr>ec2_example</code> so the data source knows which instance (<a href="#ch1">ch 1</a>, <a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13544">3:45:44</a></td><td>The output block: any name; value = the attribute you want (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13570">3:46:10</a></td><td><code>data.<wbr>aws_instance.<wbr>myawsinstance.<wbr>public_ip</code>, part by part (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13597">3:46:37</a></td><td>Public IP here, but tag name or instance ID work too; to the demo (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13623">3:47:03</a></td><td>Provider with region and keys; disclaimer: plain-text keys are strongly discouraged (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13649">3:47:29</a></td><td>The resource block (AMI, t2.micro, tag) and the data source with filter and depends_on (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13677">3:47:57</a></td><td>Output prints the public IP; first, comment out the data source (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13703">3:48:23</a></td><td>Without it the script just starts an instance and returns nothing (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13730">3:48:50</a></td><td>Public GitHub repo with the course examples, and the blog guide (<a href="#refs">refs</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13756">3:49:16</a></td><td><code>terraform init</code>, then <code>terraform plan</code>: plan to add 1 (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13781">3:49:41</a></td><td><code>terraform apply</code>, yes; one resource created (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13808">3:50:08</a></td><td>Console: EC2 → the instance → public IP 3.70.199.241 (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13835">3:50:35</a></td><td>Back to the script; uncomment the data source (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13861">3:51:01</a></td><td>Save; Terraform won't start another instance, it applies only the new change (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13887">3:51:27</a></td><td><code>terraform apply</code>, yes (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13914">3:51:54</a></td><td>No resources created: a data source is a logical block; the public IP is printed (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13939">3:52:19</a></td><td>Same IP as the console (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13965">3:52:45</a></td><td>Works with Google Cloud or Azure too; tag name, private IP, subnet… (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=13992">3:53:12</a></td><td>Workspace session: agenda, what workspaces are, demo with dev and test (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14020">3:53:40</a></td><td>Compared with git/SVN branches merged into master (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14046">3:54:06</a></td><td>Workspaces as development/test branches before production (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14073">3:54:33</a></td><td>One main.tf, two workspaces, each creating an EC2 instance (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14098">3:54:58</a></td><td>Tags: dev instance and test instance (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14123">3:55:23</a></td><td>Screenshot of both instances; the point: one file, not two (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14149">3:55:49</a></td><td>The guide; creating a workspace needs three keywords (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14176">3:56:16</a></td><td><code>terraform workspace new dev</code>; any name (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14202">3:56:42</a></td><td>The Terraform file: AWS provider with region and keys (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14230">3:57:10</a></td><td>The resource block (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14255">3:57:35</a></td><td><code>aws_instance</code>; instance type from a variable set in the dev tfvars file (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14281">3:58:01</a></td><td>t2.nano for demo; bigger for production (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14308">3:58:28</a></td><td>Ubuntu AMI; see part one for AMI and keys (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14333">3:58:53</a></td><td>Tags: a useful string on the instance (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14359">3:59:19</a></td><td>The locals block: a local variable holding the tag name (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14386">3:59:46</a></td><td>Hard-code it, or use the <code>terraform.workspace</code> variable (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14413">4:00:13</a></td><td>First, how many workspaces exist? (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14438">4:00:38</a></td><td><code>terraform workspace list</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14463">4:01:03</a></td><td>"default" with a star: the default workspace, always active at first (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14490">4:01:30</a></td><td><code>terraform workspace new dev</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14516">4:01:56</a></td><td>"Created and switched to workspace dev"; list shows dev active (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14542">4:02:22</a></td><td>Create test; now test is active (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14568">4:02:48</a></td><td>The star moved to test; back to the guide (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14594">4:03:14</a></td><td>List again; next, show only the active one (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14620">4:03:40</a></td><td><code>terraform workspace show</code> prints test (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14647">4:04:07</a></td><td>Switching: <code>terraform workspace select</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14674">4:04:34</a></td><td>Select dev (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14699">4:04:59</a></td><td>"Switched to workspace dev"; next, the workspace variable (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14725">4:05:25</a></td><td><code>terraform.workspace</code> in locals returns the workspace name (<a href="#ch5">ch 5</a>, <a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14752">4:05:52</a></td><td>The tag uses it; apply in dev (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14779">4:06:19</a></td><td><code>terraform init</code>; <code>terraform plan</code> with the dev tfvars file (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14805">4:06:45</a></td><td>The tfvars file holds only instance_type = t2.nano (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14832">4:07:12</a></td><td>Plan: 1 to add (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14858">4:07:38</a></td><td><code>terraform apply</code> with the same file; yes (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14884">4:08:04</a></td><td>Console: the dev instance is running (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14913">4:08:33</a></td><td>Tags tab: dev-instance; from <code>terraform.workspace</code> + "-instance" (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14941">4:09:01</a></td><td>Use it to tell resources apart; now the test workspace (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14968">4:09:28</a></td><td>Select test (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=14995">4:09:55</a></td><td>Plan with the test tfvars file: 1 to add (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=15022">4:10:22</a></td><td>Apply; created (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=15049">4:10:49</a></td><td>Console: dev and test instances both running (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=15075">4:11:15</a></td><td>Same script, separate workspaces, no interference (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=15101">4:11:41</a></td><td>Test instance tag: test-instance (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=15127">4:12:07</a></td><td>Useful for dev and testing; destroy works the same way (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=15152">4:12:32</a></td><td>Destroy in test touches only test; switch to delete dev's (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=15178">4:12:58</a></td><td><code>workspace show</code>: test; destroy with the test tfvars; yes (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=15204">4:13:24</a></td><td>Test instance terminated, dev still running (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=15230">4:13:50</a></td><td>Only the active workspace is affected (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=15258">4:14:18</a></td><td>Select dev; destroy (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=15285">4:14:45</a></td><td>Switch to the dev tfvars file (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=15312">4:15:12</a></td><td>Confirm yes; dev goes to terminated (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=15338">4:15:38</a></td><td>Both instances terminated (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=15364">4:16:04</a></td><td>Advice: use workspaces efficiently, stick to two or three (<a href="#ch6">ch 6</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c8)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>HashiCorp Terraform Associate Certification Course (003) - Full Course | Pass Exam</b><small>Rahul Wagh · 5:25:40 · English · this lesson: 4:28:10 → 4:36:35 (course chapter 15 "depends-on meta tag")</small></span></summary>
+    <div class="vbody">
+      <p>Why you need <code>depends_on</code> when Terraform creates many resources, illustrated with an S3 bucket that must exist before an EC2 instance. The demo shows the provider (EU Central, a credentials file), the bucket resource (resource name versus bucket name), the instance, and <code>depends_on = [<wbr>aws_s3_bucket.<wbr>my_test_bucket]</code>, which is a list. <code>init</code>, <code>plan</code> (2 to add), an apply that fails because the bucket name is taken, a rename, and a successful apply that creates the bucket first. It ends with a warning against cyclic dependencies.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li><code>depends_on</code> tells Terraform which resource to create first.</li><li>Reference it as type.name; it is a list and can hold several.</li><li>The resource name is Terraform's label; the bucket name is AWS's.</li><li>Never make dependencies cyclic; keep them linear.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16090">4:28:10</a></td><td>Why depends_on: Terraform creates many resources (S3, EC2, Kubernetes on AWS; compute and storage on GCP) (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16104">4:28:24</a></td><td>It matters when you must define a dependency between resources (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16130">4:28:50</a></td><td>Code for an S3 bucket and code for an EC2 instance (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16156">4:29:16</a></td><td>Goal: create the bucket first, then the instance (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16183">4:29:43</a></td><td>Write the bucket, then the instance with depends_on referencing the bucket (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16211">4:30:11</a></td><td>Terraform reads the code, creates the bucket, then the instance: a sequence (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16237">4:30:37</a></td><td>Demo: provider AWS, region EU Central, a credentials file (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16263">4:31:03</a></td><td>Hard-code secrets only for learning; the S3 bucket resource and its name (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16290">4:31:30</a></td><td>Resource name vs bucket name: don't confuse them (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16316">4:31:56</a></td><td>Tags; the EC2 instance: <code>ec2_example</code>, AMI, t2.micro, tag (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16341">4:32:21</a></td><td>The depends_on meta-argument: resource type <code>aws_s3_bucket</code> (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16368">4:32:48</a></td><td>Then the exact resource name; be careful what you depend on (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16393">4:33:13</a></td><td>It is an array: list several dependencies (<a href="#ch8">ch 8</a>, <a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16420">4:33:40</a></td><td><code>terraform init</code>, <code>terraform plan</code> (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16446">4:34:06</a></td><td>Plan: 2 to add; apply; an error (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16472">4:34:32</a></td><td>Bucket name not available; rename to "2"; apply again (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16498">4:34:58</a></td><td>2 added: bucket created first, then the instance (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16525">4:35:25</a></td><td>Small example, important idea; don't create a cyclic dependency (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16551">4:35:51</a></td><td>Keep it linear and sequential, top to bottom (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/OHzZ7KuioMA?t=16576">4:36:16</a></td><td>Repository link; questions in the comments; goodbye (<a href="#refs">refs</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>Terraform data sources</b><small>jhooq · Rahul Wagh · article · ~6 min</small></span></summary>
+    <div class="vbody">
+      <p>Data sources fetch information (ARN, tags, owner) back from AWS, Azure or GCP. Five steps: create an instance, add a data source with a tag filter and depends_on, output the whole data source, apply and see every attribute, then output only <code>public_ip</code>.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>A data source is like an API that brings cloud information into your configuration.</li><li>Filter even with one instance; production has many.</li><li>Output the whole object to discover attributes, then pick one.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-data-sources/">Intro</a></td><td>Sending instructions vs getting information back; the data source flow</td><td><a href="#ch1">ch 1</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-data-sources/">1. Create an aws_instance</a></td><td>Provider with key placeholders; t2.micro with tag</td><td><a href="#ch2">ch 2</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-data-sources/">2. Define a data source</a></td><td>filter tag:Name; quoted depends_on; why each</td><td><a href="#ch1">ch 1</a>, <a href="#ch2">ch 2</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-data-sources/">3. Create output variable</a></td><td><code>data.<wbr>aws_instance.<wbr>myawsinstance</code></td><td><a href="#ch2">ch 2</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-data-sources/">4. Apply the final configuration</a></td><td>init, plan, apply; the full attribute dump; console screenshots</td><td><a href="#ch2">ch 2</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-data-sources/">5. Fetching only a specific attribute</a></td><td><code>.public_ip</code></td><td><a href="#ch2">ch 2</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c5)">
+    <summary><span class="vnum">4</span><span class="vtitle"><b>Terraform workspaces</b><small>jhooq · Rahul Wagh · article · ~5 min</small></span></summary>
+    <div class="vbody">
+      <p>Workspaces give one configuration several states. Seven sections: create (dev, test), list (star = active), show, select, the <code>${terraform.workspace}</code> interpolation in a local used as a tag, the <code>terraform.tfstate.d</code> folder, and when to use (or not use) multiple workspaces.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>A default workspace always exists and can't be deleted.</li><li>Name resources with terraform.workspace.</li><li>Use workspaces for parallel copies and feature-branch style testing, not to decompose infrastructure or separate credentials.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-workspaces/">Intro</a></td><td>Multiple states; default workspace; can't delete default</td><td><a href="#ch5">ch 5</a>, <a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-workspaces/">1. Create a new workspace</a> · 1.1 test</td><td><code>workspace new dev</code>, <code>new test</code>; the three keywords</td><td><a href="#ch5">ch 5</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-workspaces/">2. List</a> · 3. Show · 4. Switch</td><td>list with star; show active; select test</td><td><a href="#ch5">ch 5</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-workspaces/">5. ${terraform.workspace} interpolation</a></td><td>locals instance_name; EC2 tag (keys shown in plain text in the article; omitted here)</td><td><a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-workspaces/">6. terraform.tfstate and terraform.tfstate.d</a></td><td>One state folder per workspace</td><td><a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-workspaces/">7. When to use multiple workspaces</a></td><td>Parallel copies; feature branches; not for decomposing; not for different credentials</td><td><a href="#ch7">ch 7</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c9)">
+    <summary><span class="vnum">5</span><span class="vtitle"><b>Terraform depends_on meta argument</b><small>jhooq · Rahul Wagh · article · ~7 min</small></span></summary>
+    <div class="vbody">
+      <p>depends_on orders creation, with an S3 + EC2 example, multiple resources (S3 + RDS + EC2), modules in depends_on, five considerations, why it is a last resort, and four alternatives (data sources, count, provisioners, modules).</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>List several dependencies; their order doesn't matter.</li><li>Avoid cycles; test with plan.</li><li>Prefer other designs; depends_on is a last resort.</li><li>(Corrected here: depends_on does affect destroy order, in reverse.)</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-depends-on/">Intro</a></td><td>S3 then EC2 example; how it works; destroy claim</td><td><a href="#ch8">ch 8</a>, <a href="#ch9">ch 9</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-depends-on/">Multiple resources</a></td><td>Brackets and commas; S3 + RDS + EC2 example; order irrelevant</td><td><a href="#ch9">ch 9</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-depends-on/">Module in depends_on</a></td><td><code>module.<wbr>s3_bucket.<wbr>s3_bucket_resource</code></td><td><a href="#ch9">ch 9</a> (tested; whole-module semantics)</td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-depends-on/">5 important things</a></td><td>Order, destruction, cycles, modules, testing</td><td><a href="#ch9">ch 9</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-depends-on/">Why a last resort</a></td><td>Complexity; wrong dependencies cause errors</td><td><a href="#ch9">ch 9</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-depends-on/">Alternatives</a> · Conclusion</td><td>Data sources (ACL example), count, provisioners (file + remote-exec), modules</td><td><a href="#ch9">ch 9</a> (rated, snippet corrected)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c10)">
+    <summary><span class="vnum">6</span><span class="vtitle"><b>Terraform resource meta-arguments</b><small>jhooq · Rahul Wagh · article · ~5 min</small></span></summary>
+    <div class="vbody">
+      <p>Four meta-arguments with AWS examples: <code>count = 2</code>, <code>for_each</code> over a map with each.key/each.value, a second provider with <code>alias = "north"</code> for eu-north-1, and a <code>lifecycle</code> block with create_before_destroy, prevent_destroy and ignore_changes.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>count and for_each avoid duplicated blocks.</li><li>provider + alias puts resources in another region.</li><li>lifecycle protects production resources (create_before_destroy is about replacement order; corrected here).</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-resource-meta-argument/">Intro</a></td><td>depends_on, count, for_each, provider, lifecycle in one line each</td><td><a href="#ch8">ch 8</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-resource-meta-argument/">1. Count</a></td><td>Two instances; benefits</td><td><a href="#ch10">ch 10</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-resource-meta-argument/">2. for_each</a></td><td>Map instance1/instance2; each.value, each.key</td><td><a href="#ch10">ch 10</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-resource-meta-argument/">3. provider</a></td><td>Three steps; alias north; two regions</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-resource-meta-argument/">4. lifecycle</a></td><td>Three arguments; sample block</td><td><a href="#ch12">ch 12</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c4)">
+    <summary><span class="vnum">7</span><span class="vtitle"><b>Terraform: check if a resource exists</b><small>jhooq · Rahul Wagh · article · ~4 min</small></span></summary>
+    <div class="vbody">
+      <p>Why Terraform can't decide dynamically whether a resource exists (a hypothetical <code>project_B</code> with a pre-check makes destroy non-deterministic), the data-source alternative for a hand-made EC2 instance, its caveats, and Terraform's linear rules.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>"Create if missing" conflicts with deterministic state.</li><li>Data sources can inform decisions but fail when nothing matches.</li><li>Don't fight Terraform's workflow.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-check-if-resource-exist/">1. Why it is not possible</a></td><td>project_A / project_B; apply fine, destroy non-deterministic</td><td><a href="#ch4">ch 4</a> (with a real flip-flop run)</td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-check-if-resource-exist/">2. Alternate ways</a></td><td>External data source mention; aws_instance data source + local; takeaways; the four rules</td><td><a href="#ch4">ch 4</a> (plural data source, import)</td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-check-if-resource-exist/">3. Conclusion</a></td><td>Not good practice to find resources dynamically</td><td><a href="#ch4">ch 4</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">8</span><span class="vtitle"><b>Terraform: run a specific resource with -target</b><small>jhooq · Rahul Wagh · article · ~3 min</small></span></summary>
+    <div class="vbody">
+      <p>Apply one resource out of many with <code>-target</code>: inside a module (<code>module.<wbr>module-1.<wbr>aws_instance.<wbr>ec2_example</code>), without modules, and several targets at once.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Address = optional module prefix + type + name.</li><li>Repeat -target for several resources.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-run-specific-resource/">1. Single resource</a> · 1.1 no module</td><td>Address breakdown; plain resource</td><td><a href="#ch13">ch 13</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-run-specific-resource/">2. Multiple resources</a></td><td>Two -target options across two modules</td><td><a href="#ch13">ch 13</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c12)">
+    <summary><span class="vnum">9</span><span class="vtitle"><b>Terraform destroy before apply?</b><small>jhooq · Rahul Wagh · article · ~4 min</small></span></summary>
+    <div class="vbody">
+      <p>You don't need to destroy before apply. Safer destruction with <code>-target</code>, excluding a resource with <code>state rm</code>, <code>prevent_destroy</code>, nuke tools for development only, and <code>terraform refresh</code> after manual deletions.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Never full-destroy production.</li><li>state rm removes from state, not from the cloud.</li><li>Refresh to sync with manual changes (today: -refresh-only).</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://jhooq.com/terraform-destroy-before-apply/">Intro</a></td><td>Not needed before apply; dangerous in production; refresh</td><td><a href="#ch13">ch 13</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-destroy-before-apply/">1.1 destroy -target</a> · 1.2 state rm</td><td>Destroy one resource; exclude one from destroy</td><td><a href="#ch13">ch 13</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-destroy-before-apply/">1.3 lifecycle prevent_destroy</a> · 1.4 nuke</td><td>The error; dev-only nuke</td><td><a href="#ch12">ch 12</a>, <a href="#ch13">ch 13</a></td></tr>
+        <tr><td><a href="https://jhooq.com/terraform-destroy-before-apply/">2. Refresh</a></td><td>Three instances, one deleted by hand, refresh</td><td><a href="#ch13">ch 13</a> (refresh-only)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Alias (provider)</dt><dd>A name for an extra provider configuration, used as <code>aws.north</code>.</dd>
+    <dt>count</dt><dd>Meta-argument: make N copies, addressed <code>[0]</code>, <code>[1]</code>…; <code>count.index</code> is the copy number.</dd>
+    <dt>create_before_destroy</dt><dd>lifecycle setting: during a replacement, create the new object before destroying the old.</dd>
+    <dt>Cycle</dt><dd>Two or more resources that depend on each other; Terraform refuses to plan.</dd>
+    <dt>Data source</dt><dd>A <code>data</code> block that reads existing information from a provider; creates nothing.</dd>
+    <dt>default workspace</dt><dd>The workspace every configuration starts in; cannot be deleted.</dd>
+    <dt>depends_on</dt><dd>Meta-argument for explicit ordering when no reference exists.</dd>
+    <dt>Deposed object</dt><dd>The old copy kept briefly during a create-before-destroy replacement.</dd>
+    <dt>Drift</dt><dd>Differences between real infrastructure and state, caused by changes outside Terraform.</dd>
+    <dt>each.key / each.value</dt><dd>The current key and value inside a <code>for_each</code> resource.</dd>
+    <dt>Explicit dependency</dt><dd>A dependency declared with <code>depends_on</code>.</dd>
+    <dt>Filter</dt><dd>A data-source argument that narrows which object is returned (e.g. <code>tag:Name</code>).</dd>
+    <dt>for_each</dt><dd>Meta-argument: one copy per key of a map or item of a set, addressed <code>["key"]</code>.</dd>
+    <dt>ignore_changes</dt><dd>lifecycle setting: don't plan updates for the listed arguments.</dd>
+    <dt>Implicit dependency</dt><dd>A dependency created by referencing another block's attribute.</dd>
+    <dt>import block</dt><dd>Adopts an existing real object into state at a given address (Terraform 1.5+).</dd>
+    <dt>lifecycle</dt><dd>Meta-argument block that changes how create, update and destroy happen.</dd>
+    <dt>Meta-argument</dt><dd>An argument Terraform itself understands on any resource: depends_on, count, for_each, provider, lifecycle.</dd>
+    <dt>Non-deterministic</dt><dd>Giving different results on different runs from the same input.</dd>
+    <dt>postcondition / precondition</dt><dd>Custom checks after / before a resource is planned or applied.</dd>
+    <dt>prevent_destroy</dt><dd>lifecycle setting: fail any plan that would destroy the resource.</dd>
+    <dt>-refresh-only</dt><dd>Plan or apply that only updates state to match reality; replaces <code>terraform refresh</code>.</dd>
+    <dt>replace_triggered_by</dt><dd>lifecycle setting: replace this resource when another one changes.</dd>
+    <dt>-replace</dt><dd>Apply option that forces one resource to be replaced; replaced <code>taint</code>.</dd>
+    <dt>state rm</dt><dd>Removes an address from state; the real object stays.</dd>
+    <dt>-target</dt><dd>Limits a plan/apply/destroy to given addresses; for exceptional use.</dd>
+    <dt>terraform_remote_state</dt><dd>Data source that reads another configuration's root outputs from its state.</dd>
+    <dt>terraform.tfstate.d</dt><dd>Folder holding the state of each non-default workspace (local backend).</dd>
+    <dt>terraform.workspace</dt><dd>A value holding the active workspace's name.</dd>
+    <dt>tfvars file</dt><dd>A file of variable values passed with <code>-var-file</code>.</dd>
+    <dt>Workspace</dt><dd>A named, separate state for the same configuration.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>What is the difference between a resource block and a data block?</summary><div><p>A resource creates and manages an object (tracked in state, destroyed by <code>destroy</code>). A data block only reads information about something that exists; it creates nothing and destroying the configuration never touches that object. Data sources are addressed <code>data.TYPE.NAME</code>.</p></div></details>
+  <details class="q"><summary>Write the expression that reads the private IP from <code>data "aws_instance" "web"</code>.</summary><div><p><code>data.<wbr>aws_instance.<wbr>web.<wbr>private_ip</code></p></div></details>
+  <details class="q"><summary>Your <code>aws_instance</code> data source fails with "multiple EC2 Instances matched". Name two fixes.</summary><div><p>Add stricter filters (another tag, <code>instance-state-name</code>, VPC ID), or switch to the plural <code>aws_instances</code>, which returns a list of IDs and never fails on zero or many matches.</p></div></details>
+  <details class="q"><summary>Why is "create the bucket only if it doesn't exist" a bad idea in Terraform?</summary><div><p>Once Terraform creates it, it exists, so the next run's condition says it should not be managed, and Terraform plans to destroy it (the real run in chapter 4 showed <code>1 to destroy</code>). Decide ownership instead: manage it as a resource, read it with a data source, or adopt it with an <code>import</code> block.</p></div></details>
+  <details class="q"><summary>Which commands create a workspace called <code>staging</code>, list workspaces, and print only the active one?</summary><div><p><code>terraform workspace new staging</code>, <code>terraform workspace list</code> (active one has a star), <code>terraform workspace show</code>.</p></div></details>
+  <details class="q"><summary>You're in the <code>test</code> workspace and run <code>terraform destroy</code>. What happens to the <code>dev</code> instance?</summary><div><p>Nothing. Destroy only affects what the active workspace's state tracks. Dev's state is separate (<code>terraform.<wbr>tfstate.<wbr>d/<wbr>dev/</code>).</p></div></details>
+  <details class="q"><summary>Give two reasons not to rely on workspaces alone to separate dev and prod.</summary><div><p>All workspaces share one backend and one provider/credential setup, so access to one is access to all; and it's easy to apply in the wrong workspace. Separate root configurations or accounts give real isolation.</p></div></details>
+  <details class="q"><summary>When do you need <code>depends_on</code>, and does it affect the order of destroy?</summary><div><p>Only for hidden dependencies, where a resource relies on another's side effect without referencing any attribute (e.g. an instance needing an IAM policy at boot). Yes: Terraform destroys in reverse dependency order; the instance that depends on the bucket is destroyed first.</p></div></details>
+  <details class="q"><summary>You have <code>count = length(var.<wbr>names)</code> and remove the second name. What does the plan do, and how would <code>for_each</code> differ?</summary><div><p>With count, items shift: index 1 is changed to the third name and the last index is destroyed. With <code>for_each = toset(var.<wbr>names)</code>, only the removed key is destroyed.</p></div></details>
+  <details class="q"><summary>Write the lines that put one <code>aws_instance</code> in eu-north-1 while the rest stay in eu-central-1.</summary><div><p>Add <code>provider "aws" { alias = "north"  region = "eu-north-1" }</code> next to the default provider, and set <code>provider = aws.north</code> in that resource (and in any data source, such as an AMI lookup, it uses).</p></div></details>
+  <details class="q"><summary>What does <code>create_before_destroy</code> really do, and what can go wrong?</summary><div><p>During a replacement it creates the new object first, then destroys the old one (plan symbol <code>+/-</code>). Both exist for a moment, so fixed unique names (security group names, bucket names) collide; use generated names such as <code>name_prefix</code>.</p></div></details>
+  <details class="q"><summary>Someone deleted a server in the console. Which command shows that without changing anything, and which replaced <code>terraform refresh</code>?</summary><div><p><code>terraform plan -refresh-only</code> shows the drift; <code>terraform apply -refresh-only</code> records it in state (the safe replacement for <code>terraform refresh</code>). A normal <code>terraform apply</code> would re-create the server.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/OHzZ7KuioMA?t=13200">HashiCorp Terraform Associate Certification Course (003) - Full Course | Pass Exam</a><small>Rahul Wagh · YouTube · video, 3:40:00 → 4:16:21 and 4:28:10 → 4:36:35 · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-data-sources/">Terraform data sources</a><small>jhooq · Rahul Wagh · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-workspaces/">Terraform workspaces</a><small>jhooq · Rahul Wagh · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-depends-on/">Terraform depends_on meta argument</a><small>jhooq · Rahul Wagh · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-resource-meta-argument/">Terraform resource meta-arguments</a><small>jhooq · Rahul Wagh · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-check-if-resource-exist/">Terraform: check if a resource exists</a><small>jhooq · Rahul Wagh · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-run-specific-resource/">Terraform: run a specific resource</a><small>jhooq · Rahul Wagh · article · a source of this page</small></li>
+    <li><a href="https://jhooq.com/terraform-destroy-before-apply/">Terraform destroy before apply?</a><small>jhooq · Rahul Wagh · article · a source of this page</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/data-sources">Data sources</a><small>HashiCorp · Terraform docs · when data sources are read</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/state/workspaces">Workspaces</a><small>HashiCorp · Terraform docs · uses and limits</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/cli/commands/workspace">terraform workspace command</a><small>HashiCorp · Terraform docs · new, list, show, select, delete</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/depends_on">depends_on meta-argument</a><small>HashiCorp · Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/count">count meta-argument</a><small>HashiCorp · Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/for_each">for_each meta-argument</a><small>HashiCorp · Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/resource-provider">provider meta-argument</a><small>HashiCorp · Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle">lifecycle meta-argument</a><small>HashiCorp · Terraform docs · create_before_destroy, prevent_destroy, ignore_changes, replace_triggered_by, conditions</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/import">Import blocks</a><small>HashiCorp · Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/cli/commands/plan#planning-options">terraform plan: -refresh-only, -replace, -target</a><small>HashiCorp · Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/cli/commands/refresh">terraform refresh (deprecated)</a><small>HashiCorp · Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/cli/commands/state/rm">terraform state rm</a><small>HashiCorp · Terraform docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/backend/s3">S3 backend</a><small>HashiCorp · Terraform docs · workspace_key_prefix</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/instance">aws_instance data source</a><small>Terraform Registry · AWS provider docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/instances">aws_instances data source</a><small>Terraform Registry · AWS provider docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/ami">aws_ami data source</a><small>Terraform Registry · AWS provider docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/iam_policy_document">aws_iam_policy_document data source</a><small>Terraform Registry · AWS provider docs</small></li>
+    <li><a href="https://docs.localstack.cloud/aws/integrations/infrastructure-as-code/terraform/">Terraform with LocalStack</a><small>LocalStack · official docs · used to capture the AWS outputs on this page</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="modules.html"><small>← Previous</small><b>Modules</b></a>
+  <a class="next" href="debugging-testing-upgrades.html"><small>Next →</small><b>Debugging, validation, testing &amp; upgrades</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the video and articles listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

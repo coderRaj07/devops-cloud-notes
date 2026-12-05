@@ -1,0 +1,1727 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Install, instrument, discover &amp; export · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Install Prometheus with Helm or Docker, instrument a Spring Boot and a Python FastAPI app, write a full prometheus.yml, find targets with file_sd and kubernetes_sd plus relabeling, and run node_exporter, explained for complete beginners.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c6)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 5 · Monitoring with Prometheus &amp; Grafana</a><span>/</span>Install, instrument, discover &amp; export</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 5 · Lesson 2</div>
+  <h1>From zero to <em>scraping</em></h1>
+  <p class="lede">In the last lesson you learned what Prometheus is. Now you make it work. You will install Prometheus (on Kubernetes with Helm, and on your laptop with Docker), change an app so it reports its own numbers (<b>instrumentation</b>), tell Prometheus where to collect them (a full <code>prometheus.yml</code>), let Prometheus find new apps by itself (<b>service discovery</b> and <b>relabeling</b>), and collect numbers from machines you can't change (<b>exporters</b>, starting with <code>node_exporter</code>). Every command, file and line is explained.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">14 chapters</span><span class="chip">~85 min read</span><span class="chip">no experience needed</span><span class="chip">5 diagrams</span><span class="chip">Prometheus 3.16 · Helm chart 31</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/kmjfRm82Sms"><img src="https://i.ytimg.com/vi/kmjfRm82Sms/hqdefault.jpg" alt="" loading="lazy"><span><b>Prometheus Installation</b><small>Pavan Elthepu · 3:18 · whole video (0:00–3:18)</small></span></a>
+    <a class="source" href="https://youtu.be/H15VajJBZGs"><img src="https://i.ytimg.com/vi/H15VajJBZGs/hqdefault.jpg" alt="" loading="lazy"><span><b>Prometheus Instrumentation</b><small>Pavan Elthepu · 10:17 · whole video (0:00–10:17)</small></span></a>
+    <a class="source" href="https://youtu.be/s7POhhqh-B0"><img src="https://i.ytimg.com/vi/s7POhhqh-B0/hqdefault.jpg" alt="" loading="lazy"><span><b>Prometheus Service Discovery</b><small>Pavan Elthepu · 7:38 · whole video (0:00–7:38)</small></span></a>
+    <a class="source" href="https://youtu.be/YlgzhkmyPjU"><img src="https://i.ytimg.com/vi/YlgzhkmyPjU/hqdefault.jpg" alt="" loading="lazy"><span><b>Exporters in Prometheus</b><small>Pavan Elthepu · 5:34 · whole video (0:00–5:34)</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>The big picture</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Ways to run Prometheus</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Install on minikube with Helm</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>First look: UI and HTTP API</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Instrumentation and the text format</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Instrumenting Spring Boot</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Instrumenting Python (TaskBoard)</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>prometheus.yml and static targets</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>A local stack with Docker Compose</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Targets, <code>up</code> and broken scrapes</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Service discovery: file_sd and kubernetes_sd</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Relabeling, step by step</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>Exporters and node_exporter</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch14"><span class="n">14</span>Production checklist and interviews</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">Orientation</div><h2>The big picture: how numbers travel into Prometheus</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The four jobs this lesson teaches: install, instrument, discover, export</li><li>What "pull" means and why Prometheus asks for numbers instead of waiting for them</li><li>The words <b>target</b>, <b>scrape</b>, <b>job</b>, <b>endpoint</b> and <b>time series</b></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/kmjfRm82Sms?t=0">Pavan Elthepu · Installation 0:00</a><a class="watch" href="https://youtu.be/H15VajJBZGs?t=26">Pavan Elthepu · Instrumentation 0:26</a></div>
+
+  <p><b>Prometheus</b> is a program that collects numbers about your systems and stores them with the time they were measured. A number like "requests handled so far: 142" or "free memory: 3.1 GB" is a <b>metric</b>. A metric measured again and again over time becomes a <b>time series</b>: a list of (time, value) pairs.</p>
+  <p>Prometheus does not wait for apps to send it numbers. It goes and asks. Every few seconds it makes an ordinary web request (HTTP GET) to a page on each app, usually at the path <code>/metrics</code>. The app answers with a plain-text list of its current numbers. This "go and ask" style is called the <b>pull model</b>, and one such request is a <b>scrape</b>. Each thing Prometheus scrapes is a <b>target</b>. A group of targets that do the same job (for example "all copies of the to-do API") is a <b>job</b>.</p>
+
+  <div class="story"><p>Think of a school nurse doing rounds. She doesn't wait for children to come to her office. Every 15 minutes she walks to each classroom (a <b>target</b>), reads the thermometer on the wall (the <b>/metrics page</b>), and writes the reading and the time in her notebook (the <b>time-series database</b>). If a classroom door is locked, she writes "couldn't read" (the metric <code>up = 0</code>). Her list of classrooms is either typed by hand (<b>static config</b>) or copied every morning from the school's room list (<b>service discovery</b>). Some rooms have an old thermometer she can't read, so a helper stands next to it and translates (an <b>exporter</b>).</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 360" role="img" aria-label="Prometheus server in the middle pulls metrics over HTTP from an instrumented app, from node_exporter on a Linux machine, and from targets found by service discovery; it stores them in its time-series database and answers PromQL from the web UI and Grafana">
+      <defs><marker id="ps-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="24" class="d-th">TARGETS (expose /metrics)</text>
+      <rect x="20" y="36" width="200" height="66" rx="10" class="d-box"/>
+      <text x="34" y="58" class="d-tb">Your app</text>
+      <text x="34" y="78" class="d-ts">instrumented with a client</text>
+      <text x="34" y="96" class="d-tm">:8000/metrics</text>
+      <rect x="20" y="118" width="200" height="66" rx="10" class="d-box"/>
+      <text x="34" y="140" class="d-tb">node_exporter</text>
+      <text x="34" y="160" class="d-ts">translates Linux numbers</text>
+      <text x="34" y="178" class="d-tm">:9100/metrics</text>
+      <rect x="20" y="200" width="200" height="66" rx="10" class="d-box"/>
+      <text x="34" y="222" class="d-tb">Spring Boot app</text>
+      <text x="34" y="242" class="d-ts">Actuator + Micrometer</text>
+      <text x="34" y="260" class="d-tm">:8080/actuator/prometheus</text>
+      <rect x="270" y="90" width="200" height="150" rx="12" class="d-soft"/>
+      <text x="370" y="116" text-anchor="middle" class="d-tb">Prometheus server</text>
+      <rect x="288" y="128" width="164" height="30" rx="6" class="d-box"/><text x="370" y="148" text-anchor="middle" class="d-t">scraper (pull loop)</text>
+      <rect x="288" y="164" width="164" height="30" rx="6" class="d-box"/><text x="370" y="184" text-anchor="middle" class="d-t">TSDB (stores series)</text>
+      <rect x="288" y="200" width="164" height="30" rx="6" class="d-box"/><text x="370" y="220" text-anchor="middle" class="d-t">PromQL engine</text>
+      <line x1="270" y1="138" x2="224" y2="70" class="d-hue" marker-end="url(#ps-ar1)"/>
+      <line x1="270" y1="146" x2="224" y2="151" class="d-hue" marker-end="url(#ps-ar1)"/>
+      <line x1="270" y1="154" x2="224" y2="232" class="d-hue" marker-end="url(#ps-ar1)"/>
+      <text x="20" y="290" class="d-th">← GET /metrics (pull)</text>
+      <rect x="270" y="290" width="200" height="54" rx="10" class="d-box d-dash"/>
+      <text x="370" y="312" text-anchor="middle" class="d-tb">Service discovery</text>
+      <text x="370" y="332" text-anchor="middle" class="d-ts">Kubernetes API, files, cloud…</text>
+      <line x1="370" y1="290" x2="370" y2="244" class="d-line" marker-end="url(#ps-ar1)"/>
+      <text x="380" y="270" class="d-ts">target list</text>
+      <rect x="520" y="90" width="160" height="62" rx="10" class="d-box"/>
+      <text x="600" y="116" text-anchor="middle" class="d-tb">Web UI :9090</text>
+      <text x="600" y="136" text-anchor="middle" class="d-ts">Graph, Targets</text>
+      <rect x="520" y="178" width="160" height="62" rx="10" class="d-box"/>
+      <text x="600" y="204" text-anchor="middle" class="d-tb">Grafana</text>
+      <text x="600" y="224" text-anchor="middle" class="d-ts">dashboards (lesson 5.5)</text>
+      <line x1="516" y1="121" x2="474" y2="200" class="d-line" marker-end="url(#ps-ar1)"/>
+      <line x1="516" y1="209" x2="474" y2="214" class="d-line" marker-end="url(#ps-ar1)"/>
+      <text x="600" y="276" text-anchor="middle" class="d-ts">ask with PromQL</text>
+    </svg>
+    <figcaption>The whole lesson in one picture. The arrows from Prometheus point <i>at</i> the targets because Prometheus starts every request (pull). Service discovery only hands Prometheus the list of addresses; the scrape still goes straight to each target.</figcaption>
+  </figure>
+
+  <p>To get from "nothing" to "numbers on a graph" you do four things. The four videos of this lesson do exactly these, in this order:</p>
+  <div class="lstack">
+    <a class="layer" href="#ch3" style="--hue:var(--c3)"><span class="ln">1</span><span class="lt"><b>Install</b><span>Run the Prometheus server somewhere (Kubernetes with Helm, or Docker).</span></span><em>ch 2–4</em></a>
+    <a class="layer" href="#ch5" style="--hue:var(--c5)"><span class="ln">2</span><span class="lt"><b>Instrument</b><span>Change your app's code so it serves a <code>/metrics</code> page Prometheus understands.</span></span><em>ch 5–7</em></a>
+    <a class="layer" href="#ch8" style="--hue:var(--c8)"><span class="ln">3</span><span class="lt"><b>Configure &amp; discover</b><span>Tell Prometheus which targets to scrape: by hand, or automatically with service discovery.</span></span><em>ch 8–12</em></a>
+    <a class="layer" href="#ch13" style="--hue:var(--c1)"><span class="ln">4</span><span class="lt"><b>Export</b><span>For things you can't change (Linux, databases), run an exporter that translates their numbers.</span></span><em>ch 13</em></a>
+  </div>
+
+  <div class="note key"><span class="k">Remember this</span><p>Prometheus <b>pulls</b>. Your app's only job is to keep its numbers up to date in memory and print them when <code>/metrics</code> is requested. Prometheus decides when to ask, adds the time, and stores the result.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Install, part 1</div><h2>Ways to run Prometheus, and which to pick</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Four ways to install: plain binary, Docker, Helm chart, Operator</li><li>A one-line Docker start you can run right now</li><li>The binary install on a Linux server</li><li>Why the video picks Helm on minikube</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/kmjfRm82Sms?t=0">Pavan Elthepu · Installation 0:00</a></div>
+
+  <p>The video starts by saying Prometheus "can be installed in different ways to suit our environment, such as with Docker, Helm, operator". Prometheus is a single program (a <b>binary</b>) written in Go. Everything else is packaging around that one program.</p>
+
+  <div class="tbl"><table>
+    <tr><th>Way</th><th>What you get</th><th>Good for</th></tr>
+    <tr><td><b>Binary</b> (download a .tar.gz)</td><td>The <code>prometheus</code> and <code>promtool</code> programs; you write the config and a systemd service yourself</td><td>A plain Linux server or VM (see <a href="real-setups.html">lesson 5.6</a>)</td></tr>
+    <tr><td><b>Docker</b> image <code>prom/prometheus</code></td><td>The same binary inside a container; config mounted as a file</td><td>Your laptop, quick tests, Docker Compose stacks (<a href="#ch9">ch 9</a>)</td></tr>
+    <tr><td><b>Helm chart</b> <code>prometheus-community/<wbr>prometheus</code></td><td>Prometheus plus Alertmanager, node_exporter, kube-state-metrics and Pushgateway, with Kubernetes discovery already configured</td><td>Kubernetes clusters, learning (what the video uses)</td></tr>
+    <tr><td><b>Operator</b> (<code>kube-prometheus-stack</code> chart)</td><td>A controller that manages Prometheus for you; you add targets with <code>ServiceMonitor</code> objects instead of editing <code>prometheus.yml</code></td><td>Production Kubernetes (<a href="#ch14">ch 14</a>)</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>The fastest start: one Docker command</h3>
+  <p>If you have Docker installed, this starts a Prometheus that scrapes only itself. It is useful to see the UI before you build anything.</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Downloads the official Prometheus 3.16.0 image and runs it in the background, reachable at <code>http://localhost:9090</code>.</p>
+    <div class="code"><pre><code>docker run -d --name prometheus -p 9090:9090 prom/prometheus:v3.16.0
+
+# later, to stop and remove it:
+docker rm -f prometheus</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker run</dt><dd>create and start a new container from an image</dd><dt>-d</dt><dd>"detached": run in the background and give your terminal back</dd><dt>--name prometheus</dt><dd>a friendly name so later commands can say <code>prometheus</code> instead of a random ID</dd><dt>-p 9090:9090</dt><dd>connect port 9090 on your laptop to port 9090 inside the container (Prometheus's default port)</dd><dt>prom/prometheus:v3.16.0</dt><dd>the official image and an exact version tag; always pin a version instead of <code>latest</code></dd><dt>docker rm -f</dt><dd>stop (<code>-f</code> = force) and delete the container</dd></dl>
+    <p class="result"><b>You'll see:</b> a long container ID. Open <code>http://localhost:9090</code> and you get the Prometheus query page. The image ships a default config that scrapes <code>localhost:9090</code>, so <b>Status → Target health</b> shows one target, <code>prometheus</code>, in state UP.</p>
+  </div>
+
+  <h3><span class="dot"></span>The binary on a Linux server</h3>
+  <p>On a real server you usually download the release, put the files in standard places and run it as a <b>systemd service</b> (a program Linux starts at boot and restarts if it crashes). The full server walkthrough is in <a href="real-setups.html">lesson 5.6</a>; here are the essential commands so you know what "installing the binary" means.</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Downloads Prometheus 3.16.0 for 64-bit Linux, unpacks it, checks the bundled config, and starts it in the foreground.</p>
+    <div class="code"><pre><code>VERSION=3.16.0
+curl -LO https://github.com/prometheus/prometheus/releases/download/v${VERSION}/prometheus-${VERSION}.linux-amd64.tar.gz
+tar xzf prometheus-${VERSION}.linux-amd64.tar.gz
+cd prometheus-${VERSION}.linux-amd64
+./promtool check config prometheus.yml
+./prometheus --config.file=prometheus.yml --storage.tsdb.path=./data</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>VERSION=3.16.0</dt><dd>a shell variable so the version appears in one place</dd><dt>curl -LO URL</dt><dd>download the file; <code>-L</code> follows GitHub's redirect, <code>-O</code> saves it under its own name</dd><dt>tar xzf</dt><dd>e<b>x</b>tract a g<b>z</b>ipped archive from a <b>f</b>ile</dd><dt>promtool check config</dt><dd><code>promtool</code> ships with Prometheus; this checks the config file for mistakes before you start</dd><dt>--config.file</dt><dd>which config to read</dd><dt>--storage.tsdb.path</dt><dd>the folder where the time-series database is written</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>SUCCESS: prometheus.yml is valid prometheus config file syntax</code>, then log lines ending with <code>msg="Server is ready to receive web requests."</code>. On a Mac, use the <code>darwin-arm64</code> (Apple silicon) or <code>darwin-amd64</code> file instead, or simply <code>brew install prometheus</code>.</p>
+  </div>
+
+  <div class="note tip"><span class="k">No computer to spare?</span><p>A free browser playground such as <a href="https://labex.io/playgrounds">LabEx playgrounds</a> gives you a Linux terminal with Docker, where every command on this page works.</p></div>
+
+  <p>The video chooses the third way, a <b>Helm</b> chart on a <b>minikube</b> cluster, and promises a later video comparing it with the Operator. Helm is the "package manager" for Kubernetes (see <a href="../helm/index.html">Topic 4</a>): one command installs many Kubernetes objects that belong together. minikube runs a one-machine Kubernetes cluster on your laptop.</p>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Install, part 2</div><h2>Install Prometheus on minikube with Helm</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Start and check a minikube cluster</li><li>Create a <code>monitoring</code> namespace and why</li><li>Add the prometheus-community chart repository and install the chart</li><li>What the chart actually creates (five components)</li><li>Open the UI with <code>kubectl port-forward</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/kmjfRm82Sms?t=25">Pavan Elthepu · Installation 0:25</a><a class="watch" href="https://youtu.be/kmjfRm82Sms?t=78">Helm repo · 1:18</a><a class="watch" href="https://youtu.be/kmjfRm82Sms?t=157">Open the UI · 2:37</a></div>
+
+  <p>You need three tools: <code>minikube</code>, <code>kubectl</code> (the Kubernetes command line) and <code>helm</code>. On a Mac: <code>brew install minikube kubectl helm</code>. On Linux, follow each project's install page (linked in the references). minikube needs Docker (or another driver) to run its cluster.</p>
+
+  <ol class="steps">
+    <li><b>Start a fresh cluster.</b> <code>minikube start</code> creates a one-node Kubernetes cluster and points <code>kubectl</code> at it. The first start downloads images and takes a few minutes. The video ends with "our cluster is ready". <a class="watch" href="https://youtu.be/kmjfRm82Sms?t=25">0:25</a></li>
+    <li><b>Check it.</b> <code>minikube status</code> should show <code>host: Running</code>, <code>kubelet: Running</code>, <code>apiserver: Running</code>. <a class="watch" href="https://youtu.be/kmjfRm82Sms?t=51">0:51</a></li>
+    <li><b>Make a namespace.</b> A <b>namespace</b> is a named folder inside the cluster. Putting all monitoring pieces in <code>monitoring</code> keeps them apart from your apps, lets you delete them in one go, and lets you give them their own permissions. The video calls this a best practice "for organization and isolation".</li>
+    <li><b>Add the chart repository</b>, then <b>install</b> the chart into the namespace. <a class="watch" href="https://youtu.be/kmjfRm82Sms?t=78">1:18</a></li>
+    <li><b>Check the pods and services</b>, then <b>port-forward</b> to open the UI. <a class="watch" href="https://youtu.be/kmjfRm82Sms?t=129">2:09</a></li>
+  </ol>
+
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>The complete install from the video, as one script you can paste line by line.</p>
+    <div class="code"><pre><code>minikube start
+minikube status
+
+kubectl create namespace monitoring
+
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo update
+
+helm install prometheus prometheus-community/prometheus --namespace monitoring
+
+kubectl get pods --namespace monitoring
+kubectl get services --namespace monitoring
+
+kubectl port-forward service/prometheus-server 9090:80 --namespace monitoring</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>minikube start</dt><dd>create/start the local cluster</dd><dt>minikube status</dt><dd>show whether the cluster's parts are running</dd><dt>kubectl create namespace monitoring</dt><dd>make the <code>monitoring</code> namespace</dd><dt>helm repo add NAME URL</dt><dd>remember a chart repository under a short name. This repository is maintained by the Prometheus community</dd><dt>helm repo update</dt><dd>download the latest list of charts from every added repository</dd><dt>helm install prometheus …</dt><dd>install a <b>release</b> called <code>prometheus</code>. The release name becomes the prefix of every object (<code>prometheus-server</code>, <code>prometheus-alertmanager</code>…)</dd><dt>prometheus-community/prometheus</dt><dd>repository name / chart name</dd><dt>--namespace monitoring</dt><dd>put everything in that namespace (short form <code>-n monitoring</code>)</dd><dt>kubectl get pods / services</dt><dd>list running pods and the stable network names (Services) in front of them</dd><dt>port-forward service/prometheus-server 9090:80</dt><dd>tunnel your laptop's port 9090 to port 80 of the <code>prometheus-server</code> Service, which forwards to Prometheus's own port 9090. Keep this terminal open; <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it</dd></dl>
+    <p class="result"><b>You'll see</b> (pod names end in random letters; exact names depend on the chart version):</p>
+    <div class="code"><pre><code>NAME                                                READY   STATUS    RESTARTS   AGE
+prometheus-alertmanager-0                           1/1     Running   0          2m
+prometheus-kube-state-metrics-6b464f5b88-x8l7v      1/1     Running   0          2m
+prometheus-prometheus-node-exporter-4kq2d           1/1     Running   0          2m
+prometheus-prometheus-pushgateway-7857c44f49-7rhd8  1/1     Running   0          2m
+prometheus-server-5d7c8b6f9-pq9nm                   2/2     Running   0          2m
+
+NAME                                  TYPE        CLUSTER-IP       PORT(S)
+prometheus-alertmanager               ClusterIP   10.105.48.21     9093/TCP
+prometheus-kube-state-metrics         ClusterIP   10.98.211.7      8080/TCP
+prometheus-prometheus-node-exporter   ClusterIP   10.110.33.150    9100/TCP
+prometheus-prometheus-pushgateway     ClusterIP   10.97.10.64      9091/TCP
+prometheus-server                     ClusterIP   10.96.152.240    80/TCP
+
+Forwarding from 127.0.0.1:9090 -&gt; 9090</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <div class="note careful"><span class="k">Caption fix</span><p>The auto-captions say the video exposes the UI "on 1990 port" and opens "localhost 1990". The real number is <b>9090</b>, Prometheus's standard port. <code>prometheus-server</code> is <code>2/2</code> ready because the pod has two containers: Prometheus itself and a small <b>config reloader</b> that tells Prometheus to re-read its config when the ConfigMap changes (<a href="#ch8">ch 8</a>).</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 380" role="img" aria-label="Inside the monitoring namespace the Helm release creates prometheus-server with a config-reloader sidecar and a ConfigMap, alertmanager, pushgateway, kube-state-metrics and a node-exporter DaemonSet pod on every node; kubectl port-forward connects laptop port 9090 to the prometheus-server Service port 80 which targets container port 9090">
+      <defs><marker id="ps-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="20" width="160" height="70" rx="10" class="d-box"/>
+      <text x="90" y="44" text-anchor="middle" class="d-tb">Your laptop</text>
+      <text x="90" y="63" text-anchor="middle" class="d-tm">localhost:9090</text>
+      <text x="90" y="82" text-anchor="middle" class="d-ts">browser</text>
+      <rect x="200" y="12" width="490" height="356" rx="14" class="d-box d-dash"/>
+      <text x="216" y="34" class="d-th">NAMESPACE monitoring (helm release "prometheus")</text>
+      <rect x="216" y="48" width="158" height="44" rx="8" class="d-soft"/>
+      <text x="295" y="67" text-anchor="middle" class="d-tb">Service :80</text>
+      <text x="295" y="84" text-anchor="middle" class="d-tm">prometheus-server</text>
+      <line x1="174" y1="56" x2="212" y2="68" class="d-hue" marker-end="url(#ps-ar2)"/>
+      <text x="20" y="112" class="d-ts">kubectl port-forward</text>
+      <rect x="380" y="44" width="296" height="140" rx="10" class="d-soft"/>
+      <text x="394" y="66" class="d-tb">Pod prometheus-server (2/2)</text>
+      <rect x="394" y="76" width="130" height="46" rx="6" class="d-box"/><text x="459" y="96" text-anchor="middle" class="d-t">prometheus</text><text x="459" y="113" text-anchor="middle" class="d-tm">:9090</text>
+      <rect x="532" y="76" width="130" height="46" rx="6" class="d-box"/><text x="597" y="95" text-anchor="middle" class="d-t">config-reloader</text><text x="597" y="114" text-anchor="middle" class="d-ts">sidecar</text>
+      <rect x="394" y="132" width="268" height="40" rx="6" class="d-box"/><text x="528" y="157" text-anchor="middle" class="d-tm">ConfigMap → /etc/config</text>
+      <line x1="374" y1="74" x2="390" y2="92" class="d-hue" marker-end="url(#ps-ar2)"/>
+      <rect x="216" y="200" width="130" height="50" rx="8" class="d-box"/><text x="281" y="222" text-anchor="middle" class="d-tb">alertmanager</text><text x="281" y="240" text-anchor="middle" class="d-tm">:9093</text>
+      <rect x="358" y="200" width="142" height="50" rx="8" class="d-box"/><text x="429" y="222" text-anchor="middle" class="d-tb">pushgateway</text><text x="429" y="240" text-anchor="middle" class="d-tm">:9091</text>
+      <rect x="512" y="200" width="164" height="50" rx="8" class="d-box"/><text x="594" y="222" text-anchor="middle" class="d-tb">kube-state-metrics</text><text x="594" y="240" text-anchor="middle" class="d-tm">:8080</text>
+      <rect x="216" y="270" width="460" height="84" rx="10" class="d-box"/>
+      <text x="232" y="292" class="d-tb">DaemonSet prometheus-prometheus-node-exporter</text>
+      <rect x="232" y="304" width="130" height="38" rx="6" class="d-soft"/><text x="297" y="328" text-anchor="middle" class="d-tm">node 1 :9100</text>
+      <rect x="378" y="304" width="130" height="38" rx="6" class="d-soft"/><text x="443" y="328" text-anchor="middle" class="d-tm">node 2 :9100</text>
+      <rect x="524" y="304" width="130" height="38" rx="6" class="d-soft d-dash"/><text x="589" y="328" text-anchor="middle" class="d-tm">one pod per node</text>
+    </svg>
+    <figcaption>What <code>helm install prometheus prometheus-community/<wbr>prometheus</code> creates (chart version 31, Prometheus v3.16.0). Alertmanager is lesson 5.4, Pushgateway too; node_exporter is <a href="#ch13">chapter 13</a>. The port-forward goes laptop:9090 → Service port 80 → container port 9090.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Five things in the box</h3>
+  <ul>
+    <li><b>prometheus-server</b>: the Prometheus program, its config in a <b>ConfigMap</b> (a Kubernetes object that holds config files), and a persistent disk (8 GiB by default) for data. Data is kept for <b>15 days</b> by default (<code>server.retention</code> in the chart's values).</li>
+    <li><b>alertmanager</b>: receives alerts from Prometheus and sends emails, Slack messages and so on (lesson 5.4).</li>
+    <li><b>prometheus-node-exporter</b>: a <b>DaemonSet</b>, which means Kubernetes runs exactly one copy on every node, reporting CPU, memory, disk and network of that machine.</li>
+    <li><b>kube-state-metrics</b>: reads the Kubernetes API and turns object state into metrics ("this Deployment wants 3 replicas, has 2").</li>
+    <li><b>prometheus-pushgateway</b>: a mailbox where short-lived jobs can push their numbers (lesson 5.4).</li>
+  </ul>
+  <p>The chart's default config already contains jobs that find these components and any annotated Service or Pod automatically. That is why, in the exporter video, node_exporter is "automatically scraped". We open that config in <a href="#ch8">chapter 8</a> and read every line of its discovery rules in <a href="#ch12">chapter 12</a>.</p>
+
+  <h3><span class="dot"></span>Changing settings the Helm way</h3>
+  <p>Every chart has a <b>values file</b>: the list of settings you may change. Print the defaults with <code>helm show values prometheus-community/<wbr>prometheus &gt; values.yaml</code>, keep only what you change in your own file, and apply it with <code>helm upgrade</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>A small values file that keeps data for 7 days, gives the server a 20 GiB disk, and turns off the Pushgateway; then applies it.</p>
+    <div class="code"><pre><code># my-values.yaml
+server:
+  retention: "7d"
+  persistentVolume:
+    size: 20Gi
+  global:
+    scrape_interval: 30s
+
+prometheus-pushgateway:
+  enabled: false
+
+# apply it (install if missing, upgrade if present):
+# helm upgrade --install prometheus prometheus-community/prometheus \
+#   -n monitoring -f my-values.yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>server.retention</dt><dd>how long samples are kept before deletion (default <code>15d</code>)</dd><dt>server.persistentVolume.size</dt><dd>disk size for the TSDB (default <code>8Gi</code>)</dd><dt>server.global.scrape_interval</dt><dd>how often every target is scraped (chart default <code>1m</code>)</dd><dt>prometheus-pushgateway.enabled</dt><dd>each sub-component can be switched off this way</dd><dt>helm upgrade --install</dt><dd>one command for both first install and later changes</dd><dt>-f my-values.yaml</dt><dd>use your values on top of the chart defaults</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Release "prometheus" has been upgraded. Happy Helming!</code> and <code>REVISION: 2</code>. <code>helm history prometheus -n monitoring</code> lists every revision; <code>helm rollback prometheus 1 -n monitoring</code> goes back.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Install, part 3</div><h2>First look: the web UI and the HTTP API</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The pages of the Prometheus UI you will use every day</li><li>Running a query from the terminal with <code>curl</code></li><li>Health, readiness and reload endpoints</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/kmjfRm82Sms?t=157">Pavan Elthepu · Installation 2:37</a><a class="watch" href="https://youtu.be/H15VajJBZGs?t=417">Status → Targets · Instrumentation 6:57</a></div>
+
+  <p>With the port-forward running, open <code>http://localhost:9090</code>. The video stops here ("successfully installed… ready to collect and analyze metrics"); the next videos use these pages:</p>
+  <div class="tbl"><table>
+    <tr><th>Page</th><th>Where</th><th>What it is for</th></tr>
+    <tr><td><b>Query</b> (called "Graph" in older versions)</td><td>top menu</td><td>Type a PromQL expression, press <b>Execute</b>, see a <b>Table</b> of current values or a <b>Graph</b> over time. It autocompletes metric and label names.</td></tr>
+    <tr><td><b>Target health</b> ("Targets")</td><td>Status menu</td><td>Every target, its job, labels, last scrape time, how long the scrape took, and the error if it failed.</td></tr>
+    <tr><td><b>Service discovery</b></td><td>Status menu</td><td>Every target found by discovery, with its labels <i>before</i> and <i>after</i> relabeling, including ones that were dropped. The best page for debugging relabel rules.</td></tr>
+    <tr><td><b>Configuration</b></td><td>Status menu</td><td>The config Prometheus is actually running, after loading. Check here that your edit arrived.</td></tr>
+    <tr><td><b>Rule health</b>, <b>Alerts</b></td><td>Status / top menu</td><td>Recording and alerting rules (<a href="custom-metrics-promql.html">lesson 5.3</a>, lesson 5.4).</td></tr>
+    <tr><td><b>TSDB status</b></td><td>Status menu</td><td>How many series are stored and which metric names and labels have the most. Used to find cardinality problems.</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Asking from the terminal</h3>
+  <p>Everything the UI shows comes from an <b>HTTP API</b> under <code>/api/v1/</code>. Scripts, Grafana and alerting tools use the same API.</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Asks Prometheus "which targets are up right now?", lists targets, and checks health, readiness and reload.</p>
+    <div class="code"><pre><code>curl -s 'http://localhost:9090/api/v1/query' --data-urlencode 'query=up'
+
+curl -s 'http://localhost:9090/api/v1/targets?state=active'
+
+curl -s http://localhost:9090/-/healthy
+curl -s http://localhost:9090/-/ready
+curl -s -X POST http://localhost:9090/-/reload</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>/api/v1/query</dt><dd>evaluate one PromQL expression at "now" (add <code>&amp;time=…</code> for another moment)</dd><dt>--data-urlencode 'query=up'</dt><dd>send the query safely encoded (PromQL has braces and quotes that must be escaped in a URL)</dd><dt>up</dt><dd>a metric Prometheus writes for every target: 1 if the last scrape worked, 0 if not</dd><dt>/api/v1/targets</dt><dd>the data behind the Target health page</dd><dt>/-/healthy</dt><dd>"is the process alive?" (good for a liveness probe)</dd><dt>/-/ready</dt><dd>"has it finished starting and can it answer queries?" (readiness probe)</dd><dt>/-/reload</dt><dd>re-read the config file without restarting. Works only if Prometheus was started with <code>--web.enable-lifecycle</code>; otherwise send the process the <code>SIGHUP</code> signal</dd></dl>
+    <p class="result"><b>You'll see</b> (real output from the local stack in <a href="#ch9">ch 9</a>, shortened):</p>
+    <div class="code"><pre><code>{"status":"success","data":{"resultType":"vector","result":[
+  {"metric":{"__name__":"up","instance":"localhost:9090","job":"prometheus"},"value":[1796433368.501,"1"]},
+  {"metric":{"__name__":"up","instance":"node-exporter:9100","job":"node"},"value":[1796433368.501,"1"]},
+  {"metric":{"__name__":"up","app":"taskboard","instance":"taskboard-api:8000","job":"taskboard-api","team":"platform"},"value":[1796433368.501,"0"]}]}}
+Prometheus Server is Healthy.
+Prometheus Server is Ready.</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>Each result has the <b>labels</b> of one series and a <code>value</code> pair: a Unix timestamp (seconds since 1 January 1970) and the value as a string. The last target shows <code>"0"</code>: that scrape failed (in our test the app container wasn't running yet). <a href="#ch10">Chapter 10</a> explains how to read and fix that.</p>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Instrument, part 1</div><h2>Instrumentation and the text format Prometheus reads</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What "instrumentation" means and why an app needs code changes</li><li>Client libraries and exporters, in one sentence each</li><li>Reading the Prometheus text format line by line: HELP, TYPE, name, labels, value</li><li>Naming rules that every library follows</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/H15VajJBZGs?t=0">Pavan Elthepu · Instrumentation 0:00</a><a class="watch" href="https://youtu.be/H15VajJBZGs?t=52">Definition · 0:52</a></div>
+
+  <p>The instrumentation video uses a <b>to-do API</b> written in <b>Spring Boot</b> (a popular Java web framework) that creates to-do items and updates their status. It asks: how do we monitor this app? Prometheus pulls metrics through an endpoint, so the app must <b>expose</b> its numbers over HTTP <i>in a format the Prometheus server understands</i>. To do that, we have to change the app's code.</p>
+  <p>That code change has a name: <b>instrumentation</b>. Once the app serves its metrics on an endpoint, "all we need to do is configure Prometheus to scrape this endpoint every <i>n</i> seconds". The video stresses that although the example is Spring Boot, "it's more or less the same process for any language or framework like Django".</p>
+
+  <div class="story"><p>A car's dashboard is instrumentation. The engine always had a speed and a temperature, but nobody could read them until someone fitted a speedometer and a thermometer and wired them to the dashboard. Adding a metrics library to your app is fitting the gauges; the <code>/metrics</code> page is the dashboard; Prometheus is the person glancing at it every few seconds and writing the numbers down.</p></div>
+
+  <div class="compare">
+    <div style="--hue:var(--c5)"><h4>Client library</h4><p>A library you add <i>inside</i> your own app: <code>prometheus-client</code> for Python, Micrometer for Java, <code>prom-client</code> for Node.js, <code>client_golang</code> for Go. You own the code, so you instrument it directly.</p></div>
+    <div style="--hue:var(--c9)"><h4>Exporter</h4><p>A separate program that sits <i>next to</i> something you can't change (Linux, MySQL, MongoDB), reads its numbers, and re-publishes them in Prometheus format. The video calls Micrometer's converter "the perfect example of an exporter". <a href="#ch13">Chapter 13</a>.</p></div>
+  </div>
+
+  <h3><span class="dot"></span>Anatomy of a /metrics page</h3>
+  <p>Whatever the language, the page looks the same. It is plain text, one sample per line. Here is a real excerpt from the Python app in <a href="#ch7">chapter 7</a>:</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it means</span>Three metric families as Prometheus sees them on a scrape: a counter with labels, a gauge, and a histogram (shortened).</p>
+    <div class="code"><pre><code># HELP http_requests_total HTTP requests handled, by method, route and status code.
+# TYPE http_requests_total counter
+http_requests_total{method="POST",route="/tasks",status="201"} 2.0
+http_requests_total{method="GET",route="/tasks",status="200"} 1.0
+# HELP taskboard_tasks_pending Tasks that are not done yet.
+# TYPE taskboard_tasks_pending gauge
+taskboard_tasks_pending 1.0
+# HELP http_request_duration_seconds Time spent handling HTTP requests.
+# TYPE http_request_duration_seconds histogram
+http_request_duration_seconds_bucket{le="0.25",method="GET",route="/slow"} 1.0
+http_request_duration_seconds_bucket{le="+Inf",method="GET",route="/slow"} 1.0
+http_request_duration_seconds_count{method="GET",route="/slow"} 1.0
+http_request_duration_seconds_sum{method="GET",route="/slow"} 0.20197487494442612</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt># HELP name text</dt><dd>a human description of the metric family</dd><dt># TYPE name type</dt><dd>one of <code>counter</code>, <code>gauge</code>, <code>histogram</code>, <code>summary</code>, <code>untyped</code> (the four main types are lesson 5.3)</dd><dt>http_requests_total</dt><dd>the <b>metric name</b>: letters, digits, underscores and colons</dd><dt>{method="POST",…}</dt><dd><b>labels</b>: key="value" pairs that split one metric into many series. Each different label combination is its own time series</dd><dt>2.0</dt><dd>the current value, always a floating-point number</dd><dt>_bucket / _count / _sum</dt><dd>a histogram is written as several series with these suffixes; <code>le</code> means "less than or equal to"</dd></dl>
+    <p class="result"><b>So:</b> this page has 2 + 1 + 4 = 7 series. Prometheus adds the scrape time and two more labels, <code>job</code> and <code>instance</code>, when it stores them.</p>
+  </div>
+
+  <h3><span class="dot"></span>Naming rules worth memorising</h3>
+  <ul>
+    <li><b>snake_case</b>, starting with what it measures, ending with the <b>unit</b> in plural base units: <code>_seconds</code> (not ms), <code>_bytes</code> (not MB), <code>_ratio</code> (0–1, not percent).</li>
+    <li>Counters end in <b>_total</b>: <code>http_requests_total</code>.</li>
+    <li>Prefix with the app or library: <code>taskboard_tasks_pending</code>, <code>node_memory_MemFree_bytes</code>.</li>
+    <li>Labels are for things with a <b>small, fixed set of values</b> (method, route template, status code). Never put user IDs, email addresses, full URLs with IDs, or timestamps in labels: each new value creates a new series and memory grows without limit. This problem is called <b>high cardinality</b>.</li>
+  </ul>
+  <div class="note interview"><span class="k">Interview angle</span><p><b>"Why does Prometheus use pull instead of push?"</b> Pull makes the server the one place that decides scrape frequency; a target that disappears is noticed immediately (<code>up</code> drops to 0); you can open <code>/metrics</code> in a browser to debug; and apps don't need to know where Prometheus lives. Push is still available for short batch jobs through the Pushgateway.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Instrument, part 2</div><h2>Instrumenting a Spring Boot app (the video's to-do API)</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Spring Boot Actuator: built-in metrics at <code>/actuator/metrics</code></li><li>Micrometer's Prometheus registry: the same metrics at <code>/actuator/prometheus</code></li><li>Watching a counter go from 1 to 2</li><li>Rebuilding the image and deploying to the <code>todo</code> namespace</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/H15VajJBZGs?t=78">Pavan Elthepu · Instrumentation 1:18</a><a class="watch" href="https://youtu.be/H15VajJBZGs?t=158">Micrometer · 2:38</a><a class="watch" href="https://youtu.be/H15VajJBZGs?t=236">Deploy · 3:56</a></div>
+
+  <p>Spring Boot has a module called <b>Actuator</b> that adds operational endpoints to an app: health checks, info, and metrics. Its metrics are collected by <b>Micrometer</b>, a Java library that works like "SLF4J for metrics": you record numbers once, and a <b>registry</b> formats them for whichever monitoring system you use. Adding the Prometheus registry is what makes the numbers readable by Prometheus. These examples use Spring Boot 3.x with Maven.</p>
+
+  <h3><span class="dot"></span>Step 1: add Actuator and look at its metrics</h3>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Adds the two dependencies the video adds, in <code>pom.xml</code> (inside <code>&lt;dependencies&gt;</code>).</p>
+    <div class="code"><pre><code>&lt;!-- built-in operational endpoints, including /actuator/metrics --&gt;
+&lt;dependency&gt;
+  &lt;groupId&gt;org.springframework.boot&lt;/groupId&gt;
+  &lt;artifactId&gt;spring-boot-starter-actuator&lt;/artifactId&gt;
+&lt;/dependency&gt;
+
+&lt;!-- converts Micrometer metrics to the Prometheus text format at /actuator/prometheus --&gt;
+&lt;dependency&gt;
+  &lt;groupId&gt;io.micrometer&lt;/groupId&gt;
+  &lt;artifactId&gt;micrometer-registry-prometheus&lt;/artifactId&gt;
+  &lt;scope&gt;runtime&lt;/scope&gt;
+&lt;/dependency&gt;</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>spring-boot-starter-actuator</dt><dd>"provides built-in support for collecting and exposing various application metrics" (CPU, JVM memory, HTTP requests, thread pools…)</dd><dt>micrometer-registry-prometheus</dt><dd>the Prometheus registry; Spring Boot detects it and creates the <code>/actuator/prometheus</code> endpoint automatically</dd><dt>no &lt;version&gt;</dt><dd>Spring Boot's parent POM manages both versions for you</dd><dt>scope runtime</dt><dd>only needed when the app runs, not to compile your code</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Chooses which Actuator endpoints are reachable over HTTP. In <code>src/<wbr>main/<wbr>resources/<wbr>application.properties</code>.</p>
+    <div class="code"><pre><code># the video turns on everything for learning:
+management.endpoints.web.exposure.include=*
+
+# safer for real use: only what you need
+# management.endpoints.web.exposure.include=health,info,metrics,prometheus
+
+# optional: a label on every metric so dashboards can filter by app
+management.metrics.tags.application=todo-api</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>management.endpoints.web.exposure.include</dt><dd>comma-separated list of endpoints published over HTTP; <code>*</code> means all. By default only <code>health</code> is exposed</dd><dt>management.metrics.tags.application</dt><dd>a "common tag": Micrometer adds <code>application="todo-api"</code> to every metric</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Runs the app with Maven and looks at the Actuator metrics, as the video does in the browser.</p>
+    <div class="code"><pre><code>mvn spring-boot:run
+
+curl -s http://localhost:8080/actuator/metrics
+curl -s http://localhost:8080/actuator/metrics/system.cpu.usage</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mvn spring-boot:run</dt><dd>compile and start the app (the captions say "yvn spring I boot colum run"); it listens on port 8080</dd><dt>/actuator/metrics</dt><dd>the list of metric names Actuator knows</dd><dt>/actuator/metrics/system.cpu.usage</dt><dd>one metric in detail</dd></dl>
+    <p class="result"><b>You'll see</b> JSON in Actuator's own format, not Prometheus format:</p>
+    <div class="code"><pre><code>{"names":["application.ready.time","disk.free","http.server.requests","jvm.memory.used","process.cpu.usage","system.cpu.usage", …]}
+
+{"name":"system.cpu.usage","description":"The \"recent cpu usage\" of the system the application is running in",
+ "measurements":[{"statistic":"VALUE","value":0.0}],"availableTags":[]}</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>The video's point: <b>"these metrics cannot be understood by Prometheus"</b>. Prometheus expects the text format from <a href="#ch5">chapter 5</a>. That is the job of <code>micrometer-registry-prometheus</code>: it "pulls metrics and converts those metrics in a format that can be understood by Prometheus and exposes them over <code>/actuator/prometheus</code>".</p>
+
+  <h3><span class="dot"></span>Step 2: the Prometheus endpoint</h3>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Fetches the Prometheus-format page twice to watch a counter grow, as at 3:30 in the video.</p>
+    <div class="code"><pre><code>curl -s http://localhost:8080/actuator/prometheus | grep 'uri="/actuator/prometheus"'
+curl -s http://localhost:8080/actuator/prometheus | grep 'uri="/actuator/prometheus"'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>/actuator/prometheus</dt><dd>the scrape endpoint you will give to Prometheus</dd><dt>grep '…'</dt><dd>keep only the lines about requests to this endpoint itself</dd></dl>
+    <p class="result"><b>You'll see</b> (second call; values shortened):</p>
+    <div class="code"><pre><code>http_server_requests_seconds_count{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/actuator/prometheus"} 2
+http_server_requests_seconds_sum{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/actuator/prometheus"} 0.0611
+http_server_requests_seconds_max{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/actuator/prometheus"} 0.0412</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>In the video the count is <b>1</b> after the first visit and <b>2</b> after a refresh: "we hit that endpoint one time… now it increased to two". The first request is counted only <i>after</i> it finishes, so the first page you load shows the count of earlier requests. Micrometer names change on the way out: the Micrometer timer <code>http.server.requests</code> becomes <code>http_<wbr>server_<wbr>requests_<wbr>seconds_<wbr>*</code> (dots → underscores, unit added). All of this comes "by default without writing much of the code".</p>
+
+  <h3><span class="dot"></span>Step 3: ship it to minikube</h3>
+  <p>The video skips the details (they are in its Helm video and in our <a href="../helm/index.html">Helm topic</a>): rebuild the app, push the image to Docker Hub with the tag <code>prometheus</code>, and redeploy with that tag.</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Builds and pushes the new image, rolls it out, and checks the pods in the <code>todo</code> namespace.</p>
+    <div class="code"><pre><code>mvn clean package -DskipTests
+docker build -t &lt;your-dockerhub-user&gt;/todo-api:prometheus .
+docker push &lt;your-dockerhub-user&gt;/todo-api:prometheus
+
+# if the app is installed from your own Helm chart:
+helm upgrade todo-api ./todo-api-chart -n todo --set image.tag=prometheus
+# or with a plain Deployment:
+# kubectl set image deployment/todo-api todo-api=&lt;your-dockerhub-user&gt;/todo-api:prometheus -n todo
+
+kubectl get pods -n todo</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mvn clean package</dt><dd>build the runnable JAR; <code>-DskipTests</code> skips tests to save time</dd><dt>docker build -t user/todo-api:prometheus .</dt><dd>build an image from the Dockerfile in this folder, tagged <code>prometheus</code></dd><dt>docker push</dt><dd>upload it so the cluster can download it</dd><dt>helm upgrade … --set image.tag=prometheus</dt><dd>redeploy with the new tag (assumes your chart has an <code>image.tag</code> value)</dd><dt>kubectl set image</dt><dd>the no-Helm way: change a Deployment's container image</dd><dt>kubectl get pods -n todo</dt><dd>check the new pod is <code>Running</code></dd></dl>
+    <p class="result"><b>You'll see:</b> <code>todo-api-7c9d8f6b5-k2jxp   1/<wbr>1   Running   0   40s</code>. The app now serves metrics inside the cluster at <code>http:/<wbr>/<wbr>todo-api.todo.svc.cluster.local:8080/<wbr>actuator/<wbr>prometheus</code>, but nobody scrapes it yet.</p>
+  </div>
+  <div class="note key"><span class="k">The video's summary</span><p>So far: (1) instrumented the app with Actuator so it exposes metrics over HTTP, (2) made them Prometheus-readable with the Micrometer registry, (3) deployed it to the <code>todo</code> namespace. "Now that we have metrics ready, it's time to scrape them" (<a href="#ch8">chapter 8</a>).</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Instrument, part 3</div><h2>Instrumenting Python: the TaskBoard API with prometheus-client</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The same idea in Python with the official <code>prometheus-client</code> library</li><li>A complete FastAPI app with request counting, latency and business metrics</li><li>A middleware that measures every request</li><li>Python pitfalls: route templates, multiple worker processes, <code>_created</code> series</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/H15VajJBZGs?t=78">Pavan Elthepu · "same for any language" 1:18</a></div>
+
+  <p>The rest of this course uses <b>TaskBoard</b>, a tiny to-do app whose API is written in Python with <b>FastAPI</b>. Python has no Actuator, so we add the official library <code>prometheus-client</code> and create the metrics ourselves. The four metric types are explained properly in <a href="custom-metrics-promql.html">lesson 5.3</a>; here you only need: a <b>Counter</b> only goes up, a <b>Gauge</b> goes up and down, a <b>Histogram</b> sorts durations into buckets, a <b>Summary</b> keeps a count and a sum.</p>
+  <p>This version keeps tasks in memory so it runs with nothing else installed; the lab (<a href="lab-observability.html">lesson 5.7</a>) adds PostgreSQL.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>The whole API: <code>GET/POST /tasks</code>, <code>GET /healthz</code>, a deliberately slow <code>/slow</code> endpoint, and <code>/metrics</code>. Save as <code>api/main.py</code>. Tested with Python 3.11, FastAPI 0.115, prometheus-client 0.21.</p>
+    <div class="code"><pre><code>"""TaskBoard API with Prometheus metrics (in-memory version for the lesson)."""
+import asyncio
+import random
+import time
+
+from fastapi import FastAPI, Request, Response
+from prometheus_client import (
+    CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, Summary, generate_latest,
+)
+from pydantic import BaseModel
+
+app = FastAPI(title="taskboard-api")
+
+# ---------- metrics ----------
+HTTP_REQUESTS = Counter(
+    "http_requests",                      # exposed as http_requests_total
+    "HTTP requests handled, by method, route and status code.",
+    ["method", "route", "status"],
+)
+HTTP_LATENCY = Histogram(
+    "http_request_duration_seconds",
+    "Time spent handling HTTP requests.",
+    ["method", "route"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
+)
+TASKS_CREATED = Counter(
+    "taskboard_tasks_created", "Tasks created since the process started."
+)
+TASKS_PENDING = Gauge(
+    "taskboard_tasks_pending", "Tasks that are not done yet."
+)
+IN_PROGRESS = Gauge(
+    "http_requests_in_progress", "Requests being handled right now."
+)
+SLOW_SECONDS = Summary(
+    "taskboard_slow_seconds", "Duration of /slow calls (count and sum only)."
+)
+
+# ---------- fake database ----------
+TASKS: list[dict] = []
+TASKS_PENDING.set_function(lambda: sum(1 for t in TASKS if not t["done"]))
+
+
+class NewTask(BaseModel):
+    title: str
+
+
+@app.middleware("http")
+async def measure(request: Request, call_next):
+    start = time.perf_counter()
+    IN_PROGRESS.inc()
+    try:
+        response = await call_next(request)
+    finally:
+        IN_PROGRESS.dec()
+    route = request.scope.get("route")
+    path = route.path if route else "unmatched"   # template, not raw URL
+    if path != "/metrics":
+        HTTP_LATENCY.labels(request.method, path).observe(time.perf_counter() - start)
+        HTTP_REQUESTS.labels(request.method, path, str(response.status_code)).inc()
+    return response
+
+
+@app.get("/healthz")
+def healthz():
+    return {"status": "ok"}
+
+
+@app.get("/tasks")
+def list_tasks():
+    return TASKS
+
+
+@app.post("/tasks", status_code=201)
+def create_task(body: NewTask):
+    task = {"id": len(TASKS) + 1, "title": body.title, "done": False}
+    TASKS.append(task)
+    TASKS_CREATED.inc()
+    return task
+
+
+@app.post("/tasks/{task_id}/done")
+def complete_task(task_id: int):
+    for t in TASKS:
+        if t["id"] == task_id:
+            t["done"] = True
+            return t
+    return {"error": "not found"}
+
+
+@app.get("/slow")
+async def slow(delay: float | None = None):
+    delay = random.uniform(0, 10) if delay is None else delay
+    with SLOW_SECONDS.time():
+        await asyncio.sleep(delay)
+    return {"slept": round(delay, 2)}
+
+
+@app.get("/metrics")
+def metrics():
+    # Render every registered metric in the Prometheus text format.
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>Counter("http_requests", help, [labels])</dt><dd>creates a counter family. The library appends <code>_total</code>, so the name on the page is <code>http_requests_total</code>. The third argument lists label names</dd>
+      <dt>Histogram(…, buckets=(…))</dt><dd>bucket upper bounds in <b>seconds</b>. Pick them around your expected latencies; the library adds <code>+Inf</code> itself</dd>
+      <dt>Gauge(…)</dt><dd>a value that can go up and down</dd>
+      <dt>TASKS_PENDING.set_function(fn)</dt><dd>instead of updating the gauge everywhere, compute it fresh at scrape time from the data</dd>
+      <dt>Summary(…)</dt><dd>records count and sum. The Python library does <b>not</b> calculate quantiles for summaries (Java/Micrometer does)</dd>
+      <dt>@app.middleware("http")</dt><dd>a function FastAPI runs around every request: perfect for timing all endpoints in one place</dd>
+      <dt>IN_PROGRESS.inc() / .dec()</dt><dd>+1 when a request starts, −1 when it ends, in <code>finally</code> so errors still decrement</dd>
+      <dt>request.scope.get("route").path</dt><dd>the route <b>template</b> such as <code>/tasks/{task_id}/done</code>, not the real URL <code>/tasks/1/done</code>. Using the real URL would create one series per task ID (high cardinality)</dd>
+      <dt>"unmatched"</dt><dd>unknown URLs (404s) all share one label value instead of one per typo</dd>
+      <dt>if path != "/metrics"</dt><dd>don't count Prometheus's own scrapes as traffic</dd>
+      <dt>.labels(a, b).observe(x)</dt><dd>pick the series for these label values and record one duration</dd>
+      <dt>.labels(a, b, c).inc()</dt><dd>add 1 to that series</dd>
+      <dt>TASKS_CREATED.inc()</dt><dd>a business ("domain") metric: counts created tasks</dd>
+      <dt>with SLOW_SECONDS.time():</dt><dd>times the block and records the duration</dd>
+      <dt>generate_latest()</dt><dd>renders every metric in the default registry as text</dd>
+      <dt>CONTENT_TYPE_LATEST</dt><dd>the correct <code>Content-Type</code> header (<code>text/plain; version=0.0.4</code>)</dd>
+    </dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Pins the libraries, builds a container image named <code>taskboard-api</code>, and runs it.</p>
+    <div class="code"><pre><code># api/requirements.txt
+fastapi==0.115.12
+uvicorn[standard]==0.34.0
+prometheus-client==0.21.0
+
+# api/Dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY main.py .
+EXPOSE 8000
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+# run without Docker:
+#   cd api &amp;&amp; pip install -r requirements.txt &amp;&amp; uvicorn main:app --port 8000
+# or with Docker:
+#   docker build -t taskboard-api ./api &amp;&amp; docker run --rm -p 8000:8000 taskboard-api</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>==</dt><dd>exact versions, so the app behaves the same everywhere</dd><dt>uvicorn[standard]</dt><dd>the web server that runs FastAPI apps</dd><dt>python:3.12-slim</dt><dd>a small official Python base image</dd><dt>--no-cache-dir</dt><dd>don't keep pip's download cache in the image (smaller image)</dd><dt>--host 0.0.0.0</dt><dd>listen on all network interfaces, required inside a container</dd><dt>EXPOSE 8000</dt><dd>documents the port; <code>-p 8000:8000</code> actually publishes it</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Creates two tasks, completes one, lists them, calls <code>/slow</code>, then reads the metrics.</p>
+    <div class="code"><pre><code>curl -s -X POST localhost:8000/tasks -H 'content-type: application/json' -d '{"title":"buy milk"}'
+curl -s -X POST localhost:8000/tasks -H 'content-type: application/json' -d '{"title":"write notes"}'
+curl -s -X POST localhost:8000/tasks/1/done
+curl -s localhost:8000/tasks
+curl -s 'localhost:8000/slow?delay=0.2'
+curl -s localhost:8000/metrics | grep -E '^(http_requests_total|taskboard_)'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-X POST</dt><dd>send a POST request</dd><dt>-H 'content-type: application/json'</dt><dd>tell FastAPI the body is JSON</dd><dt>-d '{…}'</dt><dd>the request body</dd><dt>grep -E '^(…)'</dt><dd>show only lines starting with these names (hides the default <code>python_*</code> and <code>process_*</code> metrics the library adds)</dd></dl>
+    <p class="result"><b>You'll see</b> (real output, our test run):</p>
+    <div class="code"><pre><code>http_requests_total{method="POST",route="/tasks",status="201"} 2.0
+http_requests_total{method="POST",route="/tasks/{task_id}/done",status="200"} 1.0
+http_requests_total{method="GET",route="/tasks",status="200"} 1.0
+http_requests_total{method="GET",route="/slow",status="200"} 1.0
+taskboard_tasks_created_total 2.0
+taskboard_tasks_pending 1.0
+taskboard_slow_seconds_count 1.0
+taskboard_slow_seconds_sum 0.20125312497839332</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>Read it like the video reads its page: two POSTs to <code>/tasks</code>, one completion, so <b>one</b> task is still pending. The <code>/tasks/1/done</code> call is stored under the template <code>/tasks/{task_id}/done</code>, so completing task 5,000 would not add a new series.</p>
+
+  <div class="note careful"><span class="k">Python pitfalls</span><ul>
+    <li><b>Several worker processes.</b> With <code>gunicorn -w 4</code> or <code>uvicorn --workers 4</code>, each process has its own counters and a scrape reaches only one of them at random. Use the library's <b>multiprocess mode</b>: set the environment variable <code>PROMETHEUS_MULTIPROC_DIR</code> to an empty folder and serve <code>/metrics</code> with a <code>CollectorRegistry</code> plus <code>multiprocess.MultiProcessCollector</code>. Or run one process per container and scale with replicas.</li>
+    <li><b><code>_created</code> series.</b> The full output also has lines like <code>http_<wbr>requests_<wbr>created<wbr>{…} 1.796433237e+09</code>: the time each series was created. Hide them with the environment variable <code>PROMETHEUS_<wbr>DISABLE_<wbr>CREATED_<wbr>SERIES=True</code>.</li>
+    <li><b>Ready-made middleware.</b> The community package <code>prometheus-fastapi-instrumentator</code> does what our middleware does in two lines. Writing it once yourself shows you what such packages actually measure.</li>
+  </ul></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Configure, part 1</div><h2>prometheus.yml and static targets</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A full <code>prometheus.yml</code>, every field explained</li><li>Adding the to-do API as a static job, as the video does</li><li>Editing the Helm ConfigMap, with the "edit in VS Code" tip</li><li>The Helm-safe way (values) and how config reloads</li><li>Proving it works: 2 POSTs, 1 GET, and a scrape counter that climbs by itself</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/H15VajJBZGs?t=287">Pavan Elthepu · Instrumentation 4:47</a><a class="watch" href="https://youtu.be/H15VajJBZGs?t=339">Editor tip · 5:39</a><a class="watch" href="https://youtu.be/H15VajJBZGs?t=365">scrape_configs · 6:05</a><a class="watch" href="https://youtu.be/H15VajJBZGs?t=443">Verify · 7:23</a></div>
+
+  <p>Prometheus reads one main file, <b>prometheus.yml</b>, written in <b>YAML</b> (indentation-based, like an outline; use spaces, never tabs). It has four main sections: <code>global</code> defaults, <code>rule_files</code>, <code>alerting</code>, and <code>scrape_configs</code>, the list of jobs.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>A complete <code>prometheus.yml</code> for the local TaskBoard stack: Prometheus scrapes itself, the API, node_exporter, and targets listed in files. Checked with <code>promtool check config</code> on Prometheus 3.16.0.</p>
+    <div class="code"><pre><code># prometheus.yml - Prometheus 3.16 - local TaskBoard stack
+global:
+  scrape_interval: 15s          # how often to scrape every target (default 1m)
+  scrape_timeout: 10s           # give up on a scrape after this long
+  evaluation_interval: 15s      # how often to evaluate recording/alerting rules
+  external_labels:
+    env: local                  # added when data leaves this server (remote write, alerts)
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+# alerting:                     # wired up in the Alertmanager lesson
+#   alertmanagers:
+#     - static_configs:
+#         - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # 1. Prometheus scrapes itself
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # 2. Our app, listed by hand (static config)
+  - job_name: taskboard-api
+    metrics_path: /metrics
+    scrape_interval: 5s
+    static_configs:
+      - targets: ["taskboard-api:8000"]
+        labels:
+          app: taskboard
+          team: platform
+
+  # 3. Machine metrics from node_exporter
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  # 4. Targets read from files (file-based service discovery)
+  - job_name: file-sd
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/targets/*.yml
+          - /etc/prometheus/targets/*.json
+        refresh_interval: 1m</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>global.scrape_interval</dt><dd>default time between scrapes for every job. Common values: 15s–60s. Shorter = more detail, more storage</dd>
+      <dt>scrape_timeout</dt><dd>a scrape slower than this counts as failed; must be ≤ the interval</dd>
+      <dt>evaluation_interval</dt><dd>how often rules in <code>rule_files</code> run</dd>
+      <dt>external_labels</dt><dd>labels added when data or alerts leave this Prometheus, so a central system knows where they came from</dd>
+      <dt>rule_files</dt><dd>files with recording and alerting rules; wildcards allowed</dd>
+      <dt>alerting.alertmanagers</dt><dd>where to send firing alerts (lesson 5.4)</dd>
+      <dt>scrape_configs</dt><dd>the list of jobs; each item starts with <code>- job_name:</code></dd>
+      <dt>job_name</dt><dd>becomes the <code>job</code> label on every series from these targets; must be unique</dd>
+      <dt>static_configs.targets</dt><dd>a hand-written list of <code>host:port</code> addresses</dd>
+      <dt>metrics_path</dt><dd>the path to request; default <code>/metrics</code></dd>
+      <dt>scrape_interval (in a job)</dt><dd>overrides the global value for this job only</dd>
+      <dt>labels</dt><dd>extra labels added to every series from these targets</dd>
+      <dt>file_sd_configs</dt><dd>read targets from files that other tools can rewrite; explained in <a href="#ch11">ch 11</a></dd>
+    </dl>
+    <p class="result"><b>Other fields you will meet:</b> <code>scheme: https</code>, <code>basic_auth</code> / <code>authorization</code> (credentials for protected endpoints, read from a file, never pasted in), <code>tls_config</code>, <code>honor_labels: true</code> (keep the target's own <code>job</code>/<code>instance</code> labels when they clash; used for Pushgateway), <code>params</code> (URL query parameters), <code>sample_limit</code> (fail the scrape if a target suddenly exposes too many series), <code>relabel_configs</code> and <code>metric_relabel_configs</code> (<a href="#ch12">ch 12</a>).</p>
+  </div>
+
+  <h3><span class="dot"></span>The video: add the to-do API to the Helm config</h3>
+  <p>With the Helm chart, the config lives in a ConfigMap called <code>prometheus-server</code> in the <code>monitoring</code> namespace (because that's where Prometheus was installed). The video lists ConfigMaps and edits it directly.</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Finds and opens the Prometheus config for editing.</p>
+    <div class="code"><pre><code>kubectl get configmaps -n monitoring
+kubectl edit configmap prometheus-server -n monitoring</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl get configmaps -n monitoring</dt><dd>list config objects in the namespace; <code>prometheus-server</code> is the one we want</dd><dt>kubectl edit configmap NAME</dt><dd>download the object, open it in an editor, and upload it again when you save and close</dd></dl>
+    <p class="result"><b>You'll see</b> YAML with a <code>data:</code> section containing <code>prometheus.yml: |</code> followed by the whole Prometheus config, then <code>recording_rules.yml</code>, <code>alerting_rules.yml</code> and so on.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>The video's tip: make <code>kubectl edit</code> open VS Code instead of a terminal editor. Add to <code>~/.zshrc</code> (or <code>~/.bashrc</code> on bash), then open a new terminal tab.</p>
+    <div class="code"><pre><code>export KUBE_EDITOR="code --wait"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>KUBE_EDITOR</dt><dd>the editor <code>kubectl edit</code> uses (falls back to <code>EDITOR</code>, then <code>vi</code>)</dd><dt>code</dt><dd>VS Code's command-line launcher (install it from VS Code's command palette: "Shell Command: Install 'code' command in PATH")</dd><dt>--wait</dt><dd>don't return until the file tab is closed; without it kubectl sees no change</dd></dl>
+    <p class="result"><b>Result:</b> "from now onwards, whenever you edit any Kubernetes manifest file, it will open in your favorite configured code editor".</p>
+  </div>
+  <p>Scroll to <code>scrape_configs</code>. "A job is nothing but a list of targets to scrape." The video pastes in a new job:</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Tells Prometheus: "scrape my app's metrics at <code>/actuator/prometheus</code> every 3 seconds; the app runs at this address".</p>
+    <div class="code"><pre><code>    scrape_configs:
+      - job_name: todo-api
+        metrics_path: /actuator/prometheus
+        scrape_interval: 3s
+        static_configs:
+          - targets:
+              - todo-api.todo.svc.cluster.local:8080
+            labels:
+              application: todo-api
+      # … the chart's existing jobs continue below …</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>job_name: todo-api</dt><dd>the job label (captions mangle it as "to do iph APA")</dd><dt>metrics_path</dt><dd>Spring Boot's Prometheus endpoint, not the default <code>/metrics</code></dd><dt>scrape_interval: 3s</dt><dd>very frequent, good for a demo so changes appear fast; 15–30 s is normal</dd><dt>todo-api.todo.svc.cluster.local:8080</dt><dd>the Kubernetes Service <code>todo-api</code> in namespace <code>todo</code>, port 8080. Inside the cluster <code>todo-api.todo:8080</code> also works</dd><dt>labels.application</dt><dd>a label attached to every metric from this job (labels are explained in lesson 5.3)</dd></dl>
+    <p class="result"><b>You'll see</b> after saving: <code>configmap/<wbr>prometheus-server edited</code>. Within about a minute the config-reloader sidecar notices the change and reloads Prometheus. No restart is needed.</p>
+  </div>
+
+  <div class="note careful"><span class="k">Careful: Helm will undo hand edits</span><p>The next <code>helm upgrade</code> rewrites the ConfigMap from the chart and your job disappears. Put it in your values file instead. In chart version 31, the default jobs live in a map called <code>scrapeConfigs</code>; a new key adds a job (the key becomes the job name). Older charts used a string called <code>extraScrapeConfigs</code>, which still works.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>The same job, kept safely in Helm values (both styles shown; use one).</p>
+    <div class="code"><pre><code># my-values.yaml  (chart 31+)
+scrapeConfigs:
+  todo-api:
+    metrics_path: /actuator/prometheus
+    scrape_interval: 3s
+    static_configs:
+      - targets: ["todo-api.todo.svc.cluster.local:8080"]
+        labels:
+          application: todo-api
+
+# older charts: a YAML string appended to scrape_configs
+# extraScrapeConfigs: |
+#   - job_name: todo-api
+#     metrics_path: /actuator/prometheus
+#     scrape_interval: 3s
+#     static_configs:
+#       - targets: ["todo-api.todo.svc.cluster.local:8080"]
+
+# helm upgrade prometheus prometheus-community/prometheus -n monitoring -f my-values.yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>scrapeConfigs.todo-api</dt><dd>a new map key: the chart renders it as a job named <code>todo-api</code></dd><dt>extraScrapeConfigs: |</dt><dd>the <code>|</code> means "the following lines are one text block", pasted into <code>scrape_configs</code> as is</dd></dl>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Timeline: Prometheus scrapes the to-do API every 3 seconds at 0, 3, 6, 9 and 12 seconds; POST requests arrive at 4 and 7 seconds; the stored samples are 0, 0, 1, 2, 2; each scrape itself increments the actuator prometheus request counter">
+      <defs><marker id="ps-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="26" class="d-th">SCRAPE LOOP · scrape_interval: 3s</text>
+      <line x1="60" y1="150" x2="680" y2="150" class="d-line" marker-end="url(#ps-ar3)"/>
+      <text x="672" y="172" class="d-ts">time</text>
+      <g>
+        <line x1="80" y1="140" x2="80" y2="160" class="d-hue"/><text x="80" y="180" text-anchor="middle" class="d-tm">0 s</text>
+        <line x1="220" y1="140" x2="220" y2="160" class="d-hue"/><text x="220" y="180" text-anchor="middle" class="d-tm">3 s</text>
+        <line x1="360" y1="140" x2="360" y2="160" class="d-hue"/><text x="360" y="180" text-anchor="middle" class="d-tm">6 s</text>
+        <line x1="500" y1="140" x2="500" y2="160" class="d-hue"/><text x="500" y="180" text-anchor="middle" class="d-tm">9 s</text>
+        <line x1="640" y1="140" x2="640" y2="160" class="d-hue"/><text x="640" y="180" text-anchor="middle" class="d-tm">12 s</text>
+      </g>
+      <text x="20" y="70" class="d-ts">requests</text>
+      <rect x="252" y="50" width="76" height="30" rx="6" class="d-soft"/><text x="290" y="70" text-anchor="middle" class="d-tm">POST 4s</text>
+      <rect x="392" y="50" width="76" height="30" rx="6" class="d-soft"/><text x="430" y="70" text-anchor="middle" class="d-tm">POST 7s</text>
+      <line x1="290" y1="82" x2="290" y2="144" class="d-line d-dash"/>
+      <line x1="430" y1="82" x2="430" y2="144" class="d-line d-dash"/>
+      <text x="20" y="224" class="d-ts">stored</text>
+      <rect x="56" y="204" width="48" height="30" rx="6" class="d-box"/><text x="80" y="224" text-anchor="middle" class="d-tb">0</text>
+      <rect x="196" y="204" width="48" height="30" rx="6" class="d-box"/><text x="220" y="224" text-anchor="middle" class="d-tb">0</text>
+      <rect x="336" y="204" width="48" height="30" rx="6" class="d-soft"/><text x="360" y="224" text-anchor="middle" class="d-tb">1</text>
+      <rect x="476" y="204" width="48" height="30" rx="6" class="d-soft"/><text x="500" y="224" text-anchor="middle" class="d-tb">2</text>
+      <rect x="616" y="204" width="48" height="30" rx="6" class="d-box"/><text x="640" y="224" text-anchor="middle" class="d-tb">2</text>
+      <text x="80" y="268" class="d-t">POST /api/todos counter, as Prometheus sees it. Meanwhile every scrape</text>
+      <text x="80" y="288" class="d-t">is itself a GET /actuator/prometheus, so that counter grows by 1 every 3 s.</text>
+    </svg>
+    <figcaption>Prometheus only knows the value at each scrape moment. Two POSTs happened at 4 s and 7 s; the database holds 0, 0, 1, 2, 2. Anything that goes up and comes back down between two scrapes is invisible, which is one reason counters (that never go down) are preferred for counting events.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Prove it works</h3>
+  <ol class="steps">
+    <li><b>Status → Target health.</b> A new job <code>todo-api</code> appears, with one target: the <code>todo-api</code> Service in the <code>todo</code> namespace on port 8080, path <code>/actuator/prometheus</code>, state UP. <a class="watch" href="https://youtu.be/H15VajJBZGs?t=443">7:23</a></li>
+    <li><b>Query</b> <code>http_<wbr>server_<wbr>requests_<wbr>seconds_<wbr>count</code>. You see the metric name, your <code>application</code> label from the config, the app's own labels (method, status, uri…), and the <code>instance</code>/<code>job</code> labels Prometheus added for "the endpoint that is scraping". <a class="watch" href="https://youtu.be/H15VajJBZGs?t=468">7:48</a></li>
+    <li><b>Make traffic.</b> <code>kubectl port-forward service/<wbr>todo-api 8080:8080 -n todo</code>, then <code>curl -X POST localhost:8080/<wbr>api/<wbr>todos -H 'content-type: application/<wbr>json' -d '<wbr>{"title":"first"}'</code>. Execute the query again: a new series <code>uri="/<wbr>api/<wbr>todos", method="POST"</code> with value <b>1</b>. Do it again: <b>2</b>. <a class="watch" href="https://youtu.be/H15VajJBZGs?t=496">8:16</a></li>
+    <li><b>List the items</b> with <code>curl localhost:8080/<wbr>api/<wbr>todos</code> (a GET): the response holds the 2 items; Prometheus now shows a separate series for <code>method="GET"</code> with value <b>1</b>. Same URI, different method label, different series. <a class="watch" href="https://youtu.be/H15VajJBZGs?t=548">9:08</a></li>
+    <li><b>Look at <code>uri="/actuator/prometheus"</code>.</b> The video sees <b>142</b>, refreshes, and sees <b>164</b> without touching anything. Why? Prometheus itself is calling that endpoint every 3 seconds. 164 − 142 = 22 more scrapes × 3 s ≈ 66 s between the two refreshes. <a class="watch" href="https://youtu.be/H15VajJBZGs?t=575">9:35</a></li>
+  </ol>
+  <div class="note tip"><span class="k">Check before you reload</span><p>Validate any config before applying it: <code>promtool check config prometheus.yml</code>. A broken file is rejected on reload (Prometheus keeps running the old config and logs the error, and <code>prometheus_<wbr>config_<wbr>last_<wbr>reload_<wbr>successful</code> becomes 0), but a broken file at <i>startup</i> stops Prometheus from starting at all.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Configure, part 2</div><h2>A local stack with Docker Compose</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Run Prometheus, node_exporter and the TaskBoard API together on your laptop</li><li>Folder layout and a complete <code>docker-compose.yml</code></li><li>Check targets from the terminal; reload config without restarting</li></ul></div>
+
+  <p>Kubernetes is not required to learn Prometheus. <b>Docker Compose</b> starts several containers from one file and puts them on a shared network where each one can reach the others by service name (<code>taskboard-api</code>, <code>node-exporter</code>). That is why the <code>prometheus.yml</code> in chapter 8 uses those names as targets. We ran exactly this stack while writing this page.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>The folder layout. Create these files (the <code>api/</code> files are from <a href="#ch7">chapter 7</a>, <code>prometheus.yml</code> from <a href="#ch8">chapter 8</a>, the targets files from <a href="#ch11">chapter 11</a>, the rules file from <a href="custom-metrics-promql.html">lesson 5.3</a>).</p>
+    <div class="code"><pre><code>taskboard/
+├── docker-compose.yml
+├── api/
+│   ├── Dockerfile
+│   ├── main.py
+│   └── requirements.txt
+└── prometheus/
+    ├── prometheus.yml
+    ├── rules/
+    │   └── taskboard.yml
+    └── targets/
+        ├── web.yml
+        └── batch.json</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Defines three containers: the API (built from <code>./api</code>), node_exporter, and Prometheus with the config folder mounted read-only and a named volume for data.</p>
+    <div class="code"><pre><code># docker-compose.yml
+services:
+  taskboard-api:
+    build: ./api
+    image: taskboard-api:dev
+    ports: ["8000:8000"]
+
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    command: ["--path.rootfs=/host"]
+    volumes: ["/:/host:ro,rslave"]
+    ports: ["9100:9100"]
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prom-data:/prometheus
+    ports: ["9090:9090"]
+    depends_on: [taskboard-api, node-exporter]
+
+volumes:
+  prom-data:</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>services:</dt><dd>one entry per container; the key is also its network name</dd>
+      <dt>build: ./api</dt><dd>build the image from <code>api/Dockerfile</code>; <code>image:</code> names the result</dd>
+      <dt>ports: ["8000:8000"]</dt><dd>publish to your laptop so you can <code>curl localhost:8000</code></dd>
+      <dt>--path.rootfs=/host</dt><dd>tell node_exporter the real machine's files are mounted at <code>/host</code></dd>
+      <dt>/:/host:ro,rslave</dt><dd>mount the host's root filesystem read-only (on Docker Desktop for Mac/Windows this is the Docker VM, not your Mac)</dd>
+      <dt>--storage.tsdb.retention.time=15d</dt><dd>delete data older than 15 days (the default)</dd>
+      <dt>--web.enable-lifecycle</dt><dd>allow <code>POST /-/reload</code> (and <code>/-/quit</code>), so you can apply config edits without restarting</dd>
+      <dt>./prometheus:/etc/prometheus:ro</dt><dd>your config folder appears inside the container</dd>
+      <dt>prom-data:/prometheus</dt><dd>a named volume so data survives <code>docker compose down</code></dd>
+      <dt>depends_on</dt><dd>start these first (it does not wait for them to be healthy)</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Starts the stack, makes a little traffic, checks every target's health, and reloads config after an edit.</p>
+    <div class="code"><pre><code>docker compose up -d --build
+for i in $(seq 1 10); do curl -s localhost:8000/tasks &gt; /dev/null; done
+
+curl -s localhost:9090/api/v1/targets | python3 -c '
+import json, sys
+for t in json.load(sys.stdin)["data"]["activeTargets"]:
+    print(t["labels"]["job"], t["scrapeUrl"], t["health"], t["lastError"])'
+
+# after editing prometheus/prometheus.yml:
+curl -s -X POST localhost:9090/-/reload
+
+docker compose down        # add -v to also delete the data volume</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>up -d --build</dt><dd>build images if needed, start everything in the background</dd><dt>seq 1 10</dt><dd>repeat the curl ten times to create traffic</dd><dt>/api/v1/targets | python3 -c …</dt><dd>print job, URL, health and last error for every target</dd><dt>-/reload</dt><dd>apply config changes; works because of <code>--web.enable-lifecycle</code></dd><dt>down -v</dt><dd>stop and remove containers; <code>-v</code> also removes volumes</dd></dl>
+    <p class="result"><b>You'll see</b> (real output from our run):</p>
+    <div class="code"><pre><code>file-sd http://taskboard-api:8000/metrics up
+file-sd http://node-exporter:9100/metrics up
+node http://node-exporter:9100/metrics up
+prometheus http://localhost:9090/metrics up
+taskboard-api http://taskboard-api:8000/metrics up</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>Notice the API is scraped <b>twice</b>: once by the static job <code>taskboard-api</code> and once by <code>file-sd</code>. That is deliberate here, to show you what happens: every metric now exists twice with different <code>job</code> labels. The service-discovery video shows the same effect (<a href="#ch12">ch 12</a>), and <a href="#ch10">chapter 10</a> explains why it matters.</p>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Configure, part 3</div><h2>Targets, <code>up</code> and broken scrapes</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The labels Prometheus adds: <code>job</code> and <code>instance</code></li><li>The automatic series: <code>up</code>, <code>scrape_duration_seconds</code>, <code>scrape_samples_scraped</code></li><li>A table of real scrape errors and their fixes</li><li>Why scraping the same app twice is a problem</li></ul></div>
+
+  <p>For every target and every scrape, Prometheus attaches two labels to everything it stores: <b>job</b> (the <code>job_name</code>) and <b>instance</b> (the <code>host:port</code> it scraped). It also writes a few series about the scrape itself, even if the scrape failed:</p>
+  <div class="tbl"><table>
+    <tr><th>Series</th><th>Meaning</th><th>Real value from our stack</th></tr>
+    <tr><td><code>up</code></td><td>1 = last scrape succeeded, 0 = failed</td><td><code>1</code></td></tr>
+    <tr><td><code>scrape_duration_seconds</code></td><td>how long the scrape took</td><td><code>0.0115</code> (11.5 ms) for the API</td></tr>
+    <tr><td><code>scrape_samples_scraped</code></td><td>how many samples the page contained</td><td>125 (API), 606 (node_exporter), 842 (Prometheus itself)</td></tr>
+    <tr><td><code>scrape_<wbr>samples_<wbr>post_<wbr>metric_<wbr>relabeling</code></td><td>samples kept after <code>metric_relabel_configs</code></td><td>same as above (no dropping configured)</td></tr>
+    <tr><td><code>scrape_series_added</code></td><td>new series this scrape created; a sudden jump warns of a cardinality problem</td><td>0 once warmed up</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Four queries every Prometheus user runs first when something looks wrong.</p>
+    <div class="code"><pre><code>up == 0
+sum by (job) (up)
+scrape_duration_seconds &gt; 5
+topk(5, scrape_samples_scraped)</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>up == 0</dt><dd>show only targets whose last scrape failed (empty result = all good)</dd><dt>sum by (job) (up)</dt><dd>how many healthy targets each job has</dd><dt>scrape_duration_seconds &gt; 5</dt><dd>targets that are slow to answer and may soon time out</dd><dt>topk(5, scrape_samples_scraped)</dt><dd>the five targets exposing the most samples (cardinality suspects)</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Reading the error on the Target health page</h3>
+  <div class="tbl"><table>
+    <tr><th>Error text</th><th>What it means</th><th>Fix</th></tr>
+    <tr><td><code>dial tcp: lookup taskboard-api … no such host</code></td><td>The name doesn't resolve. In our test run the API container wasn't running, so Docker's DNS didn't know it.</td><td>Start the container; check the name (Compose service name, or <code>svc.namespace</code> in Kubernetes).</td></tr>
+    <tr><td><code>connect: connection refused</code></td><td>The host exists but nothing listens on that port.</td><td>Wrong port, or the app listens on <code>127.0.0.1</code> only. Bind to <code>0.0.0.0</code>.</td></tr>
+    <tr><td><code>context deadline exceeded</code></td><td>No answer within <code>scrape_timeout</code>.</td><td>Firewall/NetworkPolicy blocking, or <code>/metrics</code> too slow (too many series). Raise the timeout only after checking.</td></tr>
+    <tr><td><code>server returned HTTP status 404 Not Found</code></td><td>Wrong <code>metrics_path</code>.</td><td>Spring Boot: <code>/actuator/prometheus</code>; Python: <code>/metrics</code>.</td></tr>
+    <tr><td><code>server returned HTTP status 401 / 403</code></td><td>The endpoint needs credentials.</td><td>Add <code>basic_auth</code> or <code>authorization</code> with a credentials file, or expose metrics on a separate internal port.</td></tr>
+    <tr><td><code>received unsupported Content-Type "text/<wbr>html"</code> or <code>expected a valid start token</code></td><td>The page isn't Prometheus text format (e.g. a login page or Actuator JSON at <code>/actuator/metrics</code>).</td><td>Point at the real metrics endpoint.</td></tr>
+    <tr><td><code>sample limit exceeded</code></td><td>The target exposed more samples than <code>sample_limit</code>.</td><td>Find the label that exploded; drop it with <code>metric_relabel_configs</code> or fix the code.</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>The same app scraped twice</h3>
+  <p>In our Compose stack, <code>taskboard_tasks_pending</code> came back <b>twice</b>: once with <code>job="taskboard-api"</code> and once with <code>job="file-sd"</code>, both value 2. Any query that adds things up, such as <code>sum(taskboard_<wbr>tasks_<wbr>pending)</code>, now answers <b>4</b>: double the truth. In the discovery video the same happens: after adding service discovery, the request count shows up under both the static job and the discovery job (<a href="https://youtu.be/s7POhhqh-B0?t=364" class="watch">SD 6:04</a>). Once discovery works, delete the static job.</p>
+  <div class="note interview"><span class="k">Interview angle</span><p><b>"A target shows UP but the dashboard is empty. Where do you look?"</b> (1) Query the raw metric name in the Prometheus UI, without filters. (2) If missing, check <code>scrape_<wbr>samples_<wbr>post_<wbr>metric_<wbr>relabeling</code>: a <code>metric_relabel_configs</code> rule may drop it. (3) Check the labels the dashboard filters on (<code>job</code>, <code>namespace</code>) against the Service discovery page. (4) Check the time range and that the app has actually received traffic, since many client libraries only create a labeled series after the first event.</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Discover, part 1</div><h2>Service discovery: file_sd and kubernetes_sd</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why hand-written target lists break in a world of containers</li><li>The discovery mechanisms Prometheus supports</li><li><code>file_sd_configs</code> with YAML and JSON target files</li><li><code>kubernetes_sd_configs</code>: the six roles and the <code>__meta_*</code> labels they produce</li><li>The permissions Prometheus needs to read the Kubernetes API</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/s7POhhqh-B0?t=0">Pavan Elthepu · Service Discovery 0:00</a><a class="watch" href="https://youtu.be/s7POhhqh-B0?t=53">Mechanisms · 0:53</a><a class="watch" href="https://youtu.be/s7POhhqh-B0?t=79">Roles · 1:19</a></div>
+
+  <p>In chapter 8 we typed the to-do API's address by hand. The service-discovery video starts with the problem: as the number of applications grows, configuring each one manually becomes hard, "especially in the world of containers where containers are added and removed dynamically". A pod restarts and gets a new IP address; a Deployment scales from 2 to 10 copies at 3 a.m. Nobody wants to edit <code>prometheus.yml</code> each time.</p>
+  <p><b>Service discovery</b> (SD) means Prometheus asks some source of truth for the current list of targets, keeps that list up to date by itself, and finds targets "based on a specific pattern". Static configs are just the simplest form, where you are the source of truth.</p>
+
+  <div class="story"><p>A pizza courier with a printed list of addresses is <b>static config</b>: new customers are missed until someone reprints the list. A courier whose phone shows live orders from the shop's system is <b>service discovery</b>. The phone also shows notes on each order ("ring twice", "leave at back door"); those notes are the <b>annotations</b> and <b>meta labels</b> that relabeling reads to decide whether and how to deliver.</p></div>
+
+  <div class="tbl"><table>
+    <tr><th>Config block</th><th>Source of truth</th><th>Typical use</th></tr>
+    <tr><td><code>static_configs</code></td><td>you, in the file</td><td>a few fixed servers</td></tr>
+    <tr><td><code>file_sd_configs</code></td><td>YAML/JSON files on disk, re-read when they change</td><td>your own scripts, Ansible, Terraform output, CMDB exports</td></tr>
+    <tr><td><code>kubernetes_sd_configs</code></td><td>the Kubernetes API</td><td>anything in a cluster</td></tr>
+    <tr><td><code>http_sd_configs</code></td><td>a URL returning the same JSON as file_sd</td><td>an in-house inventory service</td></tr>
+    <tr><td><code>dns_sd_configs</code></td><td>DNS SRV or A records</td><td>classic service registries</td></tr>
+    <tr><td><code>ec2_sd_configs</code>, <code>azure_sd_configs</code>, <code>gce_sd_configs</code></td><td>cloud provider APIs</td><td>virtual machines in AWS, Azure, Google Cloud</td></tr>
+    <tr><td><code>consul_sd_configs</code>, <code>docker_sd_configs</code>, and about 20 more</td><td>Consul, Docker, Nomad, OpenStack…</td><td>see the configuration docs (linked in references)</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>file_sd: targets in files</h3>
+  <p>The video names "file service discovery, which reads a set of files containing static configurations". Each file holds a list of <b>target groups</b>: some addresses plus labels shared by all of them. Prometheus watches the files and also re-reads them every <code>refresh_interval</code>. A script can rewrite a file at any time, and no reload is needed.</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Two target files for the <code>file-sd</code> job in chapter 8's <code>prometheus.yml</code>: one in YAML, one in JSON (both formats are accepted).</p>
+    <div class="code"><pre><code># prometheus/targets/web.yml
+# Each list item is one "target group": addresses + labels shared by them.
+- targets:
+    - "taskboard-api:8000"
+  labels:
+    env: local
+    role: api
+
+# prometheus/targets/batch.json
+[
+  {
+    "targets": ["node-exporter:9100"],
+    "labels": { "env": "local", "role": "host" }
+  }
+]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>- targets:</dt><dd>start of a target group; list as many <code>host:port</code> values as you like</dd><dt>labels:</dt><dd>added to every series from those targets</dd><dt>files: [ "/etc/prometheus/targets/*.yml", … ]</dt><dd>(in prometheus.yml) a wildcard: new files are picked up too</dd><dt>refresh_interval: 1m</dt><dd>(in prometheus.yml) re-read at least this often, in case a file-change event was missed</dd></dl>
+    <p class="result"><b>You'll see</b> on Status → Target health, under job <code>file-sd</code>: <code>http:/<wbr>/<wbr>taskboard-api:8000/<wbr>metrics</code> with labels <code>env="local", role="api"</code>, and the node exporter with <code>role="host"</code>. Every discovered target also gets the hidden label <code>__meta_filepath</code> naming the file it came from.</p>
+  </div>
+  <div class="note tip"><span class="k">Write files atomically</span><p>If a script writes half a file and Prometheus reads it at that moment, the group is ignored until the next good read. Write to <code>targets/web.yml.tmp</code> and then rename it to <code>web.yml</code>; a rename is instant.</p></div>
+
+  <h3><span class="dot"></span>kubernetes_sd: ask the cluster</h3>
+  <p>This is the mechanism the video focuses on. You give a <b>role</b>, meaning which kind of Kubernetes object to turn into targets. The video's job (copied from the chart's default config) uses role <code>endpoints</code>; current chart versions use <code>endpointslice</code>, the newer, scalable replacement. When you create a Service, Kubernetes creates Endpoints/EndpointSlices listing the pod IPs behind it, so this role yields one target per pod per port.</p>
+  <div class="tbl"><table>
+    <tr><th>Role</th><th>One target per…</th><th>Useful meta labels</th></tr>
+    <tr><td><code>node</code></td><td>cluster node (address = kubelet)</td><td><code>_<wbr>_<wbr>meta_<wbr>kubernetes_<wbr>node_<wbr>name</code>, <code>…_node_label_&lt;name&gt;</code></td></tr>
+    <tr><td><code>service</code></td><td>Service port (address = the Service's DNS name)</td><td><code>…_service_name</code>, <code>…_<wbr>service_<wbr>annotation_<wbr>&lt;name&gt;</code>; used for black-box probing</td></tr>
+    <tr><td><code>pod</code></td><td>declared container port of each pod</td><td><code>…_pod_name</code>, <code>…_pod_ip</code>, <code>…_pod_label_&lt;name&gt;</code>, <code>…_<wbr>pod_<wbr>annotation_<wbr>&lt;name&gt;</code>, <code>…_pod_phase</code>, <code>…_pod_node_name</code></td></tr>
+    <tr><td><code>endpoints</code></td><td>address in a Service's Endpoints object</td><td>Service labels and annotations <i>plus</i> pod labels</td></tr>
+    <tr><td><code>endpointslice</code></td><td>address in an EndpointSlice (preferred over <code>endpoints</code>)</td><td>same as endpoints, plus <code>…_endpointslice_*</code></td></tr>
+    <tr><td><code>ingress</code></td><td>path of each Ingress</td><td><code>…_ingress_name</code>, <code>…_ingress_path</code>; for probing public URLs</td></tr>
+  </table></div>
+  <p>Every discovered target arrives with <code>__address__</code> (where to scrape), <code>__scheme__</code>, <code>__metrics_path__</code>, and many labels starting with <b>two underscores</b>, such as <code>_<wbr>_<wbr>meta_<wbr>kubernetes_<wbr>namespace</code>. Labels that start with <code>__</code> are <b>temporary</b>: you can read them during relabeling, and Prometheus throws them away before storing anything. Kubernetes label and annotation names are converted: every character that isn't a letter, digit or underscore becomes <code>_</code>. So the annotation <code>prometheus.io/scrape</code> on a Service appears as <code>_<wbr>_<wbr>meta_<wbr>kubernetes_<wbr>service_<wbr>annotation_<wbr>prometheus_<wbr>io_<wbr>scrape</code>.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 380" role="img" aria-label="Service discovery pipeline: the Kubernetes API is watched; each discovered target has address and meta labels; relabel_configs keep, drop or rewrite labels; dropped targets are never scraped; kept targets are scraped at scheme address and metrics path; metric_relabel_configs then filter samples before the TSDB">
+      <defs><marker id="ps-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="20" width="170" height="60" rx="10" class="d-box"/>
+      <text x="105" y="46" text-anchor="middle" class="d-tb">Kubernetes API</text>
+      <text x="105" y="66" text-anchor="middle" class="d-ts">watch EndpointSlices</text>
+      <line x1="194" y1="50" x2="236" y2="50" class="d-hue" marker-end="url(#ps-ar4)"/>
+      <rect x="240" y="14" width="440" height="124" rx="10" class="d-soft"/>
+      <text x="254" y="34" class="d-th">1 · DISCOVERED TARGET (labels before relabeling)</text>
+      <text x="254" y="54" class="d-tm">__address__="10.244.0.15:8080"  __scheme__="http"</text>
+      <text x="254" y="72" class="d-tm">__metrics_path__="/metrics"</text>
+      <text x="254" y="90" class="d-tm">…_namespace="todo"  …_service_name="todo-api"</text>
+      <text x="254" y="108" class="d-tm">…_annotation_prometheus_io_scrape="true"</text>
+      <text x="254" y="126" class="d-tm">…_annotation_prometheus_io_path="/actuator/prometheus"</text>
+      <line x1="460" y1="140" x2="460" y2="160" class="d-line" marker-end="url(#ps-ar4)"/>
+      <rect x="240" y="164" width="440" height="62" rx="10" class="d-box"/>
+      <text x="254" y="186" class="d-th">2 · relabel_configs (before the scrape)</text>
+      <text x="254" y="208" class="d-t">keep / drop targets · set __metrics_path__ · copy labels</text>
+      <line x1="244" y1="196" x2="150" y2="196" class="d-bad" marker-end="url(#ps-ar4)"/>
+      <rect x="20" y="170" width="126" height="52" rx="10" class="d-box d-dash"/>
+      <text x="83" y="192" text-anchor="middle" class="d-tb">dropped</text>
+      <text x="83" y="210" text-anchor="middle" class="d-ts">never scraped</text>
+      <line x1="460" y1="228" x2="460" y2="250" class="d-good" marker-end="url(#ps-ar4)"/>
+      <rect x="240" y="254" width="440" height="50" rx="10" class="d-soft"/>
+      <text x="254" y="276" class="d-th">3 · SCRAPE</text>
+      <text x="254" y="294" class="d-tm">GET http://10.244.0.15:8080/actuator/prometheus</text>
+      <line x1="460" y1="306" x2="460" y2="326" class="d-line" marker-end="url(#ps-ar4)"/>
+      <rect x="240" y="330" width="440" height="44" rx="10" class="d-box"/>
+      <text x="254" y="357" class="d-t">4 · metric_relabel_configs → drop __* labels → TSDB</text>
+      <text x="30" y="300" class="d-ts">kept labels after step 2:</text>
+      <text x="30" y="320" class="d-tm">instance, job, app,</text>
+      <text x="30" y="338" class="d-tm">namespace, service, node</text>
+    </svg>
+    <figcaption>How a discovered target becomes stored data. Relabeling before the scrape decides <i>whether</i> and <i>how</i> to scrape and which target labels to keep. Metric relabeling after the scrape filters individual samples. All <code>__</code> labels vanish before storage.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Limiting discovery and giving permissions</h3>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>A pod-discovery job that only watches two namespaces and only pods with a given label, plus the RBAC rules that allow Prometheus to read the API. (The Helm chart creates the ClusterRole for you.)</p>
+    <div class="code"><pre><code># in prometheus.yml
+- job_name: taskboard-pods
+  kubernetes_sd_configs:
+    - role: pod
+      namespaces:
+        names: [taskboard, todo]
+      selectors:
+        - role: pod
+          label: "app.kubernetes.io/part-of=taskboard"
+---
+# rbac.yaml (Prometheus's ServiceAccount must be bound to this)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prometheus-discovery
+rules:
+  - apiGroups: [""]
+    resources: [nodes, nodes/metrics, services, endpoints, pods]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch]
+  - nonResourceURLs: [/metrics]
+    verbs: [get]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>role: pod</dt><dd>one target per container port of each pod</dd><dt>namespaces.names</dt><dd>watch only these namespaces (less API load, less noise). Omit to watch all</dd><dt>selectors</dt><dd>a label selector applied by the API server, so non-matching pods never even reach Prometheus</dd><dt>ClusterRole rules</dt><dd>read-only verbs <code>get, list, watch</code> on the objects discovery needs</dd><dt>nonResourceURLs: [/metrics]</dt><dd>lets Prometheus scrape the API server's own <code>/metrics</code></dd></dl>
+    <p class="result"><b>If permissions are missing</b> the Prometheus log shows errors like <code>endpointslices.discovery.k8s.io is forbidden: User "system:serviceaccount:monitoring:prometheus-server" cannot list resource</code>, and the job has no targets.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Discover, part 2</div><h2>Relabeling, step by step, and the two annotations</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The fields of a relabel step: <code>source_labels</code>, <code>regex</code>, <code>action</code>, <code>target_label</code>, <code>replacement</code></li><li>Every action: keep, drop, replace, labelmap, labeldrop, labelkeep, hashmod and more</li><li>The chart's <code>kubernetes-service-endpoints</code> job, read rule by rule with a worked example</li><li>Annotating the to-do Service so it's scraped automatically</li><li><code>metric_relabel_configs</code> for dropping expensive metrics</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/s7POhhqh-B0?t=105">Pavan Elthepu · Service Discovery 1:45</a><a class="watch" href="https://youtu.be/s7POhhqh-B0?t=182">keep/drop · 3:02</a><a class="watch" href="https://youtu.be/s7POhhqh-B0?t=234">replace/labelmap · 3:54</a><a class="watch" href="https://youtu.be/s7POhhqh-B0?t=313">Annotate · 5:13</a></div>
+
+  <p>Discovery usually finds far more than you want: every Service in the cluster. The video: once the role is defined "we can even filter what we want to collect and what we don't want… for example only services from a particular namespace or only pods with specific labels. This can be achieved using the <b>relabel configuration</b>… extremely important in service discovery."</p>
+  <p><code>relabel_configs</code> is a list of steps run in order on each target's labels. Each step reads some labels, tests them with a pattern, and does one action.</p>
+
+  <div class="tbl"><table>
+    <tr><th>Field</th><th>Meaning</th><th>Default</th></tr>
+    <tr><td><code>source_labels</code></td><td>labels whose values are read. With several, their values are joined by <code>separator</code></td><td>none</td></tr>
+    <tr><td><code>separator</code></td><td>string placed between joined values</td><td><code>;</code></td></tr>
+    <tr><td><code>regex</code></td><td>a regular expression tested against the joined value. It is <b>anchored</b>: it must match the whole string. Parentheses capture parts as <code>$1</code>, <code>$2</code>…</td><td><code>(.*)</code></td></tr>
+    <tr><td><code>action</code></td><td>what to do (table below)</td><td><code>replace</code></td></tr>
+    <tr><td><code>target_label</code></td><td>label to write (for <code>replace</code>, <code>hashmod</code>…)</td><td>none</td></tr>
+    <tr><td><code>replacement</code></td><td>value to write; can use <code>$1</code> etc.</td><td><code>$1</code></td></tr>
+    <tr><td><code>modulus</code></td><td>for <code>hashmod</code> only</td><td>none</td></tr>
+  </table></div>
+  <div class="tbl"><table>
+    <tr><th>Action</th><th>What it does</th></tr>
+    <tr><td><code>keep</code></td><td>drop the target unless the regex <b>matches</b></td></tr>
+    <tr><td><code>drop</code></td><td>drop the target if the regex matches</td></tr>
+    <tr><td><code>replace</code></td><td>if the regex matches, write <code>replacement</code> (with <code>$1</code>… filled in) into <code>target_label</code>; if it doesn't match, do nothing</td></tr>
+    <tr><td><code>labelmap</code></td><td>for every label whose <b>name</b> matches, copy it to a new name built from <code>replacement</code></td></tr>
+    <tr><td><code>labeldrop</code> / <code>labelkeep</code></td><td>remove labels whose name matches / remove all labels whose name does not match</td></tr>
+    <tr><td><code>hashmod</code></td><td>write hash(value) mod <code>modulus</code> into <code>target_label</code>; used to split targets between several Prometheus servers</td></tr>
+    <tr><td><code>keepequal</code> / <code>dropequal</code></td><td>keep / drop if the source value equals <code>target_label</code>'s value</td></tr>
+    <tr><td><code>lowercase</code> / <code>uppercase</code></td><td>write the lower/upper-cased source value into <code>target_label</code></td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>The chart's job, rule by rule</h3>
+  <p>This is the <code>kubernetes-service-endpoints</code> job from the <code>prometheus-community/<wbr>prometheus</code> chart (version 31), the job the video copies and explains. Read it with this example target in mind: one pod of the to-do API, IP <code>10.244.0.15</code>, port 8080, running on node <code>minikube</code>, behind the Service <code>todo-api</code> in namespace <code>todo</code>, which carries the annotations <code>prometheus.io/<wbr>scrape: "true"</code> and <code>prometheus.io/<wbr>path: /<wbr>actuator/<wbr>prometheus</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Scrapes every pod behind every Service annotated with <code>prometheus.io/<wbr>scrape: "true"</code>, honouring optional path, port and scheme annotations, and turns Kubernetes facts into labels.</p>
+    <div class="code"><pre><code>- job_name: kubernetes-service-endpoints
+  honor_labels: true
+  kubernetes_sd_configs:
+    - role: endpointslice
+  relabel_configs:
+    # 1. only Services that opt in
+    - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_scrape]
+      action: keep
+      regex: true
+    # 2. ...but not the ones that asked for the slow job
+    - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_scrape_slow]
+      action: drop
+      regex: true
+    # 3. http or https, if annotated
+    - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_scheme]
+      action: replace
+      target_label: __scheme__
+      regex: (https?)
+    # 4. custom metrics path, if annotated
+    - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_path]
+      action: replace
+      target_label: __metrics_path__
+      regex: (.+)
+    # 5. custom port, if annotated
+    - source_labels: [__address__, __meta_kubernetes_service_annotation_prometheus_io_port]
+      action: replace
+      target_label: __address__
+      regex: (.+?)(?::\d+)?;(\d+)
+      replacement: $1:$2
+    # 6. prometheus.io/param_X annotations become URL parameters
+    - action: labelmap
+      regex: __meta_kubernetes_service_annotation_prometheus_io_param_(.+)
+      replacement: __param_$1
+    # 7. every Service label becomes a metric label
+    - action: labelmap
+      regex: __meta_kubernetes_service_label_(.+)
+    # 8-10. friendly labels for namespace, service and node
+    - source_labels: [__meta_kubernetes_namespace]
+      action: replace
+      target_label: namespace
+    - source_labels: [__meta_kubernetes_service_name]
+      action: replace
+      target_label: service
+    - source_labels: [__meta_kubernetes_pod_node_name]
+      action: replace
+      target_label: node</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>honor_labels: true</dt><dd>if the scraped page already has a <code>job</code> or <code>instance</code> label, keep the page's value</dd>
+      <dt>1 · keep, regex true</dt><dd>the value of the scrape annotation must be exactly <code>true</code>; every other Service is dropped. Our Service has it, so it stays</dd>
+      <dt>2 · drop on scrape_slow</dt><dd>Services annotated <code>prometheus.io/<wbr>scrape-slow: "true"</code> are ignored here, because a sister job <code>kubernetes-service-endpoints-slow</code> scrapes them every 5 minutes with a 30 s timeout. Ours has no such annotation, so it stays</dd>
+      <dt>3 · __scheme__</dt><dd>if the annotation says <code>http</code> or <code>https</code>, use it; otherwise the regex doesn't match and the default <code>http</code> remains</dd>
+      <dt>4 · __metrics_path__</dt><dd><code>(.+)</code> = "at least one character". Our annotation <code>/actuator/prometheus</code> is copied into <code>__metrics_path__</code>, replacing the default <code>/metrics</code>. The video: "this annotation value will be replaced with the metrics path label"</dd>
+      <dt>5 · port</dt><dd>joins address and port annotation, e.g. <code>10.244.0.15:8080;9000</code>. The regex captures the host as <code>$1</code>, skips any old port, captures the new port as <code>$2</code>, writes <code>10.244.0.15:9000</code>. Without a port annotation the joined string ends in <code>;</code>, the regex needs digits there, so nothing changes</dd>
+      <dt>6 · labelmap params</dt><dd>an annotation <code>prometheus.io/<wbr>param_<wbr>format: prometheus</code> becomes <code>__param_format</code>, i.e. <code>?format=prometheus</code> on the scrape URL</dd>
+      <dt>7 · labelmap service labels</dt><dd>the video: "any label we assign to the service is automatically attached to our metrics". Service label <code>app=todo-api</code> becomes metric label <code>app="todo-api"</code></dd>
+      <dt>8 · namespace</dt><dd><code>replace</code> with default regex <code>(.*)</code> and replacement <code>$1</code>: copy the value as is → <code>namespace="todo"</code></dd>
+      <dt>9 · service</dt><dd>→ <code>service="todo-api"</code></dd>
+      <dt>10 · node</dt><dd>the node running the pod → <code>node="minikube"</code></dd>
+    </dl>
+    <p class="result"><b>Result for our pod:</b> scraped at <code>http:/<wbr>/<wbr>10.244.0.15:8080/<wbr>actuator/<wbr>prometheus</code>; every series gets <code>instance="10.244.0.15:8080"</code> (the pod IP, which the video points out as "simply our pod's IP address"), <code>job="kubernetes-service-endpoints"</code>, <code>app="todo-api"</code>, <code>namespace="todo"</code>, <code>service="todo-api"</code>, <code>node="minikube"</code>.</p>
+  </div>
+  <p>The video sums it up: Prometheus scrapes all endpoints whose Service has a valid <code>prometheus.io/scrape</code> annotation, ignores those with <code>prometheus.io/scrape-slow</code>, and replaces the metrics path with the <code>prometheus.io/path</code> value. "This means we only need to add these two annotations to our service."</p>
+  <div class="note key"><span class="k">The video's challenge</span><p>At 6:56 the presenter points at one relabel step on screen and asks what it does; the captions don't say which. The two steps people find least obvious are rule 5 (the port rewrite, explained above: a regex that swaps the port in <code>__address__</code> for the annotated one) and rule 10 (it copies the hidden <code>_<wbr>_<wbr>meta_<wbr>kubernetes_<wbr>pod_<wbr>node_<wbr>name</code> into a visible <code>node</code> label so you can group by node). Both are now explained line by line.</p></div>
+
+  <h3><span class="dot"></span>Opt the to-do Service in</h3>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>The to-do Service with the two annotations, as YAML, plus the one-line alternatives the video uses (<code>kubectl edit</code>) or you can script (<code>kubectl annotate</code>).</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Service
+metadata:
+  name: todo-api
+  namespace: todo
+  labels:
+    app: todo-api
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/path: /actuator/prometheus
+    # prometheus.io/port: "8080"      # only if metrics are on another port
+spec:
+  selector:
+    app: todo-api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+# the video's way: open it and add the annotations by hand
+# kubectl edit service todo-api -n todo
+# the scriptable way:
+# kubectl annotate service todo-api -n todo prometheus.io/scrape="true" prometheus.io/path=/actuator/prometheus --overwrite</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>annotations</dt><dd>free-form notes on an object that tools read; unlike labels they can't be used for selecting</dd><dt>"true"</dt><dd>quoted: annotation values must be strings, and an unquoted <code>true</code> is a YAML boolean that Kubernetes rejects</dd><dt>prometheus.io/path</dt><dd>read by rule 4</dd><dt>prometheus.io/port</dt><dd>read by rule 5</dd><dt>labels.app</dt><dd>copied onto metrics by rule 7</dd><dt>--overwrite</dt><dd>replace the annotation if it already exists</dd></dl>
+    <p class="result"><b>You'll see</b> <code>service/todo-api edited</code> (or <code>annotated</code>). Within a minute, Status → Target health shows the pod under <b>kubernetes-service-endpoints</b>, "automatically detected without the need to modify the Prometheus settings". <a class="watch" href="https://youtu.be/s7POhhqh-B0?t=339">5:39</a></p>
+  </div>
+  <p>The video then queries <code>http_<wbr>server_<wbr>requests_<wbr>seconds_<wbr>count</code> and finds the same metrics twice: once from the static job of chapter 8 and once from discovery. One GET to the API moves the GET count to <b>2</b> in both copies, and the Service's labels appear on the discovered copy thanks to the labelmap rule. <a class="watch" href="https://youtu.be/s7POhhqh-B0?t=390">6:30</a> Remove the static job now, or every sum is doubled (<a href="#ch10">ch 10</a>).</p>
+
+  <h3><span class="dot"></span>metric_relabel_configs: filtering samples</h3>
+  <p>Same syntax, different moment: these rules run on every <b>sample</b> after the scrape. Use them to drop metrics you never query, which saves memory and disk.</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Drops all JVM buffer metrics and removes a noisy label from the to-do API's samples.</p>
+    <div class="code"><pre><code>- job_name: todo-api
+  metrics_path: /actuator/prometheus
+  static_configs:
+    - targets: ["todo-api.todo.svc.cluster.local:8080"]
+  metric_relabel_configs:
+    - source_labels: [__name__]
+      regex: jvm_buffer_.*
+      action: drop
+    - regex: exception
+      action: labeldrop</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>__name__</dt><dd>the metric name is itself a label called <code>__name__</code></dd><dt>regex: jvm_buffer_.*</dt><dd>any name starting with <code>jvm_buffer_</code></dd><dt>action: drop</dt><dd>throw those samples away before storage</dd><dt>labeldrop exception</dt><dd>remove the label called <code>exception</code> from every sample. Careful: if two series differed only by that label, they now collide and the scrape reports duplicates</dd></dl>
+    <p class="result"><b>Check it:</b> <code>scrape_samples_scraped</code> stays the same, <code>scrape_<wbr>samples_<wbr>post_<wbr>metric_<wbr>relabeling</code> drops by the number of removed samples.</p>
+  </div>
+  <div class="compare">
+    <div style="--hue:var(--c12)"><h4>relabel_configs</h4><p>Runs on <b>targets</b>, before the scrape. Decides whether to scrape, where (<code>__address__</code>, <code>__metrics_path__</code>, <code>__scheme__</code>), and which target labels to attach. Sees <code>__meta_*</code> labels.</p></div>
+    <div style="--hue:var(--c9)"><h4>metric_relabel_configs</h4><p>Runs on every <b>sample</b>, after the scrape. Drops or rewrites metrics and labels. Costs CPU on every scrape, so prefer fixing the app when you can. <code>__meta_*</code> labels are gone by now.</p></div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">Export</div><h2>Exporters and node_exporter</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why some systems need a translator, and what an exporter does in three steps</li><li>The node_exporter that the Helm chart already runs as a DaemonSet</li><li>Installing node_exporter on a plain Linux server with systemd</li><li>CPU and memory usage formulas, with worked numbers</li><li>Writing your own exporter in 40 lines of Python</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/YlgzhkmyPjU?t=0">Pavan Elthepu · Exporters 0:00</a><a class="watch" href="https://youtu.be/YlgzhkmyPjU?t=106">In the Helm chart · 1:46</a><a class="watch" href="https://youtu.be/YlgzhkmyPjU?t=237">CPU formula · 3:57</a><a class="watch" href="https://youtu.be/YlgzhkmyPjU?t=265">Memory formula · 4:25</a></div>
+
+  <p>So far we changed our own code. But "there are certain places like Linux systems or MongoDB that cannot be instrumented directly as we don't own them". A Linux machine knows its CPU and memory usage (in files under <code>/proc</code> and <code>/sys</code>), but not in Prometheus format. So we run a small program that reads those numbers and translates them. That program is an <b>exporter</b>; for a machine (a node) it's the <b>node exporter</b>.</p>
+  <p>The video's summary of every exporter, in three steps: <b>fetch</b> existing metrics from the system, <b>convert</b> them to a Prometheus-compatible format, <b>expose</b> them on an HTTP endpoint so Prometheus can scrape it.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 260" role="img" aria-label="A Linux node exposes raw numbers in /proc and /sys; node_exporter fetches them, converts them into Prometheus format and exposes them on port 9100; Prometheus scrapes the exporter instead of the node; a MongoDB exporter does the same for MongoDB">
+      <defs><marker id="ps-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="190" height="96" rx="10" class="d-box"/>
+      <text x="115" y="54" text-anchor="middle" class="d-tb">Linux node</text>
+      <text x="34" y="78" class="d-tm">/proc/stat  cpu 3653 …</text>
+      <text x="34" y="96" class="d-tm">/proc/meminfo</text>
+      <text x="34" y="114" class="d-tm">MemFree: 2786740 kB</text>
+      <line x1="214" y1="78" x2="256" y2="78" class="d-hue" marker-end="url(#ps-ar5)"/>
+      <text x="235" y="146" text-anchor="middle" class="d-ts">1 fetch</text>
+      <rect x="260" y="30" width="190" height="96" rx="10" class="d-soft"/>
+      <text x="355" y="54" text-anchor="middle" class="d-tb">node_exporter</text>
+      <text x="355" y="76" text-anchor="middle" class="d-ts">2 convert</text>
+      <text x="266" y="98" class="d-tm">node_memory_MemFree_bytes</text>
+      <text x="266" y="116" class="d-tm">2.85e+09</text>
+      <line x1="454" y1="78" x2="496" y2="78" class="d-hue" marker-end="url(#ps-ar5)"/>
+      <text x="475" y="146" text-anchor="middle" class="d-ts">3 expose</text>
+      <rect x="500" y="40" width="180" height="76" rx="10" class="d-box"/>
+      <text x="590" y="66" text-anchor="middle" class="d-tb">:9100/metrics</text>
+      <text x="590" y="88" text-anchor="middle" class="d-ts">plain text page</text>
+      <rect x="500" y="164" width="180" height="62" rx="10" class="d-soft"/>
+      <text x="590" y="190" text-anchor="middle" class="d-tb">Prometheus</text>
+      <text x="590" y="210" text-anchor="middle" class="d-ts">scrapes the exporter</text>
+      <line x1="590" y1="162" x2="590" y2="120" class="d-hue" marker-end="url(#ps-ar5)"/>
+      <rect x="20" y="164" width="190" height="62" rx="10" class="d-box"/>
+      <text x="115" y="190" text-anchor="middle" class="d-tb">MongoDB</text>
+      <text x="115" y="210" text-anchor="middle" class="d-ts">serverStatus command</text>
+      <line x1="214" y1="195" x2="256" y2="195" class="d-line" marker-end="url(#ps-ar5)"/>
+      <rect x="260" y="164" width="190" height="62" rx="10" class="d-soft"/>
+      <text x="355" y="190" text-anchor="middle" class="d-tb">mongodb_exporter</text>
+      <text x="355" y="210" text-anchor="middle" class="d-tm">:9216/metrics</text>
+      <line x1="454" y1="195" x2="496" y2="195" class="d-line" marker-start="url(#ps-ar5)"/>
+    </svg>
+    <figcaption>An exporter is a translator that stands next to a system you can't change. Prometheus never talks to the node or the database directly; it scrapes the exporter, exactly like an instrumented app.</figcaption>
+  </figure>
+
+  <p>"Luckily these exporters are already developed by the community and we can use them as they are." The official docs keep a long list; you can also write your own (end of this chapter). Common ones:</p>
+  <div class="tbl"><table>
+    <tr><th>Exporter</th><th>Default port</th><th>Reports</th></tr>
+    <tr><td><code>node_exporter</code></td><td>9100</td><td>CPU, memory, disks, filesystems, network of Linux/Unix machines</td></tr>
+    <tr><td><code>windows_exporter</code></td><td>9182</td><td>the same for Windows</td></tr>
+    <tr><td><code>blackbox_exporter</code></td><td>9115</td><td>probes from outside: is this URL up, how long does it take, when does the TLS certificate expire</td></tr>
+    <tr><td><code>mysqld_exporter</code> / <code>postgres_exporter</code></td><td>9104 / 9187</td><td>database connections, queries, replication lag</td></tr>
+    <tr><td><code>redis_exporter</code> / <code>mongodb_exporter</code></td><td>9121 / 9216</td><td>memory, keys, operations, replica state</td></tr>
+    <tr><td><code>kube-state-metrics</code></td><td>8080</td><td>Kubernetes object state (desired vs available replicas, pod phase)</td></tr>
+    <tr><td><code>github_exporter</code> (community)</td><td>9171</td><td>stars, forks, open issues of repositories (the video's homework)</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>node_exporter in the Helm install</h3>
+  <p>"The node exporter is already included in the Prometheus Helm chart." It runs as a <b>DaemonSet</b>: one pod per node, so every new node is monitored automatically (DaemonSets are covered in the Kubernetes topic).</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Finds the node-exporter pod, DaemonSet and Service, opens its page, and shows why Prometheus already scrapes it.</p>
+    <div class="code"><pre><code>kubectl get pods -n monitoring
+kubectl get daemonset -n monitoring
+kubectl get services -n monitoring
+
+kubectl port-forward service/prometheus-prometheus-node-exporter 9100:9100 -n monitoring
+# in another terminal:
+curl -s localhost:9100/metrics | grep -E '^node_(cpu_seconds_total\{cpu="0"|memory_Mem)'
+
+kubectl get service prometheus-prometheus-node-exporter -n monitoring -o yaml | grep -A3 annotations</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get daemonset</dt><dd>shows DESIRED / CURRENT / READY counts, one per node (1 on minikube)</dd><dt>port-forward … 9100:9100</dt><dd>the exporter listens on 9100 (captions: "91 port… 910 port")</dd><dt>-o yaml | grep -A3 annotations</dt><dd>print the Service definition and show its annotations</dd></dl>
+    <p class="result"><b>You'll see</b> (real lines from node_exporter 1.13.1):</p>
+    <div class="code"><pre><code>NAME                                  DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR
+prometheus-prometheus-node-exporter   1         1         1       1            1           kubernetes.io/os=linux
+
+node_cpu_seconds_total{cpu="0",mode="idle"} 365369.6
+node_cpu_seconds_total{cpu="0",mode="iowait"} 31.41
+node_cpu_seconds_total{cpu="0",mode="system"} 422.59
+node_cpu_seconds_total{cpu="0",mode="user"} 539.64
+node_memory_MemAvailable_bytes 9.607897088e+09
+node_memory_MemFree_bytes 2.85362176e+09
+node_memory_MemTotal_bytes 1.040386048e+10
+
+  annotations:
+    prometheus.io/scrape: "true"</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>Opening <code>localhost:9100</code> in a browser shows a small "Node Exporter" page with a <b>Metrics</b> link; the metrics are already "in Prometheus understandable format". And because the Service carries <code>prometheus.io/<wbr>scrape: "true"</code>, the discovery job from <a href="#ch12">chapter 12</a> scrapes it with no extra config. That's service discovery paying off.</p>
+
+  <h3><span class="dot"></span>CPU usage, worked out</h3>
+  <p><code>node_cpu_seconds_total</code> is a counter: "the number of seconds the CPU spent in each mode" (idle, user, system, iowait…), one series per CPU core per mode. The video shows the idle series: the minikube node "was idle for these many seconds". To turn that into a usage percentage:</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it means</span>The video's CPU formula: percent of time the CPUs were busy, per machine.</p>
+    <div class="code"><pre><code>100 * (1 - avg by (instance) (irate(node_cpu_seconds_total{mode="idle"}[5m])))</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>node_cpu_seconds_total{mode="idle"}</dt><dd>idle seconds, one series per core</dd><dt>irate(…[5m])</dt><dd>idle seconds gained <b>per second</b>, from the last two samples in the window. A core that is 90% idle gains 0.9 idle seconds each second</dd><dt>avg by (instance)</dt><dd>average across the cores of each machine</dd><dt>1 − …</dt><dd>idle fraction → busy fraction</dd><dt>100 *</dt><dd>fraction → percent</dd></dl>
+    <p class="result"><b>Worked numbers:</b> a 2-core node. In the last 30 s, core 0's idle counter grew 27 s and core 1's grew 24 s. irate: 27 ÷ 30 = 0.90 and 24 ÷ 30 = 0.80. Average 0.85 idle. 1 − 0.85 = 0.15 → <b>15% CPU used</b>. Our Docker test machine returned <code>14.21</code>. For dashboards, <code>rate(…[5m])</code> instead of <code>irate</code> gives a smoother 5-minute average (<a href="custom-metrics-promql.html">lesson 5.3</a> explains the difference).</p>
+  </div>
+
+  <h3><span class="dot"></span>Memory usage, worked out</h3>
+  <div class="term">
+    <p class="does"><span class="tag">What it means</span>The video's memory formula (free + cached + buffers counts as available), and the simpler modern one.</p>
+    <div class="code"><pre><code># the video's formula, averaged over 10 minutes
+100 * (1 - (
+    (avg_over_time(node_memory_MemFree_bytes[10m])
+   + avg_over_time(node_memory_Cached_bytes[10m])
+   + avg_over_time(node_memory_Buffers_bytes[10m]))
+   / avg_over_time(node_memory_MemTotal_bytes[10m])
+))
+
+# simpler and more accurate on Linux kernels from 3.14 on
+100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>avg_over_time(x[10m])</dt><dd>the average of a gauge over the last 10 minutes, smoothing short spikes</dd><dt>MemFree</dt><dd>memory nobody uses at all</dd><dt>Cached + Buffers</dt><dd>memory Linux uses for file caches, which it gives back when programs need it, so it counts as "free-ish"</dd><dt>÷ MemTotal</dt><dd>free fraction</dd><dt>1 − … then × 100</dt><dd>used percent</dd><dt>MemAvailable</dt><dd>the kernel's own estimate of memory available for new programs; already accounts for caches that can't be freed</dd></dl>
+    <p class="result"><b>Worked numbers:</b> MemTotal 8 GiB, MemFree 1 GiB, Cached 2.5 GiB, Buffers 0.5 GiB. Free-ish = 4 GiB. 4 ÷ 8 = 0.5. 1 − 0.5 = 0.5 → <b>50% used</b>. On our test machine the video's formula gave <code>19.0</code> and the MemAvailable one gave <code>15.8</code>: they differ because not all cache is really reclaimable.</p>
+  </div>
+
+  <h3><span class="dot"></span>node_exporter on a plain Linux server</h3>
+  <p>The video mentions installing node_exporter by hand on minikube in its DaemonSet video. On an ordinary server you install the binary and a systemd unit:</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Installs node_exporter 1.13.1 as a service that starts at boot and runs as an unprivileged user.</p>
+    <div class="code"><pre><code>VERSION=1.13.1
+curl -LO https://github.com/prometheus/node_exporter/releases/download/v${VERSION}/node_exporter-${VERSION}.linux-amd64.tar.gz
+tar xzf node_exporter-${VERSION}.linux-amd64.tar.gz
+sudo mv node_exporter-${VERSION}.linux-amd64/node_exporter /usr/local/bin/
+sudo useradd --no-create-home --shell /usr/sbin/nologin node_exporter
+
+sudo tee /etc/systemd/system/node_exporter.service &gt; /dev/null &lt;&lt;'EOF'
+[Unit]
+Description=Prometheus Node Exporter
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=node_exporter
+Group=node_exporter
+Type=simple
+ExecStart=/usr/local/bin/node_exporter --collector.systemd
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now node_exporter
+curl -s localhost:9100/metrics | head -5</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>useradd --no-create-home --shell /usr/sbin/nologin</dt><dd>a user that can't log in, only run this program (least privilege)</dd><dt>sudo tee FILE &lt;&lt;'EOF' … EOF</dt><dd>write the lines between the markers into a root-owned file</dd><dt>[Unit] After=network-online.target</dt><dd>start after the network is up</dd><dt>ExecStart … --collector.systemd</dt><dd>run the exporter, also reporting the state of systemd services (an optional collector)</dd><dt>Restart=on-failure</dt><dd>restart it if it crashes</dd><dt>WantedBy=multi-user.target</dt><dd>start at normal boot</dd><dt>daemon-reload</dt><dd>make systemd read the new unit file</dd><dt>enable --now</dt><dd>start now and at every boot</dd></dl>
+    <p class="result"><b>You'll see</b> lines starting <code># HELP go_<wbr>gc_<wbr>duration_<wbr>seconds</code>. Then add a job to Prometheus: <code>- job_name: node</code> with <code>static_<wbr>configs: [<wbr>{targets: ["10.0.1.25:9100"]}]</code>. Open port 9100 only to the Prometheus server, never to the internet. With Docker instead: <code>docker run -d --net=host --pid=host -v /<wbr>:/<wbr>host:ro,<wbr>rslave prom/<wbr>node-exporter:v1.13.1 --path.rootfs=/<wbr>host</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Write your own exporter</h3>
+  <p>"We can also create our own exporter, for which Prometheus has support." The pattern: a <b>custom collector</b> whose <code>collect()</code> method fetches fresh numbers on every scrape. This one does the video's homework idea (monitor GitHub repositories) using GitHub's public API.</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Serves <code>github_repo_stars</code> and <code>github_repo_open_issues</code> for a list of repositories on port 9171. Save as <code>gh_exporter.py</code>, run <code>python3 gh_exporter.py</code>. Tested with prometheus-client 0.21.</p>
+    <div class="code"><pre><code>"""A tiny custom exporter: GitHub repository stats in Prometheus format."""
+import json
+import os
+import time
+import urllib.request
+
+from prometheus_client import start_http_server
+from prometheus_client.core import GaugeMetricFamily, REGISTRY
+from prometheus_client.registry import Collector
+
+REPOS = os.environ.get("REPOS", "prometheus/prometheus,prometheus/node_exporter").split(",")
+
+
+class GitHubCollector(Collector):
+    def collect(self):
+        stars = GaugeMetricFamily(
+            "github_repo_stars", "Stargazers of a GitHub repository.", labels=["repo"])
+        issues = GaugeMetricFamily(
+            "github_repo_open_issues", "Open issues plus pull requests.", labels=["repo"])
+        up = GaugeMetricFamily(
+            "github_exporter_repo_up", "1 if the last API call for the repo worked.", labels=["repo"])
+        for repo in REPOS:
+            url = f"https://api.github.com/repos/{repo}"
+            req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    data = json.load(resp)
+            except Exception:
+                up.add_metric([repo], 0)
+                continue
+            stars.add_metric([repo], data["stargazers_count"])
+            issues.add_metric([repo], data["open_issues_count"])
+            up.add_metric([repo], 1)
+        yield stars
+        yield issues
+        yield up
+
+
+if __name__ == "__main__":
+    REGISTRY.register(GitHubCollector())
+    start_http_server(9171)        # serves http://0.0.0.0:9171/metrics
+    while True:
+        time.sleep(60)</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Collector / collect()</dt><dd>called on every scrape; whatever it yields appears on the page</dd><dt>GaugeMetricFamily(name, help, labels=[…])</dt><dd>a metric family built fresh each time (no global state to keep in sync)</dd><dt>add_metric([repo], value)</dt><dd>one series with these label values</dd><dt>REPOS env var</dt><dd>configure without code changes: <code>REPOS=org/<wbr>a,<wbr>org/<wbr>b python3 gh_<wbr>exporter.py</code></dd><dt>github_exporter_repo_up</dt><dd>an exporter should report its own failures instead of just going silent</dd><dt>start_http_server(9171)</dt><dd>a built-in mini web server for <code>/metrics</code></dd><dt>while True: sleep</dt><dd>keep the main thread alive; the server runs in a background thread</dd></dl>
+    <p class="result"><b>You'll see</b> (real output, December 2026): <code>github_<wbr>repo_<wbr>stars<wbr>{repo="prometheus/<wbr>prometheus"} 68183.0</code>, <code>github_<wbr>repo_<wbr>open_<wbr>issues<wbr>{repo="prometheus/<wbr>node_<wbr>exporter"} 352.0</code>. Unauthenticated GitHub API calls are limited to 60 per hour, so scrape this job with <code>scrape_interval: 5m</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 14 ============ -->
+<section class="chapter" id="ch14" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">14</div><div class="ch-label">Going further</div><h2>Production checklist, pitfalls and interview questions</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The Operator way: <code>ServiceMonitor</code> instead of annotations</li><li>Storage, retention, high availability and security</li><li>Cardinality: the thing that takes Prometheus down</li><li>A debugging order and interview angles</li></ul></div>
+
+  <h3><span class="dot"></span>The Operator and ServiceMonitor</h3>
+  <p>The installation video promises a later comparison of Helm vs Operator. In short: the <b>Prometheus Operator</b> (installed by the <code>kube-prometheus-stack</code> chart, together with Grafana and ready-made alerts) adds new Kubernetes object types. Instead of annotations and relabel rules, you create a <b>ServiceMonitor</b> saying "scrape Services with these labels on this port", and the Operator writes the Prometheus config.</p>
+  <div class="term">
+    <p class="does"><span class="tag">What it does</span>Asks an Operator-managed Prometheus to scrape the to-do API every 15 s.</p>
+    <div class="code"><pre><code>apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: todo-api
+  namespace: todo
+  labels:
+    release: kube-prometheus-stack     # must match the Prometheus serviceMonitorSelector
+spec:
+  selector:
+    matchLabels:
+      app: todo-api
+  namespaceSelector:
+    matchNames: [todo]
+  endpoints:
+    - port: http                       # the *name* of the Service port
+      path: /actuator/prometheus
+      interval: 15s</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: ServiceMonitor</dt><dd>a custom resource added by the Operator</dd><dt>labels.release</dt><dd>by default the stack only picks up ServiceMonitors carrying its release label; a missing label is the #1 reason "my ServiceMonitor is ignored"</dd><dt>selector.matchLabels</dt><dd>which Services to scrape</dd><dt>endpoints.port</dt><dd>refers to the port <b>name</b> in the Service, not the number</dd><dt>path / interval</dt><dd>like <code>metrics_path</code> / <code>scrape_interval</code></dd></dl>
+  </div>
+  <div class="compare">
+    <div style="--hue:var(--c3)"><h4>Plain chart + annotations</h4><p>Simple, one ConfigMap, works with any Prometheus. Annotations can't express auth, TLS or per-target relabeling well.</p></div>
+    <div style="--hue:var(--c9)"><h4>Operator + ServiceMonitor</h4><p>Each team ships its own monitoring object next to its app; typed, validated, supports auth/TLS. More moving parts (CRDs, Operator pod).</p></div>
+  </div>
+
+  <h3><span class="dot"></span>Checklist</h3>
+  <ul>
+    <li><b>Storage.</b> Always use a persistent volume. Rough sizing: <i>samples per second × bytes per sample (1–2) × retention seconds</i>. 100,000 series scraped every 15 s ≈ 6,700 samples/s × 1.5 bytes × 1,296,000 s (15 days) ≈ 13 GB. Set both <code>--storage.tsdb.retention.time</code> and <code>--storage.tsdb.retention.size</code> so a full disk can't kill it.</li>
+    <li><b>Memory.</b> Mostly driven by the number of active series (<code>prometheus_<wbr>tsdb_<wbr>head_<wbr>series</code>; our small stack had 2,350). Budget a few KB per series.</li>
+    <li><b>High availability.</b> Prometheus is a single server. Run two identical copies scraping the same targets; Alertmanager de-duplicates their alerts. For long-term storage and a global view add Thanos, Cortex/Mimir or remote write.</li>
+    <li><b>Security.</b> <code>/metrics</code> pages can leak information; keep them on internal networks or a separate port. Prometheus's own UI has no login by default: put it behind a reverse proxy or use <code>--web.config.file</code> for basic auth and TLS. Never expose port 9090 or 9100 to the internet.</li>
+    <li><b>Cardinality.</b> Total series = product of label value counts. A histogram with 12 buckets × 5 methods × 20 routes × 6 status codes × 10 pods = 72,000 series from one metric. Adding a <code>user_id</code> label with 10,000 users multiplies that by 10,000. Check Status → TSDB status weekly.</li>
+    <li><b>Scrape interval.</b> Keep it the same across jobs where possible (15–30 s); queries over <code>[5m]</code> need at least 4 samples in the window.</li>
+    <li><b>Config as code.</b> Keep <code>prometheus.yml</code> / Helm values in Git, run <code>promtool check config</code> in CI.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Debugging order when a metric is missing</h3>
+  <ol class="steps">
+    <li><b>Is the endpoint right?</b> <code>curl</code> the <code>/metrics</code> URL yourself (port-forward if needed). If the metric isn't there, it's an instrumentation problem.</li>
+    <li><b>Is the target discovered?</b> Status → Service discovery: is it listed, and was it dropped by a relabel rule? Compare the "discovered labels" with your regexes.</li>
+    <li><b>Is it scraped?</b> Status → Target health: state, error text, last scrape (<a href="#ch10">ch 10</a> table).</li>
+    <li><b>Is it stored?</b> Query the bare metric name; check <code>scrape_<wbr>samples_<wbr>post_<wbr>metric_<wbr>relabeling</code>.</li>
+    <li><b>Is the config what you think?</b> Status → Configuration, and the log line <code>Completed loading of configuration file</code> or the error after a reload.</li>
+  </ol>
+
+  <div class="note interview"><span class="k">Interview questions</span><ul>
+    <li><b>"How does Prometheus find pods in Kubernetes?"</b> <code>kubernetes_sd_configs</code> watches the API (roles node, service, pod, endpoints, endpointslice, ingress); each object becomes a target with <code>__meta_kubernetes_*</code> labels; <code>relabel_configs</code> keeps the annotated ones and builds the address, path and labels.</li>
+    <li><b>"Difference between relabel_configs and metric_relabel_configs?"</b> Before vs after the scrape; targets vs samples.</li>
+    <li><b>"What is an exporter? Name three."</b> A translator process for systems you can't instrument: node_exporter, blackbox_exporter, mysqld_exporter / postgres_exporter / kube-state-metrics.</li>
+    <li><b>"Why a DaemonSet for node_exporter?"</b> One copy per node, automatically on new nodes, with host access to <code>/proc</code> and <code>/sys</code>.</li>
+    <li><b>"Your Prometheus is running out of memory. What do you check?"</b> <code>prometheus_<wbr>tsdb_<wbr>head_<wbr>series</code>, TSDB status for the top metric names and labels, recent deploys that added labels; fix with <code>metric_relabel_configs</code> drops, <code>sample_limit</code>, and code changes.</li>
+  </ul></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the four videos, in order, and where this page explains it. Tap a time to open the video there. Closing "like and subscribe" requests are left out.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>4 videos · 26:47 · whole videos</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c3)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Prometheus Installation</b><small>Pavan Elthepu · 3:18 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>A short hands-on: start minikube, create a <code>monitoring</code> namespace, add the prometheus-community Helm repository, install the <code>prometheus</code> chart, list pods and services, and open the UI with a port-forward to the <code>prometheus-server</code> Service.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Install options: Docker, Helm, Operator; Helm on minikube here, Operator compared later.</li><li>A dedicated namespace is a best practice for organisation and isolation.</li><li>One <code>helm install</code> brings Prometheus and its helpers.</li><li>Port-forward <code>prometheus-server</code> (port 80) to local 9090 to reach the UI.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/kmjfRm82Sms?t=0">0:00</a></td><td>From theory to hands-on; ways to install: Docker, Helm, Operator (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kmjfRm82Sms?t=25">0:25</a></td><td>Deploy on minikube with Helm; Operator video promised; <code>minikube start</code> (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kmjfRm82Sms?t=51">0:51</a></td><td><code>minikube status</code>; create namespace <code>monitoring</code> as a best practice (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kmjfRm82Sms?t=78">1:18</a></td><td><code>helm repo add prometheus-community …</code>; chart maintained by the Prometheus community (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kmjfRm82Sms?t=104">1:44</a></td><td><code>helm install prometheus prometheus-community/<wbr>prometheus -n monitoring</code>; <code>kubectl get pods -n monitoring</code> (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kmjfRm82Sms?t=129">2:09</a></td><td>All pods running; list services; port-forward <code>prometheus-server</code> on port 80 (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kmjfRm82Sms?t=157">2:37</a></td><td>Expose locally on 9090 (captions: "1990"); open the UI; ready to collect metrics (<a href="#ch3">ch 3</a>, <a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/kmjfRm82Sms?t=182">3:02</a></td><td>Next: scrape an app live; outro (skipped)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c6)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Prometheus Instrumentation</b><small>Pavan Elthepu · 10:17 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>A Spring Boot to-do API is instrumented with Actuator (metrics as JSON at <code>/actuator/metrics</code>) and Micrometer's Prometheus registry (Prometheus format at <code>/actuator/prometheus</code>), deployed to the <code>todo</code> namespace, and added as a static job to the Helm chart's ConfigMap with a 3-second interval. POST and GET calls show up as separate series; the scrape endpoint's own counter climbs from 142 to 164 by itself.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Instrumentation = code changes that expose metrics Prometheus understands.</li><li>Actuator alone is not Prometheus format; the Micrometer registry converts it (an exporter in spirit).</li><li>Config is in the <code>prometheus-server</code> ConfigMap; a job = list of targets.</li><li><code>KUBE_EDITOR</code> lets <code>kubectl edit</code> use VS Code.</li><li>Different label values (method GET vs POST) = different series.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=0">0:00</a></td><td>Prerequisite: Prometheus installed; a Spring Boot to-do API (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=26">0:26</a></td><td>Prometheus pulls via an endpoint, so the app must expose metrics in its format (<a href="#ch1">ch 1</a>, <a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=52">0:52</a></td><td>Definition of instrumentation; scrape every n seconds (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=78">1:18</a></td><td>Same process in any framework (e.g. Django); add the Actuator dependency in <code>pom.xml</code> (<a href="#ch6">ch 6</a>, <a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=105">1:45</a></td><td><code>application.properties</code>: enable all endpoints; <code>mvn spring-boot:run</code> on 8080 (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=132">2:12</a></td><td><code>/actuator/metrics</code> list; <code>/<wbr>actuator/<wbr>metrics/<wbr>system.cpu.usage</code> (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=158">2:38</a></td><td>Value 0 and description; not Prometheus format; add <code>micrometer-registry-prometheus</code> (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=184">3:04</a></td><td><code>/actuator/prometheus</code>; "perfect example of an exporter" (<a href="#ch5">ch 5</a>, <a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=210">3:30</a></td><td>Request count of the endpoint 1 → 2 on refresh; deploy next (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=236">3:56</a></td><td>Rebuild, push image tag <code>prometheus</code>, redeploy; <code>kubectl get pods -n todo</code> (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=261">4:21</a></td><td>Summary of the three steps so far (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=287">4:47</a></td><td>Add the app as a target; <code>kubectl get configmaps -n monitoring</code> (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=312">5:12</a></td><td><code>kubectl edit configmap prometheus-server -n monitoring</code>; the config with scrape intervals (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=339">5:39</a></td><td>Tip: edit manifests in your editor via <code>~/.zshrc</code> (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=365">6:05</a></td><td><code>scrape_configs</code>; a job is a list of targets; new job, name, metrics path (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=391">6:31</a></td><td>Interval 3 s; target = <code>todo-api</code> Service in <code>todo</code> on 8080; labels (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=417">6:57</a></td><td>Save; Status → Targets (<a href="#ch4">ch 4</a>, <a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=443">7:23</a></td><td>Target listed; Graph: <code>http_<wbr>server_<wbr>requests_<wbr>seconds_<wbr>count</code> (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=468">7:48</a></td><td>Metric name, config label, default labels, instance; port-forward the API (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=496">8:16</a></td><td>POST <code>/api/todos</code>; value 1 in Prometheus (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=521">8:41</a></td><td>Second POST → 2; a GET of the same URI (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=548">9:08</a></td><td>New series for <code>method="GET"</code> = 1; POST = 2 (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=575">9:35</a></td><td><code>/actuator/prometheus</code> at 142 → 164: Prometheus scrapes every 3 s; next: service discovery (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/H15VajJBZGs?t=602">10:02</a></td><td>Outro (skipped)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c11)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>Prometheus Service Discovery</b><small>Pavan Elthepu · 7:38 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>Why static targets don't scale with containers, the discovery mechanisms (Kubernetes, file and more), and a walk through the Helm chart's Kubernetes discovery job: role, <code>source_labels</code>, regex, and the keep, drop, replace and labelmap actions. Annotating the to-do Service makes Prometheus find it automatically; its metrics then appear from both the static and the discovery job. Ends with a relabeling challenge for viewers.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>SD finds targets automatically by pattern; static config is the manual case.</li><li>kubernetes_sd roles: node, service, pod, endpoints, endpointslice, ingress.</li><li>Relabeling filters and rewrites targets; <code>__meta_*</code> labels carry annotations.</li><li>Two annotations (<code>scrape</code>, <code>path</code>) are all a Service needs.</li><li>Service labels are copied to metrics via labelmap; pod IP becomes the instance.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=0">0:00</a></td><td>Manual config doesn't scale; containers come and go (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=25">0:25</a></td><td>Service discovery defined; static configs recap (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=53">0:53</a></td><td>Mechanisms: Kubernetes SD, file SD, many more in the docs (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=79">1:19</a></td><td>The chart's default job; role endpoints; the list of roles (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=105">1:45</a></td><td>Filter by namespace or labels with relabel configs (<a href="#ch11">ch 11</a>, <a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=130">2:10</a></td><td>Relabel configs are an array of steps; <code>source_labels</code> (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=156">2:36</a></td><td>Double-underscore labels match the <code>prometheus.io/scrape</code> annotation (<a href="#ch11">ch 11</a>, <a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=182">3:02</a></td><td>Regex <code>true</code>; keep vs drop (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=208">3:28</a></td><td>Drop on <code>scrape-slow</code>; replace action (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=234">3:54</a></td><td><code>prometheus.io/path</code> → metrics path; labelmap copies Service labels (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=260">4:20</a></td><td>Service labels attached to metrics; read the docs (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=287">4:47</a></td><td>Summary: scrape annotated, ignore scrape-slow, custom path; just two annotations (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=313">5:13</a></td><td><code>kubectl edit service todo-api -n todo</code>; add the annotations (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=339">5:39</a></td><td>Status → Targets: found under kubernetes-service-endpoints (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=364">6:04</a></td><td>Graph: metrics from static and discovery jobs (<a href="#ch10">ch 10</a>, <a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=390">6:30</a></td><td>A GET moves both to 2; Service labels copied (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=416">6:56</a></td><td>Pod IP label from discovery; viewer challenge on one relabel step (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/s7POhhqh-B0?t=442">7:22</a></td><td>Next: PromQL; outro (skipped)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">4</span><span class="vtitle"><b>Exporters in Prometheus</b><small>Pavan Elthepu · 5:34 · whole video</small></span></summary>
+    <div class="vbody">
+      <p>What exporters are and why systems like Linux or MongoDB need them, the community exporter list, and node_exporter as shipped in the Helm chart: DaemonSet, Service, its metrics page, and its <code>prometheus.io/scrape</code> annotation. Ends with PromQL formulas for CPU and memory usage and a homework to try the GitHub exporter.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Exporter = fetch, convert, expose.</li><li>Use community exporters; write your own if needed.</li><li>node_exporter runs as a DaemonSet and is auto-scraped through discovery.</li><li>CPU % = 100 × (1 − average idle rate); memory % = 100 × (1 − (free + cached + buffers) / total).</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/YlgzhkmyPjU?t=0">0:00</a></td><td>Things we can't instrument: Linux, MongoDB (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/YlgzhkmyPjU?t=26">0:26</a></td><td>Node metrics aren't in Prometheus format; a converting program = exporter (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/YlgzhkmyPjU?t=54">0:54</a></td><td>Scrape the exporter instead of the node; fetch, convert, expose (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/YlgzhkmyPjU?t=79">1:19</a></td><td>MongoDB exporter; community list; write your own; node_exporter for Unix (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/YlgzhkmyPjU?t=106">1:46</a></td><td>Included in the Helm chart; the node-exporter pod (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/YlgzhkmyPjU?t=132">2:12</a></td><td><code>kubectl get daemonset -n monitoring</code>; DaemonSet explained elsewhere (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/YlgzhkmyPjU?t=158">2:38</a></td><td>The Service; port-forward on 9100 (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/YlgzhkmyPjU?t=185">3:05</a></td><td>Exporter UI and metrics; auto-scraped via service discovery (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/YlgzhkmyPjU?t=212">3:32</a></td><td>Service YAML shows the scrape annotation; open Prometheus; <code>node_cpu_seconds_total</code> (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/YlgzhkmyPjU?t=237">3:57</a></td><td>Idle seconds; the CPU usage formula (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/YlgzhkmyPjU?t=265">4:25</a></td><td>Formula explained; the memory formula (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/YlgzhkmyPjU?t=291">4:51</a></td><td>Memory formula explained; homework: GitHub exporter (<a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/YlgzhkmyPjU?t=317">5:17</a></td><td>Outro (skipped)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Actuator</dt><dd>Spring Boot module that adds health, info and metrics endpoints.</dd>
+    <dt>Annotation (Kubernetes)</dt><dd>A free-form key/value note on an object, read by tools such as Prometheus discovery.</dd>
+    <dt>ConfigMap</dt><dd>A Kubernetes object holding config files; the Helm chart keeps <code>prometheus.yml</code> in one.</dd>
+    <dt>Cardinality</dt><dd>The number of distinct series; grows with every new label value.</dd>
+    <dt>Client library</dt><dd>Code you add to your app to create and expose metrics (prometheus-client, Micrometer).</dd>
+    <dt>DaemonSet</dt><dd>Kubernetes workload that runs one pod on every node.</dd>
+    <dt>Endpoint / EndpointSlice</dt><dd>Kubernetes objects listing the pod IPs behind a Service.</dd>
+    <dt>Exporter</dt><dd>A separate program that fetches a system's numbers, converts them, and exposes them for Prometheus.</dd>
+    <dt>Exposition format</dt><dd>The plain-text format of a <code>/metrics</code> page (HELP, TYPE, name, labels, value).</dd>
+    <dt>file_sd</dt><dd>Service discovery from YAML/JSON files Prometheus watches.</dd>
+    <dt>Helm chart / release / values</dt><dd>A Kubernetes package / one installed copy of it / its settings.</dd>
+    <dt>Instance</dt><dd>Label Prometheus adds: the <code>host:port</code> it scraped.</dd>
+    <dt>Instrumentation</dt><dd>Changing an app's code so it exposes metrics.</dd>
+    <dt>Job</dt><dd>A named group of targets; becomes the <code>job</code> label.</dd>
+    <dt>kubernetes_sd</dt><dd>Service discovery that reads targets from the Kubernetes API.</dd>
+    <dt>Label</dt><dd>A key="value" pair that identifies one series within a metric.</dd>
+    <dt>__meta_* labels</dt><dd>Temporary labels from discovery, usable in relabeling and dropped before storage.</dd>
+    <dt>Metric</dt><dd>A named measurement, such as <code>http_requests_total</code>.</dd>
+    <dt>metric_relabel_configs</dt><dd>Rules applied to scraped samples before storage.</dd>
+    <dt>Micrometer</dt><dd>Java metrics library used by Spring Boot; its Prometheus registry produces Prometheus format.</dd>
+    <dt>Namespace</dt><dd>A named partition of a Kubernetes cluster.</dd>
+    <dt>node_exporter</dt><dd>The exporter for Linux/Unix machine metrics, port 9100.</dd>
+    <dt>Operator / ServiceMonitor</dt><dd>A controller that manages Prometheus / its custom object describing what to scrape.</dd>
+    <dt>Port-forward</dt><dd><code>kubectl</code> tunnel from a local port to a pod or Service in the cluster.</dd>
+    <dt>promtool</dt><dd>Tool shipped with Prometheus to check configs and rules and run rule tests.</dd>
+    <dt>Pull model</dt><dd>Prometheus fetches metrics from targets, instead of targets sending them.</dd>
+    <dt>Relabeling</dt><dd>Ordered rules that keep, drop or rewrite target labels before scraping.</dd>
+    <dt>Retention</dt><dd>How long Prometheus keeps samples (default 15 days).</dd>
+    <dt>Scrape / scrape interval</dt><dd>One HTTP GET of a target's metrics / the time between scrapes.</dd>
+    <dt>Service discovery</dt><dd>Automatically finding the current list of targets.</dd>
+    <dt>Static config</dt><dd>A hand-written list of targets.</dd>
+    <dt>systemd unit</dt><dd>A file telling Linux how to run and restart a background service.</dd>
+    <dt>Target</dt><dd>One endpoint Prometheus scrapes.</dd>
+    <dt>Time series</dt><dd>The (time, value) history of one metric with one label set.</dd>
+    <dt>TSDB</dt><dd>Prometheus's on-disk time-series database.</dd>
+    <dt><code>up</code></dt><dd>Series Prometheus writes for every target: 1 if the last scrape worked, 0 if not.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>What commands install Prometheus into a <code>monitoring</code> namespace on minikube and open the UI?</summary><div><p><code>minikube start</code>; <code>kubectl create namespace monitoring</code>; <code>helm repo add prometheus-community https:/<wbr>/<wbr>prometheus-community.github.io/<wbr>helm-charts</code>; <code>helm install prometheus prometheus-community/<wbr>prometheus -n monitoring</code>; <code>kubectl port-forward service/<wbr>prometheus-server 9090:80 -n monitoring</code>, then open <code>localhost:9090</code>.</p></div></details>
+  <details class="q"><summary>Why does a Spring Boot app need both Actuator and <code>micrometer-registry-prometheus</code>?</summary><div><p>Actuator collects metrics and serves them as JSON at <code>/actuator/metrics</code>, which Prometheus can't read. The Micrometer Prometheus registry converts the same metrics to Prometheus text format and serves them at <code>/actuator/prometheus</code>.</p></div></details>
+  <details class="q"><summary>In the Python app, why label requests by route template (<code>/tasks/{task_id}/done</code>) instead of the real path?</summary><div><p>Every distinct label value creates a new series. Real paths contain IDs, so series would grow with every task (high cardinality, rising memory). The template has a fixed, small set of values.</p></div></details>
+  <details class="q"><summary>You edited the <code>prometheus-server</code> ConfigMap and it worked. A week later a colleague ran <code>helm upgrade</code> and your job vanished. Why, and what's the fix?</summary><div><p>Helm re-rendered the ConfigMap from the chart and values, overwriting hand edits. Put the job in your values file (<code>scrapeConfigs</code> in chart 31+, or <code>extraScrapeConfigs</code>) and apply with <code>helm upgrade -f</code>.</p></div></details>
+  <details class="q"><summary>The video's <code>/actuator/prometheus</code> counter went from 142 to 164 with no user traffic. With a 3 s interval, how much time passed?</summary><div><p>Each scrape is a request to that endpoint. 164 − 142 = 22 scrapes × 3 s ≈ 66 seconds.</p></div></details>
+  <details class="q"><summary>What command shows only failing targets, and where do you read the reason?</summary><div><p>Query <code>up == 0</code>. The reason (no such host, connection refused, deadline exceeded, 404…) is on Status → Target health, or in <code>lastError</code> from <code>/api/v1/targets</code>.</p></div></details>
+  <details class="q"><summary>Which two annotations make the chart's discovery job scrape a Spring Boot Service, and how are they spelled as meta labels?</summary><div><p><code>prometheus.io/<wbr>scrape: "true"</code> → <code>_<wbr>_<wbr>meta_<wbr>kubernetes_<wbr>service_<wbr>annotation_<wbr>prometheus_<wbr>io_<wbr>scrape</code>, and <code>prometheus.io/<wbr>path: /<wbr>actuator/<wbr>prometheus</code> → <code>_<wbr>_<wbr>meta_<wbr>kubernetes_<wbr>service_<wbr>annotation_<wbr>prometheus_<wbr>io_<wbr>path</code>.</p></div></details>
+  <details class="q"><summary>Given <code>_<wbr>_<wbr>address_<wbr>_<wbr>="10.244.0.15:8080"</code> and annotation port <code>9000</code>, what does rule 5 (<code>regex: (.+?)(?::\d+)?;(\d+)</code>, <code>replacement: $1:$2</code>) produce? And with no port annotation?</summary><div><p>The joined value <code>10.244.0.15:8080;9000</code> gives <code>$1 = 10.244.0.15</code>, <code>$2 = 9000</code> → <code>10.244.0.15:9000</code>. With no annotation the joined value ends in <code>;</code>, the regex doesn't match, and the address stays <code>10.244.0.15:8080</code>.</p></div></details>
+  <details class="q"><summary>What is the difference between <code>keep</code> and <code>labelkeep</code>?</summary><div><p><code>keep</code> keeps or drops the whole <b>target</b> depending on whether the regex matches the source value. <code>labelkeep</code> keeps the target but removes every <b>label</b> whose name doesn't match the regex.</p></div></details>
+  <details class="q"><summary>Two Prometheus jobs scrape the same app. What breaks, and how do you notice?</summary><div><p>Every series exists twice with different <code>job</code> labels, so sums are doubled (in our stack, pending tasks read 4 instead of 2). Notice with <code>count by (instance) (up)</code> &gt; 1 or by seeing two <code>job</code> values for one <code>instance</code>.</p></div></details>
+  <details class="q"><summary>A 4-core node: in the last 30 s the idle counters grew 24, 27, 21 and 18 s. What does the video's CPU formula return?</summary><div><p>Idle rates 0.8, 0.9, 0.7, 0.6 → average 0.75 → 1 − 0.75 = 0.25 → <b>25%</b>.</p></div></details>
+  <details class="q"><summary>How would you install node_exporter on an Ubuntu VM so it survives reboots, and what do you add to Prometheus?</summary><div><p>Download the release, move the binary to <code>/usr/local/bin</code>, create a <code>node_exporter</code> user, write <code>/<wbr>etc/<wbr>systemd/<wbr>system/<wbr>node_<wbr>exporter.service</code>, run <code>systemctl daemon-reload</code> and <code>systemctl enable --now node_<wbr>exporter</code>. Add a job with <code>targets: ["&lt;vm-ip&gt;:9100"]</code> and allow port 9100 only from Prometheus.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/kmjfRm82Sms">Prometheus Installation</a><small>Pavan Elthepu · YouTube · 3:18 · a source of this page</small></li>
+    <li><a href="https://youtu.be/H15VajJBZGs">Prometheus Instrumentation</a><small>Pavan Elthepu · YouTube · 10:17 · a source of this page</small></li>
+    <li><a href="https://youtu.be/s7POhhqh-B0">Prometheus Service Discovery</a><small>Pavan Elthepu · YouTube · 7:38 · a source of this page</small></li>
+    <li><a href="https://youtu.be/YlgzhkmyPjU">Exporters in Prometheus</a><small>Pavan Elthepu · YouTube · 5:34 · a source of this page</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/installation/">Installation</a><small>Prometheus docs · binaries, Docker image</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/configuration/configuration/">Configuration</a><small>Prometheus docs · every scrape_config field, all *_sd_configs, relabel_config</small></li>
+    <li><a href="https://prometheus.io/docs/prometheus/latest/http_sd/">HTTP SD</a><small>Prometheus docs · target-group JSON format</small></li>
+    <li><a href="https://prometheus.io/docs/instrumenting/exposition_formats/">Exposition formats</a><small>Prometheus docs · the text format</small></li>
+    <li><a href="https://prometheus.io/docs/practices/naming/">Metric and label naming</a><small>Prometheus docs · best practices</small></li>
+    <li><a href="https://prometheus.io/docs/instrumenting/exporters/">Exporters and integrations</a><small>Prometheus docs · the community exporter list</small></li>
+    <li><a href="https://prometheus.io/docs/guides/node-exporter/">Monitoring Linux host metrics with the Node Exporter</a><small>Prometheus docs · guide</small></li>
+    <li><a href="https://github.com/prometheus/node_exporter">prometheus/node_exporter</a><small>GitHub · collectors and flags</small></li>
+    <li><a href="https://github.com/prometheus/client_python">prometheus/client_python</a><small>GitHub · prometheus-client, multiprocess mode, custom collectors</small></li>
+    <li><a href="https://prometheus.github.io/client_python/">Prometheus Python client documentation</a><small>official docs</small></li>
+    <li><a href="https://github.com/prometheus-community/helm-charts/tree/main/charts/prometheus">prometheus-community/helm-charts: prometheus</a><small>GitHub · the chart used in the video (values, scrapeConfigs)</small></li>
+    <li><a href="https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack">kube-prometheus-stack chart</a><small>GitHub · Operator-based stack</small></li>
+    <li><a href="https://prometheus-operator.dev/docs/developer/getting-started/">Prometheus Operator: getting started</a><small>prometheus-operator.dev · ServiceMonitor</small></li>
+    <li><a href="https://docs.spring.io/spring-boot/reference/actuator/metrics.html">Spring Boot Actuator: Metrics</a><small>Spring Boot reference</small></li>
+    <li><a href="https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html">Micrometer Prometheus</a><small>Micrometer reference</small></li>
+    <li><a href="https://minikube.sigs.k8s.io/docs/start/">minikube start</a><small>minikube docs · install</small></li>
+    <li><a href="https://helm.sh/docs/intro/install/">Installing Helm</a><small>Helm docs</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a><small>Kubernetes docs · ClusterRole</small></li>
+    <li><a href="https://docs.docker.com/compose/">Docker Compose</a><small>Docker docs</small></li>
+    <li><a href="https://labex.io/playgrounds">LabEx playgrounds</a><small>free browser terminals to try the commands</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="monitoring-vs-observability.html"><small>← Previous</small><b>Monitoring, observability &amp; Prometheus architecture</b></a>
+  <a class="next" href="custom-metrics-promql.html"><small>Next →</small><b>Custom metrics &amp; PromQL</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the videos listed under References, written for complete beginners. All credit for the original teaching goes to the creators. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

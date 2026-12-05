@@ -1,0 +1,2364 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lab: a VPC, EC2 and S3 with modules and remote state · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="A complete hands-on Terraform lab for beginners: a reusable VPC module and EC2 module, an encrypted versioned S3 bucket, count, for_each and dynamic blocks, remote state on S3 with DynamoDB locking, dev and prod workspaces, import, terraform test, on free LocalStack or real AWS free tier.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c7)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 6 · Terraform</a><span>/</span>Lab: a VPC, EC2 and S3 with modules and remote state</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 6 · Lesson 13 · hands-on lab</div>
+  <h1>Build it, change it, <em>destroy</em> it</h1>
+  <p class="lede">In this lab you write a real Terraform project from an empty folder. You build a network (a VPC with public and private subnets in two data centres), a server that runs the TaskBoard API in Docker, and a private, versioned, encrypted S3 bucket. You keep Terraform's memory (the state) in a shared S3 bucket with a lock, run separate dev and prod copies with workspaces, adopt a bucket that somebody made by hand, write automatic tests, and then remove everything. You can do all of it for free on your laptop with LocalStack, or on a real AWS account inside the free tier.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">15 chapters</span><span class="chip">~3 hours hands-on</span><span class="chip">no experience needed</span><span class="chip">3 diagrams</span><span class="chip">tested with Terraform 1.17.3 · AWS provider 6.75.0 · LocalStack 4.14</span></div>
+  <div class="sources">
+    <a class="source" href="https://developer.hashicorp.com/terraform/language/backend/s3"><span><b>Backend type: s3</b><small>HashiCorp · official docs · remote state, DynamoDB locking, use_lockfile, workspace keys</small></span></a>
+    <a class="source" href="https://developer.hashicorp.com/terraform/language/tests"><span><b>Tests</b><small>HashiCorp · official docs · terraform test, run blocks, assertions, mock providers</small></span></a>
+    <a class="source" href="https://docs.localstack.cloud/aws/integrations/infrastructure-as-code/terraform/"><span><b>Terraform with LocalStack</b><small>LocalStack · official docs · provider endpoints, tflocal, S3 path style</small></span></a>
+    <a class="source" href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs"><span><b>AWS provider documentation</b><small>Terraform Registry · every resource used here: aws_vpc, aws_subnet, aws_instance, aws_s3_bucket…</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Goal, plan and two paths</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Install the tools</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Start from here: folder and app</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Bootstrap the state bucket</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Project layout: the six files</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>The vpc module</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>The ec2 module</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>main.tf: locals, modules, S3</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>init, fmt, validate, plan, apply</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Remote state, locking, workspaces</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Import a hand-made bucket</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>terraform test</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>The real-AWS path</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch14"><span class="n">14</span>Troubleshooting</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch15"><span class="n">15</span>Clean up, done when, stretch</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">Overview</div><h2>Goal, plan and the two paths</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What you will have built at the end, in one picture</li><li>What you need before you start</li><li>The free LocalStack path vs the real-AWS path, and what each one can prove</li><li>Which earlier lessons each step leans on</li></ul></div>
+  <div class="watchrow"><a class="watch" href="what-is-terraform.html">Lesson · What Terraform is</a><a class="watch" href="modules.html">Lesson · Modules</a><a class="watch" href="state.html">Lesson · State</a></div>
+
+  <p><b>Terraform</b> is a program that reads text files describing the cloud things you want (a network, a server, a storage bucket) and then calls the cloud's API to make reality match the files. Writing infrastructure as files like this is called <b>infrastructure as code</b> (IaC). You change the files, Terraform shows you exactly what it will change (the <b>plan</b>), and only after you say yes does it change anything (the <b>apply</b>).</p>
+
+  <div class="story"><p>Think of an architect's drawing for a house. The drawing is the <code>.tf</code> files. The builder is Terraform. The builder also keeps a notebook of everything already built and where it is: that notebook is the <b>state</b>. When you change the drawing ("add a window"), the builder compares the drawing with the notebook and the real house, and tells you "I will add one window, nothing else". If two builders write in the same notebook at the same time, they ruin it, so the notebook needs a lock. This lab builds the house, the shared notebook, and the lock.</p></div>
+
+  <h3><span class="dot"></span>What you will build</h3>
+  <figure class="figure">
+    <svg viewBox="0 0 680 450" role="img" aria-label="Architecture: inside region us-east-1 a VPC 10.10.0.0/16 spans two availability zones. Each zone has a public subnet and a private subnet. An internet gateway connects the VPC to the internet. The EC2 API server sits in the public subnet of zone a inside a security group that only allows port 8000 from your IP. A public route table sends 0.0.0.0/0 to the internet gateway; a private route table has only the local route. An S3 bucket with versioning and encryption sits outside the VPC in the region.">
+      <defs><marker id="tfl-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="240" y="8" width="200" height="34" rx="8" class="d-box"/>
+      <text x="340" y="30" text-anchor="middle" class="d-t">You · allowed_cidr /32</text>
+      <rect x="10" y="56" width="660" height="386" rx="14" class="d-box"/>
+      <text x="22" y="76" class="d-th">REGION us-east-1</text>
+      <rect x="24" y="110" width="450" height="320" rx="12" class="d-soft"/>
+      <text x="36" y="132" class="d-tb">VPC 10.10.0.0/16</text>
+      <rect x="190" y="92" width="130" height="34" rx="8" class="d-box"/>
+      <text x="255" y="114" text-anchor="middle" class="d-tb">Internet gateway</text>
+      <line x1="320" y1="42" x2="270" y2="90" class="d-hue" marker-end="url(#tfl-ar1)"/>
+      <text x="306" y="70" class="d-tm">:8000</text>
+      <rect x="36" y="144" width="211" height="274" rx="10" class="d-line d-dash"/>
+      <text x="46" y="162" class="d-th">AZ us-east-1a</text>
+      <rect x="253" y="144" width="211" height="274" rx="10" class="d-line d-dash"/>
+      <text x="263" y="162" class="d-th">AZ us-east-1b</text>
+      <rect x="46" y="172" width="191" height="120" rx="8" class="d-box"/>
+      <text x="56" y="192" class="d-tb">Public subnet [0]</text>
+      <text x="56" y="208" class="d-tm">10.10.0.0/24</text>
+      <rect x="56" y="216" width="171" height="70" rx="8" class="d-line d-dash"/>
+      <rect x="66" y="224" width="151" height="36" rx="6" class="d-fill"/>
+      <text x="141" y="247" text-anchor="middle" class="d-tw">EC2 api-0 t3.micro</text>
+      <text x="64" y="279" class="d-ts">security group: 8000/tcp</text>
+      <line x1="245" y1="126" x2="196" y2="222" class="d-hue" marker-end="url(#tfl-ar1)"/>
+      <rect x="263" y="172" width="191" height="120" rx="8" class="d-box"/>
+      <text x="273" y="192" class="d-tb">Public subnet [1]</text>
+      <text x="273" y="208" class="d-tm">10.10.1.0/24</text>
+      <text x="273" y="250" class="d-ts">prod workspace puts</text>
+      <text x="273" y="266" class="d-ts">api-1 here (count = 2)</text>
+      <rect x="46" y="302" width="191" height="106" rx="8" class="d-box"/>
+      <text x="56" y="322" class="d-tb">Private subnet</text>
+      <text x="56" y="338" class="d-tm">10.10.10.0/24</text>
+      <text x="56" y="358" class="d-ts">key "us-east-1a" (for_each)</text>
+      <text x="56" y="376" class="d-ts">no route to the internet</text>
+      <text x="56" y="394" class="d-ts">unless NAT is enabled</text>
+      <rect x="263" y="302" width="191" height="106" rx="8" class="d-box"/>
+      <text x="273" y="322" class="d-tb">Private subnet</text>
+      <text x="273" y="338" class="d-tm">10.10.11.0/24</text>
+      <text x="273" y="358" class="d-ts">key "us-east-1b" (for_each)</text>
+      <rect x="488" y="110" width="170" height="96" rx="10" class="d-box"/>
+      <text x="498" y="130" class="d-tb">Public route table</text>
+      <text x="498" y="150" class="d-tm">10.10.0.0/16 → local</text>
+      <text x="498" y="168" class="d-tm">0.0.0.0/0 → IGW</text>
+      <text x="498" y="192" class="d-ts">joined to both public</text>
+      <rect x="488" y="216" width="170" height="96" rx="10" class="d-box"/>
+      <text x="498" y="236" class="d-tb">Private route table</text>
+      <text x="498" y="256" class="d-tm">10.10.0.0/16 → local</text>
+      <text x="498" y="274" class="d-tm">0.0.0.0/0 → NAT</text>
+      <text x="498" y="298" class="d-ts">(only if enabled)</text>
+      <rect x="488" y="322" width="170" height="108" rx="10" class="d-soft"/>
+      <text x="498" y="342" class="d-tb">S3 assets bucket</text>
+      <text x="498" y="362" class="d-ts">versioning: Enabled</text>
+      <text x="498" y="380" class="d-ts">encryption: AES256</text>
+      <text x="498" y="398" class="d-ts">public access: blocked</text>
+      <text x="498" y="416" class="d-tm">web/index.html</text>
+    </svg>
+    <figcaption>The dev environment you build. Everything inside the big box is created by Terraform. The internet gateway is the VPC's door to the internet; the public route table sends all non-local traffic (0.0.0.0/0) through that door. The private subnets have no such route, so nothing there can reach or be reached from the internet. The S3 bucket is a regional service, so it sits outside the VPC.</figcaption>
+  </figure>
+
+  <p>On top of that you will also create, in a separate small project, the <b>remote state</b> home: one S3 bucket that stores Terraform's state file, and one DynamoDB table that acts as the lock. Chapter 10 has a diagram of how those work.</p>
+
+  <h3><span class="dot"></span>What you need first</h3>
+  <ul>
+    <li>A computer with macOS or Linux (Windows: use WSL2 with Ubuntu, then follow the Linux commands) and about 4 GB of free disk.</li>
+    <li>A terminal you can type commands into. If that is new, read <a href="../containers/start-here.html">Start here: the terminal, Linux &amp; practice labs</a> first.</li>
+    <li>For the free path: Docker. For the real-AWS path: an AWS account and the AWS CLI (<a href="../aws/aws-account-cli.html">Your AWS account: sign-up, MFA, access keys, CLI &amp; profiles</a>).</li>
+    <li>No Terraform knowledge is required; every file and every line is explained. The lessons of this topic go deeper on each idea.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Two paths: pick one (or do both)</h3>
+  <div class="compare">
+    <div style="--hue:var(--c2)"><h4>Path A · LocalStack (free)</h4><p><b>LocalStack</b> is a program, run in Docker, that pretends to be AWS on your laptop. Terraform talks to <code>http://localhost:4566</code> instead of Amazon.</p><ul><li>Costs nothing, needs no account or card.</li><li>Proves your Terraform code, modules, state, locking, workspaces, import and tests all work.</li><li>Does <i>not</i> boot a real virtual machine: the "EC2 instance" is a record, so the API is not reachable.</li></ul></div>
+    <div style="--hue:var(--c8)"><h4>Path B · Real AWS (free tier)</h4><p>The same code against a real AWS account. Only free-tier-eligible sizes are used and the NAT gateway (not free) is off.</p><ul><li>You see a real server answer <code>curl http://IP:8000/healthz</code>.</li><li>Small costs are possible (public IPv4, forgotten resources). Chapter 13 has the cost table.</li><li>You must run the clean-up in chapter 15.</li></ul></div>
+  </div>
+  <p>The Terraform files are the same for both paths. The only difference is one small file named <code>localstack_override.tf</code> and which backend settings file you pass to <code>terraform init</code>. Do Path A first; then, if you want, delete the override file and repeat with Path B.</p>
+
+  <div class="note tip"><span class="k">No computer handy?</span><p>A free browser playground with a terminal, for example <a href="https://labex.io/playgrounds">LabEx playgrounds</a>, gives you a Linux machine where you can install Terraform and run everything in chapters 3 to 12 that does not need Docker. The <code>terraform test</code> part (chapter 12) needs no cloud and no Docker at all.</p></div>
+
+  <h3><span class="dot"></span>The lessons this lab uses</h3>
+  <div class="lstack">
+    <a class="layer" href="what-is-terraform.html" style="--hue:var(--c1)"><span class="ln">1</span><span class="lt"><b>What Terraform is, install &amp; first apply</b><span>init, plan, apply, destroy; providers</span></span><em>ch 2, 9</em></a>
+    <a class="layer" href="variables-tfvars.html" style="--hue:var(--c2)"><span class="ln">2</span><span class="lt"><b>Variables &amp; tfvars</b><span>types, defaults, validation, sensitive, terraform.tfvars</span></span><em>ch 5</em></a>
+    <a class="layer" href="locals-outputs-functions.html" style="--hue:var(--c3)"><span class="ln">3</span><span class="lt"><b>Locals, outputs &amp; functions</b><span>cidrsubnet, lookup, merge, fileset, templatefile</span></span><em>ch 6–8</em></a>
+    <a class="layer" href="loops-dynamic-blocks.html" style="--hue:var(--c4)"><span class="ln">4</span><span class="lt"><b>count, for_each, for &amp; dynamic blocks</b><span>subnets, routes, security-group rules, S3 objects</span></span><em>ch 6–8</em></a>
+    <a class="layer" href="state.html" style="--hue:var(--c5)"><span class="ln">5</span><span class="lt"><b>State: remote backends, locking, import &amp; repair</b><span>S3 backend, DynamoDB lock, import, removed</span></span><em>ch 4, 10, 11</em></a>
+    <a class="layer" href="provisioners-userdata-templates.html" style="--hue:var(--c6)"><span class="ln">6</span><span class="lt"><b>Provisioners, null_resource, user_data &amp; templates</b><span>the boot script that starts the API</span></span><em>ch 7</em></a>
+    <a class="layer" href="modules.html" style="--hue:var(--c7)"><span class="ln">7</span><span class="lt"><b>Modules</b><span>inputs, outputs, wiring modules together</span></span><em>ch 6–8</em></a>
+    <a class="layer" href="data-workspaces-meta.html" style="--hue:var(--c8)"><span class="ln">8</span><span class="lt"><b>Data sources, workspaces &amp; meta-arguments</b><span>aws_ami, availability zones, lifecycle, workspaces</span></span><em>ch 7, 10</em></a>
+    <a class="layer" href="debugging-testing-upgrades.html" style="--hue:var(--c9)"><span class="ln">9</span><span class="lt"><b>Debugging, validation, testing &amp; upgrades</b><span>fmt, validate, TF_LOG, terraform test</span></span><em>ch 9, 12, 14</em></a>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Setup</div><h2>Install Terraform, Docker, the AWS CLI and LocalStack</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Install Terraform from HashiCorp's own package source (macOS and Linux)</li><li>Install the AWS CLI v2</li><li>Start LocalStack in Docker and check it is healthy</li><li>Set the fake credentials that LocalStack expects</li></ul></div>
+  <div class="watchrow"><a class="watch" href="what-is-terraform.html">Lesson · install &amp; first apply</a><a class="watch" href="https://developer.hashicorp.com/terraform/install">Docs · Install Terraform</a></div>
+
+  <h3><span class="dot"></span>Terraform</h3>
+  <p>Install Terraform from HashiCorp's own package repository. (Homebrew's default <code>terraform</code> formula is frozen at an old 1.5 release because of a licence change, so use HashiCorp's "tap", which is their own Homebrew channel.)</p>
+  <div class="term">
+    <p class="does"><span class="tag">macOS</span>Install the current Terraform with Homebrew from HashiCorp's tap, then print the version.</p>
+    <div class="code"><pre><code>brew tap hashicorp/tap
+brew install hashicorp/tap/terraform
+terraform version</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>brew tap hashicorp/tap</dt><dd>add HashiCorp's own list of Homebrew packages</dd><dt>brew install hashicorp/tap/terraform</dt><dd>install Terraform from that list (always the newest release)</dd><dt>terraform version</dt><dd>print the installed version and your machine type</dd></dl>
+    <div class="result"><b>You'll see</b> something like this (this lab was tested with 1.17.3; anything 1.10 or newer works):<pre><code>Terraform v1.17.3
+on darwin_arm64</code></pre></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Ubuntu / Debian</span>Add HashiCorp's signed apt repository and install Terraform from it.</p>
+    <div class="code"><pre><code>sudo apt-get update &amp;&amp; sudo apt-get install -y gnupg software-properties-common curl lsb-release
+wget -O- https://apt.releases.hashicorp.com/gpg | gpg --dearmor | sudo tee /usr/share/keyrings/hashicorp-archive-keyring.gpg &gt; /dev/null
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/hashicorp.list
+sudo apt-get update &amp;&amp; sudo apt-get install -y terraform
+terraform version</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apt-get install gnupg …</dt><dd>tools needed to check the repository's signature and to download</dd><dt>wget -O- …/gpg | gpg --dearmor</dt><dd>download HashiCorp's public signing key and convert it to the binary format apt wants</dd><dt>sudo tee /usr/share/keyrings/…</dt><dd>save the key where apt can find it (<code>tee</code> writes with root rights)</dd><dt>echo "deb [arch=… signed-by=…] …"</dt><dd>add the repository line: your CPU type, the key to trust, and your Ubuntu release name from <code>lsb_release -cs</code></dd><dt>apt-get install -y terraform</dt><dd>install Terraform; <code>-y</code> answers "yes" to the prompt</dd></dl>
+    <p class="result"><b>So:</b> <code>terraform version</code> prints <code>Terraform v1.17.x</code> and <code>on linux_amd64</code> (or <code>linux_arm64</code>).</p>
+  </div>
+  <div class="note tip"><span class="k">Optional: shell completion</span><p>Run <code>terraform -install-autocomplete</code> once and open a new terminal. Now <kbd>Tab</kbd> completes Terraform sub-commands.</p></div>
+
+  <h3><span class="dot"></span>Docker (Path A only)</h3>
+  <p>LocalStack runs as a Docker container. On macOS install <b>Docker Desktop</b> from <a href="https://docs.docker.com/desktop/setup/install/mac-install/">docs.docker.com</a> and start it. On Linux follow <a href="https://docs.docker.com/engine/install/">Install Docker Engine</a> for your distribution. Check with <code>docker version</code>: you should see both a <code>Client</code> and a <code>Server</code> section. The <a href="../containers/docker-fundamentals.html">Docker fundamentals</a> lesson explains images and containers.</p>
+
+  <h3><span class="dot"></span>AWS CLI v2</h3>
+  <p>The <b>AWS CLI</b> is Amazon's command-line tool. You use it to look at what Terraform built, to make the "hand-made" bucket in chapter 11, and (Path B) to log in. It also works against LocalStack.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Install</span>Install the AWS CLI version 2 and check it.</p>
+    <div class="code"><pre><code># macOS
+brew install awscli
+
+# Linux x86_64 (use awscli-exe-linux-aarch64.zip on ARM)
+curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
+unzip awscliv2.zip
+sudo ./aws/install
+
+aws --version</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>brew install awscli</dt><dd>the Homebrew package of AWS CLI v2</dd><dt>curl … -o awscliv2.zip</dt><dd>download Amazon's official installer bundle</dd><dt>sudo ./aws/install</dt><dd>install it to <code>/usr/local/aws-cli</code> and link <code>aws</code> into your PATH</dd><dt>aws --version</dt><dd>prints e.g. <code>aws-cli/2.x.y Python/3.x …</code></dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Start LocalStack (Path A)</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Start LocalStack in the background, with only the five AWS services this lab needs, listening on your own machine only.</p>
+    <div class="code"><pre><code>docker run -d --name localstack \
+  -p 127.0.0.1:4566:4566 \
+  -e SERVICES=s3,dynamodb,ec2,sts,iam \
+  localstack/localstack:4.14
+
+curl -s http://localhost:4566/_localstack/health</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker run -d</dt><dd>start a container and return immediately (<b>d</b>etached)</dd><dt>--name localstack</dt><dd>a fixed name, so you can later run <code>docker logs localstack</code> and <code>docker rm -f localstack</code></dd><dt>-p 127.0.0.1:4566:4566</dt><dd>publish LocalStack's single port 4566 ("the edge port", where every fake AWS service answers) on your laptop only, not on your Wi-Fi network</dd><dt>-e SERVICES=…</dt><dd>start only S3, DynamoDB, EC2, STS (identity) and IAM: faster and lighter</dd><dt>localstack/localstack:4.14</dt><dd>the image, pinned to 4.14, the last 4.x community release, which runs without any LocalStack account (tested for this lab)</dd><dt>curl …/_localstack/health</dt><dd>ask LocalStack which services are up</dd></dl>
+    <div class="result"><b>You'll see</b> (shortened):<pre><code>{"services": {"dynamodb": "available", "ec2": "available", "iam": "available",
+ "s3": "available", "sts": "available", ...}, "edition": "community", "version": "4.14.0"}</code></pre></div>
+  </div>
+  <div class="note careful"><span class="k">Why 4.14 and not "latest"?</span><p>Newer LocalStack images use calendar version numbers (for example <code>2026.11.2</code>, also tagged <code>latest</code>). When this lab was tested, such an image stopped right after start-up with "License activation failed … Please set the LOCALSTACK_AUTH_TOKEN variable". If you want a newer version, create an account at <a href="https://app.localstack.cloud">app.localstack.cloud</a>, copy your auth token, and add <code>-e LOCALSTACK_AUTH_TOKEN=…</code> to the <code>docker run</code> command; check LocalStack's current plans for what is free. The pinned 4.14 image needs none of this.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Env</span>Give the AWS CLI fake credentials and a short alias that points it at LocalStack. Put these lines in the terminal you use for Path A.</p>
+    <div class="code"><pre><code>export AWS_ACCESS_KEY_ID=test
+export AWS_SECRET_ACCESS_KEY=test
+export AWS_DEFAULT_REGION=us-east-1
+alias awsl='aws --endpoint-url http://localhost:4566'
+
+awsl sts get-caller-identity</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY=test</dt><dd>LocalStack accepts any keys; <code>test</code>/<code>test</code> is the convention. Never put real keys here.</dd><dt>AWS_DEFAULT_REGION</dt><dd>the region the CLI uses when you don't pass <code>--region</code></dd><dt>alias awsl=…</dt><dd><code>awsl</code> = "aws, but talking to LocalStack". Every <code>awsl</code> command in this lab works against the fake cloud.</dd><dt>awsl sts get-caller-identity</dt><dd>"who am I?" LocalStack answers with its fixed fake account</dd></dl>
+    <div class="result"><b>You'll see:</b><pre><code>{
+    "UserId": "AKIAIOSFODNN7EXAMPLE",
+    "Account": "000000000000",
+    "Arn": "arn:aws:iam::000000000000:root"
+}</code></pre></div>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p>LocalStack's account ID is always <code>000000000000</code> (twelve zeros). Bucket names in this lab end with the account ID, so on LocalStack they end in <code>-000000000000</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Start from here</div><h2>The folder layout and the TaskBoard app</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The final folder layout, so you always know where a file goes</li><li>The four TaskBoard files the server will run (works without the earlier labs)</li><li>An optional local check of the API with Docker</li></ul></div>
+  <div class="watchrow"><a class="watch" href="../containers/dockerize-a-project.html">Lesson · Dockerize a real project</a><a class="watch" href="../containers/lab-docker.html">Lab · containerize and ship an app</a></div>
+
+  <p>The running project in every lab is <b>TaskBoard</b>, a tiny to-do app: a Python <b>FastAPI</b> API on port 8000 with <code>GET /tasks</code>, <code>POST /tasks</code>, <code>GET /healthz</code> and <code>/metrics</code>, a PostgreSQL database, and an nginx web page. In this lab Terraform puts the API and its database on one EC2 server, and uploads the web page to S3. You don't need anything from the Docker or Kubernetes labs: all files are below.</p>
+
+  <h3><span class="dot"></span>The folder layout</h3>
+  <pre><code>taskboard-terraform/
+├── app/
+│   ├── api/
+│   │   ├── main.py              # the API (start from here)
+│   │   ├── requirements.txt
+│   │   └── Dockerfile
+│   └── web/
+│       └── index.html           # uploaded to S3 by Terraform
+├── bootstrap/                   # project 1: the state bucket + lock table
+│   ├── versions.tf
+│   ├── providers.tf
+│   ├── variables.tf
+│   ├── main.tf
+│   ├── outputs.tf
+│   └── localstack_override.tf   # Path A only
+├── modules/
+│   ├── vpc/                     # reusable network module
+│   │   ├── versions.tf  variables.tf  main.tf  outputs.tf
+│   └── ec2/                     # reusable server module
+│       ├── versions.tf  variables.tf  main.tf  outputs.tf
+│       └── user_data.sh.tftpl
+└── infra/                       # project 2: the real environment (root module)
+    ├── versions.tf              # Terraform + provider versions, backend
+    ├── providers.tf
+    ├── variables.tf
+    ├── terraform.tfvars
+    ├── main.tf
+    ├── outputs.tf
+    ├── import.tf                # chapter 11
+    ├── backend-localstack.hcl   # Path A
+    ├── backend-aws.hcl          # Path B
+    ├── localstack_override.tf   # Path A only
+    └── tests/
+        └── infra.tftest.hcl     # chapter 12</code></pre>
+  <p>There are two separate Terraform <b>projects</b> (folders you run <code>terraform</code> in): <code>bootstrap/</code> and <code>infra/</code>. The folder you run Terraform in is called the <b>root module</b>. The <code>modules/</code> folders are <b>child modules</b>: they are never run on their own, only called from <code>infra/</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create the whole folder tree in one go and step into it. Every later path is relative to this project folder.</p>
+    <div class="code"><pre><code>mkdir -p taskboard-terraform/{app/api,app/web,bootstrap,modules/vpc,modules/ec2,infra/tests}
+cd taskboard-terraform</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mkdir -p</dt><dd>make folders, including missing parent folders, and don't complain if they exist</dd><dt>{a,b,c}</dt><dd>the shell expands this into several names, so one command makes all folders</dd><dt>cd taskboard-terraform</dt><dd>move into the project folder</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>The TaskBoard API</h3>
+  <div class="term">
+    <p class="does"><span class="tag">app/api/main.py</span>The whole API. With <code>DATABASE_URL</code> set it stores tasks in PostgreSQL; without it, it keeps them in memory (handy for a quick local test).</p>
+    <div class="code"><pre><code>"""TaskBoard API: a tiny to-do service (FastAPI + PostgreSQL + Prometheus metrics)."""
+import asyncio
+import os
+from contextlib import asynccontextmanager
+
+import psycopg
+from fastapi import FastAPI
+from prometheus_client import Counter, make_asgi_app
+from pydantic import BaseModel
+
+DATABASE_URL = os.environ.get("DATABASE_URL")  # unset = keep tasks in memory
+TASKS_CREATED = Counter("taskboard_tasks_created_total", "Tasks created via POST /tasks")
+_memory: list[dict] = []
+
+
+def connect():
+    return psycopg.connect(DATABASE_URL, autocommit=True)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if DATABASE_URL:
+        for _ in range(30):  # the database container may still be starting
+            try:
+                with connect() as conn:
+                    conn.execute(
+                        "CREATE TABLE IF NOT EXISTS tasks ("
+                        "id SERIAL PRIMARY KEY, title TEXT NOT NULL, "
+                        "done BOOLEAN NOT NULL DEFAULT FALSE)"
+                    )
+                break
+            except psycopg.OperationalError:
+                await asyncio.sleep(2)
+    yield
+
+
+app = FastAPI(title="TaskBoard API", lifespan=lifespan)
+app.mount("/metrics", make_asgi_app())
+
+
+class TaskIn(BaseModel):
+    title: str
+
+
+@app.get("/healthz")
+def healthz():
+    return {"status": "ok"}
+
+
+@app.get("/tasks")
+def list_tasks():
+    if not DATABASE_URL:
+        return _memory
+    with connect() as conn:
+        rows = conn.execute("SELECT id, title, done FROM tasks ORDER BY id").fetchall()
+    return [{"id": r[0], "title": r[1], "done": r[2]} for r in rows]
+
+
+@app.post("/tasks", status_code=201)
+def create_task(task: TaskIn):
+    TASKS_CREATED.inc()
+    if not DATABASE_URL:
+        item = {"id": len(_memory) + 1, "title": task.title, "done": False}
+        _memory.append(item)
+        return item
+    with connect() as conn:
+        row = conn.execute(
+            "INSERT INTO tasks (title) VALUES (%s) RETURNING id, title, done",
+            (task.title,),
+        ).fetchone()
+    return {"id": row[0], "title": row[1], "done": row[2]}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>import psycopg</dt><dd>the PostgreSQL driver (version 3)</dd><dt>from prometheus_client import Counter, make_asgi_app</dt><dd>metrics library: a counter, and a ready-made <code>/metrics</code> web app</dd><dt>DATABASE_URL = os.environ.get(…)</dt><dd>read the database address from an environment variable; <code>None</code> if unset</dd><dt>TASKS_CREATED = Counter(…)</dt><dd>a number that only goes up; exported as <code>taskboard_tasks_created_total</code></dd><dt>def connect()</dt><dd>open a new database connection; <code>autocommit=True</code> saves each statement immediately</dd><dt>lifespan(…)</dt><dd>code that runs once when the server starts: create the <code>tasks</code> table</dd><dt>for _ in range(30) … sleep(2)</dt><dd>the database container may still be starting, so retry for up to 60 seconds</dd><dt>app.mount("/metrics", make_asgi_app())</dt><dd>serve Prometheus metrics at <code>/metrics/</code></dd><dt>class TaskIn(BaseModel)</dt><dd>the JSON body of <code>POST /tasks</code> must be <code>{"title": "…"}</code></dd><dt>@app.get("/healthz")</dt><dd>a cheap "am I alive?" endpoint for checks</dd><dt>@app.get("/tasks")</dt><dd>list all tasks, oldest first</dd><dt>@app.post("/tasks", status_code=201)</dt><dd>create a task, count it, return it with HTTP 201 Created</dd><dt>%s with (task.title,)</dt><dd>a parameterised query: the driver escapes the title, so no SQL injection</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">app/api/requirements.txt</span>The exact Python packages and versions.</p>
+    <div class="code"><pre><code>fastapi==0.115.12
+uvicorn[standard]==0.34.2
+psycopg[binary]==3.2.9
+prometheus-client==0.22.1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>fastapi</dt><dd>the web framework</dd><dt>uvicorn[standard]</dt><dd>the server that runs FastAPI apps</dd><dt>psycopg[binary]</dt><dd>PostgreSQL driver with its C library bundled, so no compiler is needed</dd><dt>prometheus-client</dt><dd>metrics</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">app/api/Dockerfile</span>How to build the <code>taskboard-api</code> image. The EC2 server builds it from this file at boot.</p>
+    <div class="code"><pre><code>FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY main.py .
+RUN useradd --uid 10001 --no-create-home app
+USER 10001
+EXPOSE 8000
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>FROM python:3.12-slim</dt><dd>start from a small official Python 3.12 image</dd><dt>WORKDIR /app</dt><dd>the folder inside the image where the next commands run</dd><dt>COPY requirements.txt . / RUN pip install …</dt><dd>install dependencies first, so this layer is cached when only code changes</dd><dt>COPY main.py .</dt><dd>add the code</dd><dt>RUN useradd … / USER 10001</dt><dd>run as an ordinary user, not root</dd><dt>EXPOSE 8000</dt><dd>documents the port the app listens on</dd><dt>CMD ["uvicorn", "main:app", …]</dt><dd>start the server on all interfaces, port 8000</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">app/web/index.html</span>A placeholder frontend page. Terraform uploads every web file in this folder to S3.</p>
+    <div class="code"><pre><code>&lt;!doctype html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;&lt;meta charset="utf-8"&gt;&lt;title&gt;TaskBoard&lt;/title&gt;&lt;/head&gt;
+&lt;body&gt;
+  &lt;h1&gt;TaskBoard&lt;/h1&gt;
+  &lt;p&gt;Static frontend. In this lab it is uploaded to S3 by Terraform.&lt;/p&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>&lt;!doctype html&gt; … &lt;/html&gt;</dt><dd>a minimal valid web page; replace it with the real TaskBoard frontend from the Docker lab if you have it</dd><dt>.html extension</dt><dd>main.tf uploads every <code>.html</code>, <code>.css</code> and <code>.js</code> file in <code>app/web</code> and sets the matching content type</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Optional check</span>Build and run the API with a PostgreSQL container on your laptop, then call it. This is exactly what the EC2 server will do at boot.</p>
+    <div class="code"><pre><code>cd app/api
+docker build -t taskboard-api:1.0 .
+docker network create taskboard
+docker run -d --name db --network taskboard \
+  -e POSTGRES_USER=taskboard -e POSTGRES_PASSWORD=change-me-lab-only -e POSTGRES_DB=taskboard \
+  postgres:16-alpine
+docker run -d --name api --network taskboard -p 8000:8000 \
+  -e DATABASE_URL=postgresql://taskboard:change-me-lab-only@db:5432/taskboard \
+  taskboard-api:1.0
+sleep 10
+curl -s localhost:8000/healthz
+curl -s -X POST localhost:8000/tasks -H 'content-type: application/json' -d '{"title":"write terraform"}'
+curl -s localhost:8000/tasks
+docker rm -f api db &amp;&amp; docker network rm taskboard
+cd ../..</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker build -t taskboard-api:1.0 .</dt><dd>build the image from the Dockerfile in this folder and name it</dd><dt>docker network create taskboard</dt><dd>a private network where containers find each other by name (<code>db</code>)</dd><dt>-e POSTGRES_…</dt><dd>the official Postgres image creates this user, password and database on first start</dd><dt>-p 8000:8000</dt><dd>publish the API on your laptop's port 8000</dd><dt>DATABASE_URL=postgresql://user:pass@db:5432/taskboard</dt><dd>how the API finds the database: host <code>db</code>, port 5432</dd><dt>docker rm -f api db</dt><dd>stop and delete both containers when done</dd></dl>
+    <div class="result"><b>You'll see</b> (tested):<pre><code>{"status":"ok"}
+{"id":1,"title":"write terraform","done":false}
+[{"id":1,"title":"write terraform","done":false}]</code></pre></div>
+  </div>
+  <div class="note careful"><span class="k">Port 8000 busy?</span><p>If another lab still runs something on port 8000, <code>docker run</code> fails with "port is already allocated". Use <code>-p 8001:8000</code> and <code>curl localhost:8001/…</code>, or stop the other container first.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Step 1</div><h2>Bootstrap: the bucket and table that hold the state</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why remote state needs a separate "bootstrap" project first (the chicken-and-egg problem)</li><li>A versioned, encrypted, private S3 bucket for state files</li><li>A DynamoDB table with a <code>LockID</code> key for locking</li><li>The <code>*_override.tf</code> trick that points Terraform at LocalStack</li></ul></div>
+  <div class="watchrow"><a class="watch" href="state.html">Lesson · State: remote backends &amp; locking</a><a class="watch" href="https://developer.hashicorp.com/terraform/language/backend/s3">Docs · S3 backend</a></div>
+
+  <p>Terraform remembers what it built in a file called <b>terraform.tfstate</b>. By default that file sits in your project folder on your laptop. That is fine alone, but a team needs one shared copy, and it should be backed up and locked while somebody is changing things. The standard AWS answer is: keep the state file in an <b>S3 bucket</b> and use a <b>DynamoDB table</b> as the lock. Where state lives is called the <b>backend</b>.</p>
+  <div class="story"><p>You want to keep your house keys in a safe. But the safe is locked with a key… which you would keep in the safe. You must first create the safe the old-fashioned way, then put the keys in it. The bootstrap project is "the old-fashioned way": a tiny Terraform project that keeps its <i>own</i> state on your laptop and only creates the bucket and the table. Every other project then stores its state in that bucket.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">bootstrap/versions.tf</span>Which Terraform and which AWS provider versions this project accepts.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.10.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+  # No backend block: the bootstrap stack keeps its own state in a local
+  # file (terraform.tfstate), because the remote bucket does not exist yet.
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terraform { … }</dt><dd>settings for Terraform itself, not for any cloud</dd><dt>required_version = "&gt;= 1.10.0"</dt><dd>refuse to run on older Terraform (1.10 is the first with S3 native locking, used in chapter 10)</dd><dt>required_providers</dt><dd>the plugins this project needs. A <b>provider</b> is the plugin that knows one platform's API.</dd><dt>source = "hashicorp/aws"</dt><dd>download it from the public Terraform Registry, publisher <code>hashicorp</code>, name <code>aws</code></dd><dt>version = "~&gt; 6.0"</dt><dd>any 6.x version (6.0 up to, not including, 7.0). <code>~&gt;</code> is the "pessimistic" operator: it allows the last number given to grow.</dd><dt>no backend block</dt><dd>so state stays in a local <code>terraform.tfstate</code> file in this folder</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">bootstrap/providers.tf</span>Configure the AWS provider: the region, and tags added to every resource.</p>
+    <div class="code"><pre><code>provider "aws" {
+  region = var.region
+
+  default_tags {
+    tags = {
+      Project   = "taskboard"
+      Stack     = "bootstrap"
+      ManagedBy = "terraform"
+    }
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>provider "aws"</dt><dd>settings for the AWS plugin</dd><dt>region = var.region</dt><dd>which AWS region to build in, from a variable</dd><dt>default_tags { tags = {…} }</dt><dd>every taggable resource gets these tags automatically, so you can always find (and bill) what Terraform made</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">bootstrap/variables.tf</span>The two inputs, both with defaults.</p>
+    <div class="code"><pre><code>variable "region" {
+  description = "AWS region for the state bucket and the lock table."
+  type        = string
+  default     = "us-east-1"
+}
+
+variable "lock_table_name" {
+  description = "Name of the DynamoDB table that holds state locks."
+  type        = string
+  default     = "taskboard-tf-locks"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>variable "region"</dt><dd>declares an input named <code>region</code>; used as <code>var.region</code></dd><dt>description</dt><dd>shown in docs and prompts; always write one</dd><dt>type = string</dt><dd>reject anything that isn't text</dd><dt>default = "us-east-1"</dt><dd>value used when nobody sets it</dd><dt>lock_table_name</dt><dd>the DynamoDB table's name; <code>infra/</code> must use the same name</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">bootstrap/main.tf</span>The state bucket (private, versioned, encrypted) and the lock table.</p>
+    <div class="code"><pre><code>data "aws_caller_identity" "current" {}
+
+locals {
+  # Bucket names are global across all AWS accounts, so add the account ID.
+  state_bucket_name = "taskboard-tfstate-${data.aws_caller_identity.current.account_id}"
+}
+
+resource "aws_s3_bucket" "state" {
+  bucket = local.state_bucket_name
+
+  # Lab only: lets "terraform destroy" delete a bucket that still holds
+  # state files. In a real company keep this false and add
+  # lifecycle { prevent_destroy = true }.
+  force_destroy = true
+}
+
+resource "aws_s3_bucket_versioning" "state" {
+  bucket = aws_s3_bucket.state.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "state" {
+  bucket = aws_s3_bucket.state.id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "state" {
+  bucket = aws_s3_bucket.state.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_dynamodb_table" "locks" {
+  name         = var.lock_table_name
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "LockID"
+
+  attribute {
+    name = "LockID"
+    type = "S"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>data "aws_caller_identity" "current"</dt><dd>a <b>data source</b> reads something that already exists. This one asks AWS "which account am I?" and exposes <code>.account_id</code>.</dd><dt>locals { state_bucket_name = … }</dt><dd>a named value computed once. S3 bucket names are global across every AWS customer, so we add the account ID to make ours unique.</dd><dt>resource "aws_s3_bucket" "state"</dt><dd>create a bucket. <code>"state"</code> is our local name; the full address is <code>aws_s3_bucket.state</code>.</dd><dt>force_destroy = true</dt><dd>lab only: allow <code>terraform destroy</code> to delete the bucket even though it holds files</dd><dt>aws_s3_bucket_versioning … "Enabled"</dt><dd>keep every old version of every file. If a state file is ever corrupted or deleted, you can restore yesterday's version.</dd><dt>aws_s3_bucket_server_side_encryption_configuration</dt><dd>encrypt files at rest; <code>AES256</code> = SSE-S3, keys managed by S3, free</dd><dt>aws_s3_bucket_public_access_block (four true)</dt><dd>block every way the bucket could become public: state files often contain passwords</dd><dt>aws_dynamodb_table "locks"</dt><dd>a key-value table</dd><dt>billing_mode = "PAY_PER_REQUEST"</dt><dd>pay per read/write instead of reserving capacity; a few lock writes a day cost almost nothing</dd><dt>hash_key = "LockID" + attribute { type = "S" }</dt><dd>the primary key must be a string named exactly <code>LockID</code>: that is the column Terraform's S3 backend writes</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">bootstrap/outputs.tf</span>Print the two names you will copy into the infra backend settings.</p>
+    <div class="code"><pre><code>output "state_bucket" {
+  description = "Put this in infra/backend-*.hcl as bucket."
+  value       = aws_s3_bucket.state.bucket
+}
+
+output "lock_table" {
+  description = "Put this in infra/backend-*.hcl as dynamodb_table."
+  value       = aws_dynamodb_table.locks.name
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>output "state_bucket"</dt><dd>shown after <code>apply</code> and by <code>terraform output</code></dd><dt>value = aws_s3_bucket.state.bucket</dt><dd>read the <code>bucket</code> attribute of the resource we created</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">bootstrap/localstack_override.tf</span>Path A only. Points the AWS provider at LocalStack. Delete this file for Path B.</p>
+    <div class="code"><pre><code># LocalStack only. Delete this file to use real AWS.
+# Terraform merges any *_override.tf file into the matching block.
+provider "aws" {
+  access_key                  = "test"
+  secret_key                  = "test"
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+  s3_use_path_style           = true
+
+  endpoints {
+    dynamodb = "http://localhost:4566"
+    ec2      = "http://localhost:4566"
+    iam      = "http://localhost:4566"
+    s3       = "http://localhost:4566"
+    sts      = "http://localhost:4566"
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>file name ends in _override.tf</dt><dd>Terraform loads normal files first, then <b>merges</b> each override file into the block with the same name. So this adds settings to the <code>provider "aws"</code> in <code>providers.tf</code> without editing it.</dd><dt>access_key / secret_key = "test"</dt><dd>LocalStack's fake keys (fine to write in a file: they open nothing)</dd><dt>skip_credentials_validation</dt><dd>don't ask real AWS whether the keys are valid</dd><dt>skip_metadata_api_check</dt><dd>don't look for an EC2 instance-metadata service</dd><dt>skip_requesting_account_id</dt><dd>don't call IAM/STS just to learn the account ID at start-up</dd><dt>s3_use_path_style = true</dt><dd>use <code>http://localhost:4566/bucket/key</code> instead of <code>http://bucket.localhost…</code>, which needs DNS tricks</dd><dt>endpoints { s3 = "http://localhost:4566" … }</dt><dd>send each service's API calls to LocalStack instead of Amazon</dd></dl>
+  </div>
+  <div class="note tip"><span class="k">Alternative: tflocal</span><p>LocalStack also ships a wrapper, <code>pip install terraform-local</code>, that you run as <code>tflocal</code> instead of <code>terraform</code>. It writes an override file like this one for you, covering every service. The hand-written file is used here so you can see exactly what changes.</p></div>
+
+  <h3><span class="dot"></span>Run it</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Download the provider, show the plan, then create the bucket and table.</p>
+    <div class="code"><pre><code>cd bootstrap
+terraform init
+terraform plan
+terraform apply      # type: yes</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terraform init</dt><dd>prepare the folder: download the AWS provider into <code>.terraform/</code> and write <code>.terraform.lock.hcl</code> (the exact version and checksums, commit this file)</dd><dt>terraform plan</dt><dd>compare code, state and reality; print what would change. Changes nothing.</dd><dt>terraform apply</dt><dd>show the plan again and, after you type <code>yes</code>, make the changes</dd></dl>
+    <div class="result"><b>You'll see</b> (tested on LocalStack, shortened):<pre><code>Initializing provider plugins...
+- Finding hashicorp/aws versions matching "~&gt; 6.0"...
+- Installing hashicorp/aws v6.75.0...
+- Installed hashicorp/aws v6.75.0 (signed by HashiCorp)
+Terraform has been successfully initialized!
+
+Plan: 5 to add, 0 to change, 0 to destroy.
+...
+aws_s3_bucket.state: Creation complete after 1s [id=taskboard-tfstate-000000000000]
+aws_dynamodb_table.locks: Creation complete after 8s [id=taskboard-tf-locks]
+
+Apply complete! Resources: 5 added, 0 changed, 0 destroyed.
+
+Outputs:
+
+lock_table = "taskboard-tf-locks"
+state_bucket = "taskboard-tfstate-000000000000"</code></pre></div>
+  </div>
+  <p>Check it with the CLI: <code>awsl s3 ls</code> lists <code>taskboard-tfstate-000000000000</code>, and <code>awsl dynamodb list-tables</code> lists <code>taskboard-tf-locks</code>. Then go back up: <code>cd ..</code>.</p>
+  <div class="note careful"><span class="k">Careful</span><p>The bootstrap project's own state is the local file <code>bootstrap/terraform.tfstate</code>. Don't delete it: it is how you will later destroy the bucket and table. In a company you would commit nothing secret but keep this file safe, or migrate it into the bucket it created once that exists (<code>terraform init -migrate-state</code> after adding a backend block).</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Step 2</div><h2>The infra project: versions, providers, variables, tfvars, backend</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The conventional file split: <code>versions.tf</code>, <code>providers.tf</code>, <code>variables.tf</code>, <code>terraform.tfvars</code>, <code>main.tf</code>, <code>outputs.tf</code></li><li>A <b>partial backend configuration</b> so one codebase works with LocalStack and real AWS</li><li>Variable validation and <code>sensitive</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="variables-tfvars.html">Lesson · Variables &amp; tfvars</a><a class="watch" href="https://developer.hashicorp.com/terraform/language/backend#partial-configuration">Docs · partial backend config</a></div>
+
+  <p>Terraform reads <i>every</i> <code>.tf</code> file in a folder and treats them as one big file. The file names are only for humans. Teams use the same names everywhere so anyone can find things: versions in <code>versions.tf</code>, provider settings in <code>providers.tf</code>, inputs in <code>variables.tf</code>, their values in <code>terraform.tfvars</code>, resources in <code>main.tf</code>, results in <code>outputs.tf</code>. All files below go in <code>infra/</code>.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">infra/versions.tf</span>Terraform and provider versions, and the S3 backend with only the settings that never change.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.10.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+
+  # Partial configuration: bucket, table and endpoints come from
+  # backend-aws.hcl or backend-localstack.hcl at "terraform init" time.
+  backend "s3" {
+    key     = "taskboard/infra.tfstate"
+    region  = "us-east-1"
+    encrypt = true
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>required_version / required_providers</dt><dd>same as in bootstrap (chapter 4)</dd><dt>backend "s3"</dt><dd>store this project's state in S3, not on the laptop</dd><dt>key = "taskboard/infra.tfstate"</dt><dd>the file path inside the bucket</dd><dt>region</dt><dd>the bucket's region. Backend blocks <b>cannot use variables</b>, so this is written out.</dd><dt>encrypt = true</dt><dd>ask S3 to encrypt the state object</dd><dt>no bucket / dynamodb_table here</dt><dd>they come from a <code>-backend-config</code> file at init time: that is a <b>partial configuration</b></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">infra/backend-localstack.hcl</span>Path A: the rest of the backend settings, pointing at LocalStack.</p>
+    <div class="code"><pre><code># LocalStack. Account ID is always 000000000000.
+bucket         = "taskboard-tfstate-000000000000"
+dynamodb_table = "taskboard-tf-locks"
+
+access_key                  = "test"
+secret_key                  = "test"
+skip_credentials_validation = true
+skip_metadata_api_check     = true
+skip_requesting_account_id  = true
+use_path_style              = true
+
+endpoints = {
+  s3       = "http://localhost:4566"
+  dynamodb = "http://localhost:4566"
+  sts      = "http://localhost:4566"
+  iam      = "http://localhost:4566"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>bucket</dt><dd>the bucket bootstrap created</dd><dt>dynamodb_table</dt><dd>the lock table bootstrap created</dd><dt>access_key / secret_key / skip_*</dt><dd>the same LocalStack settings as the provider override; the backend has its own AWS client, so it needs them too</dd><dt>use_path_style = true</dt><dd>the backend's name for path-style S3 URLs</dd><dt>endpoints = { s3 = … dynamodb = … }</dt><dd>send the backend's S3 and DynamoDB calls to LocalStack (note the <code>=</code>: in the backend this is a map, in the provider it is a block)</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">infra/backend-aws.hcl</span>Path B: real AWS. Only the two names are needed; credentials come from your AWS CLI profile.</p>
+    <div class="code"><pre><code># Real AWS. Replace 123456789012 with your account ID (bootstrap output "state_bucket").
+bucket         = "taskboard-tfstate-123456789012"
+dynamodb_table = "taskboard-tf-locks"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>bucket</dt><dd>replace <code>123456789012</code> with your account ID (<code>aws sts get-caller-identity --query Account --output text</code>)</dd><dt>dynamodb_table</dt><dd>the lock table from bootstrap</dd><dt>no keys or endpoints</dt><dd>the backend uses your normal AWS credentials (<code>AWS_PROFILE</code>) and Amazon's real endpoints</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">infra/providers.tf</span>The AWS provider, tagging everything with project, environment and "managed by terraform".</p>
+    <div class="code"><pre><code>provider "aws" {
+  region = var.region
+
+  # Added to every resource that supports tags.
+  default_tags {
+    tags = local.common_tags
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>region = var.region</dt><dd>from <code>variables.tf</code></dd><dt>tags = local.common_tags</dt><dd>a local defined in <code>main.tf</code>; it includes the workspace name, so dev and prod resources are tagged differently</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">infra/localstack_override.tf</span>Path A only: copy the same file from bootstrap (run this in the project folder). Delete it for Path B.</p>
+    <div class="code"><pre><code>cp bootstrap/localstack_override.tf infra/</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">infra/variables.tf</span>The project's inputs, with rules that reject bad values before anything is built.</p>
+    <div class="code"><pre><code>variable "region" {
+  description = "AWS region to build in."
+  type        = string
+  default     = "us-east-1"
+}
+
+variable "allowed_cidr" {
+  description = "Your public IP as a /32, allowed to call the API on port 8000."
+  type        = string
+
+  validation {
+    condition     = can(cidrhost(var.allowed_cidr, 0)) &amp;&amp; var.allowed_cidr != "0.0.0.0/0"
+    error_message = "allowed_cidr must be a valid CIDR and must not be 0.0.0.0/0 (the whole internet)."
+  }
+}
+
+variable "ami_id" {
+  description = "Optional fixed AMI ID. null = newest Amazon Linux 2023."
+  type        = string
+  default     = null
+}
+
+variable "enable_nat_gateway" {
+  description = "NAT gateway for private subnets. Costs money on real AWS; keep false for the lab."
+  type        = bool
+  default     = false
+}
+
+variable "db_password" {
+  description = "Password for the PostgreSQL container on the API server (lab only)."
+  type        = string
+  sensitive   = true
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>allowed_cidr (no default)</dt><dd>required: Terraform refuses to run until you set it</dd><dt>validation { condition = … }</dt><dd>a rule checked at plan time; if it is false, Terraform stops with <code>error_message</code></dd><dt>can(cidrhost(var.allowed_cidr, 0))</dt><dd><code>cidrhost</code> fails on text that isn't a CIDR; <code>can()</code> turns "fails" into <code>false</code></dd><dt>!= "0.0.0.0/0"</dt><dd>refuse to open the API to the whole internet</dd><dt>ami_id default = null</dt><dd><code>null</code> means "not set"; the ec2 module then looks up the newest Amazon Linux</dd><dt>enable_nat_gateway default = false</dt><dd>keeps the lab free</dd><dt>sensitive = true</dt><dd>Terraform prints <code>(sensitive value)</code> instead of the password in plans and logs. It is still stored in plain text in the state file, which is one reason the state bucket is private and encrypted.</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">infra/terraform.tfvars</span>The values. Terraform loads a file with exactly this name automatically.</p>
+    <div class="code"><pre><code>region             = "us-east-1"
+allowed_cidr       = "203.0.113.10/32" # replace with YOUR IP: curl -s https://checkip.amazonaws.com
+enable_nat_gateway = false
+db_password        = "change-me-lab-only"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>allowed_cidr</dt><dd>for Path B put your real public IP here: run <code>curl -s https://checkip.amazonaws.com</code> and add <code>/32</code> (one single address). For Path A any valid value works; <code>203.0.113.10</code> is a documentation-only address.</dd><dt>db_password</dt><dd>lab only. For real secrets don't commit them: use <code>TF_VAR_db_password</code> in the environment, or a secrets manager (the <a href="../vault/index.html">Vault</a> topic shows how)</dd></dl>
+  </div>
+  <div class="note tip"><span class="k">Where values can come from</span><p>From lowest to highest priority: the <code>default</code>, environment variables <code>TF_VAR_name</code>, <code>terraform.tfvars</code>, <code>*.auto.tfvars</code>, then <code>-var-file=…</code> and <code>-var name=value</code> on the command line (last one wins). See <a href="variables-tfvars.html">Variables &amp; tfvars</a>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Step 3</div><h2>A reusable <code>vpc</code> module</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A VPC, an internet gateway, two public and two private subnets, two route tables</li><li><code>count</code> (public subnets) next to <code>for_each</code> (private subnets), and why for_each is safer</li><li>A conditional NAT gateway with <code>count = cond ? 1 : 0</code> and a <code>dynamic</code> route block</li><li>Computing subnet ranges with <code>cidrsubnet</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="modules.html">Lesson · Modules</a><a class="watch" href="loops-dynamic-blocks.html">Lesson · count, for_each &amp; dynamic</a><a class="watch" href="../aws-networking/vpc-internet-nat.html">Lesson · Build a VPC</a></div>
+
+  <p>A <b>module</b> is a folder of <code>.tf</code> files you can call many times with different inputs, like a function in programming. Its <code>variables.tf</code> are the parameters, its <code>outputs.tf</code> are the return values. We write the network once and call it for dev and prod.</p>
+  <p>A quick network refresher (the <a href="../aws-networking/networking-foundations.html">networking foundations</a> lesson has the details): a <b>VPC</b> is your private network inside AWS, with an address range written as a <b>CIDR</b> such as <code>10.10.0.0/16</code> (65,536 addresses). A <b>subnet</b> is a slice of it that lives in one <b>Availability Zone</b> (AZ, one data centre group). A subnet is <b>public</b> if its <b>route table</b> sends internet traffic (<code>0.0.0.0/0</code>) to an <b>internet gateway</b> (IGW); otherwise it is <b>private</b>.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">modules/vpc/versions.tf</span>A module states the providers it needs, with a minimum version only (the root project picks the exact one).</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.10.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "&gt;= 6.0"
+    }
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>version = "&gt;= 6.0"</dt><dd>modules should use a lower bound only, so many root projects can use them</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">modules/vpc/variables.tf</span>The module's inputs.</p>
+    <div class="code"><pre><code>variable "name" {
+  description = "Prefix for every resource name, e.g. taskboard-dev."
+  type        = string
+}
+
+variable "cidr_block" {
+  description = "Address range of the whole VPC."
+  type        = string
+
+  validation {
+    condition     = can(cidrhost(var.cidr_block, 0))
+    error_message = "cidr_block must be a valid IPv4 CIDR such as 10.10.0.0/16."
+  }
+}
+
+variable "azs" {
+  description = "Availability Zones to spread subnets over (one public + one private subnet per AZ)."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.azs) &gt;= 2
+    error_message = "Use at least two Availability Zones."
+  }
+}
+
+variable "enable_nat_gateway" {
+  description = "Create one NAT gateway so private subnets can reach the internet. NOT free (about 0.045 USD per hour plus data)."
+  type        = bool
+  default     = false
+}
+
+variable "tags" {
+  description = "Extra tags for every resource."
+  type        = map(string)
+  default     = {}
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>name</dt><dd>prefix for Name tags, e.g. <code>taskboard-dev</code></dd><dt>cidr_block + validation</dt><dd>must be a valid IPv4 CIDR</dd><dt>azs = list(string), length &gt;= 2</dt><dd>at least two AZs, so one data-centre failure doesn't take everything down</dd><dt>enable_nat_gateway</dt><dd>off by default because a NAT gateway is billed per hour</dd><dt>tags = map(string), default {}</dt><dd>optional extra tags</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">modules/vpc/main.tf</span>The network itself.</p>
+    <div class="code"><pre><code>locals {
+  # 10.10.0.0/16 -&gt; public 10.10.0.0/24, 10.10.1.0/24 ...
+  public_cidrs = [for i, az in var.azs : cidrsubnet(var.cidr_block, 8, i)]
+
+  # private subnets keyed by AZ name -&gt; 10.10.10.0/24, 10.10.11.0/24 ...
+  private_cidrs = { for i, az in var.azs : az =&gt; cidrsubnet(var.cidr_block, 8, i + 10) }
+}
+
+resource "aws_vpc" "this" {
+  cidr_block           = var.cidr_block
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+
+  tags = merge(var.tags, { Name = "${var.name}-vpc" })
+}
+
+resource "aws_internet_gateway" "this" {
+  vpc_id = aws_vpc.this.id
+
+  tags = merge(var.tags, { Name = "${var.name}-igw" })
+}
+
+# count: one public subnet per AZ, addressed as aws_subnet.public[0], [1] ...
+resource "aws_subnet" "public" {
+  count = length(var.azs)
+
+  vpc_id                  = aws_vpc.this.id
+  availability_zone       = var.azs[count.index]
+  cidr_block              = local.public_cidrs[count.index]
+  map_public_ip_on_launch = true
+
+  tags = merge(var.tags, {
+    Name = "${var.name}-public-${var.azs[count.index]}"
+    Tier = "public"
+  })
+}
+
+# for_each: one private subnet per AZ, addressed as aws_subnet.private["us-east-1a"] ...
+resource "aws_subnet" "private" {
+  for_each = local.private_cidrs
+
+  vpc_id            = aws_vpc.this.id
+  availability_zone = each.key
+  cidr_block        = each.value
+
+  tags = merge(var.tags, {
+    Name = "${var.name}-private-${each.key}"
+    Tier = "private"
+  })
+}
+
+resource "aws_route_table" "public" {
+  vpc_id = aws_vpc.this.id
+
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.this.id
+  }
+
+  tags = merge(var.tags, { Name = "${var.name}-public-rt" })
+}
+
+resource "aws_route_table_association" "public" {
+  count = length(var.azs)
+
+  subnet_id      = aws_subnet.public[count.index].id
+  route_table_id = aws_route_table.public.id
+}
+
+# Optional NAT gateway: count = 0 means "do not create".
+resource "aws_eip" "nat" {
+  count  = var.enable_nat_gateway ? 1 : 0
+  domain = "vpc"
+
+  tags = merge(var.tags, { Name = "${var.name}-nat-eip" })
+}
+
+resource "aws_nat_gateway" "this" {
+  count = var.enable_nat_gateway ? 1 : 0
+
+  allocation_id = aws_eip.nat[0].id
+  subnet_id     = aws_subnet.public[0].id
+
+  tags       = merge(var.tags, { Name = "${var.name}-nat" })
+  depends_on = [aws_internet_gateway.this]
+}
+
+resource "aws_route_table" "private" {
+  vpc_id = aws_vpc.this.id
+
+  # dynamic block: write the default route only when a NAT gateway exists.
+  dynamic "route" {
+    for_each = var.enable_nat_gateway ? [1] : []
+    content {
+      cidr_block     = "0.0.0.0/0"
+      nat_gateway_id = aws_nat_gateway.this[0].id
+    }
+  }
+
+  tags = merge(var.tags, { Name = "${var.name}-private-rt" })
+}
+
+resource "aws_route_table_association" "private" {
+  for_each = aws_subnet.private
+
+  subnet_id      = each.value.id
+  route_table_id = aws_route_table.private.id
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>cidrsubnet(var.cidr_block, 8, i)</dt><dd>cut the /16 into /24s (16 + 8 = 24) and take number <code>i</code>: 0 → <code>10.10.0.0/24</code>, 1 → <code>10.10.1.0/24</code></dd>
+      <dt>[for i, az in var.azs : …]</dt><dd>a <b>for expression</b>: build a list with one item per AZ (<code>i</code> is the position)</dd>
+      <dt>{ for i, az in var.azs : az =&gt; … }</dt><dd>the same, but builds a <b>map</b> keyed by AZ name; private subnets start at number 10 (<code>10.10.10.0/24</code>)</dd>
+      <dt>aws_vpc "this"</dt><dd>the VPC. <code>this</code> is the usual name when a module makes one of something.</dd>
+      <dt>enable_dns_support / hostnames</dt><dd>instances get DNS names; needed by many AWS features</dd>
+      <dt>merge(var.tags, { Name = … })</dt><dd>combine two maps; the later one wins on duplicate keys</dd>
+      <dt>aws_internet_gateway</dt><dd>the VPC's door to the internet</dd>
+      <dt>count = length(var.azs)</dt><dd>make N copies; inside, <code>count.index</code> is 0, 1, … Addresses are <code>aws_subnet.public[0]</code>, <code>[1]</code></dd>
+      <dt>map_public_ip_on_launch = true</dt><dd>instances started here get a public IPv4 address automatically</dd>
+      <dt>for_each = local.private_cidrs</dt><dd>one copy per map entry; inside, <code>each.key</code> = AZ, <code>each.value</code> = CIDR. Addresses are <code>aws_subnet.private["us-east-1a"]</code></dd>
+      <dt>aws_route_table "public" + route 0.0.0.0/0 → IGW</dt><dd>the route that makes a subnet public. The <code>10.10.0.0/16 → local</code> route is added by AWS automatically.</dd>
+      <dt>aws_route_table_association</dt><dd>connect each subnet to a route table</dd>
+      <dt>count = var.enable_nat_gateway ? 1 : 0</dt><dd>the <b>conditional resource</b> pattern: one copy if true, none if false</dd>
+      <dt>aws_eip domain = "vpc"</dt><dd>a fixed public IP for the NAT gateway</dd>
+      <dt>aws_nat_gateway in public[0]</dt><dd>lets private subnets reach out to the internet (not the other way). It must sit in a public subnet.</dd>
+      <dt>depends_on = [aws_internet_gateway.this]</dt><dd>an explicit ordering hint: the NAT gateway needs the IGW to exist first, but no attribute shows that</dd>
+      <dt>dynamic "route" { for_each = cond ? [1] : [] … }</dt><dd>a <b>dynamic block</b> writes nested blocks from a list; a one-item list writes the route once, an empty list writes nothing</dd>
+      <dt>for_each = aws_subnet.private</dt><dd>loop over another for_each resource; <code>each.value.id</code> is that subnet's ID</dd>
+    </dl>
+  </div>
+  <div class="note key"><span class="k">count vs for_each</span><p>With <code>count</code>, items are numbered. Remove the first AZ from the list and every later subnet shifts down one number, so Terraform wants to <b>destroy and recreate</b> them. With <code>for_each</code>, items are keyed by name, so removing <code>us-east-1a</code> touches only that one subnet. Use <code>count</code> for "N identical copies" or on/off switches, and <code>for_each</code> whenever items have a natural name. The public subnets use count here only so you can compare the two in the plan output.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">modules/vpc/outputs.tf</span>What the module hands back to its caller.</p>
+    <div class="code"><pre><code>output "vpc_id" {
+  description = "ID of the VPC."
+  value       = aws_vpc.this.id
+}
+
+output "public_subnet_ids" {
+  description = "Public subnet IDs, in AZ order."
+  value       = aws_subnet.public[*].id
+}
+
+output "public_subnet_cidrs" {
+  description = "Public subnet CIDRs, in AZ order."
+  value       = aws_subnet.public[*].cidr_block
+}
+
+output "private_subnet_ids" {
+  description = "Private subnet IDs, in AZ order."
+  value       = [for az in var.azs : aws_subnet.private[az].id]
+}
+
+output "private_subnet_cidrs" {
+  description = "Private subnet CIDRs keyed by AZ."
+  value       = { for az, s in aws_subnet.private : az =&gt; s.cidr_block }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_subnet.public[*].id</dt><dd>the <b>splat</b> expression: the <code>id</code> of every copy, as a list</dd><dt>[for az in var.azs : aws_subnet.private[az].id]</dt><dd>for_each resources are maps, not lists; this turns them into a list in AZ order</dd><dt>{ for az, s in … : az =&gt; s.cidr_block }</dt><dd>a map AZ → CIDR (used by the tests in chapter 12)</dd></dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Step 4</div><h2>An <code>ec2</code> module that boots the TaskBoard API</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>An <code>aws_ami</code> data source that finds the newest Amazon Linux 2023 image</li><li>A security group whose rules come from a <code>dynamic</code> block</li><li>A <code>user_data</code> template that installs Docker and starts PostgreSQL and the API</li><li><code>lifecycle { ignore_changes }</code>, IMDSv2 and an encrypted disk</li></ul></div>
+  <div class="watchrow"><a class="watch" href="data-workspaces-meta.html">Lesson · Data sources &amp; meta-arguments</a><a class="watch" href="provisioners-userdata-templates.html">Lesson · user_data &amp; templates</a><a class="watch" href="../aws/ec2-userdata-sg-templates.html">Lesson · EC2 user data &amp; security groups</a></div>
+
+  <p>An <b>EC2 instance</b> is a virtual server. It starts from an <b>AMI</b> (Amazon Machine Image, a disk snapshot with an operating system). A <b>security group</b> is a firewall attached to the instance: it lists which incoming ports are allowed, and from where. <b>User data</b> is a script you hand to the instance that runs once, as root, on its first boot. That is how our server installs Docker and starts the app with no human logging in.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">modules/ec2/versions.tf</span>Identical to the vpc module's.</p>
+    <div class="code"><pre><code>cp modules/vpc/versions.tf modules/ec2/versions.tf</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">modules/ec2/variables.tf</span>The module's inputs.</p>
+    <div class="code"><pre><code>variable "name" {
+  description = "Prefix for every resource name, e.g. taskboard-dev."
+  type        = string
+}
+
+variable "vpc_id" {
+  description = "VPC to put the security group in."
+  type        = string
+}
+
+variable "subnet_ids" {
+  description = "Subnets to spread instances over (round-robin)."
+  type        = list(string)
+}
+
+variable "instance_count" {
+  description = "How many API servers to run."
+  type        = number
+  default     = 1
+}
+
+variable "instance_type" {
+  description = "EC2 size. t3.micro is free-tier eligible in most regions."
+  type        = string
+  default     = "t3.micro"
+}
+
+variable "ami_id" {
+  description = "Fixed AMI ID. Leave null to look up the newest Amazon Linux 2023 image."
+  type        = string
+  default     = null
+}
+
+variable "root_volume_gb" {
+  description = "Root disk size in GiB. The free tier covers 30 GiB of EBS in total."
+  type        = number
+  default     = 10
+}
+
+variable "allowed_cidr" {
+  description = "Who may reach the API port, e.g. your own IP as 203.0.113.10/32."
+  type        = string
+}
+
+variable "ingress_rules" {
+  description = "Extra inbound ports. Each becomes one ingress block (dynamic block)."
+  type = list(object({
+    port        = number
+    description = string
+  }))
+  default = [
+    { port = 8000, description = "TaskBoard API" },
+  ]
+}
+
+variable "app_files" {
+  description = "Files to write to /opt/taskboard/api on the server: file name =&gt; file content."
+  type        = map(string)
+}
+
+variable "db_password" {
+  description = "Password for the PostgreSQL container on the server (lab only)."
+  type        = string
+  sensitive   = true
+}
+
+variable "tags" {
+  description = "Extra tags for every resource."
+  type        = map(string)
+  default     = {}
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>vpc_id, subnet_ids</dt><dd>wired from the vpc module's outputs</dd><dt>instance_count</dt><dd>how many servers (dev 1, prod 2)</dd><dt>instance_type = "t3.micro"</dt><dd>2 vCPU, 1 GiB memory; free-tier eligible</dd><dt>ami_id = null</dt><dd>optional fixed image</dd><dt>root_volume_gb = 10</dt><dd>disk size; the free tier includes 30 GiB of EBS storage</dd><dt>ingress_rules = list(object({…}))</dt><dd>a typed list: each item must have a <code>port</code> number and a <code>description</code></dd><dt>app_files = map(string)</dt><dd>file name → contents, written to the server at boot</dd><dt>db_password sensitive</dt><dd>hidden in output</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">modules/ec2/main.tf</span>AMI lookup, security group and the instances.</p>
+    <div class="code"><pre><code># Newest Amazon Linux 2023 image for x86_64, published by Amazon.
+# Skipped (count = 0) when a fixed ami_id is given.
+data "aws_ami" "al2023" {
+  count       = var.ami_id == null ? 1 : 0
+  most_recent = true
+  owners      = ["amazon"]
+
+  filter {
+    name   = "name"
+    values = ["al2023-ami-2023.*-x86_64"]
+  }
+
+  filter {
+    name   = "architecture"
+    values = ["x86_64"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+}
+
+locals {
+  ami_id = var.ami_id != null ? var.ami_id : data.aws_ami.al2023[0].id
+}
+
+resource "aws_security_group" "api" {
+  name        = "${var.name}-api-sg"
+  description = "TaskBoard API servers"
+  vpc_id      = var.vpc_id
+
+  # dynamic block: one ingress block per item in var.ingress_rules
+  dynamic "ingress" {
+    for_each = var.ingress_rules
+    content {
+      description = ingress.value.description
+      from_port   = ingress.value.port
+      to_port     = ingress.value.port
+      protocol    = "tcp"
+      cidr_blocks = [var.allowed_cidr]
+    }
+  }
+
+  egress {
+    description = "All outbound (package installs, image pulls)"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = merge(var.tags, { Name = "${var.name}-api-sg" })
+}
+
+resource "aws_instance" "api" {
+  count = var.instance_count
+
+  ami                    = local.ami_id
+  instance_type          = var.instance_type
+  subnet_id              = var.subnet_ids[count.index % length(var.subnet_ids)]
+  vpc_security_group_ids = [aws_security_group.api.id]
+
+  user_data = templatefile("${path.module}/user_data.sh.tftpl", {
+    app_files   = var.app_files
+    db_password = var.db_password
+  })
+  user_data_replace_on_change = true
+
+  metadata_options {
+    http_tokens = "required" # IMDSv2 only
+  }
+
+  root_block_device {
+    volume_type = "gp3"
+    volume_size = var.root_volume_gb
+    encrypted   = true
+  }
+
+  tags = merge(var.tags, { Name = "${var.name}-api-${count.index}" })
+
+  lifecycle {
+    # A newer AMI appears every few weeks; do not replace running servers for it.
+    ignore_changes = [ami]
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>data "aws_ami" "al2023"</dt><dd>search AWS's image catalogue at plan time</dd>
+      <dt>count = var.ami_id == null ? 1 : 0</dt><dd>only search when no fixed AMI was given (count works on data sources too)</dd>
+      <dt>most_recent = true, owners = ["amazon"]</dt><dd>pick the newest match published by Amazon itself (never trust images by unknown owners)</dd>
+      <dt>filter name = al2023-ami-2023.*-x86_64</dt><dd>Amazon Linux 2023 standard images for Intel/AMD; <code>*</code> matches any release date</dd>
+      <dt>filter architecture / virtualization-type</dt><dd>64-bit x86 and HVM (all modern instance types)</dd>
+      <dt>data.aws_ami.al2023[0].id</dt><dd>because of <code>count</code>, the data source is a list; <code>[0]</code> is the one result</dd>
+      <dt>dynamic "ingress" { for_each = var.ingress_rules … }</dt><dd>writes one <code>ingress</code> block per list item. Inside <code>content</code>, the item is called <code>ingress.value</code> (the block's name).</dd>
+      <dt>from_port = to_port = port, protocol "tcp"</dt><dd>allow exactly that one TCP port</dd>
+      <dt>cidr_blocks = [var.allowed_cidr]</dt><dd>only from your IP</dd>
+      <dt>egress 0 / 0 / "-1"</dt><dd>allow all outbound traffic; <code>-1</code> means every protocol. The server must download packages and images.</dd>
+      <dt>subnet_id = var.subnet_ids[count.index % length(…)]</dt><dd><code>%</code> is "remainder": servers go to subnet 0, 1, 0, 1… (round-robin across AZs)</dd>
+      <dt>templatefile(path, { … })</dt><dd>read the template file and fill in its variables</dd>
+      <dt>${path.module}</dt><dd>the folder of this module, so the path works whoever calls it</dd>
+      <dt>user_data_replace_on_change = true</dt><dd>user data only runs on first boot, so when it changes, build a new instance instead of silently doing nothing</dd>
+      <dt>metadata_options http_tokens = "required"</dt><dd>force <b>IMDSv2</b>, the token-protected version of the instance metadata service; blocks a classic credential-theft trick</dd>
+      <dt>root_block_device gp3, encrypted</dt><dd>current-generation disk, encrypted at rest</dd>
+      <dt>lifecycle { ignore_changes = [ami] }</dt><dd>Amazon publishes a new AMI every few weeks; without this, the next plan after a release would replace your running server</dd>
+    </dl>
+  </div>
+  <div class="note careful"><span class="k">Inline rules vs rule resources</span><p>Inline <code>ingress</code>/<code>egress</code> blocks are used here to show a dynamic block. The AWS provider now recommends separate <code>aws_vpc_security_group_ingress_rule</code> resources (one per rule, often with <code>for_each</code>). Pick one style per security group: mixing them makes Terraform fight itself, adding and removing rules on every apply.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">modules/ec2/user_data.sh.tftpl</span>The first-boot script, as a Terraform template.</p>
+    <div class="code"><pre><code>#!/bin/bash
+# Runs once, as root, on the first boot. Log: /var/log/cloud-init-output.log
+set -euxo pipefail
+
+dnf install -y docker
+systemctl enable --now docker
+
+mkdir -p /opt/taskboard/api
+%{ for name, content in app_files ~}
+echo '${base64encode(content)}' | base64 -d &gt; /opt/taskboard/api/${name}
+%{ endfor ~}
+
+docker network create taskboard || true
+
+docker run -d --name db --network taskboard --restart unless-stopped \
+  -e POSTGRES_USER=taskboard \
+  -e POSTGRES_PASSWORD='${db_password}' \
+  -e POSTGRES_DB=taskboard \
+  -v pgdata:/var/lib/postgresql/data \
+  postgres:16-alpine
+
+docker build -t taskboard-api:1.0 /opt/taskboard/api
+
+docker run -d --name api --network taskboard --restart unless-stopped \
+  -p 8000:8000 \
+  -e DATABASE_URL='postgresql://taskboard:${db_password}@db:5432/taskboard' \
+  taskboard-api:1.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>#!/bin/bash</dt><dd>cloud-init runs user data starting with <code>#!</code> as a script</dd>
+      <dt>set -euxo pipefail</dt><dd>stop on the first error (<code>e</code>), on unset variables (<code>u</code>), on a failure inside a pipe (<code>pipefail</code>); print each command to the log (<code>x</code>)</dd>
+      <dt>dnf install -y docker</dt><dd>Amazon Linux 2023's package manager installs Docker</dd>
+      <dt>systemctl enable --now docker</dt><dd>start Docker now and on every reboot</dd>
+      <dt>%{ for name, content in app_files ~} … %{ endfor ~}</dt><dd>a template <b>directive</b>: repeat the line for each file. <code>~</code> trims the newline so the script has no blank lines.</dd>
+      <dt>echo '${base64encode(content)}' | base64 -d &gt; …</dt><dd>Terraform encodes each file as base64 (only letters, digits, <code>+/=</code>), so quotes or <code>$</code> in the Python code can't break the shell script. The server decodes it back.</dd>
+      <dt>docker network create taskboard || true</dt><dd>private network for the two containers; <code>|| true</code> ignores "already exists"</dd>
+      <dt>docker run … postgres:16-alpine</dt><dd>the database; <code>--restart unless-stopped</code> brings it back after a reboot; <code>-v pgdata:…</code> keeps data in a Docker volume. No <code>-p</code>: the database is not reachable from outside the server.</dd>
+      <dt>docker build -t taskboard-api:1.0</dt><dd>build the image from the files just written</dd>
+      <dt>docker run … -p 8000:8000 … taskboard-api:1.0</dt><dd>the API, published on the server's port 8000, which the security group opens to you</dd>
+    </dl>
+  </div>
+  <div class="note careful"><span class="k">Secrets in user data</span><p>User data is readable by anyone who can call <code>ec2:DescribeInstanceAttribute</code> or reach the instance metadata service from inside the server, and <code>set -x</code> writes commands into <code>/var/log/cloud-init-output.log</code>. That is acceptable for a throwaway lab password on a database that has no open port. For real systems fetch secrets at boot from AWS Secrets Manager, SSM Parameter Store or Vault using an instance role.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">modules/ec2/outputs.tf</span>IDs and IPs for the caller.</p>
+    <div class="code"><pre><code>output "instance_ids" {
+  description = "IDs of the API servers."
+  value       = aws_instance.api[*].id
+}
+
+output "public_ips" {
+  description = "Public IPv4 addresses of the API servers."
+  value       = aws_instance.api[*].public_ip
+}
+
+output "security_group_id" {
+  description = "Security group of the API servers."
+  value       = aws_security_group.api.id
+}
+
+output "ami_id" {
+  description = "AMI the servers were launched from."
+  value       = local.ami_id
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_instance.api[*].id / .public_ip</dt><dd>lists with one entry per server (count)</dd><dt>security_group_id</dt><dd>useful if another module must allow traffic from these servers</dd><dt>ami_id = local.ami_id</dt><dd>which image was used, looked up or given</dd></dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Step 5</div><h2>main.tf and outputs.tf: locals, module calls and the S3 bucket</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Locals that switch settings per workspace with <code>lookup</code></li><li>Calling both modules and wiring one's outputs into the other's inputs</li><li>A private, versioned, encrypted S3 bucket</li><li><code>for_each</code> over files with <code>fileset</code> to upload the web page</li><li>Outputs</li></ul></div>
+  <div class="watchrow"><a class="watch" href="locals-outputs-functions.html">Lesson · Locals, outputs &amp; functions</a><a class="watch" href="../aws/s3.html">Lesson · S3 storage</a><a class="watch" href="terraform-on-aws.html">Lesson · Terraform on AWS</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">infra/main.tf</span>The root module: everything for one environment.</p>
+    <div class="code"><pre><code>data "aws_availability_zones" "available" {
+  state = "available"
+}
+
+data "aws_caller_identity" "current" {}
+
+locals {
+  env = terraform.workspace # "dev" or "prod"
+
+  # Per-environment settings. Unknown workspaces fall back to dev.
+  settings = {
+    dev  = { vpc_cidr = "10.10.0.0/16", instance_count = 1, instance_type = "t3.micro" }
+    prod = { vpc_cidr = "10.20.0.0/16", instance_count = 2, instance_type = "t3.micro" }
+  }
+  config = lookup(local.settings, local.env, local.settings["dev"])
+
+  name_prefix = "taskboard-${local.env}"
+  azs         = slice(data.aws_availability_zones.available.names, 0, 2)
+
+  common_tags = {
+    Project     = "taskboard"
+    Environment = terraform.workspace
+    ManagedBy   = "terraform"
+  }
+
+  web_dir = "${path.module}/../app/web"
+  content_types = {
+    html = "text/html"
+    css  = "text/css"
+    js   = "application/javascript"
+  }
+}
+
+module "vpc" {
+  source = "../modules/vpc"
+
+  name               = local.name_prefix
+  cidr_block         = local.config.vpc_cidr
+  azs                = local.azs
+  enable_nat_gateway = var.enable_nat_gateway
+}
+
+module "ec2" {
+  source = "../modules/ec2"
+
+  name           = local.name_prefix
+  vpc_id         = module.vpc.vpc_id
+  subnet_ids     = module.vpc.public_subnet_ids
+  instance_count = local.config.instance_count
+  instance_type  = local.config.instance_type
+  ami_id         = var.ami_id
+  allowed_cidr   = var.allowed_cidr
+  db_password    = var.db_password
+
+  app_files = {
+    "main.py"          = file("${path.module}/../app/api/main.py")
+    "requirements.txt" = file("${path.module}/../app/api/requirements.txt")
+    "Dockerfile"       = file("${path.module}/../app/api/Dockerfile")
+  }
+}
+
+# ---------- S3: a private, versioned, encrypted bucket ----------
+resource "aws_s3_bucket" "assets" {
+  bucket        = "${local.name_prefix}-assets-${data.aws_caller_identity.current.account_id}"
+  force_destroy = true # lab only: allow destroy while objects/versions remain
+}
+
+resource "aws_s3_bucket_versioning" "assets" {
+  bucket = aws_s3_bucket.assets.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "assets" {
+  bucket = aws_s3_bucket.assets.id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "assets" {
+  bucket = aws_s3_bucket.assets.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# for_each over files: one S3 object per web file in app/web
+# (the pattern skips stray files such as .DS_Store)
+resource "aws_s3_object" "web" {
+  for_each = fileset(local.web_dir, "**/*.{html,css,js}")
+
+  bucket       = aws_s3_bucket.assets.id
+  key          = "web/${each.value}"
+  source       = "${local.web_dir}/${each.value}"
+  etag         = filemd5("${local.web_dir}/${each.value}")
+  content_type = lookup(local.content_types, reverse(split(".", each.value))[0], "application/octet-stream")
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>data "aws_availability_zones" state = "available"</dt><dd>ask the region which AZs are up right now</dd>
+      <dt>local.env = terraform.workspace</dt><dd>the name of the current <b>workspace</b> (chapter 10): <code>default</code>, <code>dev</code> or <code>prod</code></dd>
+      <dt>local.settings = { dev = {…}, prod = {…} }</dt><dd>one place to see how environments differ: separate address ranges (so they could be peered later) and server counts</dd>
+      <dt>lookup(map, key, fallback)</dt><dd>get <code>map[key]</code>, or the fallback if the key is missing (the <code>default</code> workspace behaves like dev)</dd>
+      <dt>slice(list, 0, 2)</dt><dd>the first two AZ names, e.g. <code>["us-east-1a", "us-east-1b"]</code></dd>
+      <dt>common_tags</dt><dd>used by <code>default_tags</code> in providers.tf</dd>
+      <dt>module "vpc" { source = "../modules/vpc" … }</dt><dd>call the module. <code>source</code> is a local path here; it can also be a Git URL or a Registry address with a <code>version</code>.</dd>
+      <dt>module "ec2" { vpc_id = module.vpc.vpc_id … }</dt><dd><b>wiring</b>: an output of one module becomes an input of another. Terraform sees the reference and builds the VPC first.</dd>
+      <dt>file("${path.module}/../app/api/main.py")</dt><dd>read a file's text at plan time</dd>
+      <dt>bucket = "${local.name_prefix}-assets-${…account_id}"</dt><dd>e.g. <code>taskboard-dev-assets-000000000000</code>: unique per environment and per account</dd>
+      <dt>force_destroy = true</dt><dd>lab only; with versioning on, a bucket holds old versions that would otherwise block deletion</dd>
+      <dt>versioning / encryption / public access block</dt><dd>the same three safety settings as the state bucket. Since AWS provider v4 each is its own resource instead of a block inside <code>aws_s3_bucket</code>.</dd>
+      <dt>for_each = fileset(local.web_dir, "**/*.{html,css,js}")</dt><dd><code>fileset</code> returns the set of matching file paths (relative); <code>**</code> means any sub-folder, <code>{a,b}</code> means either. One S3 object per file.</dd>
+      <dt>key = "web/${each.value}"</dt><dd>the object's name in the bucket</dd>
+      <dt>etag = filemd5(…)</dt><dd>a fingerprint of the file; when you edit <code>index.html</code>, the fingerprint changes and Terraform re-uploads it</dd>
+      <dt>reverse(split(".", each.value))[0]</dt><dd>the file extension (<code>"index.html"</code> → <code>["html","index"]</code> → <code>"html"</code>), looked up in <code>content_types</code></dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">infra/outputs.tf</span>What <code>apply</code> prints at the end, and what <code>terraform output</code> shows.</p>
+    <div class="code"><pre><code>output "environment" {
+  description = "Workspace this state belongs to."
+  value       = local.env
+}
+
+output "vpc_id" {
+  value = module.vpc.vpc_id
+}
+
+output "public_subnet_ids" {
+  value = module.vpc.public_subnet_ids
+}
+
+output "private_subnet_ids" {
+  value = module.vpc.private_subnet_ids
+}
+
+output "ami_id" {
+  value = module.ec2.ami_id
+}
+
+output "api_public_ips" {
+  value = module.ec2.public_ips
+}
+
+output "api_urls" {
+  description = "Open these about 3 minutes after apply."
+  value       = [for ip in module.ec2.public_ips : "http://${ip}:8000/healthz"]
+}
+
+output "assets_bucket" {
+  value = aws_s3_bucket.assets.bucket
+}
+
+output "web_objects" {
+  value = [for o in aws_s3_object.web : o.key]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>value = module.vpc.vpc_id</dt><dd>re-export a module output</dd><dt>[for ip in … : "http://${ip}:8000/healthz"]</dt><dd>build ready-to-click URLs</dd><dt>[for o in aws_s3_object.web : o.key]</dt><dd>looping over a for_each resource gives its objects</dd></dl>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 680 330" role="img" aria-label="Module wiring: the root module infra reads terraform.tfvars and the workspace name, computes locals, then calls module vpc with name, cidr_block and azs. Module vpc returns vpc_id and public_subnet_ids, which flow into module ec2 together with app_files and allowed_cidr. Module ec2 returns public_ips, which the root turns into the api_urls output. The S3 resources live directly in the root module.">
+      <defs><marker id="tfl-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="10" width="660" height="310" rx="14" class="d-box"/>
+      <text x="24" y="32" class="d-th">ROOT MODULE · infra/</text>
+      <rect x="24" y="46" width="170" height="64" rx="8" class="d-soft"/>
+      <text x="36" y="68" class="d-tb">Inputs</text>
+      <text x="36" y="86" class="d-tm">terraform.tfvars</text>
+      <text x="36" y="102" class="d-tm">terraform.workspace</text>
+      <rect x="24" y="130" width="170" height="80" rx="8" class="d-soft"/>
+      <text x="36" y="152" class="d-tb">locals</text>
+      <text x="36" y="170" class="d-tm">name_prefix, azs</text>
+      <text x="36" y="186" class="d-tm">config (per env)</text>
+      <text x="36" y="202" class="d-tm">common_tags</text>
+      <line x1="109" y1="110" x2="109" y2="128" class="d-line" marker-end="url(#tfl-ar2)"/>
+      <rect x="250" y="46" width="200" height="104" rx="10" class="d-soft"/>
+      <text x="350" y="70" text-anchor="middle" class="d-tb">module "vpc"</text>
+      <text x="262" y="96" class="d-tm">in: name, cidr, azs,</text>
+      <text x="262" y="114" class="d-tm">enable_nat_gateway</text>
+      <text x="262" y="138" class="d-tm">out: vpc_id, subnets</text>
+      <line x1="194" y1="160" x2="248" y2="110" class="d-hue" marker-end="url(#tfl-ar2)"/>
+      <rect x="250" y="190" width="200" height="104" rx="10" class="d-soft"/>
+      <text x="350" y="214" text-anchor="middle" class="d-tb">module "ec2"</text>
+      <text x="262" y="240" class="d-tm">in: vpc_id, subnets,</text>
+      <text x="262" y="258" class="d-tm">app_files, allowed_cidr</text>
+      <text x="262" y="282" class="d-tm">out: public_ips, ami_id</text>
+      <line x1="350" y1="150" x2="350" y2="188" class="d-hue" marker-end="url(#tfl-ar2)"/>
+      <text x="358" y="174" class="d-th">vpc_id, subnet ids</text>
+      <line x1="194" y1="190" x2="248" y2="236" class="d-hue" marker-end="url(#tfl-ar2)"/>
+      <rect x="24" y="230" width="170" height="64" rx="8" class="d-box"/>
+      <text x="36" y="252" class="d-tb">S3 resources</text>
+      <text x="36" y="270" class="d-tm">bucket, versioning,</text>
+      <text x="36" y="286" class="d-tm">sse, objects (for_each)</text>
+      <rect x="500" y="120" width="156" height="110" rx="10" class="d-box"/>
+      <text x="512" y="142" class="d-tb">outputs.tf</text>
+      <text x="512" y="162" class="d-tm">vpc_id</text>
+      <text x="512" y="180" class="d-tm">api_urls</text>
+      <text x="512" y="198" class="d-tm">assets_bucket</text>
+      <text x="512" y="216" class="d-tm">web_objects</text>
+      <line x1="450" y1="98" x2="498" y2="150" class="d-line" marker-end="url(#tfl-ar2)"/>
+      <line x1="450" y1="242" x2="498" y2="196" class="d-line" marker-end="url(#tfl-ar2)"/>
+    </svg>
+    <figcaption>How the pieces connect. Arrows are references in the code (for example <code>module.vpc.vpc_id</code>). Terraform builds a dependency graph from these references, so it creates the VPC and subnets before the instances, and runs independent things (the S3 bucket and the VPC) in parallel.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Step 6</div><h2>init, fmt, validate, plan, apply</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>terraform init</code> with a backend settings file</li><li>Create the <code>dev</code> and <code>prod</code> workspaces and pick <code>dev</code></li><li>The safe daily loop: <code>fmt</code> → <code>validate</code> → <code>plan -out</code> → <code>apply plan</code></li><li>Reading a plan: <code>+</code>, <code>~</code>, <code>-</code>, <code>-/+</code></li><li>Checking the result with the CLI</li></ul></div>
+  <div class="watchrow"><a class="watch" href="what-is-terraform.html">Lesson · init, plan, apply</a><a class="watch" href="debugging-testing-upgrades.html">Lesson · fmt &amp; validate</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Init</span>Prepare the infra folder: connect to the state bucket, find the local modules, download the provider.</p>
+    <div class="code"><pre><code>cd infra
+terraform init -backend-config=backend-localstack.hcl     # Path B: backend-aws.hcl</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-backend-config=FILE</dt><dd>merge this file into the partial <code>backend "s3"</code> block</dd></dl>
+    <div class="result"><b>You'll see</b> (tested, shortened):<pre><code>Initializing the backend...
+Successfully configured the backend "s3"! Terraform will automatically
+use this backend unless the backend configuration changes.
+Initializing modules...
+- vpc in ../modules/vpc
+- ec2 in ../modules/ec2
+Initializing provider plugins...
+- Finding hashicorp/aws versions matching "&gt;= 6.0.0, ~&gt; 6.0"...
+- Installed hashicorp/aws v6.75.0 (signed by HashiCorp)
+
+Warning: Deprecated Parameter
+The parameter "dynamodb_table" is deprecated. Use parameter "use_lockfile"
+instead.
+
+Terraform has been successfully initialized!</code></pre></div>
+  </div>
+  <p>The warning is expected: chapter 10 explains it. Notice the version line: Terraform combined the root's <code>~&gt; 6.0</code> with the modules' <code>&gt;= 6.0</code> and picked the newest version allowed by both.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Workspaces</span>Create two separate states, <code>dev</code> and <code>prod</code>, and switch to dev.</p>
+    <div class="code"><pre><code>terraform workspace new dev
+terraform workspace new prod
+terraform workspace select dev
+terraform workspace show</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>workspace new NAME</dt><dd>create an empty state named NAME and switch to it</dd><dt>workspace select NAME</dt><dd>switch</dd><dt>workspace show</dt><dd>print the current one (<code>dev</code>)</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Check</span>Format every file, then check the configuration is valid.</p>
+    <div class="code"><pre><code>terraform fmt -recursive ..
+terraform validate</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>fmt -recursive ..</dt><dd>rewrite all <code>.tf</code> and <code>.tfvars</code> files under the project in the standard style (aligned <code>=</code>, two-space indents) and print the names of files it changed. Use <code>-check</code> in CI to fail instead of rewriting.</dd><dt>validate</dt><dd>check syntax, references, types and argument names, without calling AWS</dd></dl>
+    <div class="result"><b>You'll see:</b> no output from <code>fmt</code> if everything was already tidy, then<code> Success! The configuration is valid.</code> (plus the same deprecation warning).</div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Plan</span>Work out the changes and save them to a file.</p>
+    <div class="code"><pre><code>terraform plan -out=dev.tfplan</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-out=dev.tfplan</dt><dd>save the exact plan. Applying a saved plan guarantees that what you reviewed is what happens, even if code or reality changes in between.</dd></dl>
+    <div class="result"><b>You'll see</b> (tested, the resource lines only):<pre><code>  # aws_s3_bucket.assets will be created
+  # aws_s3_bucket_public_access_block.assets will be created
+  # aws_s3_bucket_server_side_encryption_configuration.assets will be created
+  # aws_s3_bucket_versioning.assets will be created
+  # aws_s3_object.web["index.html"] will be created
+  # module.ec2.aws_instance.api[0] will be created
+      + ami                                  = "ami-0532be01f26a3de55"
+  # module.ec2.aws_security_group.api will be created
+  # module.vpc.aws_internet_gateway.this will be created
+  # module.vpc.aws_route_table.private will be created
+  # module.vpc.aws_route_table.public will be created
+  # module.vpc.aws_route_table_association.private["us-east-1a"] will be created
+  # module.vpc.aws_route_table_association.private["us-east-1b"] will be created
+  # module.vpc.aws_route_table_association.public[0] will be created
+  # module.vpc.aws_route_table_association.public[1] will be created
+  # module.vpc.aws_subnet.private["us-east-1a"] will be created
+  # module.vpc.aws_subnet.private["us-east-1b"] will be created
+  # module.vpc.aws_subnet.public[0] will be created
+  # module.vpc.aws_subnet.public[1] will be created
+  # module.vpc.aws_vpc.this will be created
+
+Plan: 19 to add, 0 to change, 0 to destroy.</code></pre></div>
+  </div>
+  <div class="tbl"><table>
+    <tr><th>Symbol</th><th>Meaning</th><th>Be careful when…</th></tr>
+    <tr><td><code>+</code></td><td>create</td><td>you didn't expect new resources (wrong workspace?)</td></tr>
+    <tr><td><code>~</code></td><td>update in place</td><td>usually safe (tags, rules)</td></tr>
+    <tr><td><code>-</code></td><td>destroy</td><td>always read these lines twice</td></tr>
+    <tr><td><code>-/+</code></td><td>destroy, then create a replacement</td><td>the line says <code># forces replacement</code> next to the cause; data on that resource is lost</td></tr>
+    <tr><td><code>&lt;=</code></td><td>read a data source during apply</td><td>harmless</td></tr>
+  </table></div>
+  <p>Look at the addresses: <code>aws_subnet.public[0]</code> (count) versus <code>aws_subnet.private["us-east-1a"]</code> (for_each), and the <code>module.vpc.</code> prefix for everything inside a module. On LocalStack the AMI ID comes from LocalStack's built-in image list; on AWS it will be the real newest Amazon Linux 2023.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Apply</span>Make exactly the saved changes. No question is asked, because you already reviewed the plan.</p>
+    <div class="code"><pre><code>terraform apply dev.tfplan</code></pre><button class="copy" type="button">Copy</button></div>
+    <div class="result"><b>You'll see</b> (tested on LocalStack, shortened):<pre><code>module.vpc.aws_vpc.this: Creation complete after 0s [id=vpc-7387b30dcdb2f9e2c]
+aws_s3_bucket.assets: Creation complete after 0s [id=taskboard-dev-assets-000000000000]
+...
+module.ec2.aws_instance.api[0]: Creation complete after 11s [id=i-b09100e28612d12db]
+
+Apply complete! Resources: 19 added, 0 changed, 0 destroyed.
+
+Outputs:
+
+ami_id = "ami-0532be01f26a3de55"
+api_public_ips = [
+  "54.214.221.28",
+]
+api_urls = [
+  "http://54.214.221.28:8000/healthz",
+]
+assets_bucket = "taskboard-dev-assets-000000000000"
+environment = "dev"
+private_subnet_ids = [
+  "subnet-74a32de9815b91b5c",
+  "subnet-9f0dc12ac955b075d",
+]
+public_subnet_ids = [
+  "subnet-cbaa22486c734497e",
+  "subnet-cb48f967067209e94",
+]
+vpc_id = "vpc-7387b30dcdb2f9e2c"
+web_objects = [
+  "web/index.html",
+]</code></pre></div>
+  </div>
+  <div class="note careful"><span class="k">LocalStack's IP is not reachable</span><p>On LocalStack the instance and its public IP are records in a fake database; no machine boots, so <code>curl</code> to that IP times out. That is expected. Path B (chapter 13) is where you call the real API.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Verify</span>Run plan again (it should want nothing), list what is in the state, and look at the real objects with the CLI.</p>
+    <div class="code"><pre><code>terraform plan
+terraform state list
+terraform output -raw assets_bucket
+awsl ec2 describe-vpcs --filters Name=tag:Project,Values=taskboard \
+  --query 'Vpcs[].[VpcId,CidrBlock,Tags[?Key==`Environment`].Value|[0]]' --output table
+awsl s3 ls s3://taskboard-dev-assets-000000000000/web/</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terraform plan (again)</dt><dd>proves the code and reality match. A plan that keeps wanting changes after apply ("perpetual diff") is a bug to fix.</dd><dt>state list</dt><dd>every address Terraform tracks, including data sources</dd><dt>output -raw NAME</dt><dd>one output without quotes, handy in scripts</dd><dt>--filters Name=tag:Project,Values=taskboard</dt><dd>find things by the tags <code>default_tags</code> added</dd><dt>--query '…'</dt><dd>a JMESPath expression that picks fields from the JSON answer</dd></dl>
+    <div class="result"><b>You'll see:</b> <code>No changes. Your infrastructure matches the configuration.</code>, a list of 22 addresses (19 resources and 3 data sources), the bucket name, a table row with <code>10.10.0.0/16</code> and <code>dev</code>, and <code>index.html</code> in the bucket.</div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Step 7</div><h2>Remote state, locking and dev/prod workspaces</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Find your state file in the bucket and see where each workspace's state lives</li><li>Watch the lock stop a second run, and know when to use <code>force-unlock</code></li><li>The deprecation warning: DynamoDB locking vs S3 native locking (<code>use_lockfile</code>)</li><li>Build the prod copy from the same code, and the limits of workspaces</li></ul></div>
+  <div class="watchrow"><a class="watch" href="state.html">Lesson · State &amp; locking</a><a class="watch" href="data-workspaces-meta.html">Lesson · Workspaces</a><a class="watch" href="https://developer.hashicorp.com/terraform/language/state/workspaces">Docs · Workspaces</a></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 680 360" role="img" aria-label="Locking flow: your terraform apply first writes a lock item into the DynamoDB table, then reads the state file for the dev workspace from the S3 bucket, then refreshes and changes real AWS resources, then writes the new state back to S3, then deletes the lock item. A teammate running terraform plan at the same time tries to write the same lock item, is refused, and gets Error acquiring the state lock. The bucket holds one state file per workspace under env:/dev/ and env:/prod/.">
+      <defs><marker id="tfl-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <path d="M105,40 V24 H595 V38" class="d-hue" marker-end="url(#tfl-ar3)"/>
+      <text x="290" y="18" class="d-th">3 refresh, then create / change / delete</text>
+      <rect x="10" y="40" width="190" height="64" rx="10" class="d-soft"/>
+      <text x="24" y="66" class="d-tb">You (workspace dev)</text>
+      <text x="24" y="88" class="d-tm">terraform apply</text>
+      <rect x="10" y="280" width="190" height="64" rx="10" class="d-box"/>
+      <text x="24" y="306" class="d-tb">Teammate, same time</text>
+      <text x="24" y="328" class="d-tm">terraform plan</text>
+      <rect x="240" y="40" width="260" height="84" rx="10" class="d-box"/>
+      <text x="252" y="62" class="d-tb">DynamoDB · lock table</text>
+      <text x="252" y="82" class="d-tm">taskboard-tf-locks</text>
+      <text x="252" y="100" class="d-ts">item LockID = bucket/key</text>
+      <text x="252" y="116" class="d-ts">exists only while a run holds it</text>
+      <rect x="240" y="150" width="260" height="116" rx="10" class="d-box"/>
+      <text x="252" y="172" class="d-tb">S3 · state bucket</text>
+      <text x="252" y="194" class="d-tm">env:/dev/taskboard/infra.tfstate</text>
+      <text x="252" y="214" class="d-tm">env:/prod/taskboard/infra.tfstate</text>
+      <text x="252" y="238" class="d-ts">versioned · encrypted · private</text>
+      <text x="252" y="256" class="d-ts">default workspace: taskboard/infra.tfstate</text>
+      <rect x="520" y="40" width="150" height="226" rx="10" class="d-soft"/>
+      <text x="532" y="62" class="d-tb">AWS APIs</text>
+      <text x="532" y="84" class="d-ts">EC2, VPC, S3 …</text>
+      <text x="532" y="120" class="d-ts">read real resources,</text>
+      <text x="532" y="138" class="d-ts">compare with state</text>
+      <text x="532" y="162" class="d-ts">and code, then make</text>
+      <text x="532" y="180" class="d-ts">the planned changes</text>
+      <line x1="200" y1="58" x2="238" y2="58" class="d-hue" marker-end="url(#tfl-ar3)"/>
+      <text x="214" y="52" class="d-th">1</text>
+      <line x1="200" y1="92" x2="238" y2="92" class="d-hue d-dash" marker-end="url(#tfl-ar3)"/>
+      <text x="214" y="86" class="d-th">5</text>
+      <line x1="200" y1="100" x2="238" y2="196" class="d-hue" marker-start="url(#tfl-ar3)" marker-end="url(#tfl-ar3)"/>
+      <text x="204" y="150" class="d-th">2</text>
+      <text x="224" y="150" class="d-th">4</text>
+      <path d="M200,300 H226 V112 H238" class="d-bad" marker-end="url(#tfl-ar3)"/>
+      <text x="240" y="300" class="d-ts">its lock write is refused (the item already exists):</text>
+      <text x="240" y="318" class="d-tm">Error acquiring the state lock</text>
+      <text x="240" y="338" class="d-ts">or it waits, if run with -lock-timeout=5m</text>
+    </svg>
+    <figcaption>One apply, step by step: <b>1</b> write the lock item (a conditional write that fails if the item exists), <b>2</b> download the workspace's state from S3, <b>3</b> refresh and change real resources, <b>4</b> upload the new state (S3 versioning keeps the old one), <b>5</b> delete the lock item. Anyone else who tries step 1 meanwhile is refused.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Where is my state?</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Look</span>List the state bucket and the lock table.</p>
+    <div class="code"><pre><code>awsl s3 ls s3://taskboard-tfstate-000000000000 --recursive
+awsl dynamodb scan --table-name taskboard-tf-locks --query 'Items[].LockID.S'
+terraform state pull | head -5</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>s3 ls … --recursive</dt><dd>every object in the bucket</dd><dt>dynamodb scan … --query</dt><dd>every item's <code>LockID</code></dd><dt>terraform state pull</dt><dd>download and print the current workspace's state (JSON); read-only</dd></dl>
+    <div class="result"><b>You'll see</b> (tested):<pre><code>2026-12-05 06:50:10      49400 env:/dev/taskboard/infra.tfstate
+2026-12-05 06:49:08        181 env:/prod/taskboard/infra.tfstate
+[
+    "taskboard-tfstate-000000000000/env:/dev/taskboard/infra.tfstate-md5",
+    "taskboard-tfstate-000000000000/env:/prod/taskboard/infra.tfstate-md5"
+]</code></pre></div>
+  </div>
+  <p>Two things to notice. First, the S3 backend stores each non-default workspace under the prefix <code>env:/NAME/</code> (change it with <code>workspace_key_prefix</code>). The prod file is tiny because prod is still empty. Second, the <code>-md5</code> items are not locks: the backend saves a checksum of each state file in the table so it can detect a stale read. The real lock item (without <code>-md5</code>) appears only while a command runs.</p>
+
+  <h3><span class="dot"></span>See the lock work</h3>
+  <p>Open a second terminal in <code>infra/</code> (set the same <code>AWS_*</code> variables for Path A). In terminal 1 start an apply and leave it waiting at the "Enter a value" question. In terminal 2 run a plan:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Try it</span>Hold the lock in one terminal and try to use the same state from another.</p>
+    <div class="code"><pre><code># terminal 1 (do not answer the question yet)
+terraform apply -var allowed_cidr=198.51.100.7/32
+
+# terminal 2
+terraform plan</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-var allowed_cidr=…</dt><dd>a small change (a new security-group source) so the apply has something to ask about</dd><dt>(waiting at the question)</dt><dd>the lock is taken before the plan is shown and held until the command ends</dd></dl>
+    <div class="result"><b>Terminal 2 shows</b> (tested; the <code>Who</code> line shows your own user and machine name):<pre><code>Error: Error acquiring the state lock
+
+Error message: operation error DynamoDB: PutItem, https response error
+StatusCode: 400, RequestID: 0300293b-4ca4-45e4-bdad-7607d5452d69,
+ConditionalCheckFailedException: The conditional request failed
+Lock Info:
+  ID:        2637096d-21fb-6936-021a-2cc17a4b12d8
+  Path:      taskboard-tfstate-000000000000/env:/dev/taskboard/infra.tfstate
+  Operation: OperationTypeApply
+  Who:       you@your-laptop
+  Version:   1.17.3
+  Created:   2026-12-05 01:20:32.424044176 +0000 UTC</code></pre></div>
+  </div>
+  <p>Answer <code>no</code> in terminal 1: the apply ends and releases the lock, and terminal 2's plan now works. To wait instead of failing, run <code>terraform plan -lock-timeout=5m</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Break glass</span>Remove a lock left behind by a run that crashed (laptop died, CI job killed).</p>
+    <div class="code"><pre><code>terraform force-unlock 2637096d-21fb-6936-021a-2cc17a4b12d8</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>force-unlock LOCK_ID</dt><dd>delete the lock item. The ID is the <code>ID:</code> line of the error. Terraform asks for confirmation.</dd></dl>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Only force-unlock when you are sure the run that holds the lock is dead (check <code>Who:</code> and <code>Created:</code>, ask your team, check CI). Unlocking a live run lets two writers corrupt the state. Never use <code>-lock=false</code> for normal work.</p></div>
+
+  <h3><span class="dot"></span>That deprecation warning</h3>
+  <p>Since Terraform 1.10 the S3 backend can lock <b>without DynamoDB</b>: with <code>use_lockfile = true</code> it writes a small <code>infra.tfstate.tflock</code> object next to the state using S3's conditional writes, and since 1.11 the <code>dynamodb_table</code> setting is marked deprecated. This lab uses DynamoDB on purpose, because you will meet it in almost every existing company setup. To move to the newer method, add <code>use_lockfile = true</code> to your backend file and run <code>terraform init -reconfigure</code>; during a migration you may set both, so old and new Terraform versions respect the lock; afterwards remove <code>dynamodb_table</code> and the table.</p>
+  <div class="term">
+    <p class="does"><span class="tag">backend-aws.hcl (later)</span>The backend settings after a migration to S3 native locking.</p>
+    <div class="code"><pre><code># backend-aws.hcl after migrating to S3 native locking (Terraform &gt;= 1.10)
+bucket       = "taskboard-tfstate-123456789012"
+use_lockfile = true</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>use_lockfile = true</dt><dd>lock by writing <code>&lt;key&gt;.tflock</code> next to the state with an S3 conditional write; no DynamoDB table needed</dd><dt>no dynamodb_table</dt><dd>removed after every user and CI job runs Terraform 1.10 or newer</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Build prod from the same code</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Prod</span>Switch to the prod workspace and apply. The same files now produce a second, separate environment.</p>
+    <div class="code"><pre><code>terraform workspace select prod
+terraform plan          # read it: 10.20.x.x ranges, two instances
+terraform apply         # Path B: see the cost note in chapter 13 first
+terraform output api_urls
+terraform workspace list</code></pre><button class="copy" type="button">Copy</button></div>
+    <div class="result"><b>You'll see</b> (tested, shortened):<pre><code>  # module.ec2.aws_instance.api[0] will be created
+  # module.ec2.aws_instance.api[1] will be created
+      + cidr_block = "10.20.10.0/24"
+      + cidr_block = "10.20.11.0/24"
+      + cidr_block = "10.20.0.0/24"
+      + cidr_block = "10.20.1.0/24"
+      + cidr_block = "10.20.0.0/16"
+Apply complete! Resources: 20 added, 0 changed, 0 destroyed.
+
+api_urls = [
+  "http://54.214.174.184:8000/healthz",
+  "http://54.214.17.20:8000/healthz",
+]
+
+  default
+  dev
+* prod</code></pre></div>
+  </div>
+  <p>Prod has 20 resources (one more instance) and its own bucket <code>taskboard-prod-assets-000000000000</code>. Nothing in dev changed: run <code>terraform workspace select dev</code> and <code>terraform plan</code> to confirm "No changes".</p>
+  <div class="note key"><span class="k">Workspaces: good and bad</span><ul><li><b>Good:</b> one copy of the code, many states; ideal for short-lived copies (a feature branch, a test environment).</li><li><b>Bad:</b> every workspace shares the same backend, credentials and code version. Nothing stops you running <code>destroy</code> in prod by mistake, and you can't give prod stricter permissions.</li><li>So many teams keep workspaces for dev/test only and give prod its own folder (or Terragrunt config) and often its own AWS account. Always run <code>terraform workspace show</code> before an apply, or put the workspace name in your shell prompt.</li></ul></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"How do you manage several environments in Terraform?" A strong answer compares workspaces (shared backend, same code, easy to mix up), separate root folders per environment calling the same modules (clear isolation, more files), and tools such as Terragrunt; mentions per-environment state, separate AWS accounts for prod, and module version pinning so prod moves only when you choose.</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Step 8</div><h2>Import a bucket somebody made by hand</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Create a bucket outside Terraform (the "legacy" bucket)</li><li>Adopt it with an <code>import</code> block, only in the dev workspace</li><li>The older <code>terraform import</code> command, and <code>-generate-config-out</code></li><li>What import does and does not do</li></ul></div>
+  <div class="watchrow"><a class="watch" href="state.html">Lesson · import &amp; repair</a><a class="watch" href="https://developer.hashicorp.com/terraform/language/import">Docs · import block</a></div>
+
+  <p>Real companies always have resources somebody created by clicking in the console. <b>Importing</b> tells Terraform "this existing object is now yours; record it in the state under this address". From then on, plans compare it with your code like anything else. Import never creates or deletes the object.</p>
+  <div class="story"><p>A new builder joins a half-finished street. Import is writing the existing garage into the builder's notebook with a matching drawing, so future work on the street includes it, instead of the builder trying to build a second garage on the same spot.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Setup</span>Make the "legacy" bucket by hand with the CLI, and put a file in it. (Path B: use <code>aws</code> and your account ID.)</p>
+    <div class="code"><pre><code>terraform workspace select dev
+awsl s3 mb s3://taskboard-legacy-reports-000000000000
+echo "id,total" &gt; report.csv
+awsl s3 cp report.csv s3://taskboard-legacy-reports-000000000000/2026/report.csv</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>s3 mb</dt><dd>"make bucket"</dd><dt>s3 cp FILE s3://…/KEY</dt><dd>upload a file</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">infra/import.tf</span>Adopt the bucket in dev only. Both blocks loop over a set that is empty in other workspaces.</p>
+    <div class="code"><pre><code># A bucket somebody made by hand. Only the dev environment owns it,
+# so the set is empty in every other workspace.
+locals {
+  legacy_buckets = local.env == "dev" ? toset(["taskboard-legacy-reports-${data.aws_caller_identity.current.account_id}"]) : toset([])
+}
+
+# Step 1: tell Terraform which real object each address should adopt.
+import {
+  for_each = local.legacy_buckets
+  to       = aws_s3_bucket.legacy[each.key]
+  id       = each.key
+}
+
+# Step 2: describe it, so future plans compare reality against this block.
+resource "aws_s3_bucket" "legacy" {
+  for_each = local.legacy_buckets
+
+  bucket = each.key
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>local.legacy_buckets</dt><dd>a set with the one bucket name in dev, an empty set elsewhere, so prod never tries to manage (or create) the same bucket</dd><dt>import { … }</dt><dd>the <b>import block</b> (Terraform 1.5+). It is part of the plan, so you review the import like any other change, and it works in CI.</dd><dt>for_each in import</dt><dd>Terraform 1.7+ allows looping imports</dd><dt>to = aws_s3_bucket.legacy[each.key]</dt><dd>the address that will own the object</dd><dt>id = each.key</dt><dd>the provider-specific import ID; for a bucket it is the bucket name (each resource's docs page has an "Import" section saying what the ID is)</dd><dt>resource "aws_s3_bucket" "legacy"</dt><dd>the code that describes it. Import needs both: the block saying <i>which</i> object, and the resource saying <i>what it should look like</i>.</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Plan &amp; apply</span>Preview the import, then do it.</p>
+    <div class="code"><pre><code>terraform plan
+terraform apply
+terraform state list | grep legacy</code></pre><button class="copy" type="button">Copy</button></div>
+    <div class="result"><b>You'll see</b> (tested, shortened):<pre><code>  # aws_s3_bucket.legacy["taskboard-legacy-reports-000000000000"] will be updated in-place
+  # (imported from "taskboard-legacy-reports-000000000000")
+  ~ resource "aws_s3_bucket" "legacy" {
+        bucket                      = "taskboard-legacy-reports-000000000000"
+        force_destroy               = false
+        tags                        = {}
+      ~ tags_all                    = {
+          + "Environment" = "dev"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "taskboard"
+        }
+        ...
+    }
+
+Plan: 1 to import, 0 to add, 1 to change, 0 to destroy.
+...
+aws_s3_bucket.legacy["taskboard-legacy-reports-000000000000"]: Importing... [id=taskboard-legacy-reports-000000000000]
+aws_s3_bucket.legacy["taskboard-legacy-reports-000000000000"]: Import complete [id=taskboard-legacy-reports-000000000000]
+aws_s3_bucket.legacy["taskboard-legacy-reports-000000000000"]: Modifying... [id=taskboard-legacy-reports-000000000000]
+
+Apply complete! Resources: 1 imported, 0 added, 1 changed, 0 destroyed.
+aws_s3_bucket.legacy["taskboard-legacy-reports-000000000000"]</code></pre></div>
+  </div>
+  <p>Read the plan: "1 to import" and "1 to change". The change is the <code>default_tags</code> from providers.tf being added to the bucket. Import first records the object exactly as it is, then the normal plan brings it in line with your code. That is why you must read import plans carefully: if your resource block were missing a setting the real bucket has, the "change" would remove it. In the other workspaces <code>terraform plan</code> says "No changes", because the set is empty there.</p>
+  <p>After a successful import the <code>import</code> block has done its job. You may delete it or keep it as a record; re-applying an already-imported block does nothing.</p>
+
+  <h3><span class="dot"></span>Two other ways</h3>
+  <div class="term">
+    <p class="does"><span class="tag">CLI import</span>The older command: writes straight to the current workspace's state, with no plan to review first.</p>
+    <div class="code"><pre><code>terraform import 'aws_s3_bucket.legacy["taskboard-legacy-reports-000000000000"]' taskboard-legacy-reports-000000000000</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>'…["key"]'</dt><dd>quote the address in single quotes so the shell leaves the <code>[" "]</code> alone</dd><dt>last argument</dt><dd>the import ID (the bucket name)</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Generate code</span>Let Terraform write the resource block for you from the real object. Use it when the object has many settings.</p>
+    <div class="code"><pre><code># with ONLY the import block present (no resource block yet):
+terraform plan -generate-config-out=generated.tf</code></pre><button class="copy" type="button">Copy</button></div>
+    <div class="result"><b>You'll see</b> (tested in a scratch folder) warnings that config generation is experimental and that some generated arguments are read-only, and a <code>generated.tf</code> like:<pre><code># __generated__ by Terraform
+resource "aws_s3_bucket" "legacy" {
+  arn                         = "arn:aws:s3:::taskboard-legacy-reports-000000000000"
+  bucket                      = "taskboard-legacy-reports-000000000000"
+  bucket_domain_name          = "taskboard-legacy-reports-000000000000.s3.amazonaws.com"
+  force_destroy               = false
+  ...
+}</code></pre>Delete the read-only (computed) lines such as <code>arn</code>, <code>id</code> and <code>bucket_domain_name</code>, move the block into <code>main.tf</code>, and plan again until it is clean.</div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Step 9</div><h2>Automatic checks with <code>terraform test</code></h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A <code>.tftest.hcl</code> file with <code>run</code> blocks and <code>assert</code>s</li><li>A mock AWS provider, so tests need no account, no LocalStack and no network to AWS</li><li>Testing that a validation rule really rejects bad input (<code>expect_failures</code>)</li><li>What a failing test looks like</li></ul></div>
+  <div class="watchrow"><a class="watch" href="debugging-testing-upgrades.html">Lesson · Testing</a><a class="watch" href="https://developer.hashicorp.com/terraform/language/tests/mocking">Docs · mocks</a></div>
+
+  <p><code>terraform test</code> (Terraform 1.6+) runs your configuration in a throwaway state and checks conditions you write. With <code>command = plan</code> it only plans; with <code>command = apply</code> it really creates resources and destroys them at the end. A <b>mock provider</b> (Terraform 1.7+) replaces the real AWS provider with a fake that invents IDs, so even "apply" tests cost nothing and finish in seconds.</p>
+  <div class="term">
+    <p class="does"><span class="tag">infra/tests/infra.tftest.hcl</span>Four tests: network layout, bucket safety settings, a rejected input, and a full mocked apply.</p>
+    <div class="code"><pre><code># Run with:  terraform test   (from the default or dev workspace)
+# Uses a fake ("mock") AWS provider, so it needs no account, no LocalStack
+# and no credentials, and it creates nothing real.
+
+mock_provider "aws" {
+  override_data {
+    target = data.aws_availability_zones.available
+    values = {
+      names = ["us-east-1a", "us-east-1b", "us-east-1c"]
+    }
+  }
+
+  override_data {
+    target = data.aws_caller_identity.current
+    values = {
+      account_id = "111122223333"
+    }
+  }
+}
+
+# Mock providers cannot import. In the dev workspace import.tf adopts the
+# legacy bucket, so give that resource fixed fake values instead.
+override_resource {
+  target = aws_s3_bucket.legacy
+}
+
+variables {
+  allowed_cidr = "198.51.100.7/32"
+  db_password  = "test-only"
+  ami_id       = "ami-0123456789abcdef0" # skip the AMI lookup
+}
+
+run "network_layout" {
+  command = plan
+
+  assert {
+    condition     = length(module.vpc.public_subnet_ids) == 2
+    error_message = "Expected exactly two public subnets (two AZs)."
+  }
+
+  assert {
+    condition     = module.vpc.public_subnet_cidrs == ["10.10.0.0/24", "10.10.1.0/24"]
+    error_message = "Public subnets must be 10.10.0.0/24 and 10.10.1.0/24 in the default (dev) settings."
+  }
+
+  assert {
+    condition     = module.vpc.private_subnet_cidrs["us-east-1b"] == "10.10.11.0/24"
+    error_message = "Private subnet in us-east-1b must be 10.10.11.0/24."
+  }
+}
+
+run "bucket_is_versioned_and_encrypted" {
+  command = plan
+
+  assert {
+    condition     = aws_s3_bucket.assets.bucket == "taskboard-${terraform.workspace}-assets-111122223333"
+    error_message = "Bucket name must be taskboard-&lt;workspace&gt;-assets-&lt;account id&gt;."
+  }
+
+  assert {
+    condition     = aws_s3_bucket_versioning.assets.versioning_configuration[0].status == "Enabled"
+    error_message = "Versioning must be enabled on the assets bucket."
+  }
+
+  assert {
+    condition     = one(one(aws_s3_bucket_server_side_encryption_configuration.assets.rule).apply_server_side_encryption_by_default).sse_algorithm == "AES256"
+    error_message = "The assets bucket must be encrypted with SSE-S3 (AES256)."
+  }
+
+  assert {
+    condition     = aws_s3_bucket_public_access_block.assets.block_public_acls &amp;&amp; aws_s3_bucket_public_access_block.assets.restrict_public_buckets
+    error_message = "Public access must be blocked."
+  }
+}
+
+run "rejects_open_to_the_world" {
+  command = plan
+
+  variables {
+    allowed_cidr = "0.0.0.0/0"
+  }
+
+  expect_failures = [
+    var.allowed_cidr,
+  ]
+}
+
+run "full_apply_with_mocks" {
+  # apply works too: the mock provider invents IDs instead of calling AWS
+  command = apply
+
+  assert {
+    condition     = length(output.api_urls) == 1
+    error_message = "The default and dev workspaces should run one API server."
+  }
+
+  assert {
+    condition     = startswith(output.api_urls[0], "http://") &amp;&amp; endswith(output.api_urls[0], ":8000/healthz")
+    error_message = "API URL must look like http://&lt;ip&gt;:8000/healthz."
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>mock_provider "aws"</dt><dd>every <code>aws</code> resource and data source in this test file uses fake values</dd>
+      <dt>override_data { target = … values = … }</dt><dd>a mocked data source returns random strings and empty lists; we pin the AZ list and the account ID so subnets and bucket names are predictable</dd>
+      <dt>override_resource { target = aws_s3_bucket.legacy }</dt><dd>mock providers can't import; in the dev workspace import.tf would try, so give that resource fake values instead</dd>
+      <dt>variables { … }</dt><dd>values for every run; <code>ami_id</code> is set so the AMI lookup is skipped</dd>
+      <dt>run "network_layout" { command = plan }</dt><dd>one test case; runs in order, top to bottom</dd>
+      <dt>assert { condition = … error_message = … }</dt><dd>fail the run with the message if the condition is false. Conditions can read outputs (<code>module.vpc.public_subnet_cidrs</code>), resource attributes and variables.</dd>
+      <dt>one(one(…rule).apply_server_side_encryption_by_default)</dt><dd>nested blocks are sets; <code>one()</code> takes the single element (and fails if there isn't exactly one)</dd>
+      <dt>expect_failures = [var.allowed_cidr]</dt><dd>this run <i>passes</i> only if the validation rule on <code>allowed_cidr</code> fails: a test for your guard rail</dd>
+      <dt>run "full_apply_with_mocks" { command = apply }</dt><dd>a full apply against the mock, so computed values (IDs, IPs, outputs) exist and can be checked</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Run all tests in <code>tests/</code>.</p>
+    <div class="code"><pre><code>terraform workspace select dev     # tests expect dev-like settings (default works too)
+terraform test</code></pre><button class="copy" type="button">Copy</button></div>
+    <div class="result"><b>You'll see</b> (tested):<pre><code>tests/infra.tftest.hcl... in progress
+  run "network_layout"... pass
+  run "bucket_is_versioned_and_encrypted"... pass
+  run "rejects_open_to_the_world"... pass
+  run "full_apply_with_mocks"... pass
+tests/infra.tftest.hcl... tearing down
+tests/infra.tftest.hcl... pass
+
+Success! 4 passed, 0 failed.</code></pre></div>
+  </div>
+  <p>Break something on purpose to see a failure: in <code>main.tf</code> change the assets versioning status to <code>"Suspended"</code> and run the test again.</p>
+  <div class="result"><b>You'll see</b> (tested):<pre><code>  run "network_layout"... pass
+  run "bucket_is_versioned_and_encrypted"... fail
+
+Error: Test assertion failed
+
+  on tests/infra.tftest.hcl line 61, in run "bucket_is_versioned_and_encrypted":
+  61:     condition     = aws_s3_bucket_versioning.assets.versioning_configuration[0].status == "Enabled"
+    ├────────────────
+    │ Diff:
+    │ --- actual
+    │ +++ expected
+    │ - "Suspended"
+    │ + "Enabled"
+
+Versioning must be enabled on the assets bucket.</code></pre></div>
+  <p>Put it back to <code>"Enabled"</code>. Because the tests use mocks, a CI job can run them on every pull request without any cloud credentials: <code>terraform init -backend=false</code> (skip the S3 backend) followed by <code>terraform fmt -check -recursive</code>, <code>terraform validate</code> and <code>terraform test</code>. This was tested on a fresh copy without the override file.</p>
+  <div class="note tip"><span class="k">Which test for what</span><p>Mocked plan/apply tests check your <i>logic</i> (names, counts, CIDR maths, guard rails) in seconds. They can't catch AWS saying no (a wrong instance type in a region, a permissions problem). For that, run <code>command = apply</code> tests with the real provider against a sandbox account, or a LocalStack apply like chapter 9, less often (nightly).</p></div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">Path B</div><h2>The real-AWS path, inside the free tier</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What can cost money, and a zero-spend budget alarm</li><li>Credentials for Terraform</li><li>The exact differences from Path A</li><li>Call the real API, and debug the boot script</li></ul></div>
+  <div class="watchrow"><a class="watch" href="../aws/aws-account-cli.html">Lesson · AWS account &amp; CLI</a><a class="watch" href="terraform-on-aws.html">Lesson · Terraform on AWS</a><a class="watch" href="https://aws.amazon.com/free/">AWS · Free Tier</a></div>
+
+  <div class="note careful"><span class="k">Cost warning: read before you apply</span><p>This lab only uses free-tier-eligible sizes, but AWS bills automatically. AWS accounts created on or after 15 July 2025 can be on the <b>Free plan</b>: a USD 100 sign-up credit (and up to USD 100 more you can earn), for 6 months or until the credits run out; <code>t3.micro</code> is marked "Free tier eligible". Accounts created before that date had "12 months free" offers, which have ended by now, so on those accounts everything below is billed at normal prices. Check your plan in the Billing console. A dev run of two hours costs roughly 0.05 USD at normal prices; the risks are leaving it running, applying prod (two servers), switching on the NAT gateway (never free), and forgetting the clean-up in chapter 15. Do the clean-up the same day.</p></div>
+  <div class="tbl"><table>
+    <tr><th>Resource</th><th>In this lab</th><th>Price outside free credits (us-east-1, on demand)</th></tr>
+    <tr><td>EC2 t3.micro</td><td>dev 1, prod 2</td><td>free-tier eligible; about 0.0104 USD per hour each</td></tr>
+    <tr><td>EBS gp3 10 GiB per server</td><td>encrypted root disk</td><td>0.08 USD per GiB-month: about 0.03 USD per disk per day</td></tr>
+    <tr><td>Public IPv4</td><td>one per server</td><td>0.005 USD per hour each, in use or idle</td></tr>
+    <tr><td>VPC, subnets, route tables, IGW, security group</td><td>yes</td><td>no charge</td></tr>
+    <tr><td>NAT gateway + Elastic IP</td><td>off (<code>enable_nat_gateway = false</code>)</td><td>not free: about 0.045 USD/h + 0.045 USD/GB in us-east-1</td></tr>
+    <tr><td>S3 (3 small buckets)</td><td>a few KB</td><td>cents at most</td></tr>
+    <tr><td>DynamoDB on-demand table</td><td>a few lock writes</td><td>effectively zero</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Set a zero-spend budget first</h3>
+  <ol class="steps">
+    <li>Sign in to the AWS console as an administrator and open <b>Billing and Cost Management</b> (search "Billing" in the top bar).</li>
+    <li>In the left menu choose <b>Budgets</b>, then <b>Create budget</b>.</li>
+    <li>Keep <b>Use a template (simplified)</b> and pick <b>Zero spend budget</b>.</li>
+    <li>Enter your email address under <b>Email recipients</b> and click <b>Create budget</b>. You now get an email as soon as anything costs more than 0.01 USD.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Credentials</h3>
+  <p>Terraform's AWS provider uses the same credentials as the AWS CLI. Never write keys into <code>.tf</code> files. Create a CLI profile as shown in <a href="../aws/aws-account-cli.html">Your AWS account: sign-up, MFA, access keys, CLI &amp; profiles</a> (IAM Identity Center with <code>aws configure sso</code> is best; an IAM user's access key with <code>aws configure --profile taskboard-lab</code> works for a personal lab), then:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Env</span>Switch this terminal from LocalStack's fake keys to your real AWS profile, and check who you are.</p>
+    <div class="code"><pre><code>unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY     # remove LocalStack's fake keys
+export AWS_PROFILE=taskboard-lab
+export AWS_REGION=us-east-1
+aws sts get-caller-identity                       # must show YOUR account, not 000000000000
+aws sts get-caller-identity --query Account --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>unset …</dt><dd>environment keys win over profiles, so the <code>test</code> keys must go</dd><dt>AWS_PROFILE</dt><dd>which profile from <code>~/.aws/config</code> the CLI and Terraform use</dd><dt>AWS_REGION</dt><dd>default region for both</dd><dt>--query Account --output text</dt><dd>just the 12-digit account ID, for the bucket names</dd></dl>
+  </div>
+  <p>The identity needs permission to manage EC2, VPC, S3 and DynamoDB. For a personal sandbox account an administrator identity is simplest; in a company you would use a narrower role.</p>
+
+  <h3><span class="dot"></span>What changes from Path A</h3>
+  <ol class="steps">
+    <li><b>Delete both override files:</b> <code>rm bootstrap/localstack_override.tf infra/localstack_override.tf</code>. Without them Terraform talks to real AWS.</li>
+    <li><b>Bootstrap:</b> <code>cd bootstrap &amp;&amp; terraform init &amp;&amp; terraform apply</code>. If you did Path A in the same folder first, destroy the LocalStack copy before deleting the override file (chapter 15), so the local state file is empty and describes nothing. Note the <code>state_bucket</code> output, e.g. <code>taskboard-tfstate-123456789012</code>.</li>
+    <li><b>Backend file:</b> put that bucket name into <code>infra/backend-aws.hcl</code>.</li>
+    <li><b>Your IP:</b> run <code>curl -s https://checkip.amazonaws.com</code> and put the result plus <code>/32</code> into <code>allowed_cidr</code> in <code>terraform.tfvars</code>.</li>
+    <li><b>Init:</b> <code>cd ../infra &amp;&amp; terraform init -reconfigure -backend-config=backend-aws.hcl</code>. <code>-reconfigure</code> forgets the LocalStack backend without trying to copy its state.</li>
+    <li><b>Workspaces and apply:</b> <code>terraform workspace new dev</code>, then <code>terraform plan -out=dev.tfplan</code>, read it, <code>terraform apply dev.tfplan</code>. Make the legacy bucket and the import (chapter 11) with <code>aws</code> instead of <code>awsl</code> and your account ID in the name.</li>
+    <li><b>Prod:</b> <code>terraform workspace new prod</code> and <code>terraform plan</code>. Apply prod only if you will destroy it within the hour.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Call the real API</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Test</span>Wait about three to five minutes after apply (the server installs Docker, pulls PostgreSQL and builds the image), then call the API.</p>
+    <div class="code"><pre><code>IP=$(terraform output -json api_public_ips | jq -r '.[0]')
+curl -s http://$IP:8000/healthz
+curl -s -X POST http://$IP:8000/tasks -H 'content-type: application/json' -d '{"title":"built by terraform"}'
+curl -s http://$IP:8000/tasks
+curl -s http://$IP:8000/metrics/ | grep taskboard_tasks_created_total</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>terraform output -json NAME</dt><dd>the output as JSON</dd><dt>jq -r '.[0]'</dt><dd>take the first list item as plain text (install with <code>brew install jq</code> or <code>sudo apt-get install -y jq</code>)</dd><dt>/metrics/</dt><dd>Prometheus metrics; the counter goes up with each POST</dd></dl>
+    <div class="result"><b>You'll see</b> the same answers as the local Docker check in chapter 3: <code>{"status":"ok"}</code>, the created task with <code>"id":1</code>, the list, and <code>taskboard_tasks_created_total 1.0</code>.</div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Debug</span>Read the server's boot log without logging in: the user-data output is copied to the instance's console log.</p>
+    <div class="code"><pre><code>ID=$(aws ec2 describe-instances \
+  --filters Name=tag:Name,Values=taskboard-dev-api-0 Name=instance-state-name,Values=running \
+  --query 'Reservations[0].Instances[0].InstanceId' --output text)
+aws ec2 get-console-output --instance-id "$ID" --latest --output text | tail -40</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>describe-instances --filters Name=tag:Name,…</dt><dd>find the instance by the Name tag the module gave it</dd><dt>get-console-output --latest</dt><dd>the newest console text (works on Nitro instance types such as t3); look for <code>docker run</code> lines or the first error after <code>set -x</code></dd></dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 14 ============ -->
+<section class="chapter" id="ch14" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">14</div><div class="ch-label">When it breaks</div><h2>Troubleshooting</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The errors you are most likely to hit, what they mean and the fix</li><li>Turning on Terraform's debug log</li></ul></div>
+  <div class="watchrow"><a class="watch" href="debugging-testing-upgrades.html">Lesson · Debugging</a></div>
+
+  <div class="tbl"><table>
+    <tr><th>Message or symptom</th><th>What it means</th><th>Fix</th></tr>
+    <tr><td><code>connect: connection refused</code> to <code>localhost:4566</code></td><td>LocalStack isn't running</td><td><code>docker ps</code>; <code>docker start localstack</code>; read <code>docker logs localstack</code></td></tr>
+    <tr><td>LocalStack exits: <code>License activation failed</code></td><td>you started a newer LocalStack image that needs an auth token</td><td>use <code>localstack/localstack:4.14</code>, or pass <code>-e LOCALSTACK_AUTH_TOKEN=…</code></td></tr>
+    <tr><td><code>No valid credential sources found</code></td><td>Terraform found no AWS keys</td><td>Path A: export the <code>test</code> keys (chapter 2). Path B: <code>export AWS_PROFILE=…</code> and <code>aws sts get-caller-identity</code></td></tr>
+    <tr><td><code>Error acquiring the state lock</code></td><td>another run holds the lock, or a crashed run left it</td><td>wait, or <code>-lock-timeout=5m</code>; if the holder is surely dead, <code>terraform force-unlock ID</code></td></tr>
+    <tr><td><code>Backend initialization required</code> / <code>Backend configuration changed</code></td><td>the backend settings differ from what <code>init</code> saved</td><td><code>terraform init -reconfigure -backend-config=…</code> (start fresh) or <code>-migrate-state</code> (copy state over)</td></tr>
+    <tr><td><code>S3 bucket does not exist</code> during init</td><td>bootstrap not applied, or wrong name in the backend file</td><td>apply bootstrap; copy <code>state_bucket</code> output exactly</td></tr>
+    <tr><td><code>Invalid value for variable</code> … <code>allowed_cidr</code></td><td>your validation rule caught a bad value</td><td>use one address with <code>/32</code>, never <code>0.0.0.0/0</code></td></tr>
+    <tr><td><code>Your query returned no results</code> (aws_ami)</td><td>no image matched the filter in that region</td><td>check the region; or set <code>ami_id</code> in tfvars</td></tr>
+    <tr><td><code>MissingParameter: … size or snapshotId</code></td><td>LocalStack's EC2 needs an explicit disk size</td><td>keep <code>volume_size = var.root_volume_gb</code> (it is in the module for this reason)</td></tr>
+    <tr><td><code>BucketAlreadyExists</code></td><td>bucket names are global and someone owns that name</td><td>keep the account-ID suffix; add another suffix if needed</td></tr>
+    <tr><td><code>UnauthorizedOperation</code> / <code>AccessDenied</code></td><td>your AWS identity lacks a permission</td><td>use an identity allowed to manage EC2, VPC, S3, DynamoDB</td></tr>
+    <tr><td>EC2 error that the instance type is not eligible for the free plan</td><td>Free-plan accounts may only launch certain types</td><td>keep <code>t3.micro</code>; check the allowed list in the EC2 console</td></tr>
+    <tr><td><code>curl</code> to the API times out (Path B)</td><td>security group doesn't allow your current IP, or the server is still booting</td><td>re-check <code>checkip.amazonaws.com</code> (home IPs change), update tfvars, apply; wait 5 minutes</td></tr>
+    <tr><td><code>curl</code>: connection refused (Path B)</td><td>the server is up but the API container isn't</td><td>read the console output (chapter 13) for the failing line</td></tr>
+    <tr><td><code>BucketNotEmpty</code> on destroy</td><td>a bucket without <code>force_destroy</code> still has objects (the legacy bucket)</td><td>hand it back with a <code>removed</code> block (chapter 15), or empty it first</td></tr>
+    <tr><td><code>Cannot import non-existent remote object</code></td><td><code>import.tf</code> points at a bucket that doesn't exist (yet), or you are in the wrong workspace or account</td><td>create the bucket first (chapter 11), check <code>terraform workspace show</code> and the account ID in the name</td></tr>
+    <tr><td><code>Cannot import resources from mock providers</code> in tests</td><td>a test reached an import block</td><td>add <code>override_resource</code> for that resource (as in the test file)</td></tr>
+    <tr><td>a plan wants to replace the instance after a few weeks</td><td>a new AMI appeared</td><td><code>ignore_changes = [ami]</code> (already set); replace on purpose with <code>terraform apply -replace='module.ec2.<wbr>aws_instance.api[0]'</code></td></tr>
+    <tr><td><code>Inconsistent dependency lock file</code></td><td>provider requirements changed since the last init</td><td><code>terraform init -upgrade</code> (review the new versions)</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">Debug log</span>Make Terraform write every API call and decision to a file.</p>
+    <div class="code"><pre><code>TF_LOG=DEBUG TF_LOG_PATH=./tf-debug.log terraform plan
+grep -i error tf-debug.log | head</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>TF_LOG=DEBUG</dt><dd>log level: <code>TRACE</code> (most), <code>DEBUG</code>, <code>INFO</code>, <code>WARN</code>, <code>ERROR</code></dd><dt>TF_LOG_PATH</dt><dd>write the log to a file instead of the screen</dd></dl>
+    <p class="result"><b>Careful:</b> debug logs can contain secrets and request signatures. Delete the file when done and never paste it publicly.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 15 ============ -->
+<section class="chapter" id="ch15" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">15</div><div class="ch-label">Finish</div><h2>Clean up, "done when", and stretch goals</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Tear everything down in the right order, including the hand-made bucket</li><li>Prove nothing is left (and nothing is billing)</li><li>A checklist of what you can now do</li><li>Ideas to go further</li></ul></div>
+  <div class="watchrow"><a class="watch" href="state.html">Lesson · removed blocks &amp; state</a><a class="watch" href="https://developer.hashicorp.com/terraform/language/block/removed">Docs · removed block</a></div>
+
+  <p>Order matters: destroy the environments first (their state lives in the bucket), then the bootstrap stack (the bucket itself). Commands use <code>awsl</code>; on Path B use <code>aws</code> and your account ID.</p>
+  <ol class="steps">
+    <li><b>Prod:</b> in <code>infra/</code> run <code>terraform workspace select prod</code> then <code>terraform destroy</code> and type <code>yes</code>. Tested result: <code>Destroy complete! Resources: 20 destroyed.</code></li>
+    <li><b>Hand back the legacy bucket</b> in dev. It was made by hand and holds a file, so <code>destroy</code> would fail with <code>BucketNotEmpty</code> (tested). Replace the whole content of <code>import.tf</code> with the block below, then <code>terraform workspace select dev</code> and <code>terraform apply</code>. The plan says the bucket "will no longer be managed by Terraform, but will not be destroyed".
+      <div class="term">
+      <p class="does"><span class="tag">infra/import.tf (new content)</span>Stop managing the legacy bucket without deleting it.</p>
+      <div class="code"><pre><code># Hand the legacy bucket back: Terraform forgets it but does NOT delete it.
+removed {
+  from = aws_s3_bucket.legacy
+
+  lifecycle {
+    destroy = false
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+      <dl class="parts"><dt>removed { from = … }</dt><dd>the address to forget (all its instances); the resource block must be gone</dd><dt>lifecycle { destroy = false }</dt><dd>forget it in state but leave the real bucket alone (Terraform 1.7+)</dd></dl>
+      </div></li>
+    <li><b>Dev:</b> <code>terraform destroy</code>. Tested result: <code>Destroy complete! Resources: 19 destroyed.</code></li>
+    <li><b>Workspaces:</b> <code>terraform workspace select default</code>, then <code>terraform workspace delete dev</code> and <code>terraform workspace delete prod</code> (Terraform refuses to delete a workspace whose state still has resources).</li>
+    <li><b>The hand-made bucket</b>, by hand: <code>awsl s3 rb s3://taskboard-legacy-reports-000000000000 --force</code> (<code>rb</code> = remove bucket, <code>--force</code> deletes its objects first).</li>
+    <li><b>Bootstrap:</b> <code>cd ../bootstrap &amp;&amp; terraform destroy</code>. Tested result: <code>Destroy complete! Resources: 5 destroyed.</code> (<code>force_destroy</code> lets it delete the bucket with all old state versions.)</li>
+    <li><b>Path A:</b> <code>docker rm -f localstack</code>. Everything was in that container, so this removes all fake resources too.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">Prove it (Path B)</span>Look for anything left with the project tag, and anything that bills by the hour.</p>
+    <div class="code"><pre><code>aws ec2 describe-instances --filters Name=tag:Project,Values=taskboard \
+  Name=instance-state-name,Values=pending,running,stopping,stopped \
+  --query 'Reservations[].Instances[].InstanceId' --output text
+aws ec2 describe-vpcs --filters Name=tag:Project,Values=taskboard --query 'Vpcs[].VpcId' --output text
+aws ec2 describe-nat-gateways --filter Name=tag:Project,Values=taskboard Name=state,Values=available --query 'NatGateways[].NatGatewayId' --output text
+aws ec2 describe-addresses --query 'Addresses[].PublicIp' --output text
+aws s3 ls | grep taskboard
+aws dynamodb list-tables --query 'TableNames' --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>instance-state-name …</dt><dd>ignore instances already <code>terminated</code> (they stay visible for about an hour and cost nothing)</dd><dt>describe-nat-gateways / describe-addresses</dt><dd>the two hourly-billed things; both must print nothing</dd><dt>s3 ls | grep taskboard</dt><dd>no buckets left</dd></dl>
+    <p class="result"><b>Done when:</b> every command prints nothing (or, for the table list, no <code>taskboard-tf-locks</code>). Check <b>Billing and Cost Management → Bills</b> the next day too.</p>
+  </div>
+
+  <h3><span class="dot"></span>Done when</h3>
+  <ul>
+    <li>☐ <code>terraform fmt -check -recursive</code> and <code>terraform validate</code> pass with no changes.</li>
+    <li>☐ Bootstrap created a versioned, encrypted, private state bucket and a <code>LockID</code> table.</li>
+    <li>☐ <code>terraform init -backend-config=…</code> stored state in S3; you found <code>env:/dev/…</code> and <code>env:/prod/…</code> in the bucket.</li>
+    <li>☐ The dev plan showed 19 resources with both <code>public[0]</code> (count) and <code>private["us-east-1a"]</code> (for_each) addresses; a second plan said "No changes".</li>
+    <li>☐ A second terminal got <code>Error acquiring the state lock</code> while the first held it.</li>
+    <li>☐ Prod (10.20.0.0/16, two servers) was built from the same code without touching dev.</li>
+    <li>☐ The legacy bucket showed "1 to import" and ended up in <code>terraform state list</code>.</li>
+    <li>☐ <code>terraform test</code> passed 4 of 4, and failed with a clear message when you broke versioning.</li>
+    <li>☐ Path B: <code>curl http://IP:8000/healthz</code> answered <code>{"status":"ok"}</code>.</li>
+    <li>☐ Everything is destroyed and the "prove it" commands print nothing.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Stretch goals</h3>
+  <ul>
+    <li><b>Switch to S3 native locking:</b> add <code>use_lockfile = true</code>, <code>init -reconfigure</code>, watch the <code>.tflock</code> object appear during an apply, then delete the DynamoDB table from bootstrap.</li>
+    <li><b>Security-group rules as resources:</b> replace the dynamic block with <code>aws_vpc_security_group_ingress_rule</code> and <code>for_each</code>.</li>
+    <li><b>Private API:</b> enable the NAT gateway briefly (cost!), move the instance to a private subnet and put an Application Load Balancer in the public subnets (see <a href="terraform-on-aws.html">Terraform on AWS</a> and <a href="../aws/autoscaling-alb.html">Auto Scaling &amp; the ALB</a>).</li>
+    <li><b>Session Manager instead of SSH:</b> add an IAM role with <code>AmazonSSMManagedInstanceCore</code> and an instance profile, then <code>aws ssm start-session --target i-…</code>.</li>
+    <li><b>Secrets done properly:</b> store <code>db_password</code> in Vault or AWS Secrets Manager and read it with a data source (the <a href="../vault/index.html">Vault</a> topic).</li>
+    <li><b>CI:</b> a GitHub Actions job that runs <code>fmt -check</code>, <code>validate</code>, <code>test</code> on pull requests and posts the plan as a comment.</li>
+    <li><b>Publish the module:</b> push <code>modules/vpc</code> to its own Git repository, tag <code>v1.0.0</code>, and call it with <code>source = "git::https://…//?ref=v1.0.0"</code>.</li>
+  </ul>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>This lab has no video of its own. It is built from the earlier lessons of this topic and from official documentation. Each block below lists what was taken from where, and the chapter of this page that uses it.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>9 lessons · HashiCorp, AWS, LocalStack and Docker docs</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c7)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Terraform lessons in this topic</b><small>DevOps &amp; Cloud Notes · Topic 6 · lessons 6.1 to 6.10</small></span></summary>
+    <div class="vbody">
+      <p>The lab is the practical exam for the topic: every idea from the lessons is used at least once, in one project.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Split files by purpose; pin versions; keep secrets out of code.</li><li>Use modules for anything you build twice; wire them with outputs.</li><li>State is precious: remote, versioned, encrypted, locked.</li><li>Prefer for_each over count when items have names.</li><li>Plan, read, apply the saved plan; test logic with mocks.</li></ul>
+      <div class="tbl"><table><tr><th>Lesson</th><th>Used for</th><th>Where on this page</th></tr>
+        <tr><td><a href="what-is-terraform.html">6.1 What Terraform is</a></td><td>install, providers, init/plan/apply/destroy, lock file</td><td><a href="#ch2">ch 2</a>, <a href="#ch4">ch 4</a>, <a href="#ch9">ch 9</a></td></tr>
+        <tr><td><a href="variables-tfvars.html">6.2 Variables &amp; tfvars</a></td><td>typed variables, validation, sensitive, terraform.tfvars, precedence</td><td><a href="#ch5">ch 5</a></td></tr>
+        <tr><td><a href="locals-outputs-functions.html">6.3 Locals, outputs &amp; functions</a></td><td>locals, lookup, merge, slice, cidrsubnet, fileset, filemd5, templatefile, outputs</td><td><a href="#ch6">ch 6</a>–<a href="#ch8">8</a></td></tr>
+        <tr><td><a href="loops-dynamic-blocks.html">6.4 count, for_each &amp; dynamic</a></td><td>count subnets, for_each subnets/objects/imports, dynamic ingress and route</td><td><a href="#ch6">ch 6</a>–<a href="#ch8">8</a>, <a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="state.html">6.5 State</a></td><td>S3 backend, DynamoDB lock, force-unlock, import, removed</td><td><a href="#ch4">ch 4</a>, <a href="#ch10">ch 10</a>, <a href="#ch11">ch 11</a>, <a href="#ch15">ch 15</a></td></tr>
+        <tr><td><a href="provisioners-userdata-templates.html">6.6 user_data &amp; templates</a></td><td>the boot script as a .tftpl with a for directive</td><td><a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="modules.html">6.7 Modules</a></td><td>vpc and ec2 modules, inputs, outputs, version constraints</td><td><a href="#ch6">ch 6</a>–<a href="#ch8">8</a></td></tr>
+        <tr><td><a href="data-workspaces-meta.html">6.8 Data sources, workspaces &amp; meta-arguments</a></td><td>aws_ami, availability zones, caller identity, lifecycle, depends_on, workspaces</td><td><a href="#ch7">ch 7</a>, <a href="#ch10">ch 10</a></td></tr>
+        <tr><td><a href="debugging-testing-upgrades.html">6.9 Debugging, validation, testing</a></td><td>fmt, validate, TF_LOG, terraform test with mocks</td><td><a href="#ch9">ch 9</a>, <a href="#ch12">ch 12</a>, <a href="#ch14">ch 14</a></td></tr>
+        <tr><td><a href="terraform-on-aws.html">6.10 Terraform on AWS</a></td><td>EC2, S3 hardening, credentials</td><td><a href="#ch8">ch 8</a>, <a href="#ch13">ch 13</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c4)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>HashiCorp Terraform documentation</b><small>developer.hashicorp.com · Terraform 1.17 · official docs</small></span></summary>
+    <div class="vbody">
+      <p>The language and CLI reference behind every block and command used. Behaviour stated on this page (merging of override files, workspace key prefixes, lock behaviour, import, mocks) follows these pages and was checked by running it.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Backend blocks can't use variables: use partial configuration.</li><li>S3 native locking (<code>use_lockfile</code>) exists since 1.10; <code>dynamodb_table</code> is deprecated.</li><li>Import blocks are planned and reviewable; <code>for_each</code> on import needs 1.7+.</li><li>Mock providers make tests free and fast, but can't import.</li></ul>
+      <div class="tbl"><table><tr><th>Page</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/install">Install</a></td><td>Homebrew tap and apt repository</td><td><a href="#ch2">ch 2</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/language/backend/s3">Backend: s3</a></td><td>bucket, key, encrypt, dynamodb_table, use_lockfile, endpoints, workspace_key_prefix</td><td><a href="#ch5">ch 5</a>, <a href="#ch10">ch 10</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/language/backend">Backend configuration</a></td><td>partial configuration with -backend-config</td><td><a href="#ch5">ch 5</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/language/files/override">Override files</a></td><td>how *_override.tf merges into blocks</td><td><a href="#ch4">ch 4</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/count">count</a> / <a href="https://developer.hashicorp.com/terraform/language/meta-arguments/for_each">for_each</a></td><td>repeating resources; addresses</td><td><a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/language/expressions/dynamic-blocks">Dynamic blocks</a></td><td>generating nested blocks</td><td><a href="#ch6">ch 6</a>, <a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/language/functions/templatefile">templatefile</a>, <a href="https://developer.hashicorp.com/terraform/language/functions/cidrsubnet">cidrsubnet</a>, <a href="https://developer.hashicorp.com/terraform/language/functions/fileset">fileset</a></td><td>functions</td><td><a href="#ch6">ch 6</a>–<a href="#ch8">8</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle">lifecycle</a></td><td>ignore_changes</td><td><a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/language/state/workspaces">Workspaces</a></td><td>terraform.workspace, when not to use them</td><td><a href="#ch10">ch 10</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/cli/commands/force-unlock">force-unlock</a></td><td>removing a stale lock</td><td><a href="#ch10">ch 10</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/language/import">Import</a>, <a href="https://developer.hashicorp.com/terraform/language/import/generating-configuration">generating configuration</a></td><td>import blocks, -generate-config-out</td><td><a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/language/block/removed">removed block</a></td><td>stop managing without destroying</td><td><a href="#ch15">ch 15</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/language/tests">Tests</a>, <a href="https://developer.hashicorp.com/terraform/language/tests/mocking">mocks</a></td><td>run blocks, assert, expect_failures, mock_provider, override_data/resource</td><td><a href="#ch12">ch 12</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/internals/debugging">Debugging</a></td><td>TF_LOG, TF_LOG_PATH</td><td><a href="#ch14">ch 14</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c8)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>AWS documentation and pricing</b><small>docs.aws.amazon.com · aws.amazon.com · official docs</small></span></summary>
+    <div class="vbody">
+      <p>Used for the free-tier rules, prices, the budget click-path, user data and console output, IMDSv2 and S3 versioning.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Free plan: credits for 6 months; t3.micro is eligible.</li><li>Public IPv4 and NAT gateways bill by the hour.</li><li>User-data output reaches the console log; read it with get-console-output.</li></ul>
+      <div class="tbl"><table><tr><th>Page</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-free-tier-usage.html">EC2 Free Tier usage</a></td><td>eligible types, credits, 6-month duration</td><td><a href="#ch13">ch 13</a></td></tr>
+        <tr><td><a href="https://aws.amazon.com/blogs/aws/new-aws-public-ipv4-address-charge-public-ip-insights/">Public IPv4 charge</a></td><td>0.005 USD per hour per address</td><td><a href="#ch13">ch 13</a></td></tr>
+        <tr><td><a href="https://aws.amazon.com/vpc/pricing/">VPC pricing</a></td><td>NAT gateway hourly and per-GB charges</td><td><a href="#ch6">ch 6</a>, <a href="#ch13">ch 13</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/cost-management/latest/userguide/budget-templates.html">Budget templates</a></td><td>zero-spend budget</td><td><a href="#ch13">ch 13</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/user-data.html">User data</a>, <a href="https://docs.aws.amazon.com/cli/latest/reference/ec2/get-console-output.html">get-console-output</a></td><td>first-boot scripts, logs</td><td><a href="#ch7">ch 7</a>, <a href="#ch13">ch 13</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html">Instance metadata (IMDSv2)</a></td><td>http_tokens = required</td><td><a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html">S3 Versioning</a></td><td>why state buckets keep versions</td><td><a href="#ch4">ch 4</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html">Install the AWS CLI</a></td><td>v2 installers</td><td><a href="#ch2">ch 2</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">4</span><span class="vtitle"><b>LocalStack and Docker</b><small>docs.localstack.cloud · hub.docker.com · docs.docker.com</small></span></summary>
+    <div class="vbody">
+      <p>How to point Terraform at LocalStack (endpoints, path-style S3, fake credentials), the <code>tflocal</code> wrapper, and the image tag used. The note that newer images need an auth token was checked by starting one.</p>
+      <div class="tbl"><table><tr><th>Page</th><th>What it covers</th><th>Where on this page</th></tr>
+        <tr><td><a href="https://docs.localstack.cloud/aws/integrations/infrastructure-as-code/terraform/">Terraform with LocalStack</a></td><td>provider endpoints, s3_use_path_style, tflocal</td><td><a href="#ch2">ch 2</a>, <a href="#ch4">ch 4</a></td></tr>
+        <tr><td><a href="https://hub.docker.com/r/localstack/localstack">localstack/localstack image</a></td><td>tags; 4.14 is the last 4.x</td><td><a href="#ch2">ch 2</a></td></tr>
+        <tr><td><a href="https://github.com/localstack/terraform-local">terraform-local</a></td><td>the tflocal wrapper</td><td><a href="#ch4">ch 4</a></td></tr>
+        <tr><td><a href="https://docs.docker.com/engine/install/">Install Docker Engine</a></td><td>Linux install</td><td><a href="#ch2">ch 2</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>AMI</dt><dd>Amazon Machine Image: the disk image an EC2 instance starts from.</dd>
+    <dt>Apply</dt><dd>Terraform carrying out a plan: creating, changing and deleting real resources.</dd>
+    <dt>Availability Zone (AZ)</dt><dd>One isolated group of data centres inside a region.</dd>
+    <dt>Backend</dt><dd>Where Terraform keeps state (local file, S3, HCP Terraform…).</dd>
+    <dt>Bootstrap stack</dt><dd>A small project, with local state, that creates the remote state bucket and lock table.</dd>
+    <dt>CIDR</dt><dd>An address range written as <code>10.10.0.0/16</code>; the number after <code>/</code> says how many leading bits are fixed.</dd>
+    <dt>Child module</dt><dd>A module called by another module (here <code>modules/vpc</code> and <code>modules/ec2</code>).</dd>
+    <dt>count</dt><dd>Meta-argument that makes N numbered copies of a resource.</dd>
+    <dt>Data source</dt><dd>A read-only lookup of something that already exists (<code>data "aws_ami"</code>).</dd>
+    <dt>default_tags</dt><dd>Provider setting that adds tags to every taggable resource.</dd>
+    <dt>DynamoDB lock table</dt><dd>A table with a <code>LockID</code> string key that the S3 backend uses as a lock.</dd>
+    <dt>Dynamic block</dt><dd>Generates repeated nested blocks (ingress rules, routes) from a collection.</dd>
+    <dt>EC2 instance</dt><dd>A virtual server in AWS.</dd>
+    <dt>expect_failures</dt><dd>In a test run: pass only if the listed check (e.g. a variable validation) fails.</dd>
+    <dt>for_each</dt><dd>Meta-argument that makes one copy per map key or set item, addressed by key.</dd>
+    <dt>force-unlock</dt><dd>Command that removes a stale state lock.</dd>
+    <dt>IMDSv2</dt><dd>The session-token version of the EC2 instance metadata service.</dd>
+    <dt>Import</dt><dd>Recording an existing real object in state under a resource address.</dd>
+    <dt>Infrastructure as code (IaC)</dt><dd>Describing infrastructure in text files that a tool applies.</dd>
+    <dt>Internet gateway (IGW)</dt><dd>The VPC component that connects public subnets to the internet.</dd>
+    <dt>LocalStack</dt><dd>A Docker container that emulates AWS APIs on your machine.</dd>
+    <dt>Lock file (.terraform.lock.hcl)</dt><dd>Records exact provider versions and checksums; commit it.</dd>
+    <dt>Mock provider</dt><dd>A fake provider used in <code>terraform test</code> that invents values instead of calling the cloud.</dd>
+    <dt>Module</dt><dd>A folder of Terraform files used as a reusable unit with inputs and outputs.</dd>
+    <dt>NAT gateway</dt><dd>Lets private subnets make outbound internet connections; billed hourly.</dd>
+    <dt>Override file</dt><dd>A file ending in <code>_override.tf</code> whose blocks are merged into same-named blocks.</dd>
+    <dt>Partial backend configuration</dt><dd>A backend block with some settings left out, supplied at <code>init</code> via <code>-backend-config</code>.</dd>
+    <dt>Plan</dt><dd>The list of changes Terraform would make; saved with <code>-out</code>.</dd>
+    <dt>Provider</dt><dd>The plugin that talks to one platform's API (here <code>hashicorp/aws</code>).</dd>
+    <dt>removed block</dt><dd>Tells Terraform to stop managing a resource, optionally without destroying it.</dd>
+    <dt>Root module</dt><dd>The folder where you run <code>terraform</code>.</dd>
+    <dt>Route table</dt><dd>Rules that decide where traffic from a subnet goes.</dd>
+    <dt>Security group</dt><dd>A stateful firewall attached to instances, listing allowed traffic.</dd>
+    <dt>Sensitive</dt><dd>A value Terraform hides in output (but still stores in state).</dd>
+    <dt>Splat (<code>[*]</code>)</dt><dd>Gets one attribute from every element of a list.</dd>
+    <dt>State</dt><dd>Terraform's record of which real objects belong to which addresses.</dd>
+    <dt>Subnet (public / private)</dt><dd>A slice of a VPC in one AZ; public if its route table points 0.0.0.0/0 at an IGW.</dd>
+    <dt>tfvars</dt><dd>A file of variable values; <code>terraform.tfvars</code> loads automatically.</dd>
+    <dt>use_lockfile</dt><dd>S3 backend option (1.10+) that locks with an S3 object instead of DynamoDB.</dd>
+    <dt>User data</dt><dd>A script an EC2 instance runs once at first boot.</dd>
+    <dt>VPC</dt><dd>Virtual Private Cloud: your own private network in AWS.</dd>
+    <dt>Workspace</dt><dd>A named, separate state for the same configuration (<code>dev</code>, <code>prod</code>).</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Why does this lab need a separate bootstrap project?</summary><div><p>The S3 backend needs the bucket and lock table to exist before <code>terraform init</code>. A project can't store its state in a bucket it hasn't created yet, so a tiny project with local state creates them first; every other project then uses them.</p></div></details>
+  <details class="q"><summary>What command would you run to point the infra project at LocalStack's state bucket, and why can't the bucket name be a variable?</summary><div><p><code>terraform init -backend-config=backend-localstack.hcl</code>. The backend is configured before variables are evaluated, so backend blocks accept only literal values; partial configuration files fill in the rest.</p></div></details>
+  <details class="q"><summary>A teammate gets "Error acquiring the state lock". What do you check, and what command clears a stale lock?</summary><div><p>Read <code>Who</code>, <code>Operation</code> and <code>Created</code> in the error and check whether that run (a person, a CI job) is still alive. Only if it is surely dead: <code>terraform force-unlock &lt;ID&gt;</code>. Otherwise wait or use <code>-lock-timeout</code>.</p></div></details>
+  <details class="q"><summary>You remove "us-east-1a" from the AZ list. What happens to the public subnets (count) and the private subnets (for_each)?</summary><div><p>Public: the remaining items shift index, so <code>public[0]</code> now means a different AZ and Terraform plans to destroy and recreate subnets (and anything in them). Private: only <code>private["us-east-1a"]</code> is destroyed; the others keep their keys and are untouched.</p></div></details>
+  <details class="q"><summary>Where does the S3 backend store the state of the prod workspace in this lab?</summary><div><p>At <code>env:/prod/taskboard/infra.tfstate</code> in the state bucket (<code>workspace_key_prefix</code> defaults to <code>env:</code>). The default workspace uses the plain key <code>taskboard/infra.tfstate</code>.</p></div></details>
+  <details class="q"><summary>Why does the ec2 module use <code>ignore_changes = [ami]</code>, and how do you deliberately move to a newer image?</summary><div><p>The <code>aws_ami</code> lookup returns a newer image every few weeks, and changing <code>ami</code> forces replacement, so every plan would want to rebuild the server. With ignore_changes it stays; to upgrade on purpose run <code>terraform apply -replace='module.ec2.<wbr>aws_instance.api[0]'</code>.</p></div></details>
+  <details class="q"><summary>Why is each app file base64-encoded inside the user-data template?</summary><div><p>The files contain quotes, <code>$</code> and other characters that the shell would interpret. Base64 uses only safe characters, so <code>echo '…' | base64 -d &gt; file</code> recreates the file exactly.</p></div></details>
+  <details class="q"><summary>The import plan said "1 to import, 1 to change". What was the change, and why should that worry you in general?</summary><div><p>Adding the provider's <code>default_tags</code> to the bucket. Import records reality, then the normal diff applies your code; if the resource block lacks settings the real object has, the "change" would remove them. Always read import plans line by line.</p></div></details>
+  <details class="q"><summary>How do you stop Terraform managing a resource without deleting it?</summary><div><p>Replace its resource block with <code>removed { from = ADDRESS  lifecycle { destroy = false } }</code> and apply (Terraform 1.7+). The older way is <code>terraform state rm ADDRESS</code>, which skips the reviewable plan.</p></div></details>
+  <details class="q"><summary>What is a mock provider and what can't it test?</summary><div><p>A fake provider in <code>terraform test</code> that returns invented values, so tests run without credentials or cost. It checks your logic (names, counts, CIDRs, validations) but can't catch real API refusals: wrong instance types, quotas, permissions, or service behaviour.</p></div></details>
+  <details class="q"><summary>Which three commands would you put in a pull-request check for this repo, and how does it avoid needing AWS credentials?</summary><div><p><code>terraform fmt -check -recursive</code>, <code>terraform validate</code>, <code>terraform test</code>, after <code>terraform init -backend=false</code>. Skipping the backend avoids the state bucket, and the tests use a mock provider.</p></div></details>
+  <details class="q"><summary>Name three things in this lab that could cost money on real AWS and how the code limits them.</summary><div><p>The NAT gateway (off by default via <code>enable_nat_gateway = false</code>); servers and their public IPv4 addresses (t3.micro, one in dev, and you destroy the same day); prod doubling hours (plan only, or destroy quickly). <code>force_destroy</code> on lab buckets makes the clean-up complete.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://developer.hashicorp.com/terraform/language/backend/s3">Backend type: s3</a><small>HashiCorp · official docs · remote state, locking, use_lockfile</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/backend">Backend block configuration</a><small>HashiCorp · official docs · partial configuration</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/files/override">Override files</a><small>HashiCorp · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/state/workspaces">Workspaces</a><small>HashiCorp · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/import">Import</a><small>HashiCorp · official docs · import blocks</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/import/generating-configuration">Generating configuration</a><small>HashiCorp · official docs · -generate-config-out</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/block/removed">removed block reference</a><small>HashiCorp · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/tests">Tests</a><small>HashiCorp · official docs · run blocks and assertions</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/tests/mocking">Tests: mocks</a><small>HashiCorp · official docs · mock_provider, override_data, override_resource</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/cli/commands/test">terraform test command</a><small>HashiCorp · CLI docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/cli/commands/force-unlock">terraform force-unlock</a><small>HashiCorp · CLI docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/expressions/dynamic-blocks">Dynamic blocks</a><small>HashiCorp · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/for_each">for_each</a><small>HashiCorp · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/count">count</a><small>HashiCorp · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle">lifecycle</a><small>HashiCorp · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/functions/templatefile">templatefile function</a><small>HashiCorp · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/functions/cidrsubnet">cidrsubnet function</a><small>HashiCorp · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/functions/fileset">fileset function</a><small>HashiCorp · official docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/values/variables">Input variables</a><small>HashiCorp · official docs · validation, sensitive</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/internals/debugging">Debugging Terraform</a><small>HashiCorp · official docs · TF_LOG</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/install">Install Terraform</a><small>HashiCorp · official docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs">AWS provider documentation</a><small>Terraform Registry · v6.75.0 used</small></li>
+    <li><a href="https://docs.localstack.cloud/aws/integrations/infrastructure-as-code/terraform/">Terraform with LocalStack</a><small>LocalStack · official docs</small></li>
+    <li><a href="https://github.com/localstack/terraform-local">terraform-local (tflocal)</a><small>LocalStack · GitHub</small></li>
+    <li><a href="https://hub.docker.com/r/localstack/localstack">localstack/localstack</a><small>Docker Hub · image tags</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-free-tier-usage.html">Track your Free Tier usage for Amazon EC2</a><small>AWS · official docs</small></li>
+    <li><a href="https://aws.amazon.com/free/">AWS Free Tier</a><small>AWS · overview</small></li>
+    <li><a href="https://aws.amazon.com/blogs/aws/new-aws-public-ipv4-address-charge-public-ip-insights/">New – AWS Public IPv4 Address Charge</a><small>AWS News Blog · pricing</small></li>
+    <li><a href="https://aws.amazon.com/vpc/pricing/">Amazon VPC pricing</a><small>AWS · NAT gateway pricing</small></li>
+    <li><a href="https://docs.aws.amazon.com/cost-management/latest/userguide/budget-templates.html">Using a budget template</a><small>AWS · official docs · zero-spend budget</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/user-data.html">Run commands when you launch an EC2 instance with user data</a><small>AWS · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/ec2/get-console-output.html">aws ec2 get-console-output</a><small>AWS CLI reference</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html">Configure the instance metadata service</a><small>AWS · official docs · IMDSv2</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html">Retaining multiple versions of objects with S3 Versioning</a><small>AWS · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/linux/al2023/ug/what-is-amazon-linux.html">What is Amazon Linux 2023?</a><small>AWS · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html">Install or update the AWS CLI</a><small>AWS · official docs</small></li>
+    <li><a href="https://docs.docker.com/engine/install/">Install Docker Engine</a><small>Docker · official docs</small></li>
+    <li><a href="https://labex.io/playgrounds">LabEx playgrounds</a><small>LabEx · free browser terminals</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="terraform-on-gcp.html"><small>← Previous</small><b>Terraform on Google Cloud</b></a>
+  <a class="next" href="../vault/index.html"><small>Next →</small><b>Topic 7 · HashiCorp Vault</b></a>
+</nav>
+</main>
+</div>
+
+<footer>A hands-on lab built from the Terraform lessons of this topic and the official documentation listed under References, written for complete beginners. Every file on this page passed terraform fmt and validate, and the outputs marked "tested" were captured on LocalStack 4.14 with Terraform 1.17.3 and AWS provider 6.75.0. The real-AWS steps follow the same code but their outputs were not captured for this page. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

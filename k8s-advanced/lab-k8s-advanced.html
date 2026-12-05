@@ -1,0 +1,1455 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lab: autoscale, secure and canary-release · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="A hands-on lab on a local kind cluster: install metrics-server, autoscale the TaskBoard API with an HPA under load, give a teammate read-only RBAC access, firewall Postgres with a Calico-enforced NetworkPolicy, and ship a canary release, with every file and command explained.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c5)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 3 · Kubernetes Advanced &amp; Operations</a><span>/</span>Lab: autoscale, secure and canary-release</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 3 · Lesson 13</div>
+  <h1>Scale it, lock it, <em>canary</em> it</h1>
+  <p class="lede">In this lab you take the TaskBoard app (a small to-do list: an API, a web page and a database) and make it behave like a production service on a cluster that runs on your own laptop. It will add copies of itself when it gets busy. A teammate will be able to look but not touch. Only the API will be allowed to talk to the database. And you will release a new version to a small slice of traffic first, the way careful teams do. Every file is complete and every command is explained.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">11 chapters</span><span class="chip">~2.5 h hands-on</span><span class="chip">no experience needed</span><span class="chip">4 diagrams</span><span class="chip">free · runs locally</span></div>
+  <div class="sources">
+    <a class="source" href="autoscaling.html"><span><b>Autoscaling: HPA, VPA &amp; Cluster Autoscaler</b><small>Lesson 3.2 · the theory behind chapters 4–5 (metrics-server, the HPA formula, behaviour)</small></span></a>
+    <a class="source" href="security-rbac.html"><span><b>Security &amp; RBAC</b><small>Lesson 3.5 · the theory behind chapter 6 (service accounts, Roles, RoleBindings)</small></span></a>
+    <a class="source" href="networking-cni-policies.html"><span><b>Cluster networking, CNI &amp; network policies</b><small>Lesson 3.4 · the theory behind chapters 2 and 7 (CNI plugins, Calico, NetworkPolicy)</small></span></a>
+    <a class="source" href="deployment-strategies.html"><span><b>Deployment strategies</b><small>Lesson 3.3 · the theory behind chapters 8–9 (canary, weights, promotion and rollback)</small></span></a>
+    <a class="source" href="../kubernetes/lab-kubernetes.html"><span><b>Lab: deploy a 3-tier app on Kubernetes</b><small>Lesson 2.12 · where the TaskBoard manifests come from (a full copy is in chapter 3, so this lab stands alone)</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Goal, tools and folder layout</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>A kind cluster with Calico</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Start from here: TaskBoard</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>metrics-server</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>HPA under load</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>RBAC: a read-only teammate</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>NetworkPolicy: api → postgres only</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Canary: two Deployments, one Service</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Canary by weight with ingress-nginx</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Troubleshooting</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Done when, clean-up, stretch goals</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">Before you start</div><h2>Goal, tools and folder layout</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What you will have built by the end, in one picture</li><li>The four tools you need, and the exact install commands for macOS and Linux</li><li>A free browser playground if you can't install anything</li><li>The folder you will work in, file by file</li></ul></div>
+  <div class="watchrow"><a class="watch" href="index.html">Topic 3 · all lessons</a><a class="watch" href="https://kind.sigs.k8s.io/docs/user/quick-start/">Read · kind quick start</a></div>
+
+  <p>A <b>lab</b> is a page you do, not just read. You type the commands, you see the output, and when something breaks you fix it with the troubleshooting table in chapter 10. Plan about two and a half hours. You can stop after any chapter: the cluster keeps running until you delete it.</p>
+
+  <h3><span class="dot"></span>The goal</h3>
+  <p>You will run TaskBoard on a three-machine Kubernetes cluster on your laptop and add four production habits to it:</p>
+  <ol class="steps">
+    <li><b>Autoscaling.</b> A <b>HorizontalPodAutoscaler</b> (HPA) watches how hard the API works and adds or removes copies (pods) by itself. You will push load at it and watch it grow from 1 pod to several, then shrink back.</li>
+    <li><b>Least-privilege access.</b> You will create a "teammate" identity that can look at everything in the app's namespace but cannot change anything or read passwords. This uses <b>RBAC</b> (role-based access control).</li>
+    <li><b>A firewall between pods.</b> A <b>NetworkPolicy</b> will say "only the API may connect to Postgres". Every other pod gets silently dropped.</li>
+    <li><b>A canary release.</b> You will run the new API version next to the old one and send it about 1 request in 5, check it, then promote it or throw it away.</li>
+  </ol>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 390" role="img" aria-label="Overview: a teammate service account is bound to a read-only Role on the taskboard namespace; inside the namespace, web sends traffic to the taskboard-api Service, which spreads it across three stable API pods and one canary pod; a NetworkPolicy lets only API pods reach postgres on port 5432; metrics-server feeds the HPA, which scales the API pods; Calico enforces the policy">
+      <defs><marker id="ka-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="28" width="150" height="44" rx="8" class="d-soft"/><text x="95" y="46" text-anchor="middle" class="d-tb">teammate</text><text x="95" y="65" text-anchor="middle" class="d-ts">ServiceAccount</text>
+      <line x1="172" y1="50" x2="212" y2="50" class="d-line" marker-end="url(#ka-ar1)"/>
+      <rect x="215" y="28" width="150" height="44" rx="8" class="d-box"/><text x="290" y="46" text-anchor="middle" class="d-tb">RoleBinding</text><text x="290" y="65" text-anchor="middle" class="d-ts">teammate-readonly</text>
+      <line x1="367" y1="50" x2="407" y2="50" class="d-line" marker-end="url(#ka-ar1)"/>
+      <rect x="410" y="28" width="200" height="44" rx="8" class="d-box"/><text x="510" y="46" text-anchor="middle" class="d-tb">Role</text><text x="510" y="65" text-anchor="middle" class="d-ts">taskboard-readonly</text>
+      <line x1="510" y1="74" x2="510" y2="98" class="d-line d-dash" marker-end="url(#ka-ar1)"/><text x="520" y="92" class="d-tm">get / list / watch only</text>
+      <rect x="20" y="100" width="660" height="222" rx="12" class="d-box"/>
+      <text x="34" y="122" class="d-th">NAMESPACE taskboard</text>
+      <rect x="40" y="186" width="100" height="50" rx="8" class="d-box"/><text x="90" y="207" text-anchor="middle" class="d-tb">web</text><text x="90" y="225" text-anchor="middle" class="d-ts">nginx :8080</text>
+      <line x1="142" y1="211" x2="168" y2="211" class="d-line" marker-end="url(#ka-ar1)"/>
+      <rect x="170" y="186" width="120" height="50" rx="8" class="d-soft"/><text x="230" y="207" text-anchor="middle" class="d-tb">Service</text><text x="230" y="225" text-anchor="middle" class="d-ts">taskboard-api</text>
+      <rect x="330" y="134" width="140" height="32" rx="6" class="d-box"/><text x="400" y="155" text-anchor="middle" class="d-t">api v1 · stable</text>
+      <rect x="330" y="174" width="140" height="32" rx="6" class="d-box"/><text x="400" y="195" text-anchor="middle" class="d-t">api v1 · stable</text>
+      <rect x="330" y="214" width="140" height="32" rx="6" class="d-box"/><text x="400" y="235" text-anchor="middle" class="d-t">api v1 · stable</text>
+      <rect x="330" y="262" width="140" height="32" rx="6" class="d-soft"/><text x="400" y="283" text-anchor="middle" class="d-tb">api v2 · canary</text>
+      <line x1="292" y1="205" x2="327" y2="152" class="d-line" marker-end="url(#ka-ar1)"/>
+      <line x1="292" y1="210" x2="327" y2="190" class="d-line" marker-end="url(#ka-ar1)"/>
+      <line x1="292" y1="215" x2="327" y2="229" class="d-line" marker-end="url(#ka-ar1)"/>
+      <line x1="292" y1="222" x2="327" y2="276" class="d-hue" marker-end="url(#ka-ar1)"/>
+      <line x1="510" y1="136" x2="510" y2="296" class="d-good d-dash"/>
+      <text x="470" y="314" class="d-th">NetworkPolicy</text>
+      <line x1="472" y1="190" x2="545" y2="210" class="d-good" marker-end="url(#ka-ar1)"/>
+      <rect x="548" y="186" width="116" height="50" rx="8" class="d-box"/><text x="606" y="207" text-anchor="middle" class="d-tb">postgres</text><text x="606" y="225" text-anchor="middle" class="d-ts">:5432</text>
+      <rect x="40" y="340" width="160" height="36" rx="8" class="d-box"/><text x="120" y="363" text-anchor="middle" class="d-t">metrics-server</text>
+      <line x1="202" y1="358" x2="238" y2="358" class="d-line" marker-end="url(#ka-ar1)"/>
+      <rect x="240" y="340" width="150" height="36" rx="8" class="d-soft"/><text x="315" y="363" text-anchor="middle" class="d-tb">HPA (1–6 pods)</text>
+      <line x1="392" y1="350" x2="398" y2="300" class="d-hue d-dash" marker-end="url(#ka-ar1)"/>
+      <rect x="430" y="340" width="250" height="36" rx="8" class="d-box"/><text x="555" y="363" text-anchor="middle" class="d-t">Calico CNI enforces the policy</text>
+    </svg>
+    <figcaption>What you will build. Top: the teammate's identity is linked to a read-only Role by a RoleBinding. Middle: requests go web → Service → API pods (three stable, one canary). Only API pods may cross the NetworkPolicy line to Postgres. Bottom: metrics-server measures CPU, the HPA changes the number of API pods, and the Calico network plugin is what actually blocks forbidden traffic.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Prerequisites</h3>
+  <ul>
+    <li>A computer with <b>8 GB of RAM or more</b> (the cluster uses about 4 GB) and about 10 GB of free disk.</li>
+    <li>You have done, or at least read, <a href="../kubernetes/lab-kubernetes.html">the Kubernetes lab</a>: you know what a pod, Deployment, Service and namespace are. If not, read <a href="../kubernetes/what-is-kubernetes.html">What Kubernetes is</a> first.</li>
+    <li>A terminal. On macOS: the Terminal app. On Linux: any terminal. New to this? <a href="../containers/start-here.html">Start here</a> explains it.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Install the tools</h3>
+  <p>You need four programs. <b>Docker</b> runs containers. <b>kind</b> ("Kubernetes in Docker") builds a whole Kubernetes cluster out of Docker containers, one container per "machine" (<b>node</b>). <b>kubectl</b> is the command-line remote control for any Kubernetes cluster. <b>curl</b> fetches web pages from the terminal (it is already installed on macOS and most Linux systems).</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run · macOS</span>Install Docker Desktop, kind and kubectl with Homebrew (the macOS package manager from <a href="https://brew.sh">brew.sh</a>).</p>
+    <div class="code"><pre><code>brew install --cask docker      # Docker Desktop; open it once from Applications
+brew install kind kubectl
+docker version --format '{{.Server.Version}}'
+kind version
+kubectl version --client</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>brew install --cask docker</dt><dd>installs Docker Desktop (an app, hence <code>--cask</code>). Open it once so the Docker engine starts. In its Settings → Resources, give it at least 4 CPUs and 6 GB of memory.</dd><dt>brew install kind kubectl</dt><dd>installs both command-line tools</dd><dt>docker version --format …</dt><dd>prints only the engine version; an error here means Docker Desktop is not running yet</dd><dt>kind version / kubectl version --client</dt><dd>prove the tools are on your PATH; <code>--client</code> means "don't try to contact a cluster yet"</dd></dl>
+    <p class="result"><b>You'll see</b> something like <code>29.1.0</code>, <code>kind v0.29.0 go1.24.2 darwin/arm64</code> and <code>Client Version: v1.34.1</code>. Any kind from v0.29 and kubectl within one minor version of the cluster is fine.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run · Linux</span>Install Docker Engine, kind and the latest stable kubectl on Ubuntu/Debian (x86-64 or ARM64). kind v0.29.0 is shown; you can put the newest number from the <a href="https://github.com/kubernetes-sigs/kind/releases">kind releases page</a> in both URLs.</p>
+    <div class="code"><pre><code># Docker Engine (official convenience script), then use it without sudo
+curl -fsSL https://get.docker.com | sh
+sudo usermod -aG docker "$USER" &amp;&amp; newgrp docker
+
+# kind
+[ "$(uname -m)" = x86_64 ]  &amp;&amp; curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.29.0/kind-linux-amd64
+[ "$(uname -m)" = aarch64 ] &amp;&amp; curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.29.0/kind-linux-arm64
+chmod +x ./kind &amp;&amp; sudo mv ./kind /usr/local/bin/kind
+
+# kubectl
+ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+curl -LO "https://dl.k8s.io/release/$(curl -Ls https://dl.k8s.io/release/stable.txt)/bin/linux/${ARCH}/kubectl"
+sudo install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>curl -fsSL https://get.docker.com | sh</dt><dd>downloads Docker's official install script and runs it; <code>-f</code> fail on HTTP errors, <code>-s</code> silent, <code>-S</code> still show errors, <code>-L</code> follow redirects</dd><dt>usermod -aG docker "$USER"</dt><dd>adds you to the <code>docker</code> group so you don't need <code>sudo</code> for every docker command; <code>newgrp docker</code> applies it to this terminal now</dd><dt>[ "$(uname -m)" = x86_64 ] &amp;&amp; …</dt><dd><code>uname -m</code> prints the CPU type; the download only runs on the matching line</dd><dt>chmod +x / mv</dt><dd>make the file executable and move it onto your PATH</dd><dt>ARCH=…</dt><dd>turns <code>x86_64</code>/<code>aarch64</code> into the names Kubernetes uses (<code>amd64</code>/<code>arm64</code>)</dd><dt>stable.txt</dt><dd>a tiny file that contains the newest stable version number, e.g. <code>v1.34.1</code></dd><dt>install -m 0755</dt><dd>copies the binary to <code>/usr/local/bin</code> with "everyone can run it" permissions</dd></dl>
+    <p class="result"><b>Check:</b> <code>docker run --rm hello-world</code> prints "Hello from Docker!", and <code>kind version</code> prints <code>kind v0.29.0 …</code>.</p>
+  </div>
+
+  <div class="note tip"><span class="k">No install? Use a browser playground</span><p>Free online labs such as <a href="https://labex.io/playgrounds">LabEx playgrounds</a> give you a Linux machine with Docker (and a Kubernetes playground) in the browser. Pick the Docker or Linux playground, run the Linux install commands above, and follow along. Sessions are temporary, so finish a chapter before the timer ends.</p></div>
+
+  <h3><span class="dot"></span>Folder layout</h3>
+  <p>Make one folder for the whole lab. Every file below is printed in full on this page; create each one with any text editor (VS Code, nano, TextEdit in plain-text mode).</p>
+  <div class="term">
+    <p class="does"><span class="tag">Layout</span>The finished lab folder. You create <code>api/</code>, <code>web/</code> and <code>k8s/</code> in chapter 3, and each file in <code>advanced/</code> in the chapter that uses it.</p>
+    <div class="code"><pre><code>k8s-advanced-lab/
+├── kind-calico.yaml            # chapter 2: the cluster definition
+├── api/                        # chapter 3: the TaskBoard API (FastAPI)
+│   ├── main.py
+│   ├── requirements.txt
+│   └── Dockerfile
+├── web/                        # chapter 3: the static frontend (nginx)
+│   ├── index.html
+│   ├── nginx.conf
+│   └── Dockerfile
+├── k8s/                        # chapter 3: the app's Kubernetes manifests
+│   ├── 00-namespace.yaml
+│   ├── 10-postgres.yaml
+│   ├── 20-api.yaml
+│   └── 30-web.yaml
+└── advanced/                   # chapters 5–9: what this lab adds
+    ├── hpa.yaml
+    ├── load.yaml
+    ├── rbac.yaml
+    ├── netpol-postgres.yaml
+    ├── netpol-default-deny.yaml
+    ├── canary.yaml
+    └── canary-ingress.yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind-calico.yaml</dt><dd>tells kind how many nodes to build and to leave out its built-in network plugin</dd><dt>api/, web/</dt><dd>the source code and Dockerfiles for the two images, <code>taskboard-api</code> and <code>taskboard-web</code></dd><dt>k8s/</dt><dd>numbered so <code>kubectl apply -f k8s/</code> creates them in a sensible order (namespace first)</dd><dt>advanced/</dt><dd>one file per new feature, so you can apply and delete each on its own</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create the folders and move into the lab folder. Every later command assumes you are here.</p>
+    <div class="code"><pre><code>mkdir -p k8s-advanced-lab/{api,web,k8s,advanced}
+cd k8s-advanced-lab</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mkdir -p</dt><dd>make directories; <code>-p</code> creates parents and doesn't complain if they exist</dd><dt>{api,web,k8s,advanced}</dt><dd>brace expansion: the shell turns it into four paths</dd><dt>cd</dt><dd>change directory</dd></dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Step 1</div><h2>A kind cluster that can enforce network policies</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why the network plugin decides whether NetworkPolicy works at all</li><li>A kind cluster file with one control plane and two workers, and no default plugin</li><li>Installing Calico and waiting until every node is Ready</li></ul></div>
+  <div class="watchrow"><a class="watch" href="networking-cni-policies.html">Lesson 3.4 · CNI &amp; policies</a><a class="watch" href="https://docs.tigera.io/calico/latest/getting-started/kubernetes/kind">Read · Calico on kind</a><a class="watch" href="https://kind.sigs.k8s.io/docs/user/configuration/">Read · kind configuration</a></div>
+
+  <p>Every pod gets its own IP address. The program that hands out those addresses and moves packets between pods is the <b>CNI plugin</b> (Container Network Interface). Kubernetes itself only stores NetworkPolicy objects; it is the CNI plugin that reads them and actually drops packets. If your plugin doesn't support policies, Kubernetes accepts your NetworkPolicy without any error and <b>nothing is blocked</b>. That is one of the most common surprises in real clusters.</p>
+  <div class="story"><p>A NetworkPolicy is like a sign on a door saying "staff only". The sign does nothing by itself. You also need a guard (the CNI plugin) who reads the sign and stops people. Some buildings have no guard: the sign hangs there and everyone walks in.</p></div>
+  <p>kind ships with a simple plugin called <b>kindnet</b>. We switch it off and install <b>Calico</b>, a widely used plugin that fully enforces NetworkPolicy. That way chapter 7 gives a clear, trustworthy result.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>kind-calico.yaml</code>: a three-node cluster named <code>taskboard</code>, without kind's default network plugin, with Calico's default pod address range, and with port 8088 on your laptop wired to port 80 on the control-plane node (used in chapter 9).</p>
+    <div class="code"><pre><code>kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: taskboard
+networking:
+  disableDefaultCNI: true
+  podSubnet: 192.168.0.0/16
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 80
+        hostPort: 8088
+        protocol: TCP
+  - role: worker
+  - role: worker</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: Cluster / apiVersion</dt><dd>this is a kind config file (not a Kubernetes object); <code>v1alpha4</code> is kind's current config format</dd><dt>name: taskboard</dt><dd>the cluster's name; kind names the nodes <code>taskboard-control-plane</code>, <code>taskboard-worker</code>, <code>taskboard-worker2</code> and the kubectl context <code>kind-taskboard</code></dd><dt>disableDefaultCNI: true</dt><dd>don't install kindnet; nodes stay <code>NotReady</code> until we install Calico</dd><dt>podSubnet: 192.168.0.0/16</dt><dd>the pool pod IPs come from; it matches Calico's default pool so no Calico setting needs changing</dd><dt>role: control-plane</dt><dd>the node that runs the API server, scheduler and etcd (the cluster's brain)</dd><dt>extraPortMappings</dt><dd>publish a port of the node container on your laptop: <code>localhost:8088</code> → node port 80</dd><dt>role: worker (×2)</dt><dd>two nodes that run your app's pods, so you can see pods spread across machines</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create the cluster, install Calico, and wait until all three nodes are Ready.</p>
+    <div class="code"><pre><code>kind create cluster --config kind-calico.yaml
+kubectl get nodes                    # NotReady: no network plugin yet
+
+kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.30.0/manifests/calico.yaml
+kubectl -n kube-system rollout status daemonset/calico-node --timeout=300s
+kubectl wait --for=condition=Ready nodes --all --timeout=300s
+kubectl get nodes -o wide</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind create cluster --config</dt><dd>starts three Docker containers, installs Kubernetes in them, and points kubectl at the new cluster</dd><dt>kubectl get nodes</dt><dd>lists the machines; <code>NotReady</code> here is expected</dd><dt>kubectl apply -f &lt;url&gt;</dt><dd>creates every object in Calico's manifest: a <code>calico-node</code> pod on every node (a DaemonSet), a controller, CRDs and RBAC. v3.30.0 is pinned so the result is repeatable. If your kind builds a Kubernetes version newer than that Calico release supports, put the newest v3.x number from the <a href="https://github.com/projectcalico/calico/releases">releases page</a> in the URL instead; nothing else changes</dd><dt>rollout status daemonset/calico-node</dt><dd>waits until the Calico pod is running on every node</dd><dt>kubectl wait --for=condition=Ready nodes --all</dt><dd>blocks until every node reports Ready (or 5 minutes pass)</dd><dt>-o wide</dt><dd>extra columns: internal IP, OS image, container runtime</dd></dl>
+    <div class="result"><p><b>You'll see</b> (versions differ):</p><pre><code>Creating cluster "taskboard" ...
+ ✓ Ensuring node image (kindest/node:v1.33.1)
+ ✓ Preparing nodes
+ ✓ Writing configuration
+ ✓ Starting control-plane
+ ✓ Installing StorageClass
+ ✓ Joining worker nodes
+Set kubectl context to "kind-taskboard"
+...
+daemon set "calico-node" successfully rolled out
+NAME                      STATUS   ROLES           AGE   VERSION
+taskboard-control-plane   Ready    control-plane   3m    v1.33.1
+taskboard-worker          Ready    &lt;none&gt;          3m    v1.33.1
+taskboard-worker2         Ready    &lt;none&gt;          3m    v1.33.1</code></pre></div>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Notice there is no "Installing CNI" line: that is the <code>disableDefaultCNI</code> setting working. If a node stays <code>NotReady</code> for more than five minutes, run <code>kubectl -n kube-system get pods -l k8s-app=calico-node</code> and see chapter 10.</p></div>
+  <div class="note tip"><span class="k">Good to know</span><p>Recent kind releases teach kindnet some basic NetworkPolicy support too. We still use Calico because it is what you meet in real clusters, and it removes any doubt about whether a policy is enforced.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Step 2 · start from here</div><h2>Start from here: TaskBoard on the cluster</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The complete TaskBoard source: API, frontend, Dockerfiles</li><li>Building the two images and loading them into kind</li><li>The four manifests (namespace, Postgres, API, web), every field explained</li><li>A smoke test from your browser</li></ul></div>
+  <div class="watchrow"><a class="watch" href="../kubernetes/lab-kubernetes.html">Lesson 2.12 · Kubernetes lab</a><a class="watch" href="https://kind.sigs.k8s.io/docs/user/quick-start/#loading-an-image-into-your-cluster">Read · kind load</a></div>
+
+  <p>This chapter gives you everything the later chapters need, so the lab works even if you skipped the earlier labs. If you already have TaskBoard from the Kubernetes lab, check that your files match these (especially the <code>track: stable</code> label in <code>20-api.yaml</code>, which chapter 8 needs) and jump to "Build and load".</p>
+
+  <h3><span class="dot"></span>The API</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/main.py</code>: a FastAPI app with <code>GET/POST /tasks</code>, <code>GET /healthz</code> (is the process alive?), <code>GET /readyz</code> (can it reach the database?) and Prometheus metrics at <code>/metrics</code>. The version it reports comes from the <code>APP_VERSION</code> environment variable, which chapter 8 uses to tell old and new pods apart.</p>
+    <div class="code"><pre><code>"""TaskBoard API: a tiny to-do service used in every lab."""
+import os
+import time
+from contextlib import asynccontextmanager, contextmanager
+
+import psycopg2
+from fastapi import FastAPI, HTTPException, Request
+from prometheus_client import Counter, Histogram, make_asgi_app
+from pydantic import BaseModel
+
+APP_VERSION = os.getenv("APP_VERSION", "v1")
+REQUESTS = Counter("taskboard_requests_total", "HTTP requests", ["method", "path", "status"])
+LATENCY = Histogram("taskboard_request_seconds", "Request latency in seconds", ["path"])
+
+
+@contextmanager
+def db_cursor():
+    """Open a connection, give back a cursor, commit, and always close."""
+    conn = psycopg2.connect(
+        host=os.getenv("DB_HOST", "localhost"),
+        port=int(os.getenv("DB_PORT", "5432")),
+        dbname=os.getenv("DB_NAME", "taskboard"),
+        user=os.getenv("DB_USER", "taskboard"),
+        password=os.getenv("DB_PASSWORD", ""),
+        connect_timeout=3,
+    )
+    try:
+        with conn, conn.cursor() as cur:
+            yield cur
+    finally:
+        conn.close()
+
+
+def create_table() -&gt; None:
+    for _ in range(30):  # the database may still be starting
+        try:
+            with db_cursor() as cur:
+                cur.execute(
+                    "CREATE TABLE IF NOT EXISTS tasks ("
+                    "id SERIAL PRIMARY KEY, title TEXT NOT NULL, done BOOLEAN DEFAULT FALSE)"
+                )
+            return
+        except psycopg2.OperationalError:
+            time.sleep(2)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    create_table()
+    yield
+
+
+app = FastAPI(title="TaskBoard API", lifespan=lifespan)
+app.mount("/metrics", make_asgi_app())
+
+
+@app.middleware("http")
+async def measure(request: Request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    if not request.url.path.startswith("/metrics"):
+        LATENCY.labels(request.url.path).observe(time.perf_counter() - start)
+        REQUESTS.labels(request.method, request.url.path, str(response.status_code)).inc()
+    return response
+
+
+class TaskIn(BaseModel):
+    title: str
+
+
+@app.get("/healthz")
+def healthz():
+    """Liveness: the process answers. Does not touch the database."""
+    return {"status": "ok", "version": APP_VERSION, "pod": os.getenv("HOSTNAME", "local")}
+
+
+@app.get("/readyz")
+def readyz():
+    """Readiness: can this copy reach the database right now?"""
+    try:
+        with db_cursor() as cur:
+            cur.execute("SELECT 1")
+    except psycopg2.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="database unavailable") from exc
+    return {"status": "ready"}
+
+
+@app.get("/tasks")
+def list_tasks():
+    try:
+        with db_cursor() as cur:
+            cur.execute("SELECT id, title, done FROM tasks ORDER BY id")
+            rows = cur.fetchall()
+    except psycopg2.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="database unavailable") from exc
+    return [{"id": r[0], "title": r[1], "done": r[2]} for r in rows]
+
+
+@app.post("/tasks", status_code=201)
+def add_task(task: TaskIn):
+    try:
+        with db_cursor() as cur:
+            cur.execute("INSERT INTO tasks (title) VALUES (%s) RETURNING id", (task.title,))
+            new_id = cur.fetchone()[0]
+    except psycopg2.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="database unavailable") from exc
+    return {"id": new_id, "title": task.title, "done": False}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>imports</dt><dd><code>psycopg2</code> talks to PostgreSQL; <code>fastapi</code> is the web framework; <code>prometheus_client</code> counts requests; <code>pydantic</code> validates the JSON body</dd><dt>APP_VERSION</dt><dd>read once at start; defaults to <code>v1</code>. The Dockerfile bakes it into the image</dd><dt>REQUESTS / LATENCY</dt><dd>a counter and a histogram exposed at <code>/metrics</code> for Prometheus (used in the observability lab)</dd><dt>db_cursor()</dt><dd>opens a connection using <code>DB_*</code> environment variables, yields a cursor, commits, and always closes the connection, even after an error. <code>connect_timeout=3</code> stops a request hanging forever when the database is unreachable (chapter 7 relies on this)</dd><dt>create_table()</dt><dd>creates the <code>tasks</code> table if missing; retries 30 times, 2 s apart, because Postgres may still be starting</dd><dt>lifespan</dt><dd>FastAPI's start-up hook: runs <code>create_table()</code> before the first request</dd><dt>app.mount("/metrics", …)</dt><dd>serves the Prometheus text format. A request to <code>/metrics</code> is redirected to <code>/metrics/</code>; Prometheus follows that automatically</dd><dt>measure middleware</dt><dd>times every request and counts it by method, path and status code</dd><dt>/healthz</dt><dd>liveness: answers without touching the database, so a database outage doesn't make Kubernetes restart healthy API pods. Also returns the version and the pod name (<code>HOSTNAME</code>)</dd><dt>/readyz</dt><dd>readiness: runs <code>SELECT 1</code>; returns 503 if the database is unreachable, which takes the pod out of the Service until it recovers</dd><dt>/tasks GET/POST</dt><dd>list and add tasks; a database error becomes a clean 503 instead of a crash. <code>%s</code> with a tuple is a parameterised query, which prevents SQL injection</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/requirements.txt</code>: exact versions, tested together for this lab.</p>
+    <div class="code"><pre><code>fastapi==0.115.12
+uvicorn[standard]==0.34.0
+psycopg2-binary==2.9.10
+prometheus-client==0.21.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>fastapi</dt><dd>the web framework</dd><dt>uvicorn[standard]</dt><dd>the server that runs the app; <code>[standard]</code> adds faster optional parts</dd><dt>psycopg2-binary</dt><dd>the PostgreSQL driver, pre-compiled so no C compiler is needed in the image</dd><dt>prometheus-client</dt><dd>the metrics library</dd><dt>==</dt><dd>pins the exact version, so a rebuild next month gives the same image</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/Dockerfile</code>: builds the <code>taskboard-api</code> image. The <code>APP_VERSION</code> build argument lets you build a "v2" image without changing code.</p>
+    <div class="code"><pre><code>FROM python:3.12-slim
+ARG APP_VERSION=v1
+ENV APP_VERSION=${APP_VERSION} PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY main.py .
+RUN useradd --uid 10001 app
+USER 10001
+EXPOSE 8000
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>FROM python:3.12-slim</dt><dd>start from a small official Python image</dd><dt>ARG APP_VERSION=v1</dt><dd>a build-time variable, set with <code>docker build --build-arg APP_VERSION=v2</code></dd><dt>ENV APP_VERSION=… PYTHONUNBUFFERED=1</dt><dd>keeps the version inside the image at run time; unbuffered output makes logs appear immediately in <code>kubectl logs</code></dd><dt>COPY requirements.txt + RUN pip install</dt><dd>dependencies first, so editing <code>main.py</code> doesn't re-run the slow install (layer caching)</dd><dt>useradd / USER 10001</dt><dd>run as an unprivileged user, not root</dd><dt>EXPOSE 8000 / CMD</dt><dd>documents the port; starts uvicorn on all interfaces, port 8000</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>The web frontend</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/index.html</code>: one page that lists tasks and adds new ones by calling <code>/api/tasks</code>.</p>
+    <div class="code"><pre><code>&lt;!doctype html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;&lt;meta charset="utf-8"&gt;&lt;title&gt;TaskBoard&lt;/title&gt;&lt;/head&gt;
+&lt;body&gt;
+  &lt;h1&gt;TaskBoard&lt;/h1&gt;
+  &lt;form id="f"&gt;&lt;input id="t" placeholder="New task" required&gt; &lt;button&gt;Add&lt;/button&gt;&lt;/form&gt;
+  &lt;ul id="list"&gt;&lt;/ul&gt;
+  &lt;script&gt;
+    async function load() {
+      const r = await fetch('/api/tasks');
+      const tasks = await r.json();
+      document.getElementById('list').innerHTML =
+        tasks.map(t =&gt; '&lt;li&gt;' + t.title.replace(/&lt;/g, '&amp;lt;') + '&lt;/li&gt;').join('');
+    }
+    document.getElementById('f').onsubmit = async (e) =&gt; {
+      e.preventDefault();
+      await fetch('/api/tasks', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({title: document.getElementById('t').value})});
+      document.getElementById('t').value = '';
+      load();
+    };
+    load();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>&lt;form id="f"&gt;</dt><dd>a text box and an Add button</dd><dt>load()</dt><dd>fetches <code>/api/tasks</code> and draws the list; <code>replace(/&lt;/g, '&amp;lt;')</code> stops a task title from injecting HTML</dd><dt>onsubmit</dt><dd>sends a POST with the title as JSON, clears the box and reloads the list</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/nginx.conf</code>: serve the page, and forward anything under <code>/api/</code> to the API Service.</p>
+    <div class="code"><pre><code>server {
+  listen 8080;
+  location / {
+    root /usr/share/nginx/html;
+    index index.html;
+  }
+  location /api/ {
+    proxy_pass http://taskboard-api:8000/;
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>listen 8080</dt><dd>the unprivileged nginx image can't bind to port 80, so it uses 8080</dd><dt>location /</dt><dd>serve files from the default web root</dd><dt>location /api/ → proxy_pass http://taskboard-api:8000/</dt><dd>forward to the Service named <code>taskboard-api</code>; the trailing slash strips the <code>/api</code> prefix, so <code>/api/tasks</code> becomes <code>/tasks</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/Dockerfile</code>: builds the <code>taskboard-web</code> image.</p>
+    <div class="code"><pre><code>FROM nginxinc/nginx-unprivileged:1.27-alpine
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY index.html /usr/share/nginx/html/index.html
+EXPOSE 8080</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>nginxinc/nginx-unprivileged:1.27-alpine</dt><dd>official nginx built to run as a non-root user</dd><dt>COPY nginx.conf …/default.conf</dt><dd>replaces the default site config</dd><dt>COPY index.html</dt><dd>the page itself</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Build and load the images</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Build both images and copy them into every kind node. Nodes can't see your laptop's Docker images otherwise.</p>
+    <div class="code"><pre><code>docker build -t taskboard-api:1.0 api/
+docker build -t taskboard-web:1.0 web/
+kind load docker-image taskboard-api:1.0 taskboard-web:1.0 --name taskboard</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker build -t name:tag dir/</dt><dd>build the Dockerfile in <code>dir/</code> and tag the result</dd><dt>kind load docker-image … --name taskboard</dt><dd>exports the images and imports them into the container runtime of each node of the <code>taskboard</code> cluster</dd></dl>
+    <p class="result"><b>You'll see</b> <code>Image: "taskboard-api:1.0" with ID "sha256:…" not yet present on node "taskboard-worker", loading...</code> once per node and image.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful: never use the tag <code>latest</code> here</span><p>For an image tagged <code>:latest</code> (or with no tag) Kubernetes defaults to <code>imagePullPolicy: Always</code> and tries to download it from Docker Hub, where it doesn't exist. The pod ends in <code>ErrImagePull</code>. A real tag like <code>1.0</code> plus <code>IfNotPresent</code> uses the copy you loaded.</p></div>
+
+  <h3><span class="dot"></span>The manifests</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s/00-namespace.yaml</code>: a separate space for the app, so RBAC and policies can be scoped to it.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Namespace
+metadata:
+  name: taskboard</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: Namespace</dt><dd>a named partition of the cluster</dd><dt>name: taskboard</dt><dd>every other object in this lab lives here</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s/10-postgres.yaml</code>: the database password in a Secret, a Service called <code>postgres</code>, and a one-pod StatefulSet with its own 1 GiB disk.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Secret
+metadata:
+  name: taskboard-db
+  namespace: taskboard
+type: Opaque
+stringData:
+  DB_NAME: taskboard
+  DB_USER: taskboard
+  DB_PASSWORD: change-me-locally
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: taskboard
+spec:
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: taskboard
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              valueFrom: {secretKeyRef: {name: taskboard-db, key: DB_NAME}}
+            - name: POSTGRES_USER
+              valueFrom: {secretKeyRef: {name: taskboard-db, key: DB_USER}}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: taskboard-db, key: DB_PASSWORD}}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "taskboard", "-d", "taskboard"]
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Secret / stringData</dt><dd>stores the database name, user and password; <code>stringData</code> lets you write plain text and Kubernetes base64-encodes it. Change the password for anything but a laptop</dd><dt>Service postgres, port 5432</dt><dd>a stable DNS name, <code>postgres</code>, for whatever pod has the label <code>app: postgres</code></dd><dt>StatefulSet</dt><dd>like a Deployment but for stateful apps: stable pod name <code>postgres-0</code> and its own disk that survives restarts</dd><dt>serviceName</dt><dd>links the StatefulSet to its Service</dd><dt>selector / template labels app: postgres</dt><dd>how the StatefulSet finds its pod, and what the NetworkPolicy in chapter 7 will select</dd><dt>image: postgres:16-alpine</dt><dd>the official PostgreSQL 16 image, Alpine variant (small)</dd><dt>env … secretKeyRef</dt><dd>the official image creates the database and user from <code>POSTGRES_DB/USER/PASSWORD</code>; each value comes from the Secret</dd><dt>PGDATA</dt><dd>keeps data in a sub-folder, because the volume's root contains a <code>lost+found</code> folder Postgres refuses to start on</dd><dt>readinessProbe pg_isready</dt><dd>the pod only counts as ready once Postgres accepts connections</dd><dt>resources</dt><dd><code>requests</code> is what the scheduler reserves; <code>limits</code> is the hard ceiling (memory only, to avoid CPU throttling the database)</dd><dt>volumeClaimTemplates</dt><dd>creates a PersistentVolumeClaim <code>data-postgres-0</code>; kind's built-in StorageClass provisions it on the node's disk</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s/20-api.yaml</code>: the API Deployment and its Service. Note the two labels: <code>app</code> (what the Service and NetworkPolicy match) and <code>track: stable</code> (what makes room for a canary in chapter 8).</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taskboard-api
+  namespace: taskboard
+  labels:
+    app: taskboard-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: taskboard-api
+      track: stable
+  template:
+    metadata:
+      labels:
+        app: taskboard-api
+        track: stable
+    spec:
+      containers:
+        - name: api
+          image: taskboard-api:1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          env:
+            - name: DB_HOST
+              value: postgres
+          envFrom:
+            - secretRef:
+                name: taskboard-db
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8000}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8000}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: taskboard-api
+  namespace: taskboard
+spec:
+  selector:
+    app: taskboard-api
+  ports:
+    - port: 8000
+      targetPort: 8000</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>replicas: 1</dt><dd>start with one pod; the HPA will change this in chapter 5</dd><dt>selector.matchLabels app + track</dt><dd>this Deployment owns only pods with <i>both</i> labels, so a canary with <code>track: canary</code> is never mistaken for one of its pods. A selector can't be changed after creation, so it is right from the start</dd><dt>image taskboard-api:1.0 / IfNotPresent</dt><dd>use the image you loaded; don't try to pull</dd><dt>DB_HOST: postgres</dt><dd>the Service name; cluster DNS resolves it</dd><dt>envFrom secretRef</dt><dd>turns every key of the Secret (<code>DB_NAME</code>, <code>DB_USER</code>, <code>DB_PASSWORD</code>) into an environment variable</dd><dt>resources.requests.cpu: 100m</dt><dd>100 millicores = one tenth of a CPU. <b>The HPA measures CPU as a percentage of this number</b>; without a request it can't compute anything</dd><dt>limits.cpu: 500m</dt><dd>a pod can burst to half a CPU, so it can show up to 500% of its request</dd><dt>readinessProbe /readyz</dt><dd>only send traffic to pods that can reach the database</dd><dt>livenessProbe /healthz</dt><dd>restart the container if the process stops answering</dd><dt>Service selector app: taskboard-api</dt><dd>matches stable <i>and</i> canary pods; this is the heart of the canary trick</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s/30-web.yaml</code>: the frontend Deployment and Service.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taskboard-web
+  namespace: taskboard
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: taskboard-web
+  template:
+    metadata:
+      labels:
+        app: taskboard-web
+    spec:
+      containers:
+        - name: web
+          image: taskboard-web:1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: taskboard-web
+  namespace: taskboard
+spec:
+  selector:
+    app: taskboard-web
+  ports:
+    - port: 80
+      targetPort: 8080</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>containerPort: 8080</dt><dd>where nginx listens inside the pod</dd><dt>Service port 80 → targetPort 8080</dt><dd>other pods (and port-forward) use port 80; it is translated to 8080</dd><dt>resources</dt><dd>nginx serving one page needs very little</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create everything, wait for it, and open the app.</p>
+    <div class="code"><pre><code>kubectl apply -f k8s/
+kubectl -n taskboard rollout status statefulset/postgres --timeout=180s
+kubectl -n taskboard rollout status deployment/taskboard-api --timeout=180s
+kubectl -n taskboard get pods -o wide
+kubectl -n taskboard port-forward svc/taskboard-web 8080:80</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl apply -f k8s/</dt><dd>apply every file in the folder, in name order</dd><dt>rollout status</dt><dd>waits until the new pods are ready</dd><dt>get pods -o wide</dt><dd>shows which node each pod landed on</dd><dt>port-forward svc/taskboard-web 8080:80</dt><dd>tunnels <code>localhost:8080</code> to the web Service; it keeps running, so press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop it</dd></dl>
+    <p class="result"><b>You'll see</b> three Running pods (<code>postgres-0</code>, <code>taskboard-api-…</code>, <code>taskboard-web-…</code>) on the two workers. Open <a href="http://localhost:8080">http://localhost:8080</a>, add a task, refresh: it is still there because it is stored in Postgres.</p>
+  </div>
+  <div class="note tip"><span class="k">Tip: a second terminal</span><p>From here on, keep one terminal for long-running commands (port-forward, <code>--watch</code>) and another for everything else. Open the second one in the same <code>k8s-advanced-lab</code> folder.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Step 3</div><h2>metrics-server: give the cluster eyes</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What metrics-server is and why the HPA can't work without it</li><li>Installing it, and the one kind-only flag it needs</li><li>Reading <code>kubectl top</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="autoscaling.html">Lesson 3.2 · Autoscaling</a><a class="watch" href="https://github.com/kubernetes-sigs/metrics-server#installation">Read · metrics-server install</a></div>
+
+  <p>Every node runs a <b>kubelet</b>, the agent that starts containers. It already measures how much CPU and memory each container uses. <b>metrics-server</b> collects those numbers from every kubelet (every 15 seconds by default) and publishes them through the Kubernetes API as the <b>Metrics API</b>. <code>kubectl top</code> and the HPA both read from it. A fresh kind cluster doesn't include it.</p>
+  <div class="story"><p>The kubelets are thermometers in every room. metrics-server is the person who walks round, reads them all, and writes the numbers on one whiteboard. The HPA is the facilities manager who looks at the whiteboard and decides whether to open more rooms.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Install the latest metrics-server, allow it to accept kind's self-signed kubelet certificates, and check that numbers appear.</p>
+    <div class="code"><pre><code>kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+kubectl -n kube-system patch deployment metrics-server --type=json \
+  -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+kubectl -n kube-system rollout status deployment/metrics-server --timeout=120s
+kubectl top nodes
+kubectl -n taskboard top pods</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>components.yaml</dt><dd>the official all-in-one manifest: Deployment, Service, RBAC and the <code>APIService</code> that registers <code>metrics.k8s.io</code></dd><dt>patch --type=json</dt><dd>a JSON Patch: an exact list of edits</dd><dt>"op":"add", "path":"…/args/-"</dt><dd>append one item to the first container's argument list (<code>-</code> means "at the end")</dd><dt>--kubelet-insecure-tls</dt><dd>skip checking the kubelets' certificates. kind's kubelets use self-signed certificates without IP addresses in them, so verification fails. <b>Lab only</b>: on real clusters fix the certificates instead</dd><dt>kubectl top nodes / pods</dt><dd>current CPU (in millicores, <code>m</code>) and memory per node and per pod</dd></dl>
+    <div class="result"><p><b>You'll see</b> (numbers differ):</p><pre><code>NAME                      CPU(cores)   CPU(%)   MEMORY(bytes)   MEMORY(%)
+taskboard-control-plane   180m         3%       820Mi           10%
+taskboard-worker          60m          1%       390Mi           5%
+taskboard-worker2         55m          1%       360Mi           4%
+
+NAME                             CPU(cores)   MEMORY(bytes)
+postgres-0                       3m           28Mi
+taskboard-api-6d8f7c9b5d-q2x7k   2m           52Mi
+taskboard-web-7c5d9f8b6-mm4tz    1m           3Mi</code></pre></div>
+  </div>
+  <div class="note careful"><span class="k">"Metrics API not available"?</span><p>It needs about a minute after it becomes ready to collect its first two samples. Wait 60 seconds and try again. If it persists, <code>kubectl -n kube-system logs deploy/metrics-server</code> shows the reason; an <code>x509</code> error means the patch above didn't apply.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Step 4</div><h2>HPA: watch the API scale itself under load</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The HPA control loop and its formula, worked out with real numbers</li><li>An <code>autoscaling/v2</code> HPA with scale-up and scale-down behaviour</li><li>A load generator made of three tiny pods</li><li>Watching it scale up, reading its events, and watching it scale back down</li></ul></div>
+  <div class="watchrow"><a class="watch" href="autoscaling.html">Lesson 3.2 · Autoscaling</a><a class="watch" href="https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/">Read · HPA walkthrough</a><a class="watch" href="https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/#algorithm-details">Read · HPA algorithm</a></div>
+
+  <p>The <b>HorizontalPodAutoscaler</b> is a controller inside the cluster. Every 15 seconds it reads the average CPU of the API pods, compares it to your target, and changes the Deployment's <code>replicas</code> number. "Horizontal" means more copies, not bigger copies (making pods bigger is the job of the Vertical Pod Autoscaler).</p>
+  <div class="story"><p>A supermarket manager watches the queues. If each till has a long line, she opens more tills. When lines are short for a while, she closes some, but not the moment one queue empties, because shoppers come in waves. The HPA does exactly this: fast to open, deliberately slow to close.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="HPA loop: API pods use CPU; kubelets measure it; metrics-server publishes it; the HPA controller reads it every 15 seconds and sets the Deployment's replicas; the ReplicaSet creates or deletes pods">
+      <defs><marker id="ka-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="30" y="40" width="160" height="56" rx="10" class="d-soft"/><text x="110" y="64" text-anchor="middle" class="d-tb">API pods</text><text x="110" y="83" text-anchor="middle" class="d-ts">using 248m of 100m</text>
+      <line x1="192" y1="68" x2="266" y2="68" class="d-line" marker-end="url(#ka-ar2)"/>
+      <rect x="270" y="40" width="160" height="56" rx="10" class="d-box"/><text x="350" y="64" text-anchor="middle" class="d-tb">kubelet</text><text x="350" y="83" text-anchor="middle" class="d-ts">measures each container</text>
+      <line x1="432" y1="68" x2="506" y2="68" class="d-line" marker-end="url(#ka-ar2)"/>
+      <rect x="510" y="40" width="160" height="56" rx="10" class="d-box"/><text x="590" y="64" text-anchor="middle" class="d-tb">metrics-server</text><text x="590" y="83" text-anchor="middle" class="d-ts">Metrics API, every 15 s</text>
+      <line x1="590" y1="98" x2="590" y2="166" class="d-line" marker-end="url(#ka-ar2)"/><text x="600" y="137" class="d-tm">reads</text>
+      <rect x="510" y="170" width="160" height="56" rx="10" class="d-soft"/><text x="590" y="194" text-anchor="middle" class="d-tb">HPA controller</text><text x="590" y="213" text-anchor="middle" class="d-ts">target 50% · every 15 s</text>
+      <line x1="508" y1="198" x2="434" y2="198" class="d-hue" marker-end="url(#ka-ar2)"/><text x="471" y="190" text-anchor="middle" class="d-th">replicas: 3</text>
+      <rect x="270" y="170" width="160" height="56" rx="10" class="d-box"/><text x="350" y="194" text-anchor="middle" class="d-tb">Deployment</text><text x="350" y="213" text-anchor="middle" class="d-ts">taskboard-api</text>
+      <line x1="268" y1="198" x2="194" y2="198" class="d-line" marker-end="url(#ka-ar2)"/>
+      <rect x="30" y="170" width="160" height="56" rx="10" class="d-box"/><text x="110" y="194" text-anchor="middle" class="d-tb">ReplicaSet</text><text x="110" y="213" text-anchor="middle" class="d-ts">creates / deletes pods</text>
+      <line x1="110" y1="168" x2="110" y2="100" class="d-line" marker-end="url(#ka-ar2)"/>
+      <text x="350" y="262" text-anchor="middle" class="d-t">desired = ceil( current × measured ÷ target ) = ceil( 1 × 248% ÷ 50% ) = 5</text>
+      <text x="350" y="284" text-anchor="middle" class="d-ts">the scale-up policy below allows at most +2 pods per 15 s, so it goes 1 → 3 → 5</text>
+    </svg>
+    <figcaption>The HPA loop. CPU is always measured as a percentage of each pod's CPU <i>request</i>. One pod using 248m against a 100m request is at 248%; to bring the average down to 50% you need five pods.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>advanced/hpa.yaml</code>: keep the API between 1 and 6 pods, aiming at 50% average CPU. Scale up quickly (up to 2 pods every 15 s); scale down after 60 s of calm, one pod every 30 s.</p>
+    <div class="code"><pre><code>apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: taskboard-api
+  namespace: taskboard
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: taskboard-api
+  minReplicas: 1
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 15
+    scaleDown:
+      stabilizationWindowSeconds: 60
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 30</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apiVersion: autoscaling/v2</dt><dd>the current HPA API (v1 only supports CPU and has no <code>behavior</code>)</dd><dt>scaleTargetRef</dt><dd>what to scale: the Deployment <code>taskboard-api</code></dd><dt>minReplicas / maxReplicas</dt><dd>the floor and ceiling; the ceiling protects your cluster (and bill) from runaway scaling</dd><dt>metrics: type Resource, name cpu</dt><dd>scale on CPU from the Metrics API</dd><dt>target type Utilization, averageUtilization 50</dt><dd>average CPU across all pods should be 50% of their request (50m each)</dd><dt>behavior.scaleUp.stabilizationWindowSeconds: 0</dt><dd>act on the newest recommendation immediately</dd><dt>scaleUp policy Pods 2 / 15 s</dt><dd>add at most 2 pods per 15-second period</dd><dt>scaleDown.stabilizationWindowSeconds: 60</dt><dd>only scale down to the highest recommendation of the last 60 s. The default is 300 s; we shorten it so the lab doesn't take forever</dd><dt>scaleDown policy Pods 1 / 30 s</dt><dd>remove at most 1 pod every 30 s</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>advanced/load.yaml</code>: three tiny busybox pods that call <code>GET /tasks</code> in a tight loop, forever.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: load
+  namespace: taskboard
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: load
+  template:
+    metadata:
+      labels:
+        app: load
+    spec:
+      containers:
+        - name: load
+          image: busybox:1.36
+          command: ["/bin/sh", "-c"]
+          args:
+            - while true; do wget -q -O /dev/null http://taskboard-api:8000/tasks; done
+          resources:
+            requests: {cpu: 20m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 32Mi}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>replicas: 3</dt><dd>three parallel request loops</dd><dt>labels app: load</dt><dd>lets you delete them by label, and lets a policy allow them later (stretch goal)</dd><dt>image: busybox:1.36</dt><dd>a 5 MB image with a shell and <code>wget</code></dd><dt>while true; do wget … ; done</dt><dd>request, throw the answer away (<code>-O /dev/null</code>), repeat. Each call makes the API query Postgres and render JSON, which burns CPU</dd><dt>resources</dt><dd>small limits so the load pods themselves don't starve the nodes</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create the HPA, then start the load and watch. Run the <code>--watch</code> command in your second terminal.</p>
+    <div class="code"><pre><code>kubectl apply -f advanced/hpa.yaml
+kubectl -n taskboard get hpa                    # wait until TARGETS shows a number
+
+kubectl apply -f advanced/load.yaml
+kubectl -n taskboard get hpa taskboard-api --watch      # terminal 2
+kubectl -n taskboard get pods -l app=taskboard-api      # terminal 1, every minute or so</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get hpa</dt><dd>one line per HPA: current/target, min, max, current replicas</dd><dt>--watch</dt><dd>print a new line every time the object changes; stop with <kbd>Ctrl</kbd>+<kbd>C</kbd></dd><dt>-l app=taskboard-api</dt><dd>label selector: only the API pods</dd></dl>
+    <div class="result"><p><b>You'll see</b> roughly this over 2–3 minutes (your numbers will differ):</p><pre><code>NAME            REFERENCE                  TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+taskboard-api   Deployment/taskboard-api   cpu: 2%/50%    1         6         1          40s
+taskboard-api   Deployment/taskboard-api   cpu: 248%/50%  1         6         1          75s
+taskboard-api   Deployment/taskboard-api   cpu: 248%/50%  1         6         3          90s
+taskboard-api   Deployment/taskboard-api   cpu: 131%/50%  1         6         5          105s
+taskboard-api   Deployment/taskboard-api   cpu: 68%/50%   1         6         6          2m
+taskboard-api   Deployment/taskboard-api   cpu: 52%/50%   1         6         6          3m</code></pre></div>
+  </div>
+  <p>Read it line by line. At first the API idles at 2%. The load arrives; one pod is at 248% of its request, so the formula asks for 5, and the scale-up policy allows +2: three pods. Fifteen seconds later the average is still high, so +2 more. With six pods (the maximum) the average settles near the target. <code>cpu: &lt;unknown&gt;/50%</code> in the first 30 seconds just means metrics-server has no sample yet.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>See <i>why</i> the HPA did what it did, then stop the load and watch it shrink.</p>
+    <div class="code"><pre><code>kubectl -n taskboard describe hpa taskboard-api
+kubectl delete -f advanced/load.yaml
+kubectl -n taskboard get hpa taskboard-api --watch</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>describe hpa</dt><dd>shows conditions (<code>AbleToScale</code>, <code>ScalingActive</code>, <code>ScalingLimited</code>) and the event history</dd><dt>delete -f advanced/load.yaml</dt><dd>removes the load generator</dd></dl>
+    <p class="result"><b>You'll see</b> events like <code>New size: 3; reason: cpu resource utilization (percentage of request) above target</code> and later <code>New size: 5; reason: All metrics below target</code>. After the load stops, CPU drops to a few percent, the HPA waits out the 60-second window, then removes one pod every 30 seconds until it is back at 1. <code>ScalingLimited True … TooManyReplicas</code> means it wanted more than 6.</p>
+  </div>
+
+  <div class="note key"><span class="k">Remember this</span><ul><li>HPA CPU percentages are relative to <b>requests</b>. No request = HPA shows <code>&lt;unknown&gt;</code> and never scales ("missing request for cpu" in <code>describe</code>).</li><li>The HPA ignores changes within 10% of the target (the <b>tolerance</b>), so it doesn't flap at 52% vs 50%.</li><li>Once an HPA owns a Deployment, don't also set <code>replicas</code> by hand or in your CI manifests; the two will fight. Leave <code>replicas</code> out (the Helm lab shows how).</li></ul></div>
+  <div class="note careful"><span class="k">If it barely scales</span><p>Fast laptops may not reach 50%. Add more load: <code>kubectl -n taskboard scale deploy/load --replicas=6</code>. If it is slow to scale because Postgres is the bottleneck, that's a real lesson too: more API pods don't help when the database is the limit.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Your HPA says <code>&lt;unknown&gt;</code>. What do you check?" (1) Is metrics-server running and does <code>kubectl top pods</code> work? (2) Do the target pods have CPU requests? (3) Does <code>kubectl describe hpa</code> show <code>FailedGetResourceMetric</code>? (4) Is <code>scaleTargetRef</code> pointing at the right Deployment name?</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Step 5</div><h2>RBAC: a teammate who can look but not touch</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Subjects, Roles and RoleBindings in one paragraph</li><li>A read-only Role that deliberately leaves out Secrets</li><li>Testing permissions with <code>kubectl auth can-i</code> and impersonation</li><li>Logging in as the teammate with a real short-lived token</li></ul></div>
+  <div class="watchrow"><a class="watch" href="security-rbac.html">Lesson 3.5 · Security &amp; RBAC</a><a class="watch" href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Read · Using RBAC</a><a class="watch" href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/">Read · kubectl auth can-i</a></div>
+
+  <p>Every request to the Kubernetes API comes from someone: a person or a program. That someone is the <b>subject</b>. Programs inside the cluster use a <b>ServiceAccount</b>. A <b>Role</b> is a list of allowed actions ("verbs" such as <code>get</code>, <code>list</code>, <code>delete</code>) on kinds of objects ("resources" such as <code>pods</code>) inside one namespace. A <b>RoleBinding</b> gives a Role to a subject. Anything not explicitly allowed is denied: RBAC has no "deny" rules, only additions.</p>
+  <div class="story"><p>A hotel key card. The card (ServiceAccount) is just plastic. The front desk programs it (RoleBinding) with a list of doors (Role): "lobby, gym, room 412". The card opens nothing else, and there is no such thing as programming a "don't open" door: what isn't on the list stays shut.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>advanced/rbac.yaml</code>: the <code>teammate</code> ServiceAccount, a read-only Role for the <code>taskboard</code> namespace, and the binding between them.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: teammate
+  namespace: taskboard
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: taskboard-readonly
+  namespace: taskboard
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "services", "endpoints", "configmaps", "events", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies", "ingresses"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: teammate-readonly
+  namespace: taskboard
+subjects:
+  - kind: ServiceAccount
+    name: teammate
+    namespace: taskboard
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: taskboard-readonly</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ServiceAccount teammate</dt><dd>the identity. Its full user name is <code>system:serviceaccount:taskboard:teammate</code></dd><dt>kind: Role, namespace: taskboard</dt><dd>permissions that only apply inside this namespace (a <code>ClusterRole</code> would be cluster-wide)</dd><dt>apiGroups: [""]</dt><dd>the "core" group: pods, services, configmaps, events…</dd><dt>"pods/log"</dt><dd>a <b>subresource</b>: needed separately for <code>kubectl logs</code></dd><dt>verbs get, list, watch</dt><dd>read one, read all, stream changes. No <code>create</code>, <code>update</code>, <code>patch</code>, <code>delete</code></dd><dt>no "secrets"</dt><dd>deliberately left out: reading Secrets would reveal the database password. (The built-in <code>view</code> ClusterRole leaves them out for the same reason)</dd><dt>no "pods/exec"</dt><dd>exec into a pod is effectively full access to it, so it is not "read-only"</dd><dt>apps / autoscaling / networking.k8s.io</dt><dd>Deployments, ReplicaSets, StatefulSets, HPAs, NetworkPolicies and Ingresses live in these API groups</dd><dt>RoleBinding subjects / roleRef</dt><dd>"give the Role <code>taskboard-readonly</code> to the ServiceAccount <code>teammate</code> in <code>taskboard</code>". <code>roleRef</code> can't be edited later; delete and recreate the binding to change it</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Apply it, then ask the API server what the teammate may do. <code>--as</code> means "pretend to be"; your kind admin user is allowed to impersonate.</p>
+    <div class="code"><pre><code>kubectl apply -f advanced/rbac.yaml
+TM=system:serviceaccount:taskboard:teammate
+
+kubectl auth can-i list pods           -n taskboard --as=$TM
+kubectl auth can-i get pods --subresource=log -n taskboard --as=$TM
+kubectl auth can-i delete pods         -n taskboard --as=$TM
+kubectl auth can-i get secrets         -n taskboard --as=$TM
+kubectl auth can-i create pods/exec    -n taskboard --as=$TM
+kubectl auth can-i list pods           -n default   --as=$TM
+kubectl auth can-i --list              -n taskboard --as=$TM</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>TM=…</dt><dd>a shell variable so the lines stay short</dd><dt>auth can-i VERB RESOURCE</dt><dd>asks the API server (a SelfSubjectAccessReview) and prints <code>yes</code> or <code>no</code>; exit code 0 or 1, so it works in scripts</dd><dt>--subresource=log</dt><dd>checks <code>pods/log</code></dd><dt>-n default</dt><dd>proves the Role stops at the namespace boundary</dd><dt>--list</dt><dd>prints every rule that applies</dd></dl>
+    <div class="result"><p><b>You'll see</b> <code>yes</code>, <code>yes</code>, <code>no</code>, <code>no</code>, <code>no</code>, <code>no</code>, then a table:</p><pre><code>Resources                                       Non-Resource URLs   Resource Names   Verbs
+selfsubjectreviews.authentication.k8s.io        []                  []               [create]
+selfsubjectaccessreviews.authorization.k8s.io   []                  []               [create]
+selfsubjectrulesreviews.authorization.k8s.io    []                  []               [create]
+configmaps                                      []                  []               [get list watch]
+endpoints                                       []                  []               [get list watch]
+events                                          []                  []               [get list watch]
+persistentvolumeclaims                          []                  []               [get list watch]
+pods/log                                        []                  []               [get list watch]
+pods                                            []                  []               [get list watch]
+services                                        []                  []               [get list watch]
+deployments.apps                                []                  []               [get list watch]
+...</code></pre></div>
+  </div>
+
+  <h3><span class="dot"></span>Log in as the teammate for real</h3>
+  <p>Impersonation is a test. To feel what the teammate feels, give them a real <b>token</b> (a signed, expiring password for a ServiceAccount) and a kubectl <b>context</b> that uses it.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Create a 1-hour token, add a "teammate" user and context to your kubeconfig, and try reading and changing things.</p>
+    <div class="code"><pre><code>TOKEN=$(kubectl -n taskboard create token teammate --duration=1h)
+kubectl config set-credentials teammate --token="$TOKEN"
+kubectl config set-context teammate@taskboard --cluster=kind-taskboard --user=teammate --namespace=taskboard
+
+kubectl --context teammate@taskboard auth whoami
+kubectl --context teammate@taskboard get pods
+kubectl --context teammate@taskboard logs deploy/taskboard-api --tail=3
+kubectl --context teammate@taskboard get secrets
+kubectl --context teammate@taskboard delete pod postgres-0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create token teammate --duration=1h</dt><dd>asks the API server for a short-lived token for the ServiceAccount (the TokenRequest API). Nothing is stored in a Secret</dd><dt>config set-credentials</dt><dd>adds a user entry called <code>teammate</code> to <code>~/.kube/config</code></dd><dt>config set-context</dt><dd>a named combination of cluster + user + default namespace</dd><dt>--context teammate@taskboard</dt><dd>use that context for one command only; your admin context stays the default</dd><dt>auth whoami</dt><dd>prints the identity the API server sees</dd></dl>
+    <div class="result"><p><b>You'll see</b> <code>Username system:serviceaccount:taskboard:teammate</code> with groups <code>system:serviceaccounts</code>, <code>system:serviceaccounts:taskboard</code>, <code>system:authenticated</code>; the pod list and logs work; then:</p><pre><code>Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:taskboard:teammate" cannot list resource "secrets" in API group "" in the namespace "taskboard"
+Error from server (Forbidden): pods "postgres-0" is forbidden: User "system:serviceaccount:taskboard:teammate" cannot delete resource "pods" in API group "" in the namespace "taskboard"</code></pre></div>
+  </div>
+  <div class="note key"><span class="k">Read a Forbidden error like a sentence</span><p>It always names <b>who</b> (User …), <b>what verb</b> (list, delete), <b>which resource</b> and <b>API group</b>, and <b>where</b> (namespace). Those four answers tell you exactly which rule is missing from which Role.</p></div>
+  <div class="note careful"><span class="k">In real teams</span><p>People normally log in through your identity provider (OIDC, AWS IAM for EKS…) and you bind Roles to their user or group names, not to a ServiceAccount. ServiceAccount tokens are for programs (CI pipelines, controllers). The Role and RoleBinding work identically either way; only the <code>subjects</code> entry changes, for example <code>kind: Group, name: dev-team</code>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Step 6</div><h2>NetworkPolicy: only the API may talk to Postgres</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The "open by default" pod network, proven with an intruder pod</li><li>A policy that isolates Postgres and lets only API pods in, on port 5432</li><li>Testing allowed and blocked paths the right way (not with port-forward)</li><li>Why labels are the identity, and why that makes RBAC matter</li></ul></div>
+  <div class="watchrow"><a class="watch" href="networking-cni-policies.html">Lesson 3.4 · Network policies</a><a class="watch" href="https://kubernetes.io/docs/concepts/services-networking/network-policies/">Read · Network Policies</a></div>
+
+  <p>By default every pod can connect to every other pod in the cluster, in any namespace. That is convenient and dangerous: if an attacker gets into any one pod (say, through a bug in a web app), they can try to reach your database directly. A <b>NetworkPolicy</b> selects some pods and lists who may connect to them. Once a pod is selected by any policy for <b>Ingress</b> (incoming traffic), everything not listed is dropped.</p>
+  <div class="story"><p>An office where every door is unlocked. A NetworkPolicy fits one door, the server room, with a badge reader that only opens for people wearing an "API team" badge. Everyone else's badge simply doesn't work there, and they get no error message, the door just doesn't open.</p></div>
+
+  <h3><span class="dot"></span>Before: anyone can connect</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Start a throw-away "intruder" pod with no special labels and ask whether Postgres accepts connections.</p>
+    <div class="code"><pre><code>kubectl -n taskboard run intruder --rm -i --restart=Never \
+  --image=postgres:16-alpine --command -- pg_isready -h postgres -p 5432 -t 3</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>run intruder</dt><dd>create a single pod named <code>intruder</code></dd><dt>--rm -i</dt><dd>attach to its output and delete it when it finishes</dd><dt>--restart=Never</dt><dd>a plain pod that runs once (not a Deployment)</dd><dt>--image=postgres:16-alpine</dt><dd>used only for its <code>pg_isready</code> tool</dd><dt>--command -- pg_isready …</dt><dd>run this command instead of the image's default; <code>-h</code> host, <code>-p</code> port, <code>-t 3</code> give up after 3 seconds</dd></dl>
+    <p class="result"><b>You'll see</b> <code>postgres:5432 - accepting connections</code> then <code>pod "intruder" deleted</code>. Any pod can reach your database.</p>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="NetworkPolicy test: the API pod reaches postgres on 5432; the intruder pod and the load pod are dropped at the policy; a pod that fakes the label app=taskboard-api is allowed, because labels are the identity">
+      <defs><marker id="ka-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="26" width="230" height="46" rx="8" class="d-soft"/><text x="135" y="46" text-anchor="middle" class="d-tb">api pod</text><text x="135" y="63" text-anchor="middle" class="d-tm">app=taskboard-api</text>
+      <rect x="20" y="96" width="230" height="46" rx="8" class="d-box"/><text x="135" y="116" text-anchor="middle" class="d-tb">intruder pod</text><text x="135" y="133" text-anchor="middle" class="d-tm">run=intruder</text>
+      <rect x="20" y="166" width="230" height="46" rx="8" class="d-box"/><text x="135" y="186" text-anchor="middle" class="d-tb">load pod</text><text x="135" y="203" text-anchor="middle" class="d-tm">app=load</text>
+      <rect x="20" y="236" width="230" height="46" rx="8" class="d-box"/><text x="135" y="256" text-anchor="middle" class="d-tb">fake-api pod</text><text x="135" y="273" text-anchor="middle" class="d-tm">app=taskboard-api (spoofed)</text>
+      <line x1="440" y1="20" x2="440" y2="290" class="d-hue"/>
+      <text x="448" y="34" class="d-th">NetworkPolicy</text>
+      <rect x="510" y="128" width="170" height="54" rx="10" class="d-box"/><text x="595" y="151" text-anchor="middle" class="d-tb">postgres-0</text><text x="595" y="170" text-anchor="middle" class="d-tm">app=postgres :5432</text>
+      <line x1="252" y1="49" x2="506" y2="146" class="d-good" marker-end="url(#ka-ar3)"/><text x="300" y="56" class="d-ts">allowed</text>
+      <line x1="252" y1="119" x2="432" y2="119" class="d-bad" marker-end="url(#ka-ar3)"/><text x="300" y="111" class="d-ts">dropped (no response)</text>
+      <line x1="252" y1="189" x2="432" y2="189" class="d-bad" marker-end="url(#ka-ar3)"/><text x="300" y="181" class="d-ts">dropped</text>
+      <line x1="252" y1="259" x2="506" y2="166" class="d-good d-dash" marker-end="url(#ka-ar3)"/><text x="290" y="290" class="d-ts">allowed: labels are the identity</text>
+    </svg>
+    <figcaption>What the policy does. It checks the <i>labels</i> of the pod that opens the connection, nothing else. The API pod and anything wearing the same label get through; every other pod's packets are silently dropped, so the client just times out.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>advanced/netpol-postgres.yaml</code>: select the Postgres pod; allow incoming TCP 5432 only from pods labelled <code>app: taskboard-api</code> in the same namespace.</p>
+    <div class="code"><pre><code>apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-allow-api-only
+  namespace: taskboard
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: taskboard-api
+      ports:
+        - protocol: TCP
+          port: 5432</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apiVersion networking.k8s.io/v1, kind NetworkPolicy</dt><dd>the standard, stable policy API every policy-capable CNI understands</dd><dt>spec.podSelector app: postgres</dt><dd>which pods this policy protects (the <i>destination</i>)</dd><dt>policyTypes: [Ingress]</dt><dd>this policy is about incoming traffic only; outgoing traffic from Postgres is untouched</dd><dt>ingress[].from[].podSelector app: taskboard-api</dt><dd>who may connect (the <i>source</i>). A <code>podSelector</code> here means "pods in the same namespace"; add a <code>namespaceSelector</code> to allow other namespaces</dd><dt>ports TCP 5432</dt><dd>and only on the Postgres port</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Apply the policy and repeat the tests: the intruder must fail, the API must still work.</p>
+    <div class="code"><pre><code>kubectl apply -f advanced/netpol-postgres.yaml
+kubectl -n taskboard describe networkpolicy postgres-allow-api-only
+
+kubectl -n taskboard run intruder --rm -i --restart=Never \
+  --image=postgres:16-alpine --command -- pg_isready -h postgres -p 5432 -t 3
+
+kubectl -n taskboard exec deploy/taskboard-api -- python -c \
+  "import socket; socket.create_connection(('postgres', 5432), timeout=3); print('api can reach postgres')"
+
+kubectl -n taskboard run probe --labels=app=probe --rm -i --restart=Never \
+  --image=busybox:1.36 -- wget -qO- http://taskboard-api:8000/tasks</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>describe networkpolicy</dt><dd>prints the policy in plain English: "PodSelector: app=postgres … Allowing ingress traffic: To Port: 5432/TCP From: PodSelector: app=taskboard-api"</dd><dt>exec deploy/taskboard-api -- python -c …</dt><dd>run a one-line Python TCP connect <i>inside</i> an API pod (the image has Python but no <code>pg_isready</code>)</dd><dt>run probe … wget /tasks</dt><dd>a full request through the API to the database and back</dd></dl>
+    <p class="result"><b>You'll see</b> <code>postgres:5432 - no response</code> followed by <code>pod taskboard/intruder terminated (Error)</code> (exit code 2), then <code>api can reach postgres</code>, then your tasks as JSON. The database is now reachable only from API pods.</p>
+  </div>
+
+  <h3><span class="dot"></span>Labels are the identity</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Start a pod that simply <i>claims</i> to be the API by wearing its label.</p>
+    <div class="code"><pre><code>kubectl -n taskboard run fake-api --labels=app=taskboard-api --rm -i --restart=Never \
+  --image=postgres:16-alpine --command -- pg_isready -h postgres -p 5432 -t 3</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--labels=app=taskboard-api</dt><dd>gives this pod the same label the policy trusts</dd></dl>
+    <p class="result"><b>You'll see</b> <code>accepting connections</code>. The policy can't tell it from the real API. (For the few seconds it lives, the <code>taskboard-api</code> Service also sends it traffic, because it matches the Service selector too.)</p>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p>NetworkPolicy trusts labels, and anyone who can create pods in a namespace can choose any labels. So network policy and RBAC work as a pair: the teammate from chapter 6 can't do this, because their Role has no <code>create pods</code>. Lock down who may create pods, and your labels become trustworthy.</p></div>
+  <div class="note careful"><span class="k">Careful: don't test policies with port-forward</span><p><code>kubectl port-forward</code> enters the pod's own network namespace and connects to <code>localhost</code>, so it bypasses NetworkPolicy completely. "It works through port-forward" proves nothing. Always test from another pod, as above.</p></div>
+  <div class="note tip"><span class="k">Rules worth knowing</span><ul><li>Policies only <b>add</b> allowed paths. Two policies selecting the same pod allow the union of both.</li><li>Entries in one <code>from:</code> list are OR-ed. A <code>namespaceSelector</code> and <code>podSelector</code> in the <i>same</i> list item are AND-ed ("these pods in those namespaces"); as two separate items they are OR-ed. That one dash changes everything.</li><li>A policy that blocks <b>Egress</b> also blocks DNS unless you allow UDP/TCP 53 to <code>kube-dns</code>. Symptom: "could not translate host name".</li></ul></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"You applied a NetworkPolicy and nothing is blocked. Why?" Most likely the CNI plugin doesn't enforce policies (kindnet on older kind, Flannel, some managed defaults), or the <code>podSelector</code> doesn't match the pod's labels (check with <code>kubectl get pods --show-labels</code>), or you tested with port-forward.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Step 7</div><h2>Canary: two Deployments behind one Service</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a canary release is and why teams use it</li><li>Building a "v2" image and running one canary pod next to four stable ones</li><li>Measuring the traffic split from inside the cluster</li><li>Promoting the canary, or aborting it in one command</li></ul></div>
+  <div class="watchrow"><a class="watch" href="deployment-strategies.html">Lesson 3.3 · Deployment strategies</a><a class="watch" href="https://kubernetes.io/docs/concepts/workloads/management/#canary-deployments">Read · Canary deployments</a></div>
+
+  <p>A <b>canary release</b> sends a small share of real traffic to the new version first. If its error rate and latency look fine, you send more, and finally all. If it misbehaves, only that small share of users noticed, and you remove it. The name comes from the canaries miners once carried: a small early warning before a big danger.</p>
+  <div class="story"><p>A restaurant testing a new recipe doesn't change the menu for everyone. It serves the new dish to one table in five and watches their faces. Happy faces: put it on the menu. Unhappy faces: quietly go back to the old recipe for that one table.</p></div>
+  <p>The simplest canary needs no extra tools. A Service sends each new connection to a random ready pod among all pods matching its selector. Our Service selects only <code>app: taskboard-api</code>. If four pods are stable v1 and one pod is canary v2, all with that label, roughly 1 connection in 5 lands on v2. The <code>track</code> label keeps the two Deployments from claiming each other's pods.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Canary: a probe pod sends 100 requests to the taskboard-api Service, which selects app=taskboard-api; four stable v1 pods receive about 80 percent and one canary v2 pod receives about 20 percent">
+      <defs><marker id="ka-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="122" width="140" height="56" rx="10" class="d-box"/><text x="90" y="146" text-anchor="middle" class="d-tb">probe pod</text><text x="90" y="165" text-anchor="middle" class="d-ts">100 requests</text>
+      <line x1="162" y1="150" x2="206" y2="150" class="d-line" marker-end="url(#ka-ar4)"/>
+      <rect x="210" y="118" width="170" height="64" rx="10" class="d-soft"/><text x="295" y="138" text-anchor="middle" class="d-tb">Service</text><text x="295" y="156" text-anchor="middle" class="d-tm">app=taskboard-api</text><text x="295" y="175" text-anchor="middle" class="d-ts">random pod per connection</text>
+      <rect x="470" y="18" width="210" height="40" rx="8" class="d-box"/><text x="575" y="43" text-anchor="middle" class="d-t">stable v1 · track=stable</text>
+      <rect x="470" y="72" width="210" height="40" rx="8" class="d-box"/><text x="575" y="97" text-anchor="middle" class="d-t">stable v1 · track=stable</text>
+      <rect x="470" y="126" width="210" height="40" rx="8" class="d-box"/><text x="575" y="151" text-anchor="middle" class="d-t">stable v1 · track=stable</text>
+      <rect x="470" y="180" width="210" height="40" rx="8" class="d-box"/><text x="575" y="205" text-anchor="middle" class="d-t">stable v1 · track=stable</text>
+      <rect x="470" y="244" width="210" height="40" rx="8" class="d-soft"/><text x="575" y="269" text-anchor="middle" class="d-tb">canary v2 · track=canary</text>
+      <line x1="382" y1="140" x2="466" y2="38" class="d-line" marker-end="url(#ka-ar4)"/>
+      <line x1="382" y1="145" x2="466" y2="92" class="d-line" marker-end="url(#ka-ar4)"/>
+      <line x1="382" y1="150" x2="466" y2="146" class="d-line" marker-end="url(#ka-ar4)"/>
+      <line x1="382" y1="155" x2="466" y2="200" class="d-line" marker-end="url(#ka-ar4)"/>
+      <line x1="382" y1="162" x2="466" y2="262" class="d-hue" marker-end="url(#ka-ar4)"/>
+      <text x="392" y="80" class="d-th">≈ 80%</text>
+      <text x="392" y="250" class="d-th">≈ 20%</text>
+    </svg>
+    <figcaption>The replica-ratio canary. The share of traffic equals the share of ready pods: 1 canary out of 5 pods ≈ 20%. To change the share you change pod counts (2 of 5 = 40%), which is why this method is coarse.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Build and load the v2 image, then hand control of replicas back to you: remove the HPA and set four stable pods.</p>
+    <div class="code"><pre><code>docker build --build-arg APP_VERSION=v2 -t taskboard-api:1.1 api/
+kind load docker-image taskboard-api:1.1 --name taskboard
+kubectl delete -f advanced/hpa.yaml
+kubectl -n taskboard scale deployment/taskboard-api --replicas=4</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--build-arg APP_VERSION=v2</dt><dd>same code, but <code>/healthz</code> now reports <code>v2</code>; in real life this is your new release</dd><dt>-t taskboard-api:1.1</dt><dd>a new tag; never overwrite the old one, or you can't roll back</dd><dt>delete hpa</dt><dd>otherwise the HPA would overwrite our replica counts</dd><dt>scale --replicas=4</dt><dd>four stable pods</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>advanced/canary.yaml</code>: a second Deployment, one pod, image 1.1, same <code>app</code> label, <code>track: canary</code>.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taskboard-api-canary
+  namespace: taskboard
+  labels:
+    app: taskboard-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: taskboard-api
+      track: canary
+  template:
+    metadata:
+      labels:
+        app: taskboard-api
+        track: canary
+    spec:
+      containers:
+        - name: api
+          image: taskboard-api:1.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          env:
+            - name: DB_HOST
+              value: postgres
+          envFrom:
+            - secretRef:
+                name: taskboard-db
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8000}
+            periodSeconds: 5</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>name: taskboard-api-canary</dt><dd>a separate Deployment you can scale or delete without touching stable</dd><dt>replicas: 1</dt><dd>1 of 5 pods ≈ 20% of traffic</dd><dt>selector app + track: canary</dt><dd>owns only canary pods, so the selectors of the two Deployments never overlap</dd><dt>template labels app: taskboard-api</dt><dd>so the existing Service <i>and</i> the NetworkPolicy from chapter 7 include this pod</dd><dt>image taskboard-api:1.1</dt><dd>the new version</dd><dt>readinessProbe /readyz</dt><dd>the canary only receives traffic once it can reach the database</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Start the canary, list pods with their track, and count which version answers 100 requests.</p>
+    <div class="code"><pre><code>kubectl apply -f advanced/canary.yaml
+kubectl -n taskboard rollout status deployment/taskboard-api-canary
+kubectl -n taskboard get pods -l app=taskboard-api -L track
+
+kubectl -n taskboard run probe --labels=app=probe --rm -i --restart=Never --image=busybox:1.36 -- \
+  sh -c 'for i in $(seq 1 100); do wget -qO- http://taskboard-api:8000/healthz; echo; done' \
+  | grep -o '"version":"v[0-9]"' | sort | uniq -c</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-L track</dt><dd>adds a column showing each pod's <code>track</code> label</dd><dt>for i in $(seq 1 100)</dt><dd>100 separate requests, so 100 separate connections, each load-balanced on its own</dd><dt>grep -o '"version":"v[0-9]"'</dt><dd>keep only the version part of each answer</dd><dt>sort | uniq -c</dt><dd>count identical lines</dd></dl>
+    <p class="result"><b>You'll see</b> something like <code>79 "version":"v1"</code> and <code>21 "version":"v2"</code>. The split is random, so expect anything from about 12 to 30 for v2.</p>
+  </div>
+  <p>Now watch the canary as you would in production: are its logs clean (<code>kubectl -n taskboard logs -l track=canary --tail=20</code>), does it restart (<code>RESTARTS</code> column), are its errors and latency in line with stable? In the observability lab you will compare <code>taskboard_requests_total</code> by status code per version in Prometheus.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Either promote the canary (everyone gets v2) or abort it (everyone stays on v1). Pick one.</p>
+    <div class="code"><pre><code># Promote: move stable to the new image, then remove the canary
+kubectl -n taskboard set image deployment/taskboard-api api=taskboard-api:1.1
+kubectl -n taskboard rollout status deployment/taskboard-api
+kubectl delete -f advanced/canary.yaml
+
+# Abort instead: just remove the canary; stable never changed
+kubectl delete -f advanced/canary.yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>set image deployment/taskboard-api api=…</dt><dd>change the image of the container named <code>api</code>; this starts a normal rolling update of the stable Deployment</dd><dt>rollout status</dt><dd>wait for every stable pod to be replaced</dd><dt>delete -f advanced/canary.yaml</dt><dd>removes the canary Deployment and its pod; the Service stops sending it traffic as soon as the pod terminates</dd></dl>
+    <p class="result"><b>Check:</b> run the counting command again. After a promote you see <code>100 "version":"v2"</code>; after an abort, <code>100 "version":"v1"</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">Limits of this method</span><ul><li>The share is tied to pod counts: 10% needs 1 canary and 9 stable pods.</li><li>You can't send "only internal users" or "only requests with header X" to the canary.</li><li>Both versions share one database, so the new version's schema changes must work with the old version (backward-compatible migrations).</li></ul><p>Chapter 9 fixes the first two with weights at the ingress. Tools like Argo Rollouts and Flagger automate the whole loop (shift 10% → check metrics → shift 50% → …).</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Step 8 · optional</div><h2>Canary by weight with ingress-nginx annotations</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Installing the ingress-nginx controller on kind</li><li>A stable Ingress plus a canary Ingress with weight and header annotations</li><li>Sending exactly-chosen traffic to the canary from your laptop</li><li>Why this controller is retired, and what replaces it</li></ul></div>
+  <div class="watchrow"><a class="watch" href="../kubernetes/ingress.html">Lesson 2.10 · Ingress</a><a class="watch" href="https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/#canary">Read · ingress-nginx canary annotations</a><a class="watch" href="https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/">Read · ingress-nginx retirement</a></div>
+
+  <p>An <b>Ingress controller</b> is a reverse proxy at the edge of the cluster. It reads Ingress objects and routes outside HTTP traffic to Services. ingress-nginx can split traffic between two Services by percentage, independent of how many pods each has, and can force specific requests (by header or cookie) to the canary.</p>
+  <div class="note careful"><span class="k">Careful: ingress-nginx is retired</span><p>The Kubernetes project announced in November 2025 that the community ingress-nginx controller would be retired, with best-effort maintenance ending in March 2026; after that it gets no fixes, including security fixes. Learn this step because many existing clusters still run it, but for new clusters use the <b>Gateway API</b>, where an <code>HTTPRoute</code> lists several <code>backendRefs</code> with a <code>weight</code> each. The idea is identical.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Install the controller (the kind variant of the official manifest, pinned to v1.15.1), pin it to the control-plane node where port 8088 is wired, and wait for it.</p>
+    <div class="code"><pre><code>kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.15.1/deploy/static/provider/kind/deploy.yaml
+kubectl -n ingress-nginx patch deployment ingress-nginx-controller \
+  -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"taskboard-control-plane"}}}}}'
+kubectl -n ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=180s</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>provider/kind/deploy.yaml</dt><dd>the controller set up for kind: it listens on the node's ports 80/443 directly (<code>hostPort</code>) and tolerates the control-plane taint</dd><dt>patch … nodeSelector kubernetes.io/hostname</dt><dd>a strategic-merge patch that adds a rule "run only on <code>taskboard-control-plane</code>", the only node with the <code>extraPortMappings</code> from chapter 2</dd><dt>rollout status</dt><dd>waits for the patched controller pod</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>advanced/canary-ingress.yaml</code>: one Service per track, a normal Ingress to stable, and a canary Ingress with the same host and path plus annotations.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Service
+metadata:
+  name: taskboard-api-stable
+  namespace: taskboard
+spec:
+  selector:
+    app: taskboard-api
+    track: stable
+  ports:
+    - port: 8000
+      targetPort: 8000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: taskboard-api-canary
+  namespace: taskboard
+spec:
+  selector:
+    app: taskboard-api
+    track: canary
+  ports:
+    - port: 8000
+      targetPort: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: taskboard-api
+  namespace: taskboard
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: taskboard.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: taskboard-api-stable
+                port:
+                  number: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: taskboard-api-canary
+  namespace: taskboard
+  annotations:
+    nginx.ingress.kubernetes.io/canary: "true"
+    nginx.ingress.kubernetes.io/canary-weight: "20"
+    nginx.ingress.kubernetes.io/canary-by-header: "X-Canary"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: taskboard.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: taskboard-api-canary
+                port:
+                  number: 8000</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Service taskboard-api-stable / -canary</dt><dd>each selects one track only, so the ingress can weigh them separately</dd><dt>ingressClassName: nginx</dt><dd>which controller handles this Ingress</dd><dt>host: taskboard.localhost</dt><dd>match requests whose <code>Host</code> header is this name</dd><dt>path / , pathType Prefix</dt><dd>everything under <code>/</code></dd><dt>canary: "true"</dt><dd>marks the second Ingress as the canary of the first (same host and path)</dd><dt>canary-weight: "20"</dt><dd>send 20% of requests to the canary Service, whatever the pod counts</dd><dt>canary-by-header: "X-Canary"</dt><dd>a request with <code>X-Canary: always</code> always goes to the canary, <code>never</code> never does; other values fall back to the weight. Testers use this to try v2 on purpose</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Make sure the canary Deployment exists, apply the Ingresses, and test from your laptop through port 8088.</p>
+    <div class="code"><pre><code>kubectl apply -f advanced/canary.yaml -f advanced/canary-ingress.yaml
+for i in $(seq 1 100); do curl -s -H 'Host: taskboard.localhost' http://localhost:8088/healthz; echo; done \
+  | grep -o '"version":"v[0-9]"' | sort | uniq -c
+curl -s -H 'Host: taskboard.localhost' -H 'X-Canary: always' http://localhost:8088/healthz; echo</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-H 'Host: …'</dt><dd>set the host name the Ingress rule matches</dd><dt>localhost:8088</dt><dd>kind forwards it to port 80 on the control-plane node, where the controller listens</dd><dt>X-Canary: always</dt><dd>forces this one request to v2</dd></dl>
+    <p class="result"><b>You'll see</b> about 80 v1 and 20 v2 (if you promoted in chapter 8, both tracks run v2, so first run <code>kubectl -n taskboard set image deployment/taskboard-api api=taskboard-api:1.0</code>), and the header request always answers <code>"version":"v2"</code>. Change the weight live with <code>kubectl -n taskboard annotate ingress taskboard-api-canary nginx.ingress.kubernetes.io/canary-weight="50" --overwrite</code>.</p>
+  </div>
+  <div class="note tip"><span class="k">Interplay with chapter 7</span><p>The ingress controller runs in the <code>ingress-nginx</code> namespace. If you add the default-deny stretch goal, the API must also allow traffic from that namespace (a <code>namespaceSelector</code> with <code>kubernetes.io/metadata.name: ingress-nginx</code>), or every request returns 504.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">When it breaks</div><h2>Troubleshooting</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The symptom → cause → fix table for every step</li><li>Four commands that diagnose almost anything</li></ul></div>
+  <div class="watchrow"><a class="watch" href="../kubernetes/resources-probes-debugging.html">Lesson 2.4 · Debugging</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>The first four commands to run when something is wrong in the namespace.</p>
+    <div class="code"><pre><code>kubectl -n taskboard get pods -o wide
+kubectl -n taskboard describe pod &lt;pod-name&gt;
+kubectl -n taskboard logs &lt;pod-name&gt; --previous
+kubectl -n taskboard get events --sort-by=.lastTimestamp | tail -20</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get pods -o wide</dt><dd>status, restarts and node of every pod</dd><dt>describe pod</dt><dd>the Events section at the bottom explains scheduling, pulling and probe failures</dd><dt>logs --previous</dt><dd>the log of the container <i>before</i> its last crash</dd><dt>get events --sort-by</dt><dd>the namespace's recent history, newest last</dd></dl>
+  </div>
+
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr>
+    <tr><td>Nodes stay <code>NotReady</code> (ch 2)</td><td>Calico not installed or its pods crash; pod subnet mismatch</td><td><code>kubectl -n kube-system get pods -l k8s-app=calico-node</code>; check <code>podSubnet: 192.168.0.0/16</code>; recreate the cluster if you changed it after creation</td></tr>
+    <tr><td><code>ErrImagePull</code> / <code>ImagePullBackOff</code> on API or web (ch 3)</td><td>Image not loaded into kind, or tag is <code>latest</code></td><td>Re-run <code>kind load docker-image … --name taskboard</code>; use a real tag with <code>IfNotPresent</code></td></tr>
+    <tr><td>API pod <code>0/1 Running</code>, never Ready</td><td><code>/readyz</code> fails: Postgres not ready, wrong password, or the NetworkPolicy blocks it</td><td><code>kubectl -n taskboard logs deploy/taskboard-api</code>; check the Secret; check the policy's <code>from</code> labels match the API pod labels</td></tr>
+    <tr><td><code>postgres-0</code> Pending</td><td>PVC not bound</td><td><code>kubectl -n taskboard get pvc</code>; kind's <code>standard</code> StorageClass must exist (<code>kubectl get sc</code>)</td></tr>
+    <tr><td><code>error: Metrics API not available</code> (ch 4)</td><td>metrics-server not ready yet, or kubelet TLS errors</td><td>Wait 60 s; <code>kubectl -n kube-system logs deploy/metrics-server</code>; re-apply the <code>--kubelet-insecure-tls</code> patch</td></tr>
+    <tr><td>HPA shows <code>cpu: &lt;unknown&gt;/50%</code> (ch 5)</td><td>No metrics yet, or the pods have no CPU request</td><td>Wait 30–60 s; check <code>resources.requests.cpu</code> in <code>20-api.yaml</code>; <code>kubectl describe hpa</code></td></tr>
+    <tr><td>HPA never goes above 1</td><td>Not enough load</td><td><code>kubectl -n taskboard scale deploy/load --replicas=6</code></td></tr>
+    <tr><td>HPA won't scale down</td><td>Stabilization window, or load still running</td><td>Wait 60 s + 30 s per pod; check <code>kubectl -n taskboard get pods -l app=load</code></td></tr>
+    <tr><td><code>can-i</code> says <code>yes</code> to everything (ch 6)</td><td>You forgot <code>--as</code>, so you asked as admin</td><td>Add <code>--as=system:serviceaccount:taskboard:teammate</code></td></tr>
+    <tr><td>Teammate context: <code>Unauthorized</code></td><td>Token expired (1 h)</td><td>Create a new token and run <code>set-credentials</code> again</td></tr>
+    <tr><td>Intruder still connects after the policy (ch 7)</td><td>Policy not enforced: Calico not running, or labels don't match</td><td><code>kubectl -n taskboard get pods --show-labels</code>; <code>kubectl describe networkpolicy</code>; confirm Calico pods are Running</td></tr>
+    <tr><td>Canary gets 0% (ch 8)</td><td>Canary pod not Ready, or its <code>app</code> label differs</td><td><code>kubectl -n taskboard get endpointslices -l kubernetes.io/service-name=taskboard-api</code> lists the pod IPs behind the Service</td></tr>
+    <tr><td><code>curl localhost:8088</code> refused (ch 9)</td><td>Controller not on the control-plane node, or not ready</td><td><code>kubectl -n ingress-nginx get pods -o wide</code>; re-apply the nodeSelector patch</td></tr>
+    <tr><td>404 from nginx (ch 9)</td><td>Missing or wrong <code>Host</code> header</td><td>Send <code>-H 'Host: taskboard.localhost'</code></td></tr>
+  </table></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Finish</div><h2>Done when, clean-up, and stretch goals</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A checklist that proves you finished</li><li>Deleting everything so your laptop gets its memory back</li><li>Five harder exercises</li></ul></div>
+
+  <h3><span class="dot"></span>Done when</h3>
+  <ul>
+    <li>All three nodes are <code>Ready</code> with Calico, and TaskBoard works in your browser.</li>
+    <li><code>kubectl top pods -n taskboard</code> shows numbers.</li>
+    <li>You saw the HPA go from 1 to at least 3 replicas under load, read the reason in <code>describe hpa</code>, and saw it return to 1.</li>
+    <li><code>kubectl auth can-i</code> answers yes to <code>list pods</code> and no to <code>get secrets</code> and <code>delete pods</code> for the teammate, and you saw a real <code>Forbidden</code> error with the teammate's token.</li>
+    <li>The intruder pod gets <code>no response</code> from Postgres while the API still serves <code>/tasks</code>.</li>
+    <li>You measured a roughly 80/20 split between v1 and v2, then promoted or aborted.</li>
+    <li>(Optional) You steered requests to v2 with the <code>X-Canary</code> header.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Clean up</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Run</span>Delete the cluster (all nodes, pods, disks), the teammate entries in your kubeconfig, and the images.</p>
+    <div class="code"><pre><code>kind delete cluster --name taskboard
+kubectl config delete-context teammate@taskboard
+kubectl config delete-user teammate
+docker image rm taskboard-api:1.0 taskboard-api:1.1 taskboard-web:1.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind delete cluster</dt><dd>removes the three node containers and everything inside them; also removes the <code>kind-taskboard</code> context</dd><dt>delete-context / delete-user</dt><dd>remove the entries you added in chapter 6</dd><dt>docker image rm</dt><dd>frees disk space; skip it if you go on to the Helm lab, which reuses these images</dd></dl>
+    <p class="result"><b>You'll see</b> <code>Deleting cluster "taskboard" ...</code> and <code>Deleted nodes: [...]</code>. <code>kind get clusters</code> then prints <code>No kind clusters found.</code></p>
+  </div>
+
+  <h3><span class="dot"></span>Stretch goals</h3>
+  <ol class="steps">
+    <li><b>Default deny.</b> Apply <code>advanced/netpol-default-deny.yaml</code> (below). Every pod in the namespace now refuses incoming traffic except what is listed. Make the web page work again by adding a policy that allows web → API, and fix the ingress path from chapter 9.</li>
+    <li><b>Scale on a custom metric.</b> Install Prometheus and the Prometheus Adapter, and scale on requests per second (<code>taskboard_requests_total</code>) instead of CPU, with a <code>type: Pods</code> metric in the HPA.</li>
+    <li><b>A PodDisruptionBudget.</b> Add one with <code>minAvailable: 2</code> for the API and run <code>kubectl drain taskboard-worker --ignore-daemonsets --delete-emptydir-data</code>. Watch the drain wait instead of killing all API pods at once.</li>
+    <li><b>Group-based RBAC.</b> Bind the built-in <code>view</code> ClusterRole with a RoleBinding to a group, and compare its <code>can-i --list</code> with your Role.</li>
+    <li><b>Automated canary.</b> Install Argo Rollouts and turn the API into a <code>Rollout</code> with steps <code>setWeight: 20</code>, <code>pause</code>, <code>setWeight: 50</code>, <code>pause</code>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>advanced/netpol-default-deny.yaml</code> (stretch goal 1): deny all incoming traffic to every pod, then allow the web, load and probe pods to reach the API on 8000.</p>
+    <div class="code"><pre><code>apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: taskboard
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-allow-web-and-load
+  namespace: taskboard
+spec:
+  podSelector:
+    matchLabels:
+      app: taskboard-api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: ["taskboard-web", "load", "probe"]}
+      ports:
+        - protocol: TCP
+          port: 8000</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>podSelector: {}</dt><dd>empty selector = every pod in the namespace</dd><dt>policyTypes [Ingress] with no ingress rules</dt><dd>"these pods accept nothing": the default-deny pattern</dd><dt>api-allow-web-and-load</dt><dd>reopens one path: pods whose <code>app</code> label is <code>taskboard-web</code>, <code>load</code> or <code>probe</code> may reach API port 8000</dd><dt>matchExpressions operator In</dt><dd>a set-based selector: the label's value must be one of the list</dd></dl>
+    <p class="result"><b>Check:</b> the Postgres policy still lets the API in; the HPA load still works; the ingress from chapter 9 returns 504 until you allow the <code>ingress-nginx</code> namespace. Kubelet health checks keep working because, with Calico, traffic from a pod's own node is allowed.</p>
+  </div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>This lab has no video of its own. It puts into practice four lessons of this topic and follows the official documentation for each tool. Below: what each source contributes and which chapter uses it.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>5 lessons · 7 official guides</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>The lessons this lab builds on</b><small>Topics 2 and 3 of this course</small></span></summary>
+    <div class="vbody">
+      <p>Each step applies one lesson. Read the lesson for the why; this lab is the how.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>HPA scales on CPU as a share of requests and needs metrics-server.</li><li>RBAC is allow-only: subject → binding → role → verbs on resources.</li><li>NetworkPolicy needs a CNI that enforces it, and trusts labels.</li><li>Canary = small share of traffic first; replica ratio or weighted routing.</li></ul>
+      <div class="tbl"><table><tr><th>Lesson</th><th>What it covers</th><th>Used in</th></tr>
+        <tr><td><a href="../kubernetes/lab-kubernetes.html">2.12</a></td><td>Lab: the 3-tier TaskBoard deployment</td><td><a href="#ch3">ch 3</a></td></tr>
+        <tr><td><a href="autoscaling.html">3.2</a></td><td>HPA, VPA, Cluster Autoscaler, metrics-server</td><td><a href="#ch4">ch 4</a>, <a href="#ch5">ch 5</a></td></tr>
+        <tr><td><a href="deployment-strategies.html">3.3</a></td><td>Rolling, blue-green, canary, progressive delivery</td><td><a href="#ch8">ch 8</a>, <a href="#ch9">ch 9</a></td></tr>
+        <tr><td><a href="networking-cni-policies.html">3.4</a></td><td>CNI plugins, Calico, NetworkPolicy</td><td><a href="#ch2">ch 2</a>, <a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="security-rbac.html">3.5</a></td><td>Service accounts, Roles, RoleBindings</td><td><a href="#ch6">ch 6</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Official documentation used</b><small>kubernetes.io · kind · Calico · metrics-server · ingress-nginx</small></span></summary>
+    <div class="vbody">
+      <p>Commands, flags and API fields were checked against these pages.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>kind: <code>disableDefaultCNI</code> + <code>podSubnet</code>, <code>extraPortMappings</code>, <code>kind load docker-image</code>.</li><li>metrics-server needs <code>--kubelet-insecure-tls</code> on kind.</li><li>HPA <code>behavior</code> defaults: scale-down stabilization 300 s, tolerance 10%.</li><li>ingress-nginx canary annotations; the controller's retirement.</li></ul>
+      <div class="tbl"><table><tr><th>Guide</th><th>What it covers</th><th>Used in</th></tr>
+        <tr><td><a href="https://kind.sigs.k8s.io/docs/user/configuration/">kind config</a></td><td>Cluster file: nodes, networking, port mappings</td><td><a href="#ch2">ch 2</a></td></tr>
+        <tr><td><a href="https://docs.tigera.io/calico/latest/getting-started/kubernetes/kind">Calico on kind</a></td><td>Disable kindnet, install Calico, verify</td><td><a href="#ch2">ch 2</a></td></tr>
+        <tr><td><a href="https://github.com/kubernetes-sigs/metrics-server">metrics-server</a></td><td>Install manifest, flags, requirements</td><td><a href="#ch4">ch 4</a></td></tr>
+        <tr><td><a href="https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/">HPA</a></td><td>Algorithm, <code>behavior</code>, stabilization, tolerance</td><td><a href="#ch5">ch 5</a></td></tr>
+        <tr><td><a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">RBAC</a></td><td>Role, RoleBinding, subresources, default roles</td><td><a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="https://kubernetes.io/docs/concepts/services-networking/network-policies/">Network Policies</a></td><td>Selectors, policy types, AND/OR rules, default deny</td><td><a href="#ch7">ch 7</a>, <a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/#canary">ingress-nginx annotations</a></td><td>canary, canary-weight, canary-by-header</td><td><a href="#ch9">ch 9</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Calico</dt><dd>A CNI plugin that gives pods IP addresses and enforces NetworkPolicy.</dd>
+    <dt>Canary release</dt><dd>Sending a small share of traffic to a new version before everyone gets it.</dd>
+    <dt>CNI plugin</dt><dd>The program that wires pod networking; it decides whether NetworkPolicy is enforced.</dd>
+    <dt>Context (kubeconfig)</dt><dd>A named cluster + user + default namespace that kubectl uses.</dd>
+    <dt>HorizontalPodAutoscaler (HPA)</dt><dd>A controller that changes a workload's replica count to keep a metric near a target.</dd>
+    <dt>Impersonation (<code>--as</code>)</dt><dd>Making a request as another user, to test their permissions.</dd>
+    <dt>Ingress controller</dt><dd>A reverse proxy in the cluster that routes outside HTTP traffic according to Ingress objects.</dd>
+    <dt>kind</dt><dd>"Kubernetes in Docker": a local cluster where each node is a Docker container.</dd>
+    <dt>kubelet</dt><dd>The agent on each node that runs containers and measures their resource use.</dd>
+    <dt>Label selector</dt><dd>A rule like <code>app=taskboard-api</code> that picks objects by their labels.</dd>
+    <dt>metrics-server</dt><dd>Collects CPU/memory from kubelets and serves the Metrics API used by <code>kubectl top</code> and the HPA.</dd>
+    <dt>millicore (m)</dt><dd>One thousandth of a CPU core: 100m = 0.1 CPU.</dd>
+    <dt>NetworkPolicy</dt><dd>A namespaced object that limits which pods may connect to (or from) selected pods.</dd>
+    <dt>RBAC</dt><dd>Role-based access control: allow-only rules that say who may do which verbs on which resources.</dd>
+    <dt>Role / ClusterRole</dt><dd>A list of allowed verbs on resources, in one namespace / cluster-wide.</dd>
+    <dt>RoleBinding</dt><dd>Gives a Role (or ClusterRole) to subjects inside one namespace.</dd>
+    <dt>ServiceAccount</dt><dd>An identity for programs running in or against the cluster.</dd>
+    <dt>Stabilization window</dt><dd>How far back the HPA looks before scaling down (default 300 s), to avoid flapping.</dd>
+    <dt>Subresource</dt><dd>A part of a resource with its own permission, e.g. <code>pods/log</code>, <code>pods/exec</code>.</dd>
+    <dt>Token (ServiceAccount)</dt><dd>A signed, expiring credential for a ServiceAccount, created with <code>kubectl create token</code>.</dd>
+    <dt>Tolerance (HPA)</dt><dd>The ±10% band around the target where the HPA does nothing.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Two API pods each request 100m CPU and use 180m and 220m. The HPA target is 50%. How many replicas does it want?</summary><div><p>Average utilization = (180 + 220) / 2 = 200m = 200% of the request. desired = ceil(2 × 200 / 50) = ceil(8) = 8, then capped by <code>maxReplicas</code> (6 in this lab) and slowed by the scale-up policy (+2 per 15 s).</p></div></details>
+  <details class="q"><summary>The HPA shows <code>cpu: &lt;unknown&gt;/50%</code>. Which commands do you run, in order?</summary><div><p><code>kubectl top pods -n taskboard</code> (is the Metrics API working?), <code>kubectl -n kube-system get pods -l k8s-app=metrics-server</code> and its logs, <code>kubectl -n taskboard describe hpa taskboard-api</code> (look for <code>FailedGetResourceMetric</code> or "missing request for cpu"), and check <code>resources.requests.cpu</code> on the Deployment.</p></div></details>
+  <details class="q"><summary>Why did we set <code>scaleDown.stabilizationWindowSeconds</code> to 60, and what is the default?</summary><div><p>The default is 300 s: the HPA scales down only to the highest recommendation of the last five minutes, which prevents flapping when load comes in waves. 60 s just makes the lab quicker; in production keep the longer window unless you have a reason.</p></div></details>
+  <details class="q"><summary>What command checks whether the teammate may read Secrets in <code>taskboard</code>, without logging in as them?</summary><div><p><code>kubectl auth can-i get secrets -n taskboard --as=system:<wbr>serviceaccount:<wbr>taskboard:<wbr>teammate</code>. It prints <code>no</code> (exit code 1).</p></div></details>
+  <details class="q"><summary>Why is <code>pods/exec</code> left out of a "read-only" Role?</summary><div><p>Exec gives a shell inside the container: you can read its environment (including secrets passed as env vars), files and network. That is effectively full control of the pod, not read access.</p></div></details>
+  <details class="q"><summary>You applied a NetworkPolicy and the intruder still connects. List three possible causes.</summary><div><p>The CNI doesn't enforce policies (or Calico isn't running); the policy's <code>podSelector</code> doesn't match the target pod's labels (check <code>--show-labels</code>); the policy is in a different namespace than the pod; or you tested with <code>port-forward</code>, which bypasses policies.</p></div></details>
+  <details class="q"><summary>Why could a pod named <code>fake-api</code> reach Postgres despite the policy, and how do you prevent it?</summary><div><p>NetworkPolicy matches on labels, and it wore <code>app=taskboard-api</code>. Prevent it with RBAC (only trusted identities may create pods in the namespace) and admission policies that restrict which labels or images may be used.</p></div></details>
+  <details class="q"><summary>In a <code>from:</code> list, what is the difference between one item with both <code>namespaceSelector</code> and <code>podSelector</code>, and two items with one each?</summary><div><p>One item = AND: "pods with these labels in namespaces with those labels". Two items = OR: "any pod in those namespaces, or these pods in my namespace". The second is much wider.</p></div></details>
+  <details class="q"><summary>With 4 stable pods and 1 canary pod behind one Service, what share goes to the canary, and how do you get 10%?</summary><div><p>About 1/5 = 20%, because the Service picks a random ready pod per connection. For 10% you need 9 stable and 1 canary, or a weighted router (ingress-nginx <code>canary-weight</code>, Gateway API <code>weight</code>, a service mesh).</p></div></details>
+  <details class="q"><summary>Why does the stable Deployment's selector include <code>track: stable</code>?</summary><div><p>So its selector doesn't also match the canary's pods. Kubernetes warns against overlapping selectors between controllers; with <code>track</code> each Deployment owns only its own pods, while the Service (which selects only <code>app</code>) still sees both.</p></div></details>
+  <details class="q"><summary>How do you abort a canary in one command, and why is it safe?</summary><div><p><code>kubectl delete -f advanced/canary.yaml</code>. The stable Deployment never changed, so removing the canary pod instantly returns all traffic to v1.</p></div></details>
+  <details class="q"><summary>Why is the Postgres CPU limit missing while the API has one?</summary><div><p>A CPU limit throttles the container when it hits the ceiling. Throttling a database causes slow queries for everyone; a memory limit is kept to protect the node. The API has a CPU limit so one busy pod can't starve its neighbours and so the HPA has to add pods rather than let one pod grow.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://kind.sigs.k8s.io/docs/user/quick-start/">kind quick start</a><small>Kubernetes SIGs · install, create cluster, load images</small></li>
+    <li><a href="https://kind.sigs.k8s.io/docs/user/configuration/">kind configuration</a><small>Kubernetes SIGs · networking, nodes, extraPortMappings</small></li>
+    <li><a href="https://docs.tigera.io/calico/latest/getting-started/kubernetes/kind">Calico: quickstart for kind</a><small>Tigera · official docs</small></li>
+    <li><a href="https://github.com/projectcalico/calico/releases">Calico releases</a><small>GitHub · pick a newer 3.x if you like</small></li>
+    <li><a href="https://github.com/kubernetes-sigs/metrics-server">metrics-server</a><small>Kubernetes SIGs · README with install and flags</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/">Horizontal Pod Autoscaling</a><small>kubernetes.io · concepts, algorithm, behavior</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/">HorizontalPodAutoscaler walkthrough</a><small>kubernetes.io · the official load-generator demo</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a><small>kubernetes.io · Roles, bindings, default roles</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/">Managing service accounts</a><small>kubernetes.io · TokenRequest and short-lived tokens</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/">kubectl auth can-i</a><small>kubernetes.io · reference</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/services-networking/network-policies/">Network Policies</a><small>kubernetes.io · concepts and examples</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/workloads/management/#canary-deployments">Canary deployments</a><small>kubernetes.io · the track-label pattern</small></li>
+    <li><a href="https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/#canary">ingress-nginx: canary annotations</a><small>ingress-nginx docs</small></li>
+    <li><a href="https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/">Ingress NGINX retirement</a><small>Kubernetes blog · November 2025</small></li>
+    <li><a href="https://gateway-api.sigs.k8s.io/guides/traffic-splitting/">Gateway API: HTTP traffic splitting</a><small>Kubernetes SIGs · weighted backendRefs</small></li>
+    <li><a href="https://argoproj.github.io/argo-rollouts/">Argo Rollouts</a><small>Argo project · automated canary (stretch goal)</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="project-eks.html"><small>← Previous</small><b>Project: DevOps mega project on EKS</b></a>
+  <a class="next" href="../helm/index.html"><small>Next →</small><b>Topic 4 · Helm</b></a>
+</nav>
+</main>
+</div>
+
+<footer>A hands-on lab for complete beginners, built on the lessons and official documentation listed under References. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

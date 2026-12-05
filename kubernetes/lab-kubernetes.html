@@ -1,0 +1,1651 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lab: deploy a 3-tier app on Kubernetes · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Hands-on lab for complete beginners: create a local Kubernetes cluster with kind, load images, and deploy a FastAPI API, an nginx frontend and PostgreSQL with a namespace, ConfigMap, Secret, StatefulSet and PVC, Deployments, Services, probes, resource limits and an Ingress, then verify and debug it with kubectl.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c2)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 2 · Kubernetes Core</a><span>/</span>Lab: deploy a 3-tier app on Kubernetes</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span><span style="background:var(--c10)"></span><span style="background:var(--c11)"></span><span style="background:var(--c12)"></span></div>
+  <div class="kicker">Topic 2 · Lesson 12 · hands-on lab</div>
+  <h1>Three tiers on one <em>cluster</em></h1>
+  <p class="lede">In this lab you run the TaskBoard app (an nginx web page, a FastAPI API and a PostgreSQL database) on a real Kubernetes cluster that lives on your laptop. You create the cluster with kind, give it your images, and then write every object yourself: a namespace, a ConfigMap and a Secret for settings, a StatefulSet with a persistent volume for the database, Deployments and Services for the API and the web tier, health probes, CPU and memory limits, and an Ingress that lets your browser in. Then you verify it, break it on purpose five different ways, and fix it with kubectl.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">13 chapters</span><span class="chip">~70 min read · ~2–3 h hands-on</span><span class="chip">no experience needed</span><span class="chip">3 diagrams</span><span class="chip">kind v0.33 · Kubernetes 1.35</span></div>
+  <div class="sources">
+    <a class="source" href="first-cluster.html"><span><b>Lesson 2.2 · Your first cluster: KIND, minikube, kubeadm</b><small>this course · creating a local cluster with kind · used in steps 1 and 2</small></span></a>
+    <a class="source" href="yaml-pods-namespaces.html"><span><b>Lessons 2.3–2.6 · YAML, pods, probes, Deployments, StatefulSets</b><small>this course · manifests, namespaces, resources, probes, debugging, ReplicaSets, labels, StatefulSets · used in steps 3–5 and 8</small></span></a>
+    <a class="source" href="configmaps-secrets.html"><span><b>Lessons 2.7–2.10 · ConfigMaps, Secrets, storage, Services, Ingress</b><small>this course · configuration, PV/PVC/StorageClass, ClusterIP, ingress controllers · used in steps 3–7</small></span></a>
+    <a class="source" href="https://kubernetes.io/docs/home/"><span><b>Kubernetes and kind documentation</b><small>official docs · API reference for every object, kind quick start and configuration, ingress-nginx deployment · used throughout</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>What you will build</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Install kind and kubectl</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Start from here: the app and images</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Step 1 · Create the kind cluster</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Step 2 · Load the images</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Step 3 · Namespace, ConfigMap, Secret</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Step 4 · Postgres with a volume</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Step 5 · The API: probes and resources</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Step 6 · The web tier</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Step 7 · Ingress with ingress-nginx</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Step 8 · Verify, debug, break it</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Troubleshooting</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>Done when, clean-up, stretch goals</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The goal</div><h2>What you will build, and the path of one request</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>How Compose's three services become Kubernetes objects</li><li>The journey of a request from your browser to the database</li><li>The eight steps of the lab</li><li>How the files in this lab were tested</li></ul></div>
+  <div class="watchrow"><a class="watch" href="what-is-kubernetes.html">Lesson 2.1 · how Kubernetes is built</a><a class="watch" href="../containers/lab-docker.html">Docker lab · the same app in Compose</a></div>
+
+  <p>In the <a href="../containers/lab-docker.html">Docker lab</a> you ran TaskBoard with Docker Compose on one machine. Compose starts containers and that's it: if a container dies at 3 a.m., or the machine dies, nobody brings it back. <b>Kubernetes</b> is a system that keeps your app in the state you describe. You write down "I want 2 copies of the API, reachable under the name <code>api</code>, restarted if they stop answering", and Kubernetes keeps making it true, forever. That description is called the <b>desired state</b>; Kubernetes' never-ending "compare and fix" loop is called <b>reconciliation</b>.</p>
+  <div class="story"><p>Compose is like cooking dinner yourself: you start each pan, and if one burns, you notice and start again. Kubernetes is a restaurant manager with a written order: "2 cooks at the grill, 2 at the counter, 1 fridge that never loses its contents". The manager checks every few seconds, and if a cook goes home sick, hires a new one at once. You stop giving commands and start writing orders.</p></div>
+
+  <p>Every line of your Compose file has a Kubernetes counterpart. You'll write each of these in the lab:</p>
+  <div class="tbl"><table>
+    <tr><th>In Compose</th><th>In Kubernetes</th><th>File</th></tr>
+    <tr><td>project <code>name: taskboard</code></td><td><b>Namespace</b> <code>taskboard</code></td><td><code>00-namespace.yaml</code></td></tr>
+    <tr><td><code>environment:</code> values</td><td><b>ConfigMap</b> (plain settings) + <b>Secret</b> (the password)</td><td><code>10-config.yaml</code>, <code>11-secret.yaml</code></td></tr>
+    <tr><td><code>db</code> + volume <code>pgdata</code></td><td><b>StatefulSet</b> + <b>PersistentVolumeClaim</b> + headless <b>Service</b></td><td><code>20-postgres.yaml</code></td></tr>
+    <tr><td><code>api</code> + healthcheck</td><td><b>Deployment</b> (2 replicas, probes, limits) + <b>Service</b></td><td><code>30-api.yaml</code></td></tr>
+    <tr><td><code>web</code></td><td><b>Deployment</b> + <b>Service</b></td><td><code>40-web.yaml</code></td></tr>
+    <tr><td><code>ports: "8080:8080"</code></td><td><b>Ingress</b> + an ingress controller</td><td><code>50-ingress.yaml</code></td></tr>
+  </table></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 420" role="img" aria-label="Request path. A browser asks for taskboard.localhost on port 80. kind maps host port 80 into the node container, where the ingress-nginx controller listens. It routes taskboard.localhost to Service web, which load-balances to two web pods. The web pods proxy /api to Service api, which balances across two api pods. The host api.taskboard.localhost goes straight to Service api. The api pods talk SQL to the headless Service postgres and the pod postgres-0, which mounts the persistent volume claim data-postgres-0.">
+      <defs><marker id="lk-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="52" width="150" height="56" rx="10" class="d-box"/>
+      <text x="95" y="75" text-anchor="middle" class="d-tb">Browser or curl</text>
+      <text x="95" y="95" text-anchor="middle" class="d-tm">taskboard.localhost</text>
+      <text x="20" y="134" class="d-ts">kind maps host port 80</text>
+      <text x="20" y="152" class="d-ts">into the node container</text>
+      <rect x="190" y="20" width="496" height="390" rx="16" class="d-line d-dash"/>
+      <text x="206" y="40" class="d-th">KIND NODE CONTAINER · taskboard-control-plane</text>
+      <rect x="210" y="52" width="150" height="56" rx="10" class="d-soft"/>
+      <text x="285" y="75" text-anchor="middle" class="d-tb">ingress-nginx</text>
+      <text x="285" y="95" text-anchor="middle" class="d-ts">controller · hostPort 80</text>
+      <rect x="395" y="52" width="130" height="56" rx="10" class="d-box"/>
+      <text x="460" y="75" text-anchor="middle" class="d-tb">Service web</text>
+      <text x="460" y="95" text-anchor="middle" class="d-tm">port 80</text>
+      <rect x="555" y="52" width="120" height="56" rx="10" class="d-soft"/>
+      <text x="615" y="75" text-anchor="middle" class="d-tb">web pods ×2</text>
+      <text x="615" y="95" text-anchor="middle" class="d-tm">nginx :8080</text>
+      <rect x="395" y="172" width="130" height="56" rx="10" class="d-box"/>
+      <text x="460" y="195" text-anchor="middle" class="d-tb">Service api</text>
+      <text x="460" y="215" text-anchor="middle" class="d-tm">port 8000</text>
+      <rect x="555" y="172" width="120" height="56" rx="10" class="d-soft"/>
+      <text x="615" y="195" text-anchor="middle" class="d-tb">api pods ×2</text>
+      <text x="615" y="215" text-anchor="middle" class="d-tm">FastAPI :8000</text>
+      <rect x="395" y="292" width="130" height="56" rx="10" class="d-box"/>
+      <text x="460" y="315" text-anchor="middle" class="d-tb">Service postgres</text>
+      <text x="460" y="335" text-anchor="middle" class="d-tm">headless · 5432</text>
+      <rect x="555" y="292" width="120" height="56" rx="10" class="d-soft"/>
+      <text x="615" y="315" text-anchor="middle" class="d-tb">postgres-0</text>
+      <text x="615" y="335" text-anchor="middle" class="d-tm">StatefulSet pod</text>
+      <rect x="210" y="292" width="150" height="56" rx="10" class="d-box"/>
+      <text x="285" y="315" text-anchor="middle" class="d-tb">PVC · 1 Gi</text>
+      <text x="285" y="335" text-anchor="middle" class="d-tm">data-postgres-0</text>
+      <line x1="170" y1="80" x2="207" y2="80" class="d-hue" marker-end="url(#lk-ar1)"/>
+      <line x1="360" y1="80" x2="392" y2="80" class="d-hue" marker-end="url(#lk-ar1)"/>
+      <line x1="525" y1="80" x2="552" y2="80" class="d-hue" marker-end="url(#lk-ar1)"/>
+      <path d="M615,108 L615,140 L460,140 L460,169" class="d-hue" marker-end="url(#lk-ar1)"/>
+      <text x="540" y="132" text-anchor="middle" class="d-tm">/api/*</text>
+      <path d="M285,108 L285,200 L392,200" class="d-line d-dash" marker-end="url(#lk-ar1)"/>
+      <text x="220" y="226" class="d-tm">api.taskboard.localhost</text>
+      <line x1="525" y1="200" x2="552" y2="200" class="d-hue" marker-end="url(#lk-ar1)"/>
+      <path d="M615,228 L615,262 L460,262 L460,289" class="d-hue" marker-end="url(#lk-ar1)"/>
+      <text x="540" y="254" text-anchor="middle" class="d-tm">SQL</text>
+      <line x1="525" y1="320" x2="552" y2="320" class="d-hue" marker-end="url(#lk-ar1)"/>
+      <path d="M615,348 L615,372 L285,372 L285,351" class="d-line" marker-end="url(#lk-ar1)"/>
+      <text x="450" y="394" text-anchor="middle" class="d-ts">volume mounted at /var/lib/postgresql/data</text>
+    </svg>
+    <figcaption>One request's journey. kind forwards your machine's port 80 into its node container, where the ingress-nginx controller reads your Ingress rules. Services are stable names with a virtual IP that spread traffic over the matching, <i>ready</i> pods. The database pod keeps its data in a PersistentVolumeClaim that survives pod restarts.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The eight steps</h3>
+  <div class="lstack">
+    <a class="layer" href="#ch4" style="--hue:var(--c4)"><span class="ln">1</span><span class="lt"><b>Create a kind cluster</b><span>one node, ports 80/443 open to your machine</span></span><em>kind create</em></a>
+    <a class="layer" href="#ch5" style="--hue:var(--c5)"><span class="ln">2</span><span class="lt"><b>Load your images</b><span>the cluster can't see your local Docker images by itself</span></span><em>kind load</em></a>
+    <a class="layer" href="#ch6" style="--hue:var(--c6)"><span class="ln">3</span><span class="lt"><b>Namespace, ConfigMap, Secret</b><span>a home for the app and its settings</span></span><em>kubectl apply</em></a>
+    <a class="layer" href="#ch7" style="--hue:var(--c7)"><span class="ln">4</span><span class="lt"><b>Postgres</b><span>StatefulSet, headless Service, persistent volume</span></span><em>stateful</em></a>
+    <a class="layer" href="#ch8" style="--hue:var(--c8)"><span class="ln">5</span><span class="lt"><b>The API</b><span>Deployment with probes, resources and security settings</span></span><em>stateless</em></a>
+    <a class="layer" href="#ch9" style="--hue:var(--c9)"><span class="ln">6</span><span class="lt"><b>The web tier</b><span>nginx Deployment and Service</span></span><em>frontend</em></a>
+    <a class="layer" href="#ch10" style="--hue:var(--c10)"><span class="ln">7</span><span class="lt"><b>Ingress</b><span>ingress-nginx controller and host-based routing</span></span><em>browser in</em></a>
+    <a class="layer" href="#ch11" style="--hue:var(--c11)"><span class="ln">8</span><span class="lt"><b>Verify, debug, break it</b><span>self-healing, scaling, rollbacks, five broken setups</span></span><em>kubectl</em></a>
+  </div>
+  <div class="note key"><span class="k">How this lab was tested</span><p>The two images were built and run in Docker 29.5 with the same settings Kubernetes uses here (non-root user, read-only root filesystem, all capabilities dropped, <code>/tmp</code> as a scratch volume for nginx). Every manifest was validated against the official Kubernetes 1.35 schemas in strict mode (unknown fields are errors), plus a cross-check that every label selector, port name, ConfigMap key, Secret key and Ingress backend points at something that exists. kubectl output in the cluster steps shows the shape you'll see; names, IP addresses and ages will differ.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Prerequisites</div><h2>Install kind and kubectl</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What kind and kubectl are</li><li>Install commands for macOS and Linux, with versions</li><li>How much memory Docker needs</li><li>Browser playgrounds if you can't install anything</li></ul></div>
+  <div class="watchrow"><a class="watch" href="first-cluster.html">Lesson 2.2 · KIND, minikube, kubeadm</a><a class="watch" href="https://kind.sigs.k8s.io/docs/user/quick-start/">Read · kind quick start</a><a class="watch" href="https://kubernetes.io/docs/tasks/tools/">Read · Install kubectl</a></div>
+
+  <ul>
+    <li><b>Docker</b>, from the <a href="../containers/lab-docker.html#ch2">Docker lab</a>. Give it at least <b>4 GB of memory</b> (Colima: <code>colima start --cpu 4 --memory 6</code>; Docker Desktop: Settings → Resources).</li>
+    <li><b>kind</b> ("Kubernetes IN Docker") runs each Kubernetes node as a Docker container. A full cluster starts in about a minute and is deleted in seconds. It's what the Kubernetes project itself uses to test Kubernetes.</li>
+    <li><b>kubectl</b> ("cube control") is the command-line client for any Kubernetes cluster. It sends your requests to the cluster's <b>API server</b>. Use a kubectl within one minor version of the cluster (cluster 1.35 → kubectl 1.34–1.36).</li>
+  </ul>
+  <div class="term">
+    <p class="does"><span class="tag">Install</span>macOS with Homebrew.</p>
+    <div class="code"><pre><code>brew install kind kubectl
+kind version
+kubectl version --client</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>brew install kind kubectl</dt><dd>installs both tools (<code>kubectl</code> is the <code>kubernetes-cli</code> formula)</dd><dt>kind version</dt><dd>should print <code>kind v0.33.0 …</code> or newer</dd><dt>kubectl version --client</dt><dd>prints only the client version (there is no cluster yet)</dd></dl>
+    <p class="result"><b>You see</b> something like <code>kind v0.33.0 go1.25 darwin/arm64</code> and <code>Client Version: v1.36.1</code>.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Install</span>Linux (x86-64 or ARM64): download the official binaries.</p>
+    <div class="code"><pre><code>ARCH=$(uname -m); [ "$ARCH" = x86_64 ] &amp;&amp; ARCH=amd64; [ "$ARCH" = aarch64 ] &amp;&amp; ARCH=arm64
+curl -Lo ./kind "https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-${ARCH}"
+chmod +x ./kind &amp;&amp; sudo mv ./kind /usr/local/bin/kind
+curl -LO "https://dl.k8s.io/release/$(curl -Ls https://dl.k8s.io/release/stable.txt)/bin/linux/${ARCH}/kubectl"
+chmod +x ./kubectl &amp;&amp; sudo mv ./kubectl /usr/local/bin/kubectl
+kind version &amp;&amp; kubectl version --client</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ARCH=$(uname -m) …</dt><dd>find your CPU type and translate it to the names used in download URLs</dd><dt>curl -Lo ./kind URL</dt><dd>download kind v0.33.0 (<code>-L</code> follows redirects, <code>-o</code> names the file)</dd><dt>chmod +x … &amp;&amp; sudo mv … /usr/local/bin/</dt><dd>make it executable and put it on your <code>PATH</code></dd><dt>stable.txt</dt><dd>a file that names the current stable Kubernetes release; the URL then downloads that kubectl</dd></dl>
+  </div>
+  <div class="note tip"><span class="k">No install: playgrounds</span><p><a href="https://labex.io/playgrounds">LabEx playgrounds</a> and <a href="https://killercoda.com/playgrounds">Killercoda</a> give you a browser terminal with a ready Kubernetes cluster. There you skip steps 1–2, push your images to a registry (Docker lab, step 7) and change <code>image:</code> to the full registry name; for the Ingress step use the playground's own instructions for exposing ports.</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Start from here</div><h2>The app and its two images</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The folder layout of this lab</li><li>All app files, so the lab works even if you skipped the Docker lab</li><li>Building <code>taskboard-api:1.0.0</code> and <code>taskboard-web:1.0.0</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="../containers/lab-docker.html#ch3">Docker lab · every file explained</a><a class="watch" href="../containers/lab-docker.html#ch6">Docker lab · the production Dockerfile</a></div>
+
+  <p>If you finished the <a href="../containers/lab-docker.html">Docker lab</a>, you already have these files and both images: check with <code>docker image ls | grep taskboard</code> and jump to <a href="#ch4">step 1</a>. Otherwise create them now. The Docker lab explains every line; here each file gets a short summary.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Layout</span>The folder for this lab.</p>
+    <div class="code"><pre><code>taskboard/
+├── api/
+│   ├── main.py  requirements.txt  Dockerfile  .dockerignore
+├── web/
+│   ├── index.html  app.js  nginx.conf  Dockerfile  .dockerignore
+├── kind-config.yaml         # step 1 (read by kind, not by Kubernetes)
+└── k8s/
+    ├── 00-namespace.yaml    # step 3
+    ├── 10-config.yaml       # step 3
+    ├── 11-secret.yaml       # step 3
+    ├── 20-postgres.yaml     # step 4
+    ├── 30-api.yaml          # step 5
+    ├── 40-web.yaml          # step 6
+    └── 50-ingress.yaml      # step 7</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Create the folders:</b> <code>mkdir -p taskboard/api taskboard/web taskboard/k8s &amp;&amp; cd taskboard</code>. Run every command from <code>taskboard/</code>. The numbers in the file names make <code>kubectl apply -f k8s/</code> create things in a sensible order.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/main.py</code>: the FastAPI app. It reads <code>DB_HOST</code>, <code>DB_PORT</code>, <code>DB_NAME</code>, <code>DB_USER</code> and <code>DB_PASSWORD</code> from the environment, which is exactly what the ConfigMap and Secret will provide.</p>
+    <div class="code"><pre><code>"""TaskBoard API: a tiny to-do list backed by PostgreSQL."""
+import os
+import time
+from contextlib import asynccontextmanager
+
+import psycopg
+from fastapi import FastAPI, HTTPException, Request, Response
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from pydantic import BaseModel, Field
+
+REQUESTS = Counter("taskboard_http_requests_total", "HTTP requests",
+                   ["method", "path", "status"])
+LATENCY = Histogram("taskboard_http_request_duration_seconds", "Request latency",
+                    ["method", "path"])
+TASKS_CREATED = Counter("taskboard_tasks_created_total", "Tasks created")
+
+
+def db() -&gt; psycopg.Connection:
+    """Open a new database connection from environment variables."""
+    return psycopg.connect(
+        host=os.getenv("DB_HOST", "localhost"),
+        port=int(os.getenv("DB_PORT", "5432")),
+        dbname=os.getenv("DB_NAME", "taskboard"),
+        user=os.getenv("DB_USER", "taskboard"),
+        password=os.getenv("DB_PASSWORD", ""),
+        connect_timeout=3,
+    )
+
+
+def create_table() -&gt; None:
+    """Create the tasks table. Retry for ~30 s in case the database is still starting."""
+    for attempt in range(1, 16):
+        try:
+            with db() as conn:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS tasks ("
+                    " id SERIAL PRIMARY KEY,"
+                    " title TEXT NOT NULL,"
+                    " done BOOLEAN NOT NULL DEFAULT FALSE,"
+                    " created_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+                )
+            print("database ready", flush=True)
+            return
+        except psycopg.OperationalError as exc:
+            print(f"database not ready (attempt {attempt}/15): {exc}".strip(), flush=True)
+            time.sleep(2)
+    raise RuntimeError("could not reach the database after 15 attempts")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    create_table()  # runs once, before the first request is served
+    yield
+
+
+app = FastAPI(title="TaskBoard API", lifespan=lifespan)
+
+
+class TaskIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+def row_to_dict(row) -&gt; dict:
+    return {"id": row[0], "title": row[1], "done": row[2], "created_at": row[3].isoformat()}
+
+
+@app.middleware("http")
+async def record_metrics(request: Request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    route = request.scope.get("route")
+    path = route.path if route else "unmatched"  # route template keeps label count small
+    LATENCY.labels(request.method, path).observe(time.perf_counter() - start)
+    REQUESTS.labels(request.method, path, str(response.status_code)).inc()
+    return response
+
+
+@app.get("/healthz")
+def healthz():
+    """Liveness: the process answers. Deliberately does NOT touch the database."""
+    return {"status": "ok"}
+
+
+@app.get("/readyz")
+def readyz():
+    """Readiness: can this copy reach the database right now?"""
+    try:
+        with db() as conn:
+            conn.execute("SELECT 1")
+    except psycopg.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="database unreachable") from exc
+    return {"status": "ready"}
+
+
+@app.get("/tasks")
+def list_tasks():
+    try:
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT id, title, done, created_at FROM tasks ORDER BY id"
+            ).fetchall()
+    except psycopg.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="database unreachable") from exc
+    return [row_to_dict(r) for r in rows]
+
+
+@app.post("/tasks", status_code=201)
+def create_task(task: TaskIn):
+    try:
+        with db() as conn:
+            row = conn.execute(
+                "INSERT INTO tasks (title) VALUES (%s) RETURNING id, title, done, created_at",
+                (task.title,),
+            ).fetchone()
+    except psycopg.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="database unreachable") from exc
+    TASKS_CREATED.inc()
+    return row_to_dict(row)
+
+
+@app.get("/metrics")
+def metrics():
+    """Prometheus text format, scraped by Prometheus in the observability lab."""
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>db()</dt><dd>connects using the five <code>DB_*</code> variables</dd><dt>create_table()</dt><dd>runs at start-up and retries for ~30 s; the server doesn't listen until it succeeds (this is why the API needs a <b>startup probe</b>)</dd><dt>/healthz</dt><dd>liveness: never touches the database</dd><dt>/readyz</dt><dd>readiness: 503 when the database is unreachable</dd><dt>/tasks</dt><dd>GET lists, POST adds (<code>{"title": "…"}</code>)</dd><dt>/metrics</dt><dd>Prometheus metrics for the monitoring lab</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/requirements.txt</code></p>
+    <div class="code"><pre><code>fastapi==0.165.1
+uvicorn[standard]==0.55.0
+psycopg[binary]==3.3.9
+prometheus-client==0.26.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>==</dt><dd>exact, pinned versions (current in December 2026)</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/Dockerfile</code>: multi-stage, non-root user 10001, health check.</p>
+    <div class="code"><pre><code># syntax=docker/dockerfile:1
+
+# ---------- Stage 1: build the dependencies ----------
+FROM python:3.13-slim AS builder
+WORKDIR /build
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# ---------- Stage 2: the small runtime image ----------
+FROM python:3.13-slim
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH"
+RUN useradd --create-home --uid 10001 appuser
+WORKDIR /app
+COPY --from=builder /opt/venv /opt/venv
+COPY main.py .
+USER 10001
+EXPOSE 8000
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
+  CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status == 200 else 1)"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>AS builder … COPY --from=builder</dt><dd>packages are installed in stage 1, only the venv is copied to stage 2</dd><dt>USER 10001</dt><dd>a numeric non-root user: Kubernetes' <code>runAsNonRoot</code> can verify it</dd><dt>HEALTHCHECK</dt><dd>used by Docker only; Kubernetes ignores it and uses its own probes</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>api/.dockerignore</code></p>
+    <div class="code"><pre><code># Keep the build context small and secrets out of the image
+.git
+.venv
+venv
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+*.md
+Dockerfile*
+.dockerignore</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>.env, .venv, .git …</dt><dd>never send secrets or junk to the builder</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/index.html</code></p>
+    <div class="code"><pre><code>&lt;!doctype html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width,initial-scale=1"&gt;
+  &lt;title&gt;TaskBoard&lt;/title&gt;
+  &lt;style&gt;
+    body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 3rem auto; padding: 0 1rem; }
+    form { display: flex; gap: .5rem; } input { flex: 1; padding: .5rem; } button { padding: .5rem 1rem; }
+    li { padding: .25rem 0; } #status { color: #666; font-size: .9rem; }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;h1&gt;TaskBoard&lt;/h1&gt;
+  &lt;form id="add"&gt;&lt;input id="title" placeholder="What needs doing?" required&gt;&lt;button&gt;Add&lt;/button&gt;&lt;/form&gt;
+  &lt;ul id="tasks"&gt;&lt;/ul&gt;
+  &lt;p id="status"&gt;loading…&lt;/p&gt;
+  &lt;script src="app.js"&gt;&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>form, ul, status</dt><dd>add box, task list, status line; filled by <code>app.js</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/app.js</code></p>
+    <div class="code"><pre><code>// All API calls go to /api/... on the same host; nginx forwards them to the API.
+const list = document.getElementById("tasks");
+const statusLine = document.getElementById("status");
+
+async function load() {
+  try {
+    const res = await fetch("/api/tasks");
+    if (!res.ok) throw new Error(res.status);
+    const tasks = await res.json();
+    list.innerHTML = "";
+    for (const t of tasks) {
+      const li = document.createElement("li");
+      li.textContent = `#${t.id} ${t.title}`;
+      list.appendChild(li);
+    }
+    statusLine.textContent = `${tasks.length} task(s) · API OK`;
+  } catch (err) {
+    statusLine.textContent = `API error: ${err.message}`;
+  }
+}
+
+document.getElementById("add").addEventListener("submit", async (e) =&gt; {
+  e.preventDefault();
+  const input = document.getElementById("title");
+  await fetch("/api/tasks", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: input.value }),
+  });
+  input.value = "";
+  load();
+});
+
+load();</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>fetch("/api/tasks")</dt><dd>relative URL: the same host that served the page; nginx forwards it</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/nginx.conf</code></p>
+    <div class="code"><pre><code>server {
+    listen 8080;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # Static files: the HTML page and app.js
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # API calls: strip the /api prefix and forward to the api service
+    location /api/ {
+        proxy_pass http://api:8000/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    # Cheap health endpoint for Docker and Kubernetes probes
+    location = /nginx-health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>listen 8080</dt><dd>non-root nginx can't use port 80</dd><dt>proxy_pass http://api:8000/</dt><dd>in Kubernetes, <code>api</code> is the API's Service name; the pod's DNS search list turns it into <code>api.taskboard.svc.cluster.local</code></dd><dt>/nginx-health</dt><dd>used by the web pods' probes</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web/Dockerfile</code> and <code>web/.dockerignore</code></p>
+    <div class="code"><pre><code>FROM nginxinc/nginx-unprivileged:1.29-alpine
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY index.html app.js /usr/share/nginx/html/
+EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=3s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:8080/nginx-health || exit 1
+
+# ---- web/.dockerignore ----
+.git
+*.md
+Dockerfile
+.dockerignore</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>nginx-unprivileged:1.29-alpine</dt><dd>official non-root nginx (UID 101) on port 8080</dd><dt>.dockerignore</dt><dd>put the last four lines in their own file <code>web/.dockerignore</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Build both images with the exact names the manifests use.</p>
+    <div class="code"><pre><code>docker build -t taskboard-api:1.0.0 api
+docker build -t taskboard-web:1.0.0 web
+docker image ls | grep -E 'taskboard-(api|web) +1\.0\.0'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-t taskboard-api:1.0.0</dt><dd>name and tag; the Deployment says <code>image: taskboard-api:1.0.0</code></dd><dt>api / web</dt><dd>the build context folders</dd><dt>grep -E …</dt><dd>show just our two images</dd></dl>
+    <p class="result"><b>You see</b> two lines: <code>taskboard-api 1.0.0 … 298MB</code> and <code>taskboard-web 1.0.0 … 81.6MB</code> (measured on the test machine).</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Avoid the tag <code>latest</code> in Kubernetes. With <code>:latest</code>, the default <code>imagePullPolicy</code> becomes <code>Always</code>, so the node tries to download the image from Docker Hub, which fails for a local-only image (<code>ErrImagePull</code>). A real version tag defaults to <code>IfNotPresent</code>: use the copy already on the node.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Step 1</div><h2>Create the kind cluster</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A kind configuration file, every field explained</li><li>Why ports 80 and 443 are mapped from your machine into the node</li><li>Creating the cluster and checking it with kubectl</li><li>What a kubeconfig context is</li></ul></div>
+  <div class="watchrow"><a class="watch" href="first-cluster.html">Lesson 2.2 · KIND</a><a class="watch" href="https://kind.sigs.k8s.io/docs/user/configuration/">Read · kind configuration</a></div>
+
+  <p>A kind <b>node</b> is a Docker container that runs everything a real Kubernetes server runs: the <b>control plane</b> (API server, scheduler, controller manager, the etcd database) and the <b>kubelet</b> with containerd that starts your pods. Our cluster has one node that is both control plane and worker. Your browser can't normally reach into that container, so the config maps ports 80 and 443 of your machine into it; the ingress controller will listen there in step 7.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>kind-config.yaml</code>: one node, Kubernetes 1.35, host ports 80/443 forwarded.</p>
+    <div class="code"><pre><code># kind v0.33 cluster for the TaskBoard lab: one node, ports 80/443 open on your machine
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: taskboard
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "ingress-ready=true"
+    extraPortMappings:
+      - containerPort: 80
+        hostPort: 80
+        protocol: TCP
+      - containerPort: 443
+        hostPort: 443
+        protocol: TCP</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>kind: Cluster</dt><dd>this file describes a kind cluster (it is read by kind, not by Kubernetes)</dd>
+      <dt>apiVersion: kind.x-k8s.io/v1alpha4</dt><dd>the kind config format version</dd>
+      <dt>name: taskboard</dt><dd>cluster name; the node container becomes <code>taskboard-control-plane</code> and the kubectl context <code>kind-taskboard</code></dd>
+      <dt>nodes: - role: control-plane</dt><dd>a single node running the control plane; with no worker nodes, it also runs your pods</dd>
+      <dt>image: kindest/node:v1.35.8@sha256:…</dt><dd>the node image, Kubernetes 1.35.8, pinned by digest as the kind v0.33 release notes require. We use 1.35 rather than kind's default 1.37 because it is the newest version ingress-nginx's final release was tested on</dd>
+      <dt>kubeadmConfigPatches: …</dt><dd>extra settings passed to kubeadm, the tool kind uses to set up Kubernetes inside the node</dd>
+      <dt>node-labels: "ingress-ready=true"</dt><dd>puts the label <code>ingress-ready=true</code> on the node. The ingress guide has used it to pin the controller to the node with the open ports; harmless and useful if you add workers later</dd>
+      <dt>extraPortMappings</dt><dd>like <code>docker run -p</code> for the node container</dd>
+      <dt>containerPort: 80 / hostPort: 80</dt><dd>your machine's port 80 → port 80 inside the node; the same for 443 (HTTPS)</dd>
+      <dt>protocol: TCP</dt><dd>web traffic is TCP</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Create the cluster and look at it.</p>
+    <div class="code"><pre><code>kind create cluster --config kind-config.yaml
+kubectl config current-context
+kubectl cluster-info
+kubectl get nodes -o wide
+kubectl get pods -n kube-system
+kubectl get storageclass</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind create cluster --config …</dt><dd>pull the node image (first time only, ~1 GB), start the container, run kubeadm, install networking and storage, and point kubectl at the new cluster</dd><dt>config current-context</dt><dd>which cluster kubectl is talking to right now</dd><dt>cluster-info</dt><dd>the API server's address</dd><dt>get nodes -o wide</dt><dd>the nodes, with IP, OS and container runtime</dd><dt>get pods -n kube-system</dt><dd>the system pods (DNS, networking, control plane) in the <code>kube-system</code> namespace</dd><dt>get storageclass</dt><dd>the storage provisioner your PVC will use in step 4</dd></dl>
+    <p class="result"><b>Expected output</b> (shape):</p>
+    <pre><code>Creating cluster "taskboard" ...
+ ✓ Ensuring node image (kindest/node:v1.35.8)
+ ✓ Preparing nodes
+ ✓ Writing configuration
+ ✓ Starting control-plane
+ ✓ Installing CNI
+ ✓ Installing StorageClass
+Set kubectl context to "kind-taskboard"
+
+kind-taskboard
+Kubernetes control plane is running at https://127.0.0.1:52813
+
+NAME                      STATUS   ROLES           AGE   VERSION   INTERNAL-IP   OS-IMAGE                         CONTAINER-RUNTIME
+taskboard-control-plane   Ready    control-plane   40s   v1.35.8   172.18.0.2    Debian GNU/Linux 12 (bookworm)   containerd://2.x
+
+NAME                                              READY   STATUS    RESTARTS   AGE
+coredns-…                                         1/1     Running   0          35s
+etcd-taskboard-control-plane                      1/1     Running   0          40s
+kindnet-…                                         1/1     Running   0          35s
+kube-apiserver-taskboard-control-plane            1/1     Running   0          40s
+kube-controller-manager-taskboard-control-plane   1/1     Running   0          40s
+kube-proxy-…                                      1/1     Running   0          35s
+kube-scheduler-taskboard-control-plane            1/1     Running   0          40s
+
+NAME                 PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
+standard (default)   rancher.io/local-path   Delete          WaitForFirstConsumer   false                  40s</code></pre>
+  </div>
+  <p>kind wrote the cluster's address and credentials into your <b>kubeconfig</b> file (<code>~/.kube/config</code>) as a <b>context</b> named <code>kind-taskboard</code>, and made it current. A context is "which cluster + which user + which default namespace". If you work with several clusters, always check <code>kubectl config current-context</code> before applying anything.</p>
+  <div class="note careful"><span class="k">Careful</span><p>If something on your machine already uses port 80, creation fails with <code>address already in use</code>. Find it (<code>sudo lsof -iTCP:80 -sTCP:LISTEN</code>), stop it, or change <code>hostPort: 80</code> to <code>8081</code>, delete and re-create the cluster, and add <code>:8081</code> to every URL in step 7.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Step 2</div><h2>Load your images into the cluster</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why the cluster can't see images on your laptop</li><li><code>kind load docker-image</code></li><li>Checking the node's own image store with <code>crictl</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="first-cluster.html">Lesson 2.2 · working with kind</a><a class="watch" href="https://kind.sigs.k8s.io/docs/user/quick-start/#loading-an-image-into-your-cluster">Read · kind: loading an image</a></div>
+
+  <p>The node runs its own container runtime (containerd) with its own image store, separate from your Docker's image list. A pod that asks for <code>taskboard-api:1.0.0</code> looks there first, then tries to download it from Docker Hub, where it doesn't exist. In real clusters you push to a registry; with kind you can copy the image straight into the node.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Copy both images into the node, then list them inside it.</p>
+    <div class="code"><pre><code>kind load docker-image taskboard-api:1.0.0 taskboard-web:1.0.0 --name taskboard
+docker exec taskboard-control-plane crictl images | grep taskboard</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind load docker-image IMAGE…</dt><dd>export the images from Docker and import them into every node's containerd</dd><dt>--name taskboard</dt><dd>which kind cluster (default is <code>kind</code>)</dd><dt>docker exec taskboard-control-plane …</dt><dd>run a command inside the node container</dd><dt>crictl images</dt><dd>the Kubernetes runtime's own image list</dd></dl>
+    <p class="result"><b>Expected output</b> (shape):</p>
+    <pre><code>Image: "taskboard-api:1.0.0" with ID "sha256:dc218f0f8df9…" not yet present on node "taskboard-control-plane", loading...
+Image: "taskboard-web:1.0.0" with ID "sha256:89faeee1f979…" not yet present on node "taskboard-control-plane", loading...
+docker.io/library/taskboard-api   1.0.0   dc218f0f8df97   …MB
+docker.io/library/taskboard-web   1.0.0   89faeee1f9792   …MB</code></pre>
+  </div>
+  <p>Notice the full name: <code>taskboard-api:1.0.0</code> is short for <code>docker.io/library/taskboard-api:1.0.0</code>. Each time you rebuild an image, load it again and restart the pods that use it (<code>kubectl rollout restart deployment/api -n taskboard</code>); better still, bump the tag (<code>1.0.1</code>) so Kubernetes sees a change.</p>
+  <div class="note careful"><span class="k">If loading fails</span><p>Newer Docker versions store images as multi-part indexes with build attestations. If <code>kind load</code> fails with <code>ctr: content digest sha256:… not found</code>, rebuild without attestations and load again: <code>docker build --provenance=false --sbom=false -t taskboard-api:1.0.0 api</code> (same for <code>web</code>).</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Step 3</div><h2>Namespace, ConfigMap and Secret</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The four fields every Kubernetes object has</li><li>A namespace for TaskBoard</li><li>Plain settings in a ConfigMap, the password in a Secret</li><li>Why base64 is not encryption, and the safer way to create Secrets</li></ul></div>
+  <div class="watchrow"><a class="watch" href="yaml-pods-namespaces.html">Lesson 2.3 · YAML and namespaces</a><a class="watch" href="configmaps-secrets.html">Lesson 2.7 · ConfigMaps &amp; Secrets</a><a class="watch" href="https://kubernetes.io/docs/concepts/configuration/secret/">Read · Secrets</a></div>
+
+  <p>Every Kubernetes <b>manifest</b> (a YAML file describing objects) has the same top: <code>apiVersion</code> (which version of the API defines this kind), <code>kind</code> (what sort of object), <code>metadata</code> (name, namespace, labels) and usually <code>spec</code> (the desired state) or, for config objects, <code>data</code>. A <b>namespace</b> is a named folder inside the cluster: names only need to be unique inside one namespace, and you can delete everything in it at once.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s/00-namespace.yaml</code></p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Namespace
+metadata:
+  name: taskboard
+  labels:
+    app.kubernetes.io/part-of: taskboard</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apiVersion: v1</dt><dd>the core API group, version 1</dd><dt>kind: Namespace</dt><dd>create a namespace</dd><dt>metadata.name: taskboard</dt><dd>its name; every other object in this lab says <code>namespace: taskboard</code></dd><dt>labels: app.kubernetes.io/part-of</dt><dd>a recommended, standard label meaning "this belongs to the TaskBoard application"</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s/10-config.yaml</code>: the non-secret settings, as key/value pairs.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: taskboard-config
+  namespace: taskboard
+data:
+  DB_HOST: postgres          # the Service name of the database
+  DB_PORT: "5432"            # ConfigMap values are always strings
+  DB_NAME: taskboard
+  DB_USER: taskboard</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: ConfigMap</dt><dd>an object holding configuration as key/value strings</dd><dt>name: taskboard-config</dt><dd>the name pods refer to</dd><dt>namespace: taskboard</dt><dd>lives in our namespace; pods can only use ConfigMaps from their own namespace</dd><dt>data:</dt><dd>the key/value pairs. The keys are named exactly like the environment variables the API reads, so the Deployment can import them all at once</dd><dt>DB_HOST: postgres</dt><dd>the database's Service name (step 4)</dd><dt>DB_PORT: "5432"</dt><dd>quoted: ConfigMap values must be strings, and an unquoted number is rejected</dd><dt>DB_NAME, DB_USER</dt><dd>also used by Postgres itself to create the database and user</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s/11-secret.yaml</code>: the database password.</p>
+    <div class="code"><pre><code># For learning only. In real projects create it with kubectl (step 6) or a secret manager,
+# and never commit real passwords to Git.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: taskboard-db
+  namespace: taskboard
+type: Opaque
+stringData:
+  password: change-me-please</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt># …</dt><dd>comments are allowed in YAML and kept out of the cluster</dd><dt>kind: Secret</dt><dd>like a ConfigMap, but meant for sensitive values: kept out of <code>kubectl describe</code>, can be encrypted at rest and limited with RBAC</dd><dt>type: Opaque</dt><dd>arbitrary user data (other types exist for TLS certificates and registry logins)</dd><dt>stringData:</dt><dd>write values as plain text; the API server stores them base64-encoded under <code>data:</code></dd><dt>password: change-me-please</dt><dd>one key, <code>password</code>, used by both Postgres and the API</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Apply the three files and look at what was created.</p>
+    <div class="code"><pre><code>kubectl apply -f k8s/00-namespace.yaml -f k8s/10-config.yaml -f k8s/11-secret.yaml
+kubectl get namespaces
+kubectl -n taskboard get configmap taskboard-config -o yaml
+kubectl -n taskboard describe secret taskboard-db
+kubectl -n taskboard get secret taskboard-db -o jsonpath='{.data.password}' | base64 -d; echo
+kubectl config set-context --current --namespace=taskboard</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl apply -f FILE</dt><dd>send the desired state to the API server; create if missing, update if changed. Running it twice is safe (it is <b>declarative</b> and <b>idempotent</b>)</dd><dt>-n taskboard</dt><dd>act in that namespace (short for <code>--namespace</code>)</dd><dt>get … -o yaml</dt><dd>print the object as the cluster stores it, including added fields</dd><dt>describe secret</dt><dd>shows keys and sizes, but not values</dd><dt>-o jsonpath='{.data.password}'</dt><dd>pick one field: the base64-encoded password</dd><dt>base64 -d</dt><dd>decode it</dd><dt>set-context --current --namespace=taskboard</dt><dd>make <code>taskboard</code> the default namespace of your context, so you can drop <code>-n taskboard</code> (this page keeps it for clarity)</dd></dl>
+    <p class="result"><b>Expected output</b> (shape):</p>
+    <pre><code>namespace/taskboard created
+configmap/taskboard-config created
+secret/taskboard-db created
+…
+Name:         taskboard-db
+Namespace:    taskboard
+Type:  Opaque
+Data
+====
+password:  16 bytes
+change-me-please</code></pre>
+  </div>
+  <div class="note careful"><span class="k">base64 is not encryption</span><p>Anyone who can read the Secret object can decode it in one command, as you just did. Protect Secrets with RBAC (who may <code>get secrets</code>), turn on encryption at rest on real clusters, and keep real passwords out of Git. Two common habits: create the Secret from the command line, or use a tool like Sealed Secrets, External Secrets or Vault (covered in a later topic).</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>The safer way: create the Secret from the command line (nothing to commit).</p>
+    <div class="code"><pre><code>read -rs DB_PASS        # type a password, press Enter
+kubectl -n taskboard create secret generic taskboard-db \
+  --from-literal=password="$DB_PASS" \
+  --dry-run=client -o yaml | kubectl apply -f -</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>read -rs DB_PASS</dt><dd>read a hidden value into a shell variable</dd><dt>create secret generic NAME</dt><dd>build an Opaque Secret</dd><dt>--from-literal=password=…</dt><dd>one key/value from the command line (<code>--from-file</code> reads files instead)</dd><dt>--dry-run=client -o yaml | kubectl apply -f -</dt><dd>don't create directly; print the YAML and pipe it to <code>apply</code>, which works whether the Secret exists or not</dd></dl>
+    <p class="result"><b>Only do this before step 4.</b> Postgres reads the password once, when its volume is first initialised (the same trap as in the Docker lab).</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Step 4</div><h2>Postgres: StatefulSet, headless Service, persistent volume</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why a database gets a StatefulSet instead of a Deployment</li><li>Headless Services and stable pod names</li><li>PersistentVolumeClaims, PersistentVolumes and the <code>standard</code> StorageClass</li><li>The Postgres manifest, every field explained</li><li>Proving the data survives a pod being deleted</li></ul></div>
+  <div class="watchrow"><a class="watch" href="daemonsets-jobs-statefulsets.html">Lesson 2.6 · StatefulSets</a><a class="watch" href="storage.html">Lesson 2.8 · PV, PVC, StorageClass</a><a class="watch" href="https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/">Read · StatefulSet</a></div>
+
+  <p>Pods are disposable: Kubernetes deletes and re-creates them freely, with new names and new IP addresses. That's perfect for the API, but a database needs three things a plain Deployment doesn't promise: a <b>stable name</b> (always <code>postgres-0</code>), its <b>own disk</b> that follows it, and <b>one-at-a-time</b> start-up and shutdown. A <b>StatefulSet</b> gives exactly that.</p>
+  <ul>
+    <li>A <b>PersistentVolumeClaim (PVC)</b> is a request: "I need 1 GiB of disk I can mount read-write". A <b>PersistentVolume (PV)</b> is the actual piece of storage. A <b>StorageClass</b> describes how to create PVs automatically. In kind, the default class <code>standard</code> uses the <b>local-path provisioner</b>, which makes a folder inside the node container. In the cloud the same PVC would get a real network disk (for example an AWS EBS volume).</li>
+    <li>A StatefulSet's <code>volumeClaimTemplates</code> creates one PVC per pod, named <code>&lt;template&gt;-&lt;pod&gt;</code>: here <code>data-postgres-0</code>. If the pod is deleted, the new <code>postgres-0</code> mounts the same PVC.</li>
+    <li>A <b>headless Service</b> (<code>clusterIP: None</code>) has no virtual IP; its DNS name returns the pod's own IP. StatefulSets need one (named in <code>serviceName</code>) so each pod also gets its own DNS name: <code>postgres-0.postgres.taskboard.svc.cluster.local</code>.</li>
+  </ul>
+  <div class="story"><p>A Deployment's pods are hotel guests: any free room will do, and the room is cleaned when they leave. A StatefulSet's pod is a resident with a named flat (<code>postgres-0</code>) and a storage unit in the basement with the same number (<code>data-postgres-0</code>). If the resident moves out and back in, they get the same flat and the same storage unit, with all their boxes still there.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 360" role="img" aria-label="How the objects connect. The ConfigMap taskboard-config and the Secret taskboard-db feed environment variables into the api pods and the postgres-0 pod. The Deployment api creates a ReplicaSet, which creates two api pods labelled app=api; the Service api selects them by that label. The StatefulSet postgres creates pod postgres-0, which mounts the PersistentVolumeClaim data-postgres-0, bound to a PersistentVolume created by the standard StorageClass.">
+      <defs><marker id="lk-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="120" width="170" height="56" rx="10" class="d-box"/>
+      <text x="105" y="143" text-anchor="middle" class="d-tb">ConfigMap</text>
+      <text x="105" y="163" text-anchor="middle" class="d-tm">taskboard-config</text>
+      <rect x="20" y="200" width="170" height="56" rx="10" class="d-box"/>
+      <text x="105" y="223" text-anchor="middle" class="d-tb">Secret</text>
+      <text x="105" y="243" text-anchor="middle" class="d-tm">taskboard-db</text>
+      <rect x="250" y="20" width="180" height="40" rx="8" class="d-box"/>
+      <text x="340" y="45" text-anchor="middle" class="d-tb">Deployment api</text>
+      <rect x="250" y="78" width="180" height="40" rx="8" class="d-box"/>
+      <text x="340" y="103" text-anchor="middle" class="d-t">ReplicaSet api-…</text>
+      <rect x="250" y="136" width="180" height="56" rx="10" class="d-soft"/>
+      <text x="340" y="159" text-anchor="middle" class="d-tb">api pods (2)</text>
+      <text x="340" y="179" text-anchor="middle" class="d-tm">label app=api</text>
+      <rect x="490" y="136" width="190" height="56" rx="10" class="d-box"/>
+      <text x="585" y="159" text-anchor="middle" class="d-tb">Service api</text>
+      <text x="585" y="179" text-anchor="middle" class="d-tm">selector app=api</text>
+      <rect x="250" y="232" width="180" height="40" rx="8" class="d-box"/>
+      <text x="340" y="257" text-anchor="middle" class="d-tb">StatefulSet postgres</text>
+      <rect x="250" y="292" width="180" height="48" rx="10" class="d-soft"/>
+      <text x="340" y="321" text-anchor="middle" class="d-tb">pod postgres-0</text>
+      <rect x="490" y="232" width="190" height="40" rx="8" class="d-box"/>
+      <text x="585" y="257" text-anchor="middle" class="d-tb">PVC data-postgres-0</text>
+      <rect x="490" y="292" width="190" height="48" rx="10" class="d-box"/>
+      <text x="585" y="313" text-anchor="middle" class="d-t">PV pvc-… (1 Gi)</text>
+      <text x="585" y="331" text-anchor="middle" class="d-ts">made by StorageClass standard</text>
+      <line x1="340" y1="60" x2="340" y2="76" class="d-line" marker-end="url(#lk-ar2)"/>
+      <line x1="340" y1="118" x2="340" y2="134" class="d-line" marker-end="url(#lk-ar2)"/>
+      <line x1="490" y1="164" x2="433" y2="164" class="d-hue" marker-end="url(#lk-ar2)"/>
+      <text x="461" y="128" text-anchor="middle" class="d-tm">selects</text>
+      <line x1="340" y1="272" x2="340" y2="290" class="d-line" marker-end="url(#lk-ar2)"/>
+      <line x1="430" y1="316" x2="487" y2="262" class="d-hue" marker-end="url(#lk-ar2)"/>
+      <line x1="585" y1="272" x2="585" y2="290" class="d-line" marker-end="url(#lk-ar2)"/>
+      <text x="598" y="285" class="d-tm">bound</text>
+      <path d="M190,148 L247,164" class="d-line d-dash" marker-end="url(#lk-ar2)"/>
+      <path d="M190,228 L247,176" class="d-line d-dash" marker-end="url(#lk-ar2)"/>
+      <path d="M190,160 L247,306" class="d-line d-dash" marker-end="url(#lk-ar2)"/>
+      <path d="M190,240 L247,318" class="d-line d-dash" marker-end="url(#lk-ar2)"/>
+      <text x="20" y="104" class="d-th">ENV VARIABLES</text>
+      <text x="20" y="290" class="d-ts">dashed = values injected</text>
+      <text x="20" y="308" class="d-ts">as environment variables</text>
+    </svg>
+    <figcaption>The objects you create and the ones Kubernetes creates for you. You write the Deployment and the StatefulSet; their controllers create the ReplicaSet, the pods and the PVC. Services find pods by <b>label</b>, never by name. Settings flow into containers as environment variables.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s/20-postgres.yaml</code>: a headless Service and a one-replica StatefulSet with a 1 GiB volume.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: taskboard
+  labels:
+    app: postgres
+spec:
+  clusterIP: None            # headless: DNS points straight at the pod
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: taskboard
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              valueFrom:
+                configMapKeyRef: { name: taskboard-config, key: DB_NAME }
+            - name: POSTGRES_USER
+              valueFrom:
+                configMapKeyRef: { name: taskboard-config, key: DB_USER }
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: taskboard-db, key: password }
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 512Mi }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>kind: Service · name: postgres</dt><dd>the name the API uses (<code>DB_HOST: postgres</code>)</dd>
+      <dt>labels: app: postgres</dt><dd>a label on the Service itself, handy for <code>kubectl get -l</code></dd>
+      <dt>clusterIP: None</dt><dd>headless: DNS returns the pod IP directly; no load balancing (there's only one pod)</dd>
+      <dt>selector: app: postgres</dt><dd>which pods belong to this Service: those carrying the label <code>app=postgres</code></dd>
+      <dt>ports: name / port / targetPort</dt><dd>the Service port 5432 forwards to container port 5432; naming ports is good practice</dd>
+      <dt>---</dt><dd>separates two objects in one YAML file</dd>
+      <dt>apiVersion: apps/v1 · kind: StatefulSet</dt><dd>StatefulSets live in the <code>apps</code> API group</dd>
+      <dt>serviceName: postgres</dt><dd>the headless Service that gives each pod its DNS name; it must exist</dd>
+      <dt>replicas: 1</dt><dd>one database pod (Postgres replication is a job for an operator, not for <code>replicas: 3</code>)</dd>
+      <dt>selector.matchLabels: app: postgres</dt><dd>which pods this StatefulSet owns; must match the template's labels, and can't be changed later</dd>
+      <dt>template:</dt><dd>the pod blueprint; everything under it describes the pods to create</dd>
+      <dt>template.metadata.labels</dt><dd>labels stamped on each pod: <code>app=postgres</code></dd>
+      <dt>containers: - name: postgres</dt><dd>one container per pod, named <code>postgres</code></dd>
+      <dt>image: postgres:17-alpine</dt><dd>the official image, pulled from Docker Hub by the node</dd>
+      <dt>ports: containerPort: 5432</dt><dd>documents the port and gives it the name <code>postgres</code></dd>
+      <dt>env: POSTGRES_DB … configMapKeyRef</dt><dd>set one environment variable from one ConfigMap key (<code>DB_NAME</code> → <code>POSTGRES_DB</code>); the names differ, so we map them one by one</dd>
+      <dt>POSTGRES_PASSWORD … secretKeyRef</dt><dd>from the Secret <code>taskboard-db</code>, key <code>password</code>. If the Secret or key is missing, the pod won't start (<code>CreateContainerConfigError</code>)</dd>
+      <dt>PGDATA: /var/lib/postgresql/data/pgdata</dt><dd>keep the database files in a <i>subfolder</i> of the mount. On many real disks the mount's root contains a <code>lost+found</code> folder, and Postgres refuses to initialise a non-empty folder</dd>
+      <dt>volumeMounts: name: data, mountPath</dt><dd>mount the volume called <code>data</code> (from the claim template) where Postgres keeps its data</dd>
+      <dt>readinessProbe: exec: pg_isready …</dt><dd>run a command inside the container; exit 0 = ready. <code>sh -c</code> lets <code>$POSTGRES_USER</code> be expanded</dd>
+      <dt>initialDelaySeconds: 5 · periodSeconds: 5</dt><dd>first check after 5 s, then every 5 s</dd>
+      <dt>livenessProbe: … initialDelaySeconds: 30</dt><dd>if Postgres stops answering for 3 checks (the default <code>failureThreshold</code>) after the first 30 s, restart the container</dd>
+      <dt>resources.requests: cpu 100m, memory 128Mi</dt><dd>what the scheduler reserves for the pod: 0.1 CPU core and 128 MiB. Measured idle use in Docker was about 23 MiB</dd>
+      <dt>resources.limits: memory 512Mi</dt><dd>the hard ceiling: above it, the container is killed (<code>OOMKilled</code>). No CPU limit: the database may use idle CPU</dd>
+      <dt>volumeClaimTemplates: metadata.name: data</dt><dd>for each pod, create a PVC named <code>data-&lt;pod name&gt;</code></dd>
+      <dt>accessModes: ["ReadWriteOnce"]</dt><dd>mountable read-write by one node at a time</dd>
+      <dt>resources.requests.storage: 1Gi</dt><dd>ask for 1 GiB; with no <code>storageClassName</code>, the default class (<code>standard</code>) is used</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Apply, wait, and inspect the pod, the claim and the volume.</p>
+    <div class="code"><pre><code>kubectl apply -f k8s/20-postgres.yaml
+kubectl -n taskboard rollout status statefulset/postgres --timeout=120s
+kubectl -n taskboard get pods,pvc -o wide
+kubectl get pv
+kubectl -n taskboard logs postgres-0 --tail 3
+kubectl -n taskboard exec -it postgres-0 -- psql -U taskboard -d taskboard -c '\conninfo'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>rollout status statefulset/postgres</dt><dd>wait until all replicas are ready (or 120 s pass)</dd><dt>get pods,pvc -o wide</dt><dd>two kinds at once; <code>-o wide</code> adds node and IP</dd><dt>get pv</dt><dd>PersistentVolumes are cluster-wide, so no <code>-n</code></dd><dt>logs postgres-0 --tail 3</dt><dd>last 3 lines of the container's output</dd><dt>exec -it postgres-0 -- CMD</dt><dd>run a command in the pod; <code>--</code> separates kubectl's flags from the command's</dd><dt>\conninfo</dt><dd>psql's "where am I connected" command</dd></dl>
+    <p class="result"><b>Expected output</b> (shape):</p>
+    <pre><code>statefulset rolling update complete 1 pods at revision postgres-6d4b9c7f8d...
+NAME             READY   STATUS    RESTARTS   AGE   IP           NODE
+pod/postgres-0   1/1     Running   0          40s   10.244.0.7   taskboard-control-plane
+
+NAME                                    STATUS   VOLUME          CAPACITY   ACCESS MODES   STORAGECLASS
+persistentvolumeclaim/data-postgres-0   Bound    pvc-3c1e…       1Gi        RWO            standard
+
+NAME        CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS   CLAIM                       STORAGECLASS
+pvc-3c1e…   1Gi        RWO            Delete           Bound    taskboard/data-postgres-0   standard
+
+… LOG:  database system is ready to accept connections
+You are connected to database "taskboard" as user "taskboard" via socket in "/var/run/postgresql" at port "5432".</code></pre>
+  </div>
+  <p>The claim stayed <code>Pending</code> for a moment: the <code>standard</code> class uses <code>WaitForFirstConsumer</code>, so it creates the volume only once a pod that needs it is scheduled (and on the right node).</p>
+  <div class="note careful"><span class="k">Careful</span><p>The PV's <b>reclaim policy</b> is <code>Delete</code>: deleting the PVC deletes the data. Deleting the StatefulSet or the pod does <i>not</i> delete the PVC; that is deliberate protection. In production, back up with <code>pg_dump</code> or a database operator, and consider a managed database.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Step 5</div><h2>The API: Deployment, Service, probes and resources</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A Deployment with two replicas, every field explained</li><li>Startup, liveness and readiness probes, and how they differ</li><li>Requests and limits, and the security context</li><li>A ClusterIP Service and how it finds pods</li><li>Testing with <code>kubectl port-forward</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="deployments.html">Lesson 2.5 · Deployments</a><a class="watch" href="resources-probes-debugging.html">Lesson 2.4 · resources and probes</a><a class="watch" href="services.html">Lesson 2.9 · Services</a><a class="watch" href="https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/">Read · probes</a></div>
+
+  <p>A <b>Deployment</b> manages identical, interchangeable pods. You say "2 replicas of this template"; the Deployment creates a <b>ReplicaSet</b>, which keeps exactly 2 pods alive. When you change the template (a new image, say), the Deployment creates a new ReplicaSet and shifts pods over gradually: a <b>rolling update</b>. Kubernetes checks each container with up to three <b>probes</b>:</p>
+  <div class="compare">
+    <div style="--hue:var(--c5)"><h4>startupProbe</h4><p>"Has it finished starting?" Until it passes, the other two probes are switched off. Our API can take up to ~30 s (it waits for Postgres), so we allow 30 × 2 s = 60 s.</p></div>
+    <div style="--hue:var(--c1)"><h4>livenessProbe</h4><p>"Is it stuck?" After 3 failures the kubelet <b>restarts the container</b>. Uses <code>/healthz</code>, which never checks the database.</p></div>
+    <div style="--hue:var(--c6)"><h4>readinessProbe</h4><p>"Should it get traffic?" On failure the pod is <b>removed from the Service</b> (not restarted). Uses <code>/readyz</code>, which checks the database.</p></div>
+  </div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 270" role="img" aria-label="Probe timeline for one api pod. The startup probe runs every 2 seconds, fails twice and passes at 4 seconds; then it stops. The liveness probe runs every 10 seconds and always passes. The readiness probe runs every 5 seconds; it fails while the database is down between about 22 and 36 seconds, so the pod is removed from the Service endpoints, but it is not restarted because liveness keeps passing.">
+      <rect x="380" y="30" width="120" height="186" rx="6" class="d-soft"/>
+      <text x="440" y="24" text-anchor="middle" class="d-th">database down</text>
+      <text x="20" y="66" class="d-tb">startupProbe</text>
+      <text x="20" y="84" class="d-ts">every 2 s</text>
+      <text x="20" y="126" class="d-tb">livenessProbe</text>
+      <text x="20" y="144" class="d-ts">every 10 s · /healthz</text>
+      <text x="20" y="186" class="d-tb">readinessProbe</text>
+      <text x="20" y="204" class="d-ts">every 5 s · /readyz</text>
+      <line x1="150" y1="70" x2="660" y2="70" class="d-line d-dash"/>
+      <line x1="150" y1="130" x2="660" y2="130" class="d-line d-dash"/>
+      <line x1="150" y1="190" x2="660" y2="190" class="d-line d-dash"/>
+      <circle cx="150" cy="70" r="7" class="d-bad"/><circle cx="170" cy="70" r="7" class="d-bad"/><circle cx="190" cy="70" r="7" class="d-fill"/>
+      <text x="204" y="56" class="d-tm">passed: start-up done</text>
+      <circle cx="290" cy="130" r="7" class="d-fill"/><circle cx="390" cy="130" r="7" class="d-fill"/><circle cx="490" cy="130" r="7" class="d-fill"/><circle cx="590" cy="130" r="7" class="d-fill"/>
+      <circle cx="190" cy="190" r="7" class="d-fill"/><circle cx="240" cy="190" r="7" class="d-fill"/><circle cx="290" cy="190" r="7" class="d-fill"/><circle cx="340" cy="190" r="7" class="d-fill"/>
+      <circle cx="390" cy="190" r="7" class="d-bad"/><circle cx="440" cy="190" r="7" class="d-bad"/><circle cx="490" cy="190" r="7" class="d-bad"/>
+      <circle cx="540" cy="190" r="7" class="d-fill"/><circle cx="590" cy="190" r="7" class="d-fill"/><circle cx="640" cy="190" r="7" class="d-fill"/>
+      <text x="440" y="160" text-anchor="middle" class="d-ts">no restart</text>
+      <line x1="150" y1="232" x2="660" y2="232" class="d-line"/>
+      <text x="150" y="250" text-anchor="middle" class="d-tm">0 s</text><text x="250" y="250" text-anchor="middle" class="d-tm">10 s</text><text x="350" y="250" text-anchor="middle" class="d-tm">20 s</text><text x="450" y="250" text-anchor="middle" class="d-tm">30 s</text><text x="550" y="250" text-anchor="middle" class="d-tm">40 s</text><text x="650" y="250" text-anchor="middle" class="d-tm">50 s</text>
+      <text x="20" y="24" class="d-ts">filled = pass, ring = fail</text>
+    </svg>
+    <figcaption>One API pod's probes over 50 seconds. While the database is down, readiness fails and the pod leaves the Service's endpoint list (no traffic is sent to it), but liveness keeps passing, so nothing is restarted. When the database returns, the pod is added back automatically. You'll trigger exactly this in step 8.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s/30-api.yaml</code>: the API Deployment and its Service.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: taskboard
+  labels:
+    app: api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: api
+          image: taskboard-api:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: taskboard-config
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: taskboard-db, key: password }
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 30       # up to 60 s to start (waits for the database)
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: taskboard
+  labels:
+    app: api
+spec:
+  type: ClusterIP
+  selector:
+    app: api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>kind: Deployment · name: api</dt><dd>the Deployment; its pods are named <code>api-&lt;replicaset hash&gt;-&lt;random&gt;</code></dd>
+      <dt>replicas: 2</dt><dd>two copies: one can die or be replaced while the other serves</dd>
+      <dt>selector.matchLabels / template.metadata.labels: app: api</dt><dd>the Deployment owns pods with <code>app=api</code>; the two must match</dd>
+      <dt>securityContext (pod level)</dt><dd>security settings for every container in the pod</dd>
+      <dt>runAsNonRoot: true</dt><dd>refuse to start if the container would run as UID 0</dd>
+      <dt>runAsUser: 10001</dt><dd>run as the user created in the Dockerfile</dd>
+      <dt>seccompProfile: RuntimeDefault</dt><dd>block rarely-needed, risky Linux system calls using the runtime's default filter</dd>
+      <dt>image: taskboard-api:1.0.0</dt><dd>the image you loaded in step 2</dd>
+      <dt>imagePullPolicy: IfNotPresent</dt><dd>use the node's copy if it exists; only download if missing (the default for non-<code>latest</code> tags, written out for clarity)</dd>
+      <dt>ports: name: http, containerPort: 8000</dt><dd>names the port <code>http</code>; probes and the Service refer to it by name</dd>
+      <dt>envFrom: configMapRef: taskboard-config</dt><dd>turn <i>every</i> key of the ConfigMap into an environment variable: <code>DB_HOST</code>, <code>DB_PORT</code>, <code>DB_NAME</code>, <code>DB_USER</code></dd>
+      <dt>env: DB_PASSWORD … secretKeyRef</dt><dd>the one secret value, from the Secret</dd>
+      <dt>startupProbe: httpGet /healthz · periodSeconds: 2 · failureThreshold: 30</dt><dd>an HTTP GET; any 200–399 status is a pass. Up to 30 tries 2 s apart before the container is restarted</dd>
+      <dt>livenessProbe: /healthz · 10 s · 3</dt><dd>after start-up, check every 10 s; 3 failures in a row → restart</dd>
+      <dt>readinessProbe: /readyz · 5 s · 2</dt><dd>every 5 s; 2 failures → out of the Service until it passes again</dd>
+      <dt>requests: cpu 100m, memory 128Mi</dt><dd>reserved for scheduling. The API used ~45 MiB in Docker, so 128 Mi leaves room</dd>
+      <dt>limits: cpu 500m, memory 256Mi</dt><dd>CPU above half a core is <b>throttled</b> (slowed); memory above 256 Mi gets the container <b>OOMKilled</b></dd>
+      <dt>allowPrivilegeEscalation: false</dt><dd>the process can never gain more privileges than it started with (e.g. via setuid programs)</dd>
+      <dt>readOnlyRootFilesystem: true</dt><dd>the container can't write anywhere in its image; the API doesn't need to (tested in Docker with <code>--read-only</code>)</dd>
+      <dt>capabilities: drop: ["ALL"]</dt><dd>remove every special Linux capability (binding low ports, changing file owners…)</dd>
+      <dt>kind: Service · name: api · type: ClusterIP</dt><dd>a stable virtual IP and DNS name <code>api</code>, reachable only inside the cluster</dd>
+      <dt>selector: app: api</dt><dd>send traffic to ready pods with this label</dd>
+      <dt>port: 8000 · targetPort: http</dt><dd>clients connect to <code>api:8000</code>; traffic goes to the pods' port named <code>http</code></dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Deploy the API, watch it become ready, and test it through a port-forward.</p>
+    <div class="code"><pre><code>kubectl apply -f k8s/30-api.yaml
+kubectl -n taskboard rollout status deployment/api --timeout=120s
+kubectl -n taskboard get deploy,rs,pods -l app=api -o wide
+kubectl -n taskboard get endpointslices -l kubernetes.io/service-name=api
+kubectl -n taskboard port-forward svc/api 8000:8000 &amp;
+sleep 2
+curl -s localhost:8000/readyz; echo
+curl -s -X POST localhost:8000/tasks -H 'Content-Type: application/json' -d '{"title":"Hello Kubernetes"}'; echo
+kill %1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>rollout status deployment/api</dt><dd>wait until both new pods are ready</dd><dt>get deploy,rs,pods -l app=api</dt><dd>the whole family, filtered by label</dd><dt>get endpointslices -l kubernetes.io/service-name=api</dt><dd>the list of pod IPs the Service currently sends to: only <i>ready</i> pods appear</dd><dt>port-forward svc/api 8000:8000 &amp;</dt><dd>tunnel your machine's port 8000 to the Service (via one of its pods), in the background (<code>&amp;</code>)</dd><dt>kill %1</dt><dd>stop the background port-forward</dd></dl>
+    <p class="result"><b>Expected output</b> (shape):</p>
+    <pre><code>deployment "api" successfully rolled out
+NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/api   2/2     2            2           25s
+NAME                            DESIRED   CURRENT   READY   AGE
+replicaset.apps/api-7f9c6d5b8   2         2         2       25s
+NAME                      READY   STATUS    RESTARTS   AGE   IP
+pod/api-7f9c6d5b8-4xk2p   1/1     Running   0          25s   10.244.0.8
+pod/api-7f9c6d5b8-m7q9d   1/1     Running   0          25s   10.244.0.9
+
+NAME        ADDRESSTYPE   PORTS   ENDPOINTS               AGE
+api-x7k2d   IPv4          8000    10.244.0.8,10.244.0.9   25s
+
+Forwarding from 127.0.0.1:8000 -&gt; 8000
+{"status":"ready"}
+{"id":1,"title":"Hello Kubernetes","done":false,"created_at":"…"}</code></pre>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Should the liveness probe check the database?" No. If the database is down, every API pod would fail liveness and be restarted together, over and over, which adds load and fixes nothing. Liveness checks only "is this process healthy"; dependencies belong in readiness. And add a startup probe (or a generous liveness delay) for slow starters, or liveness will kill them before they finish starting.</p></div>
+  <div class="note tip"><span class="k">Requests vs limits</span><p>The scheduler places pods using <b>requests</b> only. Limits are enforced at run time by the kernel. Requests equal to limits for every resource gives the pod the <b>Guaranteed</b> quality-of-service class (evicted last); our API, with lower requests than limits, is <b>Burstable</b>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Step 6</div><h2>The web tier</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The nginx Deployment with a read-only filesystem and a <code>/tmp</code> scratch volume</li><li>The web Service on port 80</li><li>Seeing the whole app through a port-forward</li><li>How <code>api</code> resolves inside a pod</li></ul></div>
+  <div class="watchrow"><a class="watch" href="deployments.html">Lesson 2.5 · Deployments</a><a class="watch" href="storage.html">Lesson 2.8 · emptyDir volumes</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s/40-web.yaml</code>: the nginx Deployment and its Service.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: taskboard
+  labels:
+    app: web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: web
+          image: taskboard-web:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet: { path: /nginx-health, port: http }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /nginx-health, port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp        # nginx writes its pid and cache files here
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: taskboard
+  labels:
+    app: web
+spec:
+  type: ClusterIP
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>replicas: 2 · app: web</dt><dd>two nginx pods labelled <code>app=web</code></dd>
+      <dt>runAsNonRoot / runAsUser: 101</dt><dd>the <code>nginx</code> user of the unprivileged image</dd>
+      <dt>seccompProfile: RuntimeDefault</dt><dd>default system-call filter</dd>
+      <dt>image: taskboard-web:1.0.0 · IfNotPresent</dt><dd>the image you loaded</dd>
+      <dt>containerPort: 8080 (name http)</dt><dd>nginx listens on 8080</dd>
+      <dt>livenessProbe / readinessProbe: /nginx-health</dt><dd>the cheap URL nginx answers itself. We deliberately don't probe <code>/api/…</code>: a database outage must not take the web page down</dd>
+      <dt>requests 50m / 32Mi · limits 200m / 64Mi</dt><dd>nginx is tiny (~6 MiB measured)</dd>
+      <dt>readOnlyRootFilesystem: true</dt><dd>no writes to the image…</dd>
+      <dt>volumeMounts: tmp → /tmp</dt><dd>…except <code>/tmp</code>, where the unprivileged nginx writes its PID file and temporary files (without it nginx fails to start)</dd>
+      <dt>volumes: tmp: emptyDir: {}</dt><dd>an <b>emptyDir</b>: an empty scratch folder created with the pod and deleted with it</dd>
+      <dt>Service web · port: 80 · targetPort: http</dt><dd>inside the cluster, the page is at <code>http://web</code> (port 80), forwarded to the pods' 8080</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Deploy, check DNS from inside a pod, and open the page through a port-forward.</p>
+    <div class="code"><pre><code>kubectl apply -f k8s/40-web.yaml
+kubectl -n taskboard rollout status deployment/web --timeout=90s
+kubectl -n taskboard exec deploy/web -- cat /etc/resolv.conf
+kubectl -n taskboard exec deploy/web -- wget -qO- http://api:8000/healthz; echo
+kubectl -n taskboard port-forward svc/web 8080:80</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>exec deploy/web -- …</dt><dd>run a command in one pod of the Deployment</dd><dt>cat /etc/resolv.conf</dt><dd>the pod's DNS settings: the cluster DNS server and the <b>search</b> list that turns <code>api</code> into <code>api.taskboard.svc.cluster.local</code></dd><dt>wget -qO- http://api:8000/healthz</dt><dd>call the API Service from the web pod, exactly as nginx does</dd><dt>port-forward svc/web 8080:80</dt><dd>keeps running; open <a href="http://localhost:8080">http://localhost:8080</a>, then press Ctrl+C</dd></dl>
+    <p class="result"><b>Expected output</b> (shape):</p>
+    <pre><code>deployment "web" successfully rolled out
+search taskboard.svc.cluster.local svc.cluster.local cluster.local
+nameserver 10.96.0.10
+options ndots:5
+{"status":"ok"}
+Forwarding from 127.0.0.1:8080 -&gt; 8080</code></pre>
+    <p class="result">The page shows "Hello Kubernetes" from step 5 and "1 task(s) · API OK".</p>
+  </div>
+  <div class="note tip"><span class="k">Why apply order matters (a little)</span><p>nginx resolves <code>api</code> when it starts. A Service's DNS name exists as soon as the Service is created, even before its pods are ready, so creating <code>30-api.yaml</code> before <code>40-web.yaml</code> avoids the <code>host not found in upstream "api"</code> crash you met in the Docker lab. If it happens anyway, Kubernetes simply restarts the web container until it works: that's reconciliation.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Step 7</div><h2>Ingress with ingress-nginx</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Ingress objects vs ingress controllers</li><li>Installing ingress-nginx for kind, and its retirement status</li><li>Host-based routing for <code>taskboard.localhost</code> and <code>api.taskboard.localhost</code></li><li>Testing with curl and the browser</li></ul></div>
+  <div class="watchrow"><a class="watch" href="ingress.html">Lesson 2.10 · Ingress &amp; annotations</a><a class="watch" href="https://kubernetes.io/docs/concepts/services-networking/ingress/">Read · Ingress</a><a class="watch" href="https://kubernetes.github.io/ingress-nginx/deploy/#quick-start">Read · ingress-nginx deploy</a></div>
+
+  <p>An <b>Ingress</b> is a set of HTTP routing rules ("requests for host X, path Y, go to Service Z"). On its own it does nothing. An <b>ingress controller</b> is a program, running as pods, that watches Ingress objects and configures a real proxy accordingly. We install <b>ingress-nginx</b>, using the manifest its project publishes specially for kind: it runs the controller with <code>hostPort</code> 80 and 443, which kind forwards from your machine (step 1).</p>
+  <div class="story"><p>The Services are internal phone extensions. The Ingress is the receptionist's instruction sheet ("calls for TaskBoard go to extension <i>web</i>"), and the ingress controller is the receptionist who actually answers the outside line and follows the sheet.</p></div>
+  <div class="note careful"><span class="k">ingress-nginx is retired</span><p>The Kubernetes project announced in November 2025 that ingress-nginx would get only best-effort maintenance until March 2026 and then no more releases or security fixes. Its final release, <b>v1.15.1</b> (March 2026), is what this lab uses: existing images and manifests stay available, and it is perfect for learning how Ingress works. For new production clusters, choose a maintained controller or a <b>Gateway API</b> implementation (see the stretch goals; kind's own docs now use cloud-provider-kind, which supports Ingress and Gateway natively). The Ingress YAML you write here works with any Ingress controller.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Install the controller and wait until it is ready.</p>
+    <div class="code"><pre><code>kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.15.1/deploy/static/provider/kind/deploy.yaml
+kubectl wait --namespace ingress-nginx \
+  --for=condition=ready pod \
+  --selector=app.kubernetes.io/component=controller \
+  --timeout=120s
+kubectl get ingressclass</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl apply -f URL</dt><dd>apply a manifest straight from the web: here the official kind flavour of ingress-nginx v1.15.1 (namespace, RBAC, the controller Deployment with <code>hostPort</code> 80/443, an admission webhook and the <code>nginx</code> IngressClass)</dd><dt>kubectl wait --for=condition=ready pod</dt><dd>block until the matching pod reports Ready</dd><dt>--selector=app.kubernetes.io/component=controller</dt><dd>only the controller pod (the two one-off "admission-create/patch" Job pods just set up certificates)</dd><dt>get ingressclass</dt><dd>the class name our Ingress will ask for</dd></dl>
+    <p class="result"><b>Expected output</b> (shape):</p>
+    <pre><code>namespace/ingress-nginx created
+… (about 18 objects) …
+ingressclass.networking.k8s.io/nginx created
+pod/ingress-nginx-controller-6b8c9d7f5-q2zrt condition met
+NAME    CONTROLLER             PARAMETERS   AGE
+nginx   k8s.io/ingress-nginx   &lt;none&gt;       60s</code></pre>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>k8s/50-ingress.yaml</code>: two host names, two Services.</p>
+    <div class="code"><pre><code>apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: taskboard
+  namespace: taskboard
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: taskboard.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port: { name: http }
+    - host: api.taskboard.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port: { name: http }</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>apiVersion: networking.k8s.io/v1 · kind: Ingress</dt><dd>the stable Ingress API</dd>
+      <dt>ingressClassName: nginx</dt><dd>which controller should handle this Ingress (the IngressClass you just listed)</dd>
+      <dt>rules: - host: taskboard.localhost</dt><dd>match requests whose <code>Host</code> header is this name. Names ending in <code>.localhost</code> point to your own machine in browsers and curl, so no DNS setup is needed</dd>
+      <dt>http.paths: - path: / · pathType: Prefix</dt><dd>every path starting with <code>/</code>, i.e. all of them</dd>
+      <dt>backend.service: name: web · port: name: http</dt><dd>send to Service <code>web</code>, its port named <code>http</code> (80). The web pods' nginx then forwards <code>/api/</code> to the API, as in Compose</dd>
+      <dt>host: api.taskboard.localhost → service api</dt><dd>a second rule straight to the API Service, handy for testing and later for Prometheus</dd>
+    </dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Create the Ingress and call the app from your machine.</p>
+    <div class="code"><pre><code>kubectl apply -f k8s/50-ingress.yaml
+kubectl -n taskboard get ingress
+curl -s http://taskboard.localhost/ | head -4
+curl -s -X POST http://taskboard.localhost/api/tasks -H 'Content-Type: application/json' -d '{"title":"Through the Ingress"}'; echo
+curl -s http://api.taskboard.localhost/tasks; echo
+curl -s -H 'Host: taskboard.localhost' http://127.0.0.1/api/healthz; echo</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get ingress</dt><dd>shows class, hosts and address (kind's flavour reports <code>localhost</code>)</dd><dt>curl http://taskboard.localhost/</dt><dd>the HTML page through the Ingress → web Service → web pod</dd><dt>…/api/tasks</dt><dd>Ingress → web → nginx proxy → api Service → api pod → Postgres</dd><dt>api.taskboard.localhost/tasks</dt><dd>the second rule, straight to the API</dd><dt>-H 'Host: …' http://127.0.0.1/…</dt><dd>the same request, setting the host header by hand: use this if your tools don't resolve <code>*.localhost</code></dd></dl>
+    <p class="result"><b>Expected output</b> (shape):</p>
+    <pre><code>ingress.networking.k8s.io/taskboard created
+NAME        CLASS   HOSTS                                         ADDRESS     PORTS   AGE
+taskboard   nginx   taskboard.localhost,api.taskboard.localhost   localhost   80      20s
+&lt;!doctype html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+{"id":2,"title":"Through the Ingress","done":false,"created_at":"…"}
+[{"id":1,"title":"Hello Kubernetes",…},{"id":2,"title":"Through the Ingress",…}]
+{"status":"ok"}</code></pre>
+    <p class="result">Now open <a href="http://taskboard.localhost">http://taskboard.localhost</a> in your browser. If your browser doesn't resolve it, add <code>127.0.0.1 taskboard.localhost api.taskboard.localhost</code> to <code>/etc/hosts</code> (with <code>sudo</code>).</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Right after installing the controller, <code>kubectl apply</code> of an Ingress can fail with <code>failed calling webhook "validate.nginx.ingress.kubernetes.io" … connection refused</code>. The controller's <b>admission webhook</b> (which checks Ingress objects before they're saved) isn't serving yet. Wait for the <code>kubectl wait</code> command to succeed, then apply again.</p></div>
+  <p>From now on you can (re)apply the whole app in one go with <code>kubectl apply -f k8s/</code>: kubectl reads the files in name order, creates what is missing and changes only what differs. That is why <code>kind-config.yaml</code> lives outside the <code>k8s/</code> folder: it is not a Kubernetes object, and kubectl would reject it.</p>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Step 8</div><h2>Verify, debug, and break it on purpose</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A verification pass over every object</li><li>The kubectl debugging toolkit: get, describe, logs, events, exec, port-forward</li><li>Self-healing, scaling, rolling updates and rollbacks</li><li>Proof that the database survives its pod being deleted</li><li>Five drills: bad image, missing Secret, database down, OOMKilled, wrong selector</li></ul></div>
+  <div class="watchrow"><a class="watch" href="resources-probes-debugging.html">Lesson 2.4 · debugging</a><a class="watch" href="cheat-sheet.html">Lesson 2.11 · kubectl cheat sheet</a><a class="watch" href="https://kubernetes.io/docs/tasks/debug/debug-application/">Read · Debug applications</a></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Toolkit</span>See everything, then zoom in.</p>
+    <div class="code"><pre><code>kubectl -n taskboard get all,pvc,ingress,configmap,secret
+kubectl -n taskboard get pods -o wide --show-labels
+kubectl -n taskboard describe pod -l app=api
+kubectl -n taskboard logs -l app=api --prefix --tail 5
+kubectl -n taskboard logs deploy/api --previous
+kubectl -n taskboard get events --sort-by=.lastTimestamp | tail -15
+kubectl -n taskboard exec -it deploy/api -- python -c "import os; print(os.environ['DB_HOST'])"
+kubectl -n taskboard get pod -l app=api -o jsonpath='{range .items[*]}{.metadata.name}{" restarts="}{.status.containerStatuses[0].restartCount}{"\n"}{end}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>get all,pvc,ingress,configmap,secret</dt><dd>one overview (<code>all</code> covers pods, Services, Deployments, ReplicaSets, StatefulSets, not config or storage)</dd>
+      <dt>-o wide --show-labels</dt><dd>node, IP and labels for each pod</dd>
+      <dt>describe pod -l app=api</dt><dd>the human-readable story of a pod: image, env sources, probes, limits, volumes, and at the bottom the <b>Events</b> (scheduled, pulled, started, probe failures). Read the Events first</dd>
+      <dt>logs -l app=api --prefix --tail 5</dt><dd>logs from all matching pods, each line prefixed with the pod name</dd>
+      <dt>logs deploy/api --previous</dt><dd>the logs of the <i>previous</i> container run: essential after a crash or restart</dd>
+      <dt>get events --sort-by=.lastTimestamp</dt><dd>the namespace's recent events in time order</dd>
+      <dt>exec -it deploy/api -- python -c …</dt><dd>check what the container really sees: here, the database host it received from the ConfigMap</dd>
+      <dt>-o jsonpath='{range …}{end}'</dt><dd>print a custom one-line-per-pod report: name and restart count</dd>
+    </dl>
+    <p class="result"><b>You see</b> 5 pods <code>Running</code> and <code>1/1</code> ready (2 api, 2 web, postgres-0), 3 Services, 2 Deployments, 1 StatefulSet, the Bound PVC and the Ingress. <code>describe</code> ends with <code>Events: … Successfully assigned … Container image "taskboard-api:1.0.0" already present on machine … Started container api</code>. Restart counts are 0.</p>
+  </div>
+  <div class="note tip"><span class="k">Resource usage</span><p><code>kubectl top pods</code> needs the <b>metrics-server</b> add-on, which kind doesn't install by default. Until you add it (a stretch goal), compare with the Docker lab's <code>docker stats</code> figures: about 45 MiB for the API, 23 MiB for Postgres, 6 MiB for nginx.</p></div>
+
+  <h3><span class="dot"></span>Self-healing, scaling and rollouts</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Delete a pod, scale up, roll out a change, roll it back.</p>
+    <div class="code"><pre><code>kubectl -n taskboard delete pod -l app=api --wait=false
+kubectl -n taskboard get pods -l app=api -w            # Ctrl+C after the new pods are 1/1
+kubectl -n taskboard scale deployment/api --replicas=3
+kubectl -n taskboard rollout restart deployment/api
+kubectl -n taskboard rollout status deployment/api
+kubectl -n taskboard rollout history deployment/api
+kubectl -n taskboard rollout undo deployment/api
+kubectl -n taskboard scale deployment/api --replicas=2</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete pod -l app=api</dt><dd>delete both API pods; the ReplicaSet notices "0 of 2" and creates two new ones at once</dd><dt>-w</dt><dd>watch: keep printing changes</dd><dt>scale --replicas=3</dt><dd>change the desired count (the Service starts using the third pod as soon as it's ready)</dd><dt>rollout restart</dt><dd>replace all pods gradually with fresh ones (a new ReplicaSet); the usual way to pick up a re-loaded image or changed ConfigMap</dd><dt>rollout history</dt><dd>list revisions</dd><dt>rollout undo</dt><dd>go back to the previous revision</dd><dt>scale --replicas=2</dt><dd>back to the number in the file (the next <code>kubectl apply</code> would also reset it)</dd></dl>
+    <p class="result"><b>Expected:</b> new pods appear within seconds with new names; <code>curl http://taskboard.localhost/api/tasks</code> keeps answering during the restart because the rolling update keeps old pods until new ones are ready.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Test</span>Delete the database pod. Does the data survive?</p>
+    <div class="code"><pre><code>kubectl -n taskboard delete pod postgres-0
+kubectl -n taskboard rollout status statefulset/postgres
+curl -s http://taskboard.localhost/api/tasks; echo</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete pod postgres-0</dt><dd>the StatefulSet re-creates a pod with the <i>same</i> name, which mounts the <i>same</i> PVC</dd><dt>rollout status</dt><dd>wait for it to be ready</dd></dl>
+    <p class="result"><b>Expected:</b> the same tasks as before. While Postgres restarted, the API pods briefly went not-ready (their <code>/readyz</code> failed), then came back without restarting.</p>
+  </div>
+
+  <h3><span class="dot"></span>Drill 1: a bad image tag</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Drill</span>Roll out an image that doesn't exist, look at the error, roll back.</p>
+    <div class="code"><pre><code>kubectl -n taskboard set image deployment/api api=taskboard-api:9.9.9
+kubectl -n taskboard get pods -l app=api
+kubectl -n taskboard describe pod -l app=api | grep -A3 -E 'Failed|BackOff' | head -8
+kubectl -n taskboard rollout undo deployment/api</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>set image deployment/api api=…</dt><dd>change the image of the container named <code>api</code> (starts a rolling update)</dd><dt>describe … | grep</dt><dd>pull out the failure events</dd><dt>rollout undo</dt><dd>back to <code>1.0.0</code></dd></dl>
+    <p class="result"><b>Expected</b> (shape): one new pod in <code>ErrImagePull</code>, then <code>ImagePullBackOff</code>, with an event like <code>Failed to pull image "taskboard-api:9.9.9": … docker.io/library/taskboard-api:9.9.9: not found</code>. The two old pods keep running and serving: a rolling update never removes old pods before new ones are ready.</p>
+  </div>
+
+  <h3><span class="dot"></span>Drill 2: a missing Secret</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Drill</span>Delete the Secret, restart the API, read the status, restore it.</p>
+    <div class="code"><pre><code>kubectl -n taskboard delete secret taskboard-db
+kubectl -n taskboard rollout restart deployment/api
+kubectl -n taskboard get pods -l app=api
+kubectl apply -f k8s/11-secret.yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete secret</dt><dd>remove the password object (running pods keep their copy of the environment)</dd><dt>rollout restart</dt><dd>new pods must read the Secret, and can't</dd><dt>apply 11-secret.yaml</dt><dd>put it back; the waiting pods start by themselves</dd></dl>
+    <p class="result"><b>Expected</b> (shape): a new pod with status <code>CreateContainerConfigError</code> and the event <code>Error: secret "taskboard-db" not found</code>. Within seconds of re-applying the Secret it becomes <code>Running</code>. (If you used the command-line Secret, re-create it the same way, with the same password.)</p>
+  </div>
+
+  <h3><span class="dot"></span>Drill 3: the database goes down</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Drill</span>Scale Postgres to zero and watch readiness and endpoints.</p>
+    <div class="code"><pre><code>kubectl -n taskboard scale statefulset/postgres --replicas=0
+sleep 15
+kubectl -n taskboard get pods -l app=api
+kubectl -n taskboard get endpointslices -l kubernetes.io/service-name=api
+curl -s -o /dev/null -w '%{http_code}\n' http://taskboard.localhost/api/tasks
+curl -s -o /dev/null -w '%{http_code}\n' http://taskboard.localhost/
+kubectl -n taskboard scale statefulset/postgres --replicas=1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>scale statefulset/postgres --replicas=0</dt><dd>stop the database (the PVC and data stay)</dd><dt>get endpointslices …</dt><dd>which API pods the Service still sends to</dd><dt>-o /dev/null -w '%{http_code}'</dt><dd>print only the HTTP status</dd><dt>--replicas=1</dt><dd>bring it back</dd></dl>
+    <p class="result"><b>Expected</b> (shape): API pods <code>0/1</code> READY but <code>Running</code> with <code>RESTARTS 0</code>; the EndpointSlice lists no ready endpoints; <code>/api/tasks</code> returns <code>502</code> (the web nginx has no API to forward to); the page itself still returns <code>200</code>. After scaling back, everything is <code>1/1</code> again in about 15 seconds, with no restarts. This is the probe timeline from step 5, live.</p>
+  </div>
+
+  <h3><span class="dot"></span>Drill 4: out of memory</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Drill</span>Give the API less memory than it needs.</p>
+    <div class="code"><pre><code>kubectl -n taskboard set resources deployment/api --limits=memory=24Mi --requests=memory=24Mi
+sleep 20
+kubectl -n taskboard get pods -l app=api
+kubectl -n taskboard describe pod -l app=api | grep -E 'Reason|Last State|Exit Code' | head -6
+kubectl -n taskboard rollout undo deployment/api</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>set resources … --limits=memory=24Mi</dt><dd>lower the memory ceiling far below the ~45 MiB the API uses</dd><dt>grep Reason / Last State / Exit Code</dt><dd>why the last run ended</dd><dt>rollout undo</dt><dd>restore the previous resources</dd></dl>
+    <p class="result"><b>Expected</b> (shape): new pods cycle through <code>OOMKilled</code> and <code>CrashLoopBackOff</code>; <code>describe</code> shows <code>Last State: Terminated, Reason: OOMKilled, Exit Code: 137</code> (137 = 128 + signal 9, killed). The old pods keep serving because the new ones never become ready.</p>
+  </div>
+
+  <h3><span class="dot"></span>Drill 5: a Service that selects nothing</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Drill</span>Point the API Service at a label no pod has.</p>
+    <div class="code"><pre><code>kubectl -n taskboard patch service api -p '{"spec":{"selector":{"app":"apii"}}}'
+kubectl -n taskboard get endpointslices -l kubernetes.io/service-name=api
+kubectl -n taskboard exec deploy/web -- wget -qO- -T 3 http://api:8000/healthz; echo
+kubectl apply -f k8s/30-api.yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>patch service api -p '…'</dt><dd>change one field in place (a typo on purpose: <code>apii</code>)</dd><dt>-T 3</dt><dd>give up after 3 seconds</dd><dt>apply 30-api.yaml</dt><dd>the file is the truth: re-applying restores the right selector</dd></dl>
+    <p class="result"><b>Expected</b> (shape): the EndpointSlice shows <code>&lt;unset&gt;</code> endpoints, and the call fails (<code>wget: can't connect to remote host</code> or a timeout) even though both API pods are healthy. A Service with no endpoints is one of the most common "it's running but I can't reach it" causes: compare <code>kubectl get svc api -o wide</code> (SELECTOR column) with <code>kubectl get pods --show-labels</code>.</p>
+  </div>
+  <div class="note key"><span class="k">A debugging order that always works</span><p>1. <code>kubectl get pods</code>: status and restarts. 2. <code>kubectl describe pod</code>: read the Events. 3. <code>kubectl logs</code> (and <code>--previous</code>). 4. <code>kubectl get endpointslices</code>: does the Service have ready pods? 5. <code>kubectl exec</code> or a port-forward to test from the inside, one hop at a time: pod → Service → Ingress.</p></div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">When it breaks</div><h2>Troubleshooting table</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The statuses and errors you are most likely to see</li><li>What each one means and how to fix it</li></ul></div>
+  <div class="watchrow"><a class="watch" href="#ch11">Step 8 · debugging toolkit</a><a class="watch" href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/">Read · Debug pods</a><a class="watch" href="https://kind.sigs.k8s.io/docs/user/known-issues/">Read · kind known issues</a></div>
+  <div class="tbl"><table>
+    <tr><th>You see</th><th>What it means</th><th>Fix</th></tr>
+    <tr><td><code>kind create cluster</code>: <code>address already in use</code></td><td>Host port 80 or 443 is taken</td><td>Free the port, or set <code>hostPort: 8081</code> in <code>kind-config.yaml</code>, re-create, use <code>:8081</code> in URLs</td></tr>
+    <tr><td><code>The connection to the server localhost:8080 was refused</code></td><td>kubectl has no context (no cluster, or kubeconfig missing)</td><td><code>kind get clusters</code>; <code>kubectl config use-context kind-taskboard</code>; is Docker running?</td></tr>
+    <tr><td><code>ErrImagePull</code> / <code>ImagePullBackOff</code></td><td>The node doesn't have the image and can't download it</td><td><code>kind load docker-image … --name taskboard</code>; check the tag; avoid <code>:latest</code></td></tr>
+    <tr><td><code>kind load</code>: <code>ctr: content digest … not found</code></td><td>Image stored with attestations that kind's import can't read</td><td>Rebuild with <code>--provenance=false --sbom=false</code>, load again</td></tr>
+    <tr><td><code>CreateContainerConfigError</code></td><td>A referenced ConfigMap/Secret or key doesn't exist</td><td><code>describe pod</code> names it; create it, or fix the name/key</td></tr>
+    <tr><td><code>CrashLoopBackOff</code></td><td>The container keeps exiting; Kubernetes waits longer between restarts</td><td><code>kubectl logs --previous</code>; for the API, usually the database address or password</td></tr>
+    <tr><td><code>OOMKilled</code>, exit code 137</td><td>Memory limit too low</td><td>Raise <code>limits.memory</code>; measure real use first</td></tr>
+    <tr><td><code>Running</code> but <code>0/1</code> READY</td><td>Readiness probe failing</td><td><code>describe pod</code> shows <code>Readiness probe failed: HTTP probe failed with statuscode: 503</code>; check the dependency (Postgres)</td></tr>
+    <tr><td>Restarts climbing, <code>Liveness probe failed</code></td><td>Liveness too strict or app too slow to start</td><td>Add/lengthen the startup probe; never check dependencies in liveness</td></tr>
+    <tr><td><code>Error: container has runAsNonRoot and image will run as root</code></td><td>The image has no non-root <code>USER</code></td><td>Use the multi-stage image (<code>USER 10001</code>) or set <code>runAsUser</code></td></tr>
+    <tr><td>web pod: <code>host not found in upstream "api"</code></td><td>Service <code>api</code> didn't exist when nginx started</td><td>Apply <code>30-api.yaml</code>; the web pod restarts itself and recovers</td></tr>
+    <tr><td>web pod: <code>open() "/tmp/nginx.pid" failed (30: Read-only file system)</code></td><td><code>readOnlyRootFilesystem</code> without a writable <code>/tmp</code></td><td>Keep the <code>emptyDir</code> mounted at <code>/tmp</code></td></tr>
+    <tr><td>postgres-0 <code>Pending</code>, PVC <code>Pending</code></td><td>No storage class / provisioner, or not enough resources</td><td><code>kubectl get sc</code>; <code>describe pvc data-postgres-0</code>; <code>describe pod postgres-0</code></td></tr>
+    <tr><td>Postgres: <code>initdb: error: directory "…/data" exists but is not empty</code></td><td>Mount root contains <code>lost+found</code> or old files</td><td>Keep <code>PGDATA</code> in a subfolder (<code>…/data/pgdata</code>)</td></tr>
+    <tr><td>API: <code>password authentication failed for user "taskboard"</code></td><td>Secret changed after the volume was initialised</td><td>Put back the original password, or <code>ALTER USER</code>, or delete the PVC (data loss)</td></tr>
+    <tr><td>Service reachable by nobody; EndpointSlice empty</td><td>Selector doesn't match pod labels, or no pod is ready</td><td>Compare <code>get svc -o wide</code> with <code>get pods --show-labels</code></td></tr>
+    <tr><td><code>failed calling webhook "validate.nginx.ingress.kubernetes.io"</code></td><td>The controller's admission webhook isn't ready yet</td><td>Wait for the controller pod to be Ready, then apply again</td></tr>
+    <tr><td>Ingress returns <code>404 Not Found</code> from nginx</td><td>No rule matched the Host header (typo, missing <code>ingressClassName</code>)</td><td><code>kubectl describe ingress taskboard</code>; curl with <code>-H 'Host: taskboard.localhost'</code></td></tr>
+    <tr><td><code>curl: (6) Could not resolve host: taskboard.localhost</code></td><td>Your resolver doesn't map <code>*.localhost</code></td><td>Use <code>-H 'Host: …' http://127.0.0.1/</code> or add the names to <code>/etc/hosts</code></td></tr>
+  </table></div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">Finish</div><h2>Done when, clean-up, and stretch goals</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A checklist to prove you finished</li><li>Removing the cluster in one command</li><li>Nine stretch goals towards production</li></ul></div>
+  <div class="watchrow"><a class="watch" href="../k8s-advanced/index.html">Next topic · Kubernetes advanced</a><a class="watch" href="https://kind.sigs.k8s.io/docs/user/quick-start/#deleting-a-cluster">Read · kind: deleting a cluster</a></div>
+
+  <h3><span class="dot"></span>You are done when…</h3>
+  <ul>
+    <li>☐ <code>kubectl -n taskboard get pods</code> shows 5 pods, all <code>1/1 Running</code> with 0 restarts.</li>
+    <li>☐ <code>kubectl -n taskboard get pvc</code> shows <code>data-postgres-0</code> <code>Bound</code>.</li>
+    <li>☐ <a href="http://taskboard.localhost">http://taskboard.localhost</a> lists tasks and adds new ones.</li>
+    <li>☐ Tasks survive <code>kubectl delete pod postgres-0</code>.</li>
+    <li>☐ Deleting both API pods doesn't stop the app for more than a few seconds.</li>
+    <li>☐ With Postgres scaled to 0, API pods are <code>0/1</code> but not restarting, and you can explain why.</li>
+    <li>☐ You fixed all five drills and can name the status each one produced.</li>
+    <li>☐ <code>kubectl -n taskboard get secret taskboard-db -o yaml</code> no longer surprises you (base64 is not encryption).</li>
+  </ul>
+
+  <h3><span class="dot"></span>Clean up</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Delete the app, or the whole cluster.</p>
+    <div class="code"><pre><code>kubectl delete namespace taskboard          # just the app (also deletes the PVC and data)
+kind delete cluster --name taskboard        # everything: cluster, node container, volumes
+kind get clusters
+kubectl config get-contexts</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete namespace taskboard</dt><dd>removes every object inside it, including the PVC; the PV and its folder are then deleted (reclaim policy <code>Delete</code>)</dd><dt>kind delete cluster</dt><dd>removes the node container and the cluster's kubeconfig entry</dd><dt>kind get clusters</dt><dd>should print <code>No kind clusters found.</code></dd><dt>config get-contexts</dt><dd><code>kind-taskboard</code> is gone</dd></dl>
+    <p class="result">Keep the <code>taskboard/</code> folder and the two images: the Helm lab packages these exact manifests as the chart <code>taskboard</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Stretch goals</h3>
+  <ol class="steps">
+    <li><b>Autoscaling:</b> install metrics-server (for kind, add <code>--kubelet-insecure-tls</code> to its args), check <code>kubectl top pods</code>, then <code>kubectl -n taskboard autoscale deployment api --cpu-percent=70 --min=2 --max=5</code> and generate load. Covered in Topic 3.</li>
+    <li><b>Network policies:</b> allow only <code>app=api</code> pods to reach Postgres on 5432 and only web and the ingress controller to reach the API, so the web tier can't talk to the database (the Compose network split, the Kubernetes way). Check that your CNI enforces NetworkPolicy; recent kind releases do with the default kindnet, otherwise install Calico.</li>
+    <li><b>Replace ingress-nginx:</b> delete it and try kind's recommended path, <a href="https://github.com/kubernetes-sigs/cloud-provider-kind">cloud-provider-kind</a>, which serves both Ingress and Gateway API. Then rewrite <code>50-ingress.yaml</code> as a Gateway API <code>HTTPRoute</code>.</li>
+    <li><b>Multi-node:</b> add two <code>- role: worker</code> entries to <code>kind-config.yaml</code>. Because only the control-plane has ports 80/443 mapped, pin the ingress controller there: <code>kubectl -n ingress-nginx patch deploy ingress-nginx-controller -p '{"spec":{"template":{"spec":{"nodeSelector":{"ingress-ready":"true"}}}}}'</code>. Watch where pods land with <code>-o wide</code>.</li>
+    <li><b>Spread and protect:</b> add a <code>PodDisruptionBudget</code> (<code>minAvailable: 1</code>) for the API and a <code>topologySpreadConstraints</code> rule so the two replicas land on different nodes.</li>
+    <li><b>Backups:</b> a <code>CronJob</code> that runs <code>pg_dump</code> nightly into a second PVC.</li>
+    <li><b>Real registry:</b> push the images to GHCR (Docker lab, step 7), create an <code>imagePullSecret</code> with <code>kubectl create secret docker-registry</code>, and pull from there instead of <code>kind load</code>.</li>
+    <li><b>Kustomize:</b> <code>kubectl apply -k</code> with a base (these files) and a <code>dev</code> overlay that sets 1 replica and a different Secret.</li>
+    <li><b>Helm:</b> turn the folder into the chart <code>taskboard</code> with values for image tag, replicas and resources (Topic 4's lab).</li>
+  </ol>
+  <div class="note key"><span class="k">Remember this</span><p>You described the app once, in eight short files, and Kubernetes keeps it that way: it restarted crashed containers, replaced deleted pods, kept unready pods out of traffic, re-attached the database's disk, and refused to start pods whose config was missing. Every production Kubernetes app is built from these same objects; the rest of the course adds autoscaling, security, packaging, monitoring and the cloud.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>This lab has no videos of its own. It puts the lessons of Topic 2 into practice, checked against the official documentation. Each card shows which part of a lesson or document each step relies on.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>10 lessons · 3 documentation sets · manifests schema-validated</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Lessons 2.1–2.2 · What Kubernetes is · Your first cluster</b><small>this course · lesson pages</small></span></summary>
+    <div class="vbody">
+      <p>The control plane and nodes, desired state and reconciliation, and creating local clusters with kind, minikube or kubeadm.</p>
+      <p class="vk">Key takeaways used here</p>
+      <ul><li>The API server is the front door; controllers reconcile desired and actual state.</li><li>kind runs each node as a container; configuration via a YAML file.</li><li>kubectl talks to whichever context is current.</li></ul>
+      <div class="tbl"><table><tr><th>Lesson part</th><th>What it covers</th><th>Where in this lab</th></tr>
+        <tr><td><a href="what-is-kubernetes.html">Architecture</a></td><td>API server, scheduler, controllers, etcd, kubelet</td><td><a href="#ch1">ch 1</a>, <a href="#ch4">ch 4</a></td></tr>
+        <tr><td><a href="first-cluster.html">KIND</a></td><td>Install, config file, create/delete, load images</td><td><a href="#ch2">ch 2</a>, <a href="#ch4">ch 4</a>, <a href="#ch5">ch 5</a>, <a href="#ch13">ch 13</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c3)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Lessons 2.3–2.6 · YAML and namespaces · Resources, probes, debugging · Deployments · StatefulSets</b><small>this course · lesson pages</small></span></summary>
+    <div class="vbody">
+      <p>Manifests and namespaces, requests and limits, the three probes, kubectl debugging, Deployments with ReplicaSets and labels, and StatefulSets.</p>
+      <p class="vk">Key takeaways used here</p>
+      <ul><li>apiVersion, kind, metadata, spec on every object; selectors must match labels.</li><li>Liveness restarts, readiness removes from traffic, startup protects slow starters.</li><li>StatefulSets give stable names and per-pod volumes.</li></ul>
+      <div class="tbl"><table><tr><th>Lesson part</th><th>What it covers</th><th>Where in this lab</th></tr>
+        <tr><td><a href="yaml-pods-namespaces.html">YAML, pods, namespaces</a></td><td>Manifest structure, <code>kubectl apply</code>, namespaces</td><td><a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="resources-probes-debugging.html">Resources, probes, debugging</a></td><td>Requests/limits, OOMKilled, probes, describe/logs/events</td><td><a href="#ch8">ch 8</a>, <a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="deployments.html">Deployments</a></td><td>ReplicaSets, labels, rolling updates, rollback, scaling</td><td><a href="#ch8">ch 8</a>, <a href="#ch9">ch 9</a>, <a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="daemonsets-jobs-statefulsets.html">StatefulSets</a></td><td>Stable identity, headless Service, volumeClaimTemplates</td><td><a href="#ch7">ch 7</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c7)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>Lessons 2.7–2.11 · ConfigMaps &amp; Secrets · Storage · Services · Ingress · kubectl cheat sheet</b><small>this course · lesson pages</small></span></summary>
+    <div class="vbody">
+      <p>Configuration objects, persistent storage, Service types and DNS, Ingress controllers, and the everyday kubectl commands.</p>
+      <p class="vk">Key takeaways used here</p>
+      <ul><li><code>envFrom</code> imports a whole ConfigMap; <code>secretKeyRef</code> picks one key.</li><li>PVC requests storage; a StorageClass provisions the PV.</li><li>An Ingress needs a controller; rules route by host and path.</li></ul>
+      <div class="tbl"><table><tr><th>Lesson part</th><th>What it covers</th><th>Where in this lab</th></tr>
+        <tr><td><a href="configmaps-secrets.html">ConfigMaps &amp; Secrets</a></td><td>Creating, mounting as env, base64</td><td><a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="storage.html">Storage</a></td><td>PV, PVC, StorageClass, access modes, emptyDir</td><td><a href="#ch7">ch 7</a>, <a href="#ch9">ch 9</a></td></tr>
+        <tr><td><a href="services.html">Services</a></td><td>ClusterIP, headless, selectors, endpoints, DNS</td><td><a href="#ch7">ch 7</a>, <a href="#ch8">ch 8</a>, <a href="#ch9">ch 9</a></td></tr>
+        <tr><td><a href="ingress.html">Ingress</a></td><td>Controllers, IngressClass, host rules</td><td><a href="#ch10">ch 10</a></td></tr>
+        <tr><td><a href="cheat-sheet.html">kubectl cheat sheet</a></td><td>get, describe, logs, exec, rollout, scale, jsonpath</td><td><a href="#ch11">ch 11</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c9)">
+    <summary><span class="vnum">4</span><span class="vtitle"><b>Kubernetes documentation</b><small>kubernetes.io · official concepts, tasks and reference</small></span></summary>
+    <div class="vbody">
+      <p>The authoritative description of every object and field in the manifests.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Probe fields and defaults (<code>failureThreshold</code> 3, <code>periodSeconds</code> 10).</li><li>StatefulSets require a headless Service named in <code>serviceName</code>.</li><li>Secrets are base64-encoded, not encrypted, unless encryption at rest is configured.</li></ul>
+      <div class="tbl"><table><tr><th>Document</th><th>What it covers</th><th>Where in this lab</th></tr>
+        <tr><td><a href="https://kubernetes.io/docs/tasks/tools/">Install tools</a></td><td>kubectl install, version skew</td><td><a href="#ch2">ch 2</a></td></tr>
+        <tr><td><a href="https://kubernetes.io/docs/concepts/configuration/configmap/">ConfigMaps</a> · <a href="https://kubernetes.io/docs/concepts/configuration/secret/">Secrets</a></td><td>Data, envFrom, secretKeyRef, encoding</td><td><a href="#ch6">ch 6</a></td></tr>
+        <tr><td><a href="https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/">StatefulSets</a></td><td>Identity, volumeClaimTemplates</td><td><a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="https://kubernetes.io/docs/concepts/storage/persistent-volumes/">Persistent Volumes</a></td><td>PV/PVC lifecycle, reclaim policy, binding mode</td><td><a href="#ch7">ch 7</a></td></tr>
+        <tr><td><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a></td><td>Rolling updates, rollback, scaling</td><td><a href="#ch8">ch 8</a>, <a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/">Probes</a></td><td>Startup, liveness, readiness</td><td><a href="#ch8">ch 8</a></td></tr>
+        <tr><td><a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Resource management</a></td><td>Requests, limits, OOM</td><td><a href="#ch8">ch 8</a>, <a href="#ch11">ch 11</a></td></tr>
+        <tr><td><a href="https://kubernetes.io/docs/tasks/configure-pod-container/security-context/">Security context</a></td><td>runAsNonRoot, capabilities, read-only root</td><td><a href="#ch8">ch 8</a>, <a href="#ch9">ch 9</a></td></tr>
+        <tr><td><a href="https://kubernetes.io/docs/concepts/services-networking/service/">Services</a> · <a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">Ingress</a></td><td>ClusterIP, headless, EndpointSlices, Ingress rules</td><td><a href="#ch8">ch 8</a>–<a href="#ch10">10</a></td></tr>
+        <tr><td><a href="https://kubernetes.io/docs/tasks/debug/debug-application/">Debug applications</a></td><td>Pods, Services, events</td><td><a href="#ch11">ch 11</a>, <a href="#ch12">ch 12</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c10)">
+    <summary><span class="vnum">5</span><span class="vtitle"><b>kind and ingress-nginx documentation</b><small>kind.sigs.k8s.io · ingress-nginx · Kubernetes blog</small></span></summary>
+    <div class="vbody">
+      <p>Tool-specific details: kind configuration and image loading, the ingress-nginx kind manifest, and the project's retirement notice.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>kind v0.33 node images must be pinned by digest.</li><li>ingress-nginx's kind manifest uses hostPorts 80/443; final release v1.15.1 supports Kubernetes 1.31–1.35.</li><li>ingress-nginx is retired since March 2026; prefer Gateway API for new work.</li></ul>
+      <div class="tbl"><table><tr><th>Document</th><th>What it covers</th><th>Where in this lab</th></tr>
+        <tr><td><a href="https://kind.sigs.k8s.io/docs/user/quick-start/">kind quick start</a></td><td>Install, create, load images, delete</td><td><a href="#ch2">ch 2</a>, <a href="#ch4">ch 4</a>, <a href="#ch5">ch 5</a></td></tr>
+        <tr><td><a href="https://kind.sigs.k8s.io/docs/user/configuration/">kind configuration</a></td><td>Nodes, extraPortMappings, kubeadm patches</td><td><a href="#ch4">ch 4</a></td></tr>
+        <tr><td><a href="https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0">kind v0.33.0 release</a></td><td>Node images and digests</td><td><a href="#ch4">ch 4</a></td></tr>
+        <tr><td><a href="https://kubernetes.github.io/ingress-nginx/deploy/">ingress-nginx installation guide</a></td><td>Provider manifests, kind</td><td><a href="#ch10">ch 10</a></td></tr>
+        <tr><td><a href="https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/">Ingress NGINX retirement</a></td><td>Timeline and migration advice</td><td><a href="#ch10">ch 10</a>, <a href="#ch13">ch 13</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Admission webhook</dt><dd>A service the API server calls to check (or change) objects before saving them.</dd>
+    <dt>API server</dt><dd>The cluster's front door; every kubectl command is a request to it.</dd>
+    <dt>ClusterIP</dt><dd>The default Service type: a virtual IP reachable only inside the cluster.</dd>
+    <dt>ConfigMap</dt><dd>An object holding non-secret configuration as key/value strings.</dd>
+    <dt>Context (kubeconfig)</dt><dd>A named combination of cluster, user and default namespace.</dd>
+    <dt>Control plane</dt><dd>The components that run the cluster: API server, scheduler, controller manager, etcd.</dd>
+    <dt>CrashLoopBackOff</dt><dd>A container keeps exiting; Kubernetes waits longer between restarts.</dd>
+    <dt>Deployment</dt><dd>Manages identical pods through ReplicaSets; does rolling updates and rollbacks.</dd>
+    <dt>Desired state</dt><dd>What you declared in manifests; Kubernetes works to make reality match it.</dd>
+    <dt>emptyDir</dt><dd>A scratch volume created with a pod and deleted with it.</dd>
+    <dt>EndpointSlice</dt><dd>The list of ready pod IPs behind a Service.</dd>
+    <dt>envFrom</dt><dd>Import every key of a ConfigMap or Secret as environment variables.</dd>
+    <dt>Gateway API</dt><dd>The newer, more expressive successor to Ingress for routing traffic into a cluster.</dd>
+    <dt>Headless Service</dt><dd>A Service with <code>clusterIP: None</code>; DNS returns pod IPs directly.</dd>
+    <dt>hostPort</dt><dd>A container port bound directly on the node's network.</dd>
+    <dt>imagePullPolicy</dt><dd>When the node downloads an image: <code>IfNotPresent</code>, <code>Always</code>, <code>Never</code>.</dd>
+    <dt>Ingress</dt><dd>HTTP routing rules from outside the cluster to Services.</dd>
+    <dt>Ingress controller</dt><dd>The program (e.g. ingress-nginx) that implements Ingress rules.</dd>
+    <dt>IngressClass</dt><dd>Names a controller; an Ingress picks one with <code>ingressClassName</code>.</dd>
+    <dt>kind</dt><dd>Kubernetes IN Docker: runs cluster nodes as Docker containers.</dd>
+    <dt>kubectl</dt><dd>The Kubernetes command-line client.</dd>
+    <dt>kubelet</dt><dd>The agent on each node that starts and checks containers.</dd>
+    <dt>Label / selector</dt><dd>Key/value tags on objects / a query that matches them.</dd>
+    <dt>Liveness probe</dt><dd>Failing it restarts the container.</dd>
+    <dt>local-path provisioner</dt><dd>kind's storage provisioner: PVs are folders on the node.</dd>
+    <dt>Manifest</dt><dd>A YAML (or JSON) file describing Kubernetes objects.</dd>
+    <dt>Namespace</dt><dd>A named scope for object names inside a cluster.</dd>
+    <dt>OOMKilled</dt><dd>Killed for exceeding the memory limit (exit code 137).</dd>
+    <dt>PersistentVolume (PV)</dt><dd>A piece of storage in the cluster.</dd>
+    <dt>PersistentVolumeClaim (PVC)</dt><dd>A request for storage that a pod mounts.</dd>
+    <dt>Pod</dt><dd>The smallest deployable unit: one or more containers sharing network and volumes.</dd>
+    <dt>Port-forward</dt><dd>A temporary tunnel from your machine to a pod or Service.</dd>
+    <dt>Readiness probe</dt><dd>Failing it removes the pod from Service traffic, without a restart.</dd>
+    <dt>Reclaim policy</dt><dd>What happens to a PV when its claim is deleted (<code>Delete</code> or <code>Retain</code>).</dd>
+    <dt>Reconciliation</dt><dd>Controllers' continuous loop of comparing desired and actual state and fixing differences.</dd>
+    <dt>ReplicaSet</dt><dd>Keeps a set number of identical pods running; created by a Deployment.</dd>
+    <dt>Requests / limits</dt><dd>Resources reserved for scheduling / hard run-time ceilings.</dd>
+    <dt>Rolling update</dt><dd>Replacing pods gradually so the app stays available.</dd>
+    <dt>Secret</dt><dd>An object for sensitive values; base64-encoded, optionally encrypted at rest.</dd>
+    <dt>securityContext</dt><dd>Pod/container security settings: user, capabilities, read-only root, seccomp.</dd>
+    <dt>Service</dt><dd>A stable name and virtual IP in front of a changing set of pods.</dd>
+    <dt>StatefulSet</dt><dd>Manages pods with stable names and per-pod storage.</dd>
+    <dt>Startup probe</dt><dd>Holds off the other probes until the app has started.</dd>
+    <dt>StorageClass</dt><dd>Describes how PVs are created automatically.</dd>
+    <dt>WaitForFirstConsumer</dt><dd>Create the volume only when a pod using the claim is scheduled.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Why do you need <code>kind load docker-image</code>, and what happens without it?</summary><div><p>The kind node has its own containerd image store, separate from your Docker images. Without loading, the kubelet tries to pull <code>docker.io/library/taskboard-api:1.0.0</code> from Docker Hub, fails, and the pod shows <code>ErrImagePull</code> then <code>ImagePullBackOff</code>.</p></div></details>
+  <details class="q"><summary>Why is Postgres a StatefulSet and the API a Deployment?</summary><div><p>API pods are interchangeable and keep no data. The database needs a stable identity (<code>postgres-0</code>), its own PVC that follows it (<code>data-postgres-0</code>), and ordered start/stop. StatefulSets provide all three; Deployments don't.</p></div></details>
+  <details class="q"><summary>What's the difference between liveness, readiness and startup probes? Which endpoint does each use here?</summary><div><p>Startup: "finished starting?", disables the others until it passes (<code>/healthz</code>, up to 60 s). Liveness: "stuck?", failure restarts the container (<code>/healthz</code>, no database check). Readiness: "send traffic?", failure removes the pod from the Service's endpoints (<code>/readyz</code>, checks the database).</p></div></details>
+  <details class="q"><summary>The API pods are <code>Running</code> but <code>0/1</code>. What commands do you run and what do you expect to find?</summary><div><p><code>kubectl -n taskboard describe pod -l app=api</code> (Events: <code>Readiness probe failed … 503</code>), <code>kubectl -n taskboard logs -l app=api</code>, then check Postgres: <code>kubectl -n taskboard get pods -l app=postgres</code>. Readiness fails when the database is unreachable.</p></div></details>
+  <details class="q"><summary>A pod is in <code>CreateContainerConfigError</code>. What is the likely cause?</summary><div><p>A ConfigMap, Secret or key it references doesn't exist (e.g. <code>secret "taskboard-db" not found</code>). <code>kubectl describe pod</code> names it; create it and the pod starts by itself.</p></div></details>
+  <details class="q"><summary>A pod restarts with exit code 137. What happened and how do you confirm it?</summary><div><p>It was killed with signal 9, usually <code>OOMKilled</code> for exceeding its memory limit. <code>kubectl describe pod</code> shows <code>Last State: Terminated, Reason: OOMKilled</code>. Raise the limit after measuring real usage.</p></div></details>
+  <details class="q"><summary>The pods are healthy but the Service gets no traffic. What do you compare?</summary><div><p>The Service's selector (<code>kubectl get svc api -o wide</code>) with the pods' labels (<code>kubectl get pods --show-labels</code>), and check <code>kubectl get endpointslices -l kubernetes.io/service-name=api</code>. Empty endpoints mean no pod matches or none is ready.</p></div></details>
+  <details class="q"><summary>Is a Kubernetes Secret encrypted? How would you read the password?</summary><div><p>Not by default: it's base64-encoded. <code>kubectl -n taskboard get secret taskboard-db -o jsonpath='{.data.password}' | base64 -d</code>. Protect it with RBAC, encryption at rest, and keep plaintext out of Git.</p></div></details>
+  <details class="q"><summary>Why does the web Deployment mount an <code>emptyDir</code> at <code>/tmp</code>?</summary><div><p>The container runs with <code>readOnlyRootFilesystem: true</code>, but the unprivileged nginx writes its PID and temp files to <code>/tmp</code>. The emptyDir is the one writable place.</p></div></details>
+  <details class="q"><summary>What's the difference between an Ingress and an ingress controller? What did <code>extraPortMappings</code> do?</summary><div><p>An Ingress is just routing rules; the controller (ingress-nginx) is the proxy that implements them. <code>extraPortMappings</code> forwarded host ports 80/443 into the kind node container, where the controller listens with <code>hostPort</code>.</p></div></details>
+  <details class="q"><summary>You delete <code>postgres-0</code>. Why is the data still there? When would it be lost?</summary><div><p>The StatefulSet re-creates <code>postgres-0</code>, which mounts the same PVC <code>data-postgres-0</code>. Data is lost if the PVC is deleted (e.g. <code>kubectl delete namespace taskboard</code> or deleting the PVC), because the reclaim policy is <code>Delete</code>.</p></div></details>
+  <details class="q"><summary>What command shows which cluster kubectl will change, and why check it?</summary><div><p><code>kubectl config current-context</code> (should be <code>kind-taskboard</code>). With several clusters in your kubeconfig, applying or deleting in the wrong context is a classic, painful mistake.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="../containers/lab-docker.html">Lab: containerize and ship an app</a><small>this course · builds the two images used here</small></li>
+    <li><a href="first-cluster.html">Lesson 2.2 · Your first cluster</a><small>this course</small></li>
+    <li><a href="resources-probes-debugging.html">Lesson 2.4 · Resources, probes &amp; debugging</a><small>this course</small></li>
+    <li><a href="daemonsets-jobs-statefulsets.html">Lesson 2.6 · DaemonSets, Jobs, CronJobs &amp; StatefulSets</a><small>this course</small></li>
+    <li><a href="configmaps-secrets.html">Lesson 2.7 · ConfigMaps &amp; Secrets</a><small>this course</small></li>
+    <li><a href="ingress.html">Lesson 2.10 · Ingress &amp; annotations</a><small>this course</small></li>
+    <li><a href="https://kind.sigs.k8s.io/docs/user/quick-start/">kind Quick Start</a><small>kind docs · install, create, load images</small></li>
+    <li><a href="https://kind.sigs.k8s.io/docs/user/configuration/">kind Configuration</a><small>kind docs · extraPortMappings, node images</small></li>
+    <li><a href="https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0">kind v0.33.0 release notes</a><small>GitHub · node images and digests</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/tools/">Install Tools (kubectl)</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/configuration/configmap/">ConfigMaps</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/configuration/secret/">Secrets</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/">StatefulSets</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/storage/persistent-volumes/">Persistent Volumes</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/">Liveness, Readiness, and Startup Probes</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Resource Management for Pods and Containers</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/security-context/">Configure a Security Context</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/services-networking/service/">Service</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">Ingress</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/debug/debug-application/">Debug Applications</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.github.io/ingress-nginx/deploy/">ingress-nginx Installation Guide</a><small>ingress-nginx docs</small></li>
+    <li><a href="https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/">Ingress NGINX Retirement: What You Need to Know</a><small>Kubernetes blog · November 2025</small></li>
+    <li><a href="https://gateway-api.sigs.k8s.io/">Gateway API</a><small>Kubernetes SIG Network</small></li>
+    <li><a href="https://github.com/kubernetes-sigs/cloud-provider-kind">cloud-provider-kind</a><small>GitHub · LoadBalancer, Ingress and Gateway for kind</small></li>
+    <li><a href="https://hub.docker.com/_/postgres">postgres</a><small>Docker Official Image · PGDATA and environment variables</small></li>
+    <li><a href="https://labex.io/playgrounds">LabEx online playgrounds</a><small>browser Kubernetes environments</small></li>
+    <li><a href="https://killercoda.com/playgrounds">Killercoda playgrounds</a><small>browser Kubernetes environments</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="cheat-sheet.html"><small>← Previous</small><b>kubectl cheat sheet</b></a>
+  <a class="next" href="../k8s-advanced/index.html"><small>Next →</small><b>Topic 3 · Kubernetes Advanced &amp; Operations</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Personal study notes. The lab is built on the lessons of this topic and the official documentation listed under References; all credit for the original teaching goes to their creators. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

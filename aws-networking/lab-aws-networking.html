@@ -1,0 +1,2022 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lab: a two-tier VPC with a bastion and private API · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="A hands-on AWS networking lab for complete beginners: plan CIDRs, build a VPC with public and private subnets in two Availability Zones, an internet gateway, a NAT gateway or free-tier NAT instance, route tables, security groups and network ACLs, a bastion host with SSH agent forwarding or ProxyJump, Session Manager, a private TaskBoard API, VPC Flow Logs, the same in Terraform, and a trace of one request through every control.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c10)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 9 · AWS Networking</a><span>/</span>Lab: a two-tier VPC with a bastion and private API</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span><span style="background:var(--c10)"></span></div>
+  <div class="kicker">Topic 9 · Lesson 13 · hands-on lab</div>
+  <h1>Build a network, then <em>follow</em> a packet</h1>
+  <p class="lede">In this lab you build an AWS network by hand, piece by piece, so you understand every part instead of trusting a wizard. You plan the addresses, create a VPC with public and private subnets in two Availability Zones, connect it to the internet, give the private side a one-way exit through NAT, and lock it down with security groups and network ACLs. Then you log in through a bastion host (and learn the safer Session Manager way), run the TaskBoard API on a server that has no public address at all, record traffic with VPC Flow Logs, rebuild everything with Terraform, and finally follow one request through every route table, firewall and translation it meets.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">14 chapters</span><span class="chip">~3 hours hands-on</span><span class="chip">no experience needed</span><span class="chip">4 diagrams</span><span class="chip">real AWS · free-tier option</span></div>
+  <div class="sources">
+    <a class="source" href="index.html"><span><b>Built from the lessons of Topic 9 · AWS Networking</b><small>lab page · no video of its own · uses lessons 9.1–9.4 and 9.6</small></span></a>
+    <a class="source" href="https://docs.aws.amazon.com/vpc/latest/userguide/what-is-amazon-vpc.html"><span><b>Amazon VPC User Guide</b><small>AWS documentation · reading · subnets, route tables, gateways, NAT, security groups, NACLs, flow logs</small></span></a>
+    <a class="source" href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs"><span><b>Terraform AWS provider documentation</b><small>Terraform Registry · reading · the resources used in chapter 11 (provider v6)</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Goal, architecture &amp; cost</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Install tools &amp; start-from-here files</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Step 1 · Plan the addresses (CIDR)</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Step 2 · VPC and four subnets</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Step 3 · Internet gateway &amp; public routes</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Step 4 · NAT gateway or NAT instance</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Step 5 · Security groups vs NACLs</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Step 6 · Bastion, SSH &amp; Session Manager</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Step 7 · The private API instance</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Step 8 · VPC Flow Logs to CloudWatch</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Step 9 · The same in Terraform</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Step 10 · Trace one request</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>Clean up everything</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch14"><span class="n">14</span>Troubleshooting, done-when &amp; stretch</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The plan</div><h2>What you will build, and what it can cost</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The two-tier VPC in one picture</li><li>What "public" and "private" subnet really mean (it's the route table)</li><li>The one expensive part (NAT gateway) and the free alternative (NAT instance)</li><li>The ten steps and what each proves</li></ul></div>
+  <div class="watchrow"><a class="watch" href="vpc-internet-nat.html">Lesson 9.3 · build a VPC</a><a class="watch" href="bastion-full-vpc.html">Lesson 9.4 · bastion &amp; full VPC</a><a class="watch" href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-example-private-subnets-nat.html">Read · AWS docs · private subnets + NAT</a></div>
+
+  <p>A <b>VPC</b> (Virtual Private Cloud) is your own private network inside AWS. Nothing can reach in or out until you add the pieces that allow it. A <b>two-tier</b> design splits it in two: a <b>public tier</b> for the few machines that must face the internet (here a <b>bastion host</b>, the guarded door for administrators, and the NAT), and a <b>private tier</b> for everything else (here the TaskBoard API). The private machines have no public address. They can still download updates through <b>NAT</b>, a one-way exit, but nobody on the internet can start a connection to them.</p>
+  <div class="story"><p>Think of an office building. The lobby (public subnet) has a street door with a security guard (the bastion). The offices upstairs (private subnet) have no street door at all. Staff upstairs can still send letters out through the mailroom (NAT), and replies come back to them, but a stranger can't post anything directly to an office. Every floor has its own door list (network ACL), and every office has its own lock (security group).</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 680 430" role="img" aria-label="A VPC with CIDR 10.20.0.0/16 across two Availability Zones. Each zone has a public subnet and a private subnet. The internet gateway connects the public subnets to the internet. The bastion and NAT are in public subnet a, the API in private subnet a. Private subnets send internet traffic to the NAT. Flow logs go to CloudWatch.">
+      <defs><marker id="ln-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="14" y="26" class="d-th">INTERNET</text>
+      <rect x="200" y="6" width="390" height="32" rx="8" class="d-soft"/>
+      <text x="395" y="27" text-anchor="middle" class="d-tb">Internet gateway (attached to the VPC)</text>
+      <rect x="60" y="50" width="600" height="360" rx="14" class="d-box d-dash"/>
+      <text x="395" y="72" text-anchor="middle" class="d-th">VPC taskboard-vpc · 10.20.0.0/16</text>
+      <rect x="80" y="86" width="270" height="290" rx="10" class="d-box d-dash"/>
+      <text x="92" y="104" class="d-ts">Availability Zone a</text>
+      <rect x="370" y="86" width="270" height="290" rx="10" class="d-box d-dash"/>
+      <text x="382" y="104" class="d-ts">Availability Zone b</text>
+      <line x1="250" y1="38" x2="250" y2="118" class="d-line" marker-end="url(#ln-ar1)"/>
+      <line x1="560" y1="38" x2="560" y2="118" class="d-line" marker-end="url(#ln-ar1)"/>
+      <rect x="96" y="120" width="238" height="100" rx="8" class="d-soft"/>
+      <text x="215" y="142" text-anchor="middle" class="d-tb">public-a · 10.20.0.0/24</text>
+      <text x="215" y="162" text-anchor="middle" class="d-t">bastion · NAT</text>
+      <text x="215" y="182" text-anchor="middle" class="d-tm">public-rt: 0.0.0.0/0 → igw</text>
+      <text x="215" y="202" text-anchor="middle" class="d-ts">NACL: default (allow all)</text>
+      <rect x="386" y="120" width="238" height="100" rx="8" class="d-soft"/>
+      <text x="505" y="142" text-anchor="middle" class="d-tb">public-b · 10.20.1.0/24</text>
+      <text x="505" y="162" text-anchor="middle" class="d-t">spare (a load balancer later)</text>
+      <text x="505" y="182" text-anchor="middle" class="d-tm">public-rt: 0.0.0.0/0 → igw</text>
+      <text x="505" y="202" text-anchor="middle" class="d-ts">NACL: default (allow all)</text>
+      <rect x="96" y="250" width="238" height="110" rx="8" class="d-box"/>
+      <text x="215" y="272" text-anchor="middle" class="d-tb">private-a · 10.20.10.0/24</text>
+      <text x="215" y="292" text-anchor="middle" class="d-t">TaskBoard API (no public IP)</text>
+      <text x="215" y="312" text-anchor="middle" class="d-tm">private-rt: 0.0.0.0/0 → NAT</text>
+      <text x="215" y="332" text-anchor="middle" class="d-ts">NACL: taskboard-private</text>
+      <rect x="386" y="250" width="238" height="110" rx="8" class="d-box"/>
+      <text x="505" y="272" text-anchor="middle" class="d-tb">private-b · 10.20.11.0/24</text>
+      <text x="505" y="292" text-anchor="middle" class="d-t">spare (2nd API, database)</text>
+      <text x="505" y="312" text-anchor="middle" class="d-tm">private-rt: 0.0.0.0/0 → NAT</text>
+      <text x="505" y="332" text-anchor="middle" class="d-ts">NACL: taskboard-private</text>
+      <line x1="160" y1="250" x2="160" y2="222" class="d-hue" marker-end="url(#ln-ar1)"/>
+      <text x="168" y="241" class="d-th">out via NAT</text>
+      <line x1="560" y1="250" x2="300" y2="214" class="d-hue d-dash" marker-end="url(#ln-ar1)"/>
+      <text x="76" y="398" class="d-tm">VPC Flow Logs → CloudWatch Logs group /taskboard/vpc-flow-logs</text>
+    </svg>
+    <figcaption>The finished network. The only difference between a public and a private subnet is its route table: public subnets send internet-bound traffic (<code>0.0.0.0/0</code>) to the internet gateway; private subnets send it to the NAT, which lives in a public subnet. Every route table also has an automatic <code>10.20.0.0/16 → local</code> route, so all subnets can talk to each other.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Money first</h3>
+  <div class="note careful"><span class="k">Cost warning: read before you start</span>
+    <ul>
+      <li><b>A NAT gateway is never free.</b> In us-east-1 it costs about <b>$0.045 per hour</b> (roughly $1.08 a day, $33 a month) plus about $0.045 per GB it processes, plus its Elastic IP address. Those are list prices at the time of writing (assumed from the AWS pricing page; check yours). Forget one for a month and that's a real bill.</li>
+      <li>For that reason this lab offers <b>two ways</b>: a <b>NAT instance</b> (a t3.micro you configure yourself, covered by free-tier hours or credits) or the managed <b>NAT gateway</b>. Pick one in chapter 6. The Terraform version has a <code>nat_mode</code> switch.</li>
+      <li>The bastion, the NAT instance and the API are three t3.micro instances. Free-tier hours (750 a month on the legacy plan) or Free-plan credits (accounts from 15 July 2025) cover a few hours of this easily.</li>
+      <li>Every public IPv4 address (bastion, NAT instance or NAT gateway Elastic IP) costs $0.005 per hour outside the free allowance.</li>
+      <li><b>Flow logs</b> sent to CloudWatch Logs are billed per GB ingested (about $0.50/GB; the free tier includes 5 GB a month). A lab produces a few megabytes. We keep them for 1 day.</li>
+      <li>VPCs, subnets, route tables, internet gateways, security groups and NACLs are <b>free</b>.</li>
+    </ul>
+    <p>Set up the budget alarm from the <a href="../aws/lab-aws.html#ch3">AWS lab, Step 1</a> if you haven't, and do <a href="#ch13">chapter 13 · Clean up</a> the same day.</p>
+  </div>
+
+  <h3><span class="dot"></span>The ten steps</h3>
+  <div class="lstack">
+    <a class="layer" href="#ch3" style="--hue:var(--c3)"><span class="ln">1</span><span class="lt"><b>Plan the addresses</b><span>One /16 for the VPC, four /24 subnets</span></span><em>paper</em></a>
+    <a class="layer" href="#ch4" style="--hue:var(--c4)"><span class="ln">2</span><span class="lt"><b>VPC and subnets</b><span>Two public, two private, in two AZs</span></span><em>free</em></a>
+    <a class="layer" href="#ch5" style="--hue:var(--c5)"><span class="ln">3</span><span class="lt"><b>Internet gateway, public route table</b><span>What makes a subnet "public"</span></span><em>free</em></a>
+    <a class="layer" href="#ch6" style="--hue:var(--c6)"><span class="ln">4</span><span class="lt"><b>NAT and private route table</b><span>A one-way exit for private machines</span></span><em>$ or free</em></a>
+    <a class="layer" href="#ch7" style="--hue:var(--c7)"><span class="ln">5</span><span class="lt"><b>Security groups and a network ACL</b><span>Stateful vs stateless firewalls</span></span><em>free</em></a>
+    <a class="layer" href="#ch8" style="--hue:var(--c8)"><span class="ln">6</span><span class="lt"><b>Bastion host</b><span>SSH agent forwarding, ProxyJump, Session Manager</span></span><em>t3.micro</em></a>
+    <a class="layer" href="#ch9" style="--hue:var(--c9)"><span class="ln">7</span><span class="lt"><b>Private API</b><span>TaskBoard with no public IP</span></span><em>t3.micro</em></a>
+    <a class="layer" href="#ch10" style="--hue:var(--c10)"><span class="ln">8</span><span class="lt"><b>VPC Flow Logs</b><span>See every accepted and rejected connection</span></span><em>cents</em></a>
+    <a class="layer" href="#ch11" style="--hue:var(--c11)"><span class="ln">9</span><span class="lt"><b>Terraform</b><span>The same network as code</span></span><em>same</em></a>
+    <a class="layer" href="#ch12" style="--hue:var(--c12)"><span class="ln">10</span><span class="lt"><b>Trace one request</b><span>Every route, firewall and translation on the way</span></span><em>free</em></a>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Before you start</div><h2>Install the tools and create the project files</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Prerequisites, and a free playground option</li><li>Installing the AWS CLI, the Session Manager plugin and Terraform</li><li>An SSH key pair you make yourself</li><li>The folder layout and the start-from-here files</li><li>One-time IAM role for Session Manager</li></ul></div>
+  <div class="watchrow"><a class="watch" href="../aws/aws-account-cli.html">Lesson 8.1 · CLI &amp; profiles</a><a class="watch" href="https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html">Read · AWS docs · Session Manager plugin</a></div>
+
+  <h3><span class="dot"></span>Prerequisites</h3>
+  <ul>
+    <li>An AWS account with an <b>IAM admin user with MFA</b> and an AWS CLI profile called <code>taskboard</code>. If you don't have them, do <a href="../aws/lab-aws.html#ch3">Step 1</a> and <a href="../aws/lab-aws.html#ch4">Step 2 of the AWS lab</a> first (about 25 minutes).</li>
+    <li>A terminal on macOS or Linux (on Windows, use WSL). The commands use <code>bash</code>/<code>zsh</code> syntax.</li>
+    <li>Basic networking words (IP address, port, CIDR) help; <a href="networking-foundations.html">Lesson 9.1</a> explains them from zero.</li>
+    <li>No AWS account yet? Practise the Terraform part (<code>terraform validate</code> needs no account) and the shell commands in a free browser playground such as <a href="https://labex.io/playgrounds">LabEx playgrounds</a>.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Install the tools</h3>
+  <div class="term">
+    <p class="does"><span class="tag">macOS</span>Install the AWS CLI, the Session Manager plugin and Terraform with Homebrew.</p>
+    <div class="code"><pre><code>brew install awscli
+brew install --cask session-manager-plugin
+brew tap hashicorp/tap
+brew install hashicorp/tap/terraform
+
+aws --version
+session-manager-plugin --version
+terraform version</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>awscli</dt><dd>the AWS CLI version 2 (the official <code>.pkg</code> installer from the AWS lab works too)</dd><dt>session-manager-plugin</dt><dd>a helper the CLI needs for <code>aws ssm start-session</code>; without it you get "SessionManagerPlugin is not found"</dd><dt>hashicorp/tap</dt><dd>HashiCorp's own Homebrew repository, which always has the newest Terraform</dd></dl>
+    <p class="result"><b>You'll see:</b> three version lines. This lab was checked with <b>aws-cli 2.36</b> and <b>Terraform 1.17.3</b> with the <b>AWS provider 6.75</b>.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Linux (Debian/Ubuntu)</span>Install the same three tools from the official sources.</p>
+    <div class="code"><pre><code># AWS CLI v2 (x86_64)
+curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
+unzip -q awscliv2.zip &amp;&amp; sudo ./aws/install
+
+# Session Manager plugin
+curl "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb" \
+  -o session-manager-plugin.deb
+sudo dpkg -i session-manager-plugin.deb
+
+# Terraform from HashiCorp's apt repository
+wget -O- https://apt.releases.hashicorp.com/gpg | \
+  sudo gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" | \
+  sudo tee /etc/apt/sources.list.d/hashicorp.list
+sudo apt update &amp;&amp; sudo apt install -y terraform</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>sudo ./aws/install</dt><dd>installs to <code>/usr/local/aws-cli</code></dd><dt>session-manager-plugin.deb</dt><dd>the Debian package; for RPM-based systems use the <code>linux_64bit/session-manager-plugin.rpm</code> URL and <code>sudo yum install -y</code></dd><dt>gpg --dearmor</dt><dd>save HashiCorp's signing key so <code>apt</code> can verify the packages</dd><dt>deb [arch=… signed-by=…] … $(lsb_release -cs) main</dt><dd>add the repository for your Ubuntu/Debian release name</dd></dl>
+    <p class="result">No Terraform install wanted? Every <code>terraform</code> command in chapter 11 also runs through the official image: <code>docker run --rm -v "$PWD":/w -w /w hashicorp/terraform:1.17 validate</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Folder layout</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Layout</span>The lab folder. The <code>terraform/</code> part is created in chapter 11.</p>
+    <div class="code"><pre><code>taskboard-vpc-lab/
+├── api-user-data.sh          # boots the private TaskBoard API (code inside)
+├── nat-user-data.sh          # turns an instance into a NAT instance (chapter 6)
+├── iam/
+│   ├── trust-ec2.json        # "EC2 may use this role"
+│   ├── trust-flow-logs.json  # "VPC Flow Logs may use this role" (chapter 10)
+│   └── flow-logs-policy.json # "...and may write to this log group" (chapter 10)
+├── build/                    # env.sh and ids.env, written by the steps
+└── terraform/                # chapter 11</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>*-user-data.sh</dt><dd>first-boot scripts, run once as root by cloud-init</dd><dt>iam/</dt><dd>policy documents in JSON</dd><dt>build/</dt><dd>generated files with your real IDs; reload them in a new terminal with <code>source build/env.sh; source build/ids.env</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Create</span>Make the folders and the settings file, and look up your public IP, two AZs and the newest Amazon Linux 2023 image.</p>
+    <div class="code"><pre><code>mkdir -p taskboard-vpc-lab/{iam,build,terraform} &amp;&amp; cd taskboard-vpc-lab
+
+cat &gt; build/env.sh &lt;&lt;'EOF'
+export AWS_PROFILE=taskboard
+export AWS_REGION=us-east-1
+export INSTANCE_TYPE=t3.micro
+export VPC_CIDR=10.20.0.0/16
+export MY_IP="$(curl -s https://checkip.amazonaws.com)/32"
+read AZ_A AZ_B &lt;&lt;&lt; "$(aws ec2 describe-availability-zones \
+  --filters Name=state,Values=available --query 'AvailabilityZones[0:2].ZoneName' --output text)"
+export AZ_A AZ_B
+export AMI_ID=$(aws ssm get-parameter \
+  --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
+  --query Parameter.Value --output text)
+export ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+EOF
+source build/env.sh &amp;&amp; touch build/ids.env
+echo "$MY_IP $AZ_A $AZ_B $AMI_ID $ACCOUNT_ID"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>MY_IP</dt><dd>your public address as seen by AWS, plus <code>/32</code> (exactly one address); the bastion will accept SSH only from it</dd><dt>describe-availability-zones … [0:2]</dt><dd>the first two available AZs in the Region, e.g. <code>us-east-1a us-east-1b</code></dd><dt>/aws/service/ami-amazon-linux-latest/…</dt><dd>public parameter holding the newest Amazon Linux 2023 x86_64 image ID for this Region</dd><dt>ACCOUNT_ID</dt><dd>your 12-digit account number, needed in two IAM files</dd></dl>
+    <p class="result"><b>You'll see:</b> something like <code>198.51.100.7/32 us-east-1a us-east-1b ami-0abc123def4567890 123456789012</code>. If your home IP changes (laptop on a new Wi-Fi), re-run <code>source build/env.sh</code> and update the bastion rule.</p>
+  </div>
+
+  <h3><span class="dot"></span>An SSH key pair you make yourself</h3>
+  <p>To log in to a Linux instance with SSH you need a <b>key pair</b>: a <b>private key</b> that never leaves your laptop and a <b>public key</b> you give to AWS. Making it yourself (instead of letting AWS generate it) means the private half has never been anywhere else.</p>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Create an Ed25519 key with a passphrase, and upload only the public half to AWS.</p>
+    <div class="code"><pre><code>ssh-keygen -t ed25519 -f ~/.ssh/taskboard -C "taskboard-lab"
+aws ec2 import-key-pair --key-name taskboard \
+  --public-key-material fileb://$HOME/.ssh/taskboard.pub \
+  --tag-specifications 'ResourceType=key-pair,Tags=[{Key=Project,Value=taskboard}]'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-t ed25519</dt><dd>a modern, short, strong key type (supported by Amazon Linux 2023)</dd><dt>-f ~/.ssh/taskboard</dt><dd>write <code>taskboard</code> (private) and <code>taskboard.pub</code> (public)</dd><dt>-C</dt><dd>a comment to recognise the key</dd><dt>passphrase prompt</dt><dd>type one: it encrypts the private key on disk; the SSH agent remembers it for you later</dd><dt>import-key-pair</dt><dd>register the public key in EC2 under the name <code>taskboard</code></dd><dt>fileb://</dt><dd>read the file as raw bytes (the CLI base64-encodes it for you)</dd></dl>
+    <p class="result"><b>You'll see:</b> a "randomart" picture from <code>ssh-keygen</code>, then JSON with <code>"KeyName": "taskboard"</code> and a <code>KeyFingerprint</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Start-from-here files</h3>
+  <div class="term">
+    <p class="does"><span class="tag">api-user-data.sh</span>The complete TaskBoard API, delivered as a boot script for an instance in a private subnet. It waits for the NAT path, installs Python 3.11, writes the app, and runs it on port 8000. Tested on an Amazon Linux 2023 container: every step succeeds and <code>/healthz</code> answers (only the systemd steps can't run in a container).</p>
+    <div class="code"><pre><code>#!/bin/bash
+# TaskBoard API on a PRIVATE instance. Needs outbound internet through the NAT.
+set -euxo pipefail
+
+# 0. Wait until the NAT path works (a NAT instance may still be booting)
+until curl -s --max-time 5 -o /dev/null https://pypi.org/simple/; do sleep 10; done
+
+# 1. Python 3.11 (AL2023's default python3 is 3.9, too old for FastAPI)
+dnf install -y python3.11 python3.11-pip
+
+# 2. The app files
+mkdir -p /opt/taskboard/api
+cat &gt; /opt/taskboard/api/requirements.txt &lt;&lt;'REQ'
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+prometheus-client==0.26.0
+psycopg[binary]==3.3.9
+REQ
+cat &gt; /opt/taskboard/api/main.py &lt;&lt;'PY'
+"""TaskBoard API: a tiny to-do service used in every lab."""
+import os
+import socket
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from prometheus_client import Counter, make_asgi_app
+from pydantic import BaseModel
+
+DATABASE_URL = os.getenv("DATABASE_URL")          # unset = keep tasks in memory
+INSTANCE = os.getenv("INSTANCE_ID", socket.gethostname())
+
+REQUESTS = Counter("taskboard_requests_total", "Requests served", ["endpoint"])
+_memory: list[dict] = []
+
+
+class TaskIn(BaseModel):
+    title: str
+
+
+def db():
+    import psycopg
+    return psycopg.connect(DATABASE_URL, autocommit=True)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if DATABASE_URL:
+        with db() as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS tasks ("
+                "id SERIAL PRIMARY KEY, title TEXT NOT NULL, "
+                "done BOOLEAN NOT NULL DEFAULT FALSE)"
+            )
+    yield
+
+
+app = FastAPI(title="TaskBoard API", lifespan=lifespan)
+app.mount("/metrics", make_asgi_app())
+
+
+@app.get("/healthz")
+def healthz():
+    REQUESTS.labels("healthz").inc()
+    return {"status": "ok", "instance": INSTANCE}
+
+
+@app.get("/tasks")
+def list_tasks():
+    REQUESTS.labels("list").inc()
+    if DATABASE_URL:
+        with db() as conn:
+            rows = conn.execute("SELECT id, title, done FROM tasks ORDER BY id").fetchall()
+        tasks = [{"id": r[0], "title": r[1], "done": r[2]} for r in rows]
+    else:
+        tasks = _memory
+    return {"instance": INSTANCE, "tasks": tasks}
+
+
+@app.post("/tasks", status_code=201)
+def create_task(task: TaskIn):
+    REQUESTS.labels("create").inc()
+    if DATABASE_URL:
+        with db() as conn:
+            row = conn.execute(
+                "INSERT INTO tasks (title) VALUES (%s) RETURNING id", (task.title,)
+            ).fetchone()
+        new = {"id": row[0], "title": task.title, "done": False}
+    else:
+        new = {"id": len(_memory) + 1, "title": task.title, "done": False}
+        _memory.append(new)
+    return {"instance": INSTANCE, "task": new}
+PY
+
+# 3. Virtual environment
+python3.11 -m venv /opt/taskboard/venv
+/opt/taskboard/venv/bin/pip install -r /opt/taskboard/api/requirements.txt
+
+# 4. systemd service listening on all interfaces, port 8000
+cat &gt; /etc/systemd/system/taskboard-api.service &lt;&lt;'UNIT'
+[Unit]
+Description=TaskBoard API
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/taskboard/api
+ExecStart=/opt/taskboard/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000
+Restart=always
+DynamicUser=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now taskboard-api</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>until curl … pypi.org …; do sleep 10; done</dt><dd>a private instance can only reach the internet through the NAT; if the NAT instance is still booting, wait instead of failing</dd><dt>dnf install -y python3.11 python3.11-pip</dt><dd>Amazon Linux 2023's default Python is 3.9; FastAPI 0.165 needs 3.11+</dd><dt>cat &gt; … &lt;&lt;'REQ' / &lt;&lt;'PY'</dt><dd>write <code>requirements.txt</code> and <code>main.py</code>; quoted markers keep <code>$</code> characters literal</dd><dt>main.py</dt><dd>the same TaskBoard API as every lab: <code>GET/POST /tasks</code>, <code>GET /healthz</code>, Prometheus <code>/metrics</code>; in-memory unless <code>DATABASE_URL</code> is set</dd><dt>python3.11 -m venv … pip install</dt><dd>a private Python environment with the pinned packages, downloaded through the NAT</dd><dt>--host 0.0.0.0 --port 8000</dt><dd>listen on the instance's private address; the security group decides who may connect</dd><dt>DynamicUser=yes, Restart=always</dt><dd>run unprivileged; restart on crash</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">iam/trust-ec2.json</span>Trust policy for the instances' role: the EC2 service may assume it.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "Service": "ec2.amazonaws.com" },
+      "Action": "sts:AssumeRole"
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Principal.Service ec2.amazonaws.com</dt><dd>EC2, acting for your instances, is trusted</dd><dt>sts:AssumeRole</dt><dd>it may obtain the role's temporary credentials</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>One-time: a role that lets Session Manager reach the instances, wrapped in an instance profile.</p>
+    <div class="code"><pre><code>aws iam create-role --role-name taskboard-ec2-ssm \
+  --assume-role-policy-document file://iam/trust-ec2.json \
+  --tags Key=Project,Value=taskboard
+aws iam attach-role-policy --role-name taskboard-ec2-ssm \
+  --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+aws iam create-instance-profile --instance-profile-name taskboard-ec2-ssm
+aws iam add-role-to-instance-profile --instance-profile-name taskboard-ec2-ssm \
+  --role-name taskboard-ec2-ssm</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>AmazonSSMManagedInstanceCore</dt><dd>AWS-managed policy that lets the SSM agent on the instance register and open sessions</dd><dt>create-instance-profile / add-role-to-instance-profile</dt><dd>EC2 attaches roles through an instance profile; the console makes it automatically, the CLI doesn't</dd></dl>
+    <p class="result">Console: IAM → <b>Roles</b> → <b>Create role</b> → AWS service, <b>EC2</b> → tick <code>AmazonSSMManagedInstanceCore</code> → name <code>taskboard-ec2-ssm</code> → <b>Create role</b>. See <a href="../aws/iam-roles.html">Lesson 8.3</a> for how roles work.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Step 1</div><h2>Plan the addresses before you click anything</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>CIDR notation in plain words: what <code>/16</code> and <code>/24</code> mean</li><li>The address plan for this lab, and why it leaves gaps</li><li>The five addresses AWS keeps in every subnet</li><li>Rules that save you pain later: no overlaps, private ranges only</li></ul></div>
+  <div class="watchrow"><a class="watch" href="networking-foundations.html">Lesson 9.1 · addresses &amp; CIDR</a><a class="watch" href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-cidr-blocks.html">Read · AWS docs · VPC CIDR blocks</a></div>
+
+  <p>An IPv4 address is four numbers from 0 to 255, like <code>10.20.10.25</code>: 32 bits in total. <b>CIDR notation</b> describes a whole block of addresses: <code>10.20.0.0/16</code> means "the first 16 bits are fixed (<code>10.20</code>), the remaining 16 bits are free". 16 free bits give 2<sup>16</sup> = <b>65,536 addresses</b>, from <code>10.20.0.0</code> to <code>10.20.255.255</code>. A <code>/24</code> fixes 24 bits and leaves 8 free: 256 addresses, e.g. <code>10.20.10.0</code>–<code>10.20.10.255</code>. The bigger the number after the slash, the smaller the block.</p>
+  <div class="story"><p>CIDR is like a street address with a variable amount of detail. "10.20" is the town (the VPC). "10.20.10" is one street in that town (a subnet). The last number is the house. A <code>/16</code> gives you a whole town with 256 streets; a <code>/24</code> is one street with 256 houses.</p></div>
+
+  <div class="tbl"><table>
+    <tr><th>Block</th><th>CIDR</th><th>Range</th><th>Usable in AWS</th><th>Purpose</th></tr>
+    <tr><td>VPC</td><td><code>10.20.0.0/16</code></td><td>10.20.0.0 – 10.20.255.255</td><td>65,536</td><td>the whole network</td></tr>
+    <tr><td>public-a</td><td><code>10.20.0.0/24</code></td><td>10.20.0.0 – 10.20.0.255</td><td>251</td><td>bastion, NAT (AZ a)</td></tr>
+    <tr><td>public-b</td><td><code>10.20.1.0/24</code></td><td>10.20.1.0 – 10.20.1.255</td><td>251</td><td>spare, a load balancer later (AZ b)</td></tr>
+    <tr><td>private-a</td><td><code>10.20.10.0/24</code></td><td>10.20.10.0 – 10.20.10.255</td><td>251</td><td>TaskBoard API (AZ a)</td></tr>
+    <tr><td>private-b</td><td><code>10.20.11.0/24</code></td><td>10.20.11.0 – 10.20.11.255</td><td>251</td><td>spare, database or 2nd API (AZ b)</td></tr>
+    <tr><td>reserved</td><td><code>10.20.2.0</code>–<code>10.20.9.255</code>, <code>10.20.12.0</code>+</td><td colspan="2">left empty on purpose</td><td>room for more subnets (e.g. a database tier at 10.20.20.0/24)</td></tr>
+  </table></div>
+
+  <p>Why 251 and not 256? AWS keeps <b>five addresses in every subnet</b>. In <code>10.20.10.0/24</code>: <code>.0</code> is the network address, <code>.1</code> is the VPC router, <code>.2</code> is the Amazon DNS server (always the VPC base + 2, i.e. <code>10.20.0.2</code>, reachable from every subnet), <code>.3</code> is reserved for future use, and <code>.255</code> is the broadcast address (VPCs don't do broadcast, but AWS still reserves it).</p>
+
+  <div class="note key"><span class="k">Rules for a good CIDR plan</span><ul>
+    <li><b>Use private ranges</b> from RFC 1918: <code>10.0.0.0/8</code>, <code>172.16.0.0/12</code> or <code>192.168.0.0/16</code>. AWS allows a VPC between <code>/16</code> and <code>/28</code>.</li>
+    <li><b>Never overlap</b> with networks you may connect later: other VPCs (peering and Transit Gateway refuse overlapping ranges, see <a href="connecting-vpcs.html">Lesson 9.5</a>), your office, your VPN. <code>192.168.0.0/16</code> clashes with most home routers, which is why we use <code>10.20</code>.</li>
+    <li><b>Group by tier</b>: public in <code>10.20.0.x</code>–<code>10.20.9.x</code>, private from <code>10.20.10.x</code>. A glance at an address in a log tells you where it lives.</li>
+    <li><b>Leave gaps.</b> You can't resize a subnet later; you can only add new ones in unused space.</li>
+  </ul></div>
+  <div class="term">
+    <p class="does"><span class="tag">Check</span>Let Python (installed on macOS and most Linux) do the CIDR maths for you.</p>
+    <div class="code"><pre><code>python3 -c "
+import ipaddress
+vpc = ipaddress.ip_network('10.20.0.0/16')
+for s in ['10.20.0.0/24', '10.20.1.0/24', '10.20.10.0/24', '10.20.11.0/24']:
+    n = ipaddress.ip_network(s)
+    print(s, 'inside VPC:', n.subnet_of(vpc), 'addresses:', n.num_addresses, 'usable in AWS:', n.num_addresses - 5)
+"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ipaddress.ip_network</dt><dd>Python's standard library understands CIDR blocks</dd><dt>subnet_of(vpc)</dt><dd>true if the subnet fits inside the VPC block</dd><dt>num_addresses - 5</dt><dd>minus the five AWS reserves</dd></dl>
+    <p class="result"><b>You'll see:</b> four lines like <code>10.20.10.0/24 inside VPC: True addresses: 256 usable in AWS: 251</code>. Terraform does the same with <code>cidrsubnet("10.20.0.0/16", 8, 10)</code> → <code>10.20.10.0/24</code> (chapter 11).</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Step 2</div><h2>Create the VPC and its four subnets</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Creating the VPC with DNS hostnames on</li><li>Two public and two private subnets, one of each per AZ</li><li>Auto-assign public IPs on the public subnets only</li><li>What you get for free when a VPC is born (main route table, default NACL, default security group)</li></ul></div>
+  <div class="watchrow"><a class="watch" href="vpc-internet-nat.html">Lesson 9.3 · VPC &amp; subnets</a><a class="watch" href="https://docs.aws.amazon.com/vpc/latest/userguide/create-vpc.html">Read · AWS docs · create a VPC</a></div>
+
+  <p>A <b>subnet</b> is a slice of the VPC's addresses that lives in exactly <b>one</b> Availability Zone. That is why high availability needs at least two subnets per tier: one per AZ. Creating a VPC also creates three defaults: a <b>main route table</b> (only the <code>local</code> route), a <b>default network ACL</b> (allows everything) and a <b>default security group</b> (allows traffic between its own members). Any subnet you don't explicitly attach to another route table uses the main one, which has no internet route, so new subnets are private until you say otherwise.</p>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>Search → <b>VPC</b> → <b>Your VPCs</b> → <b>Create VPC</b>. Choose <b>VPC only</b> (not "VPC and more": we want to build each piece ourselves). Name tag <code>taskboard-vpc</code>, IPv4 CIDR <code>10.20.0.0/16</code>, no IPv6, tenancy <b>Default</b> → <b>Create VPC</b>.</li>
+    <li>Select the VPC → <b>Actions</b> → <b>Edit VPC settings</b> → tick <b>Enable DNS hostnames</b> (DNS resolution is already on) → <b>Save</b>. Instances now get names like <code>ip-10-20-10-25.ec2.internal</code>.</li>
+    <li><b>Subnets</b> → <b>Create subnet</b> → VPC <code>taskboard-vpc</code>. Add four subnets with <b>Add new subnet</b>: <code>taskboard-public-a</code> (AZ a, <code>10.20.0.0/24</code>), <code>taskboard-public-b</code> (AZ b, <code>10.20.1.0/24</code>), <code>taskboard-private-a</code> (AZ a, <code>10.20.10.0/24</code>), <code>taskboard-private-b</code> (AZ b, <code>10.20.11.0/24</code>) → <b>Create subnet</b>.</li>
+    <li>For each <b>public</b> subnet: select it → <b>Actions</b> → <b>Edit subnet settings</b> → tick <b>Enable auto-assign public IPv4 address</b> → <b>Save</b>. Leave the private ones unticked.</li>
+  </ol>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Create the VPC, turn on DNS hostnames, create the four subnets with a small helper function, and auto-assign public IPs in the public ones.</p>
+    <div class="code"><pre><code>VPC_ID=$(aws ec2 create-vpc --cidr-block "$VPC_CIDR" \
+  --tag-specifications 'ResourceType=vpc,Tags=[{Key=Name,Value=taskboard-vpc},{Key=Project,Value=taskboard}]' \
+  --query Vpc.VpcId --output text)
+aws ec2 modify-vpc-attribute --vpc-id "$VPC_ID" --enable-dns-hostnames '{"Value":true}'
+
+mk_subnet() {   # usage: mk_subnet NAME CIDR AZ
+  aws ec2 create-subnet --vpc-id "$VPC_ID" --cidr-block "$2" --availability-zone "$3" \
+    --tag-specifications "ResourceType=subnet,Tags=[{Key=Name,Value=$1},{Key=Project,Value=taskboard}]" \
+    --query Subnet.SubnetId --output text
+}
+PUB_A=$(mk_subnet taskboard-public-a 10.20.0.0/24 "$AZ_A")
+PUB_B=$(mk_subnet taskboard-public-b 10.20.1.0/24 "$AZ_B")
+PRIV_A=$(mk_subnet taskboard-private-a 10.20.10.0/24 "$AZ_A")
+PRIV_B=$(mk_subnet taskboard-private-b 10.20.11.0/24 "$AZ_B")
+
+for s in "$PUB_A" "$PUB_B"; do
+  aws ec2 modify-subnet-attribute --subnet-id "$s" --map-public-ip-on-launch
+done
+
+cat &gt;&gt; build/ids.env &lt;&lt;EOF
+export VPC_ID=$VPC_ID PUB_A=$PUB_A PUB_B=$PUB_B PRIV_A=$PRIV_A PRIV_B=$PRIV_B
+EOF
+aws ec2 describe-subnets --filters Name=vpc-id,Values="$VPC_ID" \
+  --query 'Subnets[].[Tags[?Key==`Name`]|[0].Value,CidrBlock,AvailabilityZone,MapPublicIpOnLaunch,AvailableIpAddressCount]' \
+  --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-vpc --cidr-block</dt><dd>the VPC's primary address block; it can't be changed later (you can only add secondary blocks)</dd><dt>--enable-dns-hostnames '{"Value":true}'</dt><dd>give instances DNS names; needed later for VPC endpoints and nice to have for logs</dd><dt>mk_subnet() { … }</dt><dd>a bash function so the long command is written once; <code>$1 $2 $3</code> are its arguments</dd><dt>--availability-zone</dt><dd>pins the subnet to one AZ</dd><dt>--map-public-ip-on-launch</dt><dd>instances launched here get a public IPv4 address automatically</dd><dt>Tags[?Key==`Name`]|[0].Value</dt><dd>JMESPath: pick the value of the <code>Name</code> tag</dd><dt>AvailableIpAddressCount</dt><dd>free addresses left in each subnet</dd></dl>
+    <p class="result"><b>You'll see</b> (order may vary):</p>
+    <div class="code"><pre><code>------------------------------------------------------------------------------
+|                              DescribeSubnets                               |
++---------------------+-----------------+-------------+--------+-------------+
+|  taskboard-public-a |  10.20.0.0/24   |  us-east-1a |  True  |  251        |
+|  taskboard-public-b |  10.20.1.0/24   |  us-east-1b |  True  |  251        |
+|  taskboard-private-a|  10.20.10.0/24  |  us-east-1a |  False |  251        |
+|  taskboard-private-b|  10.20.11.0/24  |  us-east-1b |  False |  251        |
++---------------------+-----------------+-------------+--------+-------------+</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Auto-assign public IP doesn't make a subnet public. Without a route to an internet gateway, that public address is useless. "Public" is decided by the route table, next chapter.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Step 3</div><h2>An internet gateway and the public route table</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What an internet gateway does (including the 1:1 address translation)</li><li>Route tables: destination, target, longest prefix wins</li><li>Making the two public subnets public</li></ul></div>
+  <div class="watchrow"><a class="watch" href="vpc-internet-nat.html">Lesson 9.3 · internet gateway</a><a class="watch" href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Route_Tables.html">Read · AWS docs · route tables</a></div>
+
+  <p>An <b>internet gateway (IGW)</b> is the VPC's connection to the internet. It is managed by AWS, scales by itself, has no bandwidth limit you need to think about, and is free. It also does one quiet job: an instance only knows its <b>private</b> address (<code>10.20.0.15</code>); when its traffic passes the IGW, the IGW swaps that for the instance's <b>public</b> address and back again for replies. This is one-to-one translation; the instance never sees its public IP on its own network card.</p>
+  <p>A <b>route table</b> is a list of rules "traffic for <i>destination</i> goes to <i>target</i>". Every subnet is associated with exactly one route table. When several routes match, the most specific one (the <b>longest prefix</b>) wins: for <code>10.20.10.25</code>, <code>10.20.0.0/16 → local</code> beats <code>0.0.0.0/0 → igw</code>, so traffic inside the VPC never leaves it.</p>
+  <div class="story"><p>The route table is the signpost at the end of each street. "Anything for 10.20.x.x: stay in town (local). Anything else: take the motorway (IGW)." A private street's signpost says "anything else: go via the mailroom (NAT)" instead.</p></div>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>VPC → <b>Internet gateways</b> → <b>Create internet gateway</b> → name <code>taskboard-igw</code> → <b>Create</b>. Then <b>Actions</b> → <b>Attach to VPC</b> → <code>taskboard-vpc</code> → <b>Attach</b>. (A VPC can have only one IGW.)</li>
+    <li><b>Route tables</b> → <b>Create route table</b> → name <code>taskboard-public-rt</code>, VPC <code>taskboard-vpc</code> → <b>Create</b>.</li>
+    <li><b>Routes</b> tab → <b>Edit routes</b> → <b>Add route</b>: destination <code>0.0.0.0/0</code>, target <b>Internet Gateway</b> → <code>taskboard-igw</code> → <b>Save changes</b>.</li>
+    <li><b>Subnet associations</b> tab → <b>Edit subnet associations</b> → tick <code>taskboard-public-a</code> and <code>taskboard-public-b</code> → <b>Save associations</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Create and attach the IGW, create the public route table with a default route to it, and associate the public subnets.</p>
+    <div class="code"><pre><code>IGW_ID=$(aws ec2 create-internet-gateway \
+  --tag-specifications 'ResourceType=internet-gateway,Tags=[{Key=Name,Value=taskboard-igw},{Key=Project,Value=taskboard}]' \
+  --query InternetGateway.InternetGatewayId --output text)
+aws ec2 attach-internet-gateway --internet-gateway-id "$IGW_ID" --vpc-id "$VPC_ID"
+
+PUB_RT=$(aws ec2 create-route-table --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=route-table,Tags=[{Key=Name,Value=taskboard-public-rt},{Key=Project,Value=taskboard}]' \
+  --query RouteTable.RouteTableId --output text)
+aws ec2 create-route --route-table-id "$PUB_RT" \
+  --destination-cidr-block 0.0.0.0/0 --gateway-id "$IGW_ID"
+for s in "$PUB_A" "$PUB_B"; do
+  aws ec2 associate-route-table --route-table-id "$PUB_RT" --subnet-id "$s"
+done
+
+echo "export IGW_ID=$IGW_ID PUB_RT=$PUB_RT" &gt;&gt; build/ids.env
+aws ec2 describe-route-tables --route-table-ids "$PUB_RT" \
+  --query 'RouteTables[0].Routes[].[DestinationCidrBlock,GatewayId,State]' --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-internet-gateway</dt><dd>makes the gateway, detached</dd><dt>attach-internet-gateway</dt><dd>connects it to our VPC</dd><dt>create-route-table</dt><dd>a new table; it starts with only the <code>local</code> route</dd><dt>create-route 0.0.0.0/0 --gateway-id</dt><dd>"everything not local goes to the IGW": the default route</dd><dt>associate-route-table</dt><dd>this subnet now uses this table instead of the main one</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>"Return": true</code> from <code>create-route</code>, an <code>AssociationId</code> per subnet, then a table with <code>10.20.0.0/16 | local | active</code> and <code>0.0.0.0/0 | igw-0abc… | active</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Step 4</div><h2>A one-way exit: NAT gateway (paid) or NAT instance (free tier)</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What NAT does and why private instances need it</li><li>Option A: a managed NAT gateway, and what it costs</li><li>Option B: a NAT instance on a t3.micro, with the boot script explained</li><li>The private route table that sends traffic to whichever you chose</li></ul></div>
+  <div class="watchrow"><a class="watch" href="vpc-internet-nat.html">Lesson 9.3 · NAT gateway</a><a class="watch" href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html">Read · AWS docs · NAT gateways</a><a class="watch" href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_NAT_Instance.html">Read · AWS docs · NAT instances</a></div>
+
+  <p>The API will run in a private subnet with no public address, but it still needs to download Python packages. <b>NAT</b> (Network Address Translation) solves this. Private instances send their internet traffic to a NAT device sitting in a <b>public</b> subnet. The NAT replaces the private source address with its own public one, remembers the connection, and passes replies back to the right instance. Connections can only be <b>started from inside</b>: an outsider has no address to aim at.</p>
+  <div class="story"><p>NAT is the company mailroom. Staff upstairs hand letters to the mailroom, which sends them with the company's return address. When a reply comes back, the mailroom's logbook says who sent the original letter and delivers it upstairs. Nobody outside even knows the staff's room numbers.</p></div>
+
+  <div class="compare">
+    <div style="--hue:var(--c6)"><h4>A · NAT gateway</h4><ul><li>Managed by AWS, nothing to patch</li><li>Scales to 100 Gbps; redundant inside its AZ</li><li>About $0.045/hour + $0.045/GB (us-east-1, assumed list price), never free</li><li>Production choice. One per AZ for high availability</li></ul></div>
+    <div style="--hue:var(--c3)"><h4>B · NAT instance</h4><ul><li>An ordinary EC2 instance you configure</li><li>t3.micro: free-tier hours or credits</li><li>Single point of failure; bandwidth of a small instance; you patch it</li><li>Fine for labs and tiny budgets</li></ul></div>
+  </div>
+
+  <h3><span class="dot"></span>First: the private route table</h3>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Create the private route table and attach both private subnets. The default route is added after you build A or B.</p>
+    <div class="code"><pre><code>PRIV_RT=$(aws ec2 create-route-table --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=route-table,Tags=[{Key=Name,Value=taskboard-private-rt},{Key=Project,Value=taskboard}]' \
+  --query RouteTable.RouteTableId --output text)
+for s in "$PRIV_A" "$PRIV_B"; do
+  aws ec2 associate-route-table --route-table-id "$PRIV_RT" --subnet-id "$s"
+done
+echo "export PRIV_RT=$PRIV_RT" &gt;&gt; build/ids.env</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>taskboard-private-rt</dt><dd>its own table, so the private subnets don't depend on the main route table</dd><dt>associate-route-table</dt><dd>both private subnets use it</dd></dl>
+    <p class="result">Console: <b>Route tables</b> → <b>Create route table</b> → <code>taskboard-private-rt</code> → <b>Subnet associations</b> → tick both private subnets.</p>
+  </div>
+
+  <h3><span class="dot"></span>Option A: NAT gateway</h3>
+  <ol class="steps">
+    <li>VPC → <b>NAT gateways</b> → <b>Create NAT gateway</b>. Name <code>taskboard-natgw</code>, subnet <code>taskboard-public-a</code> (it must be a <b>public</b> subnet), connectivity type <b>Public</b>, click <b>Allocate Elastic IP</b> → <b>Create NAT gateway</b>. Wait for state <b>Available</b> (1–3 minutes).</li>
+    <li><b>Route tables</b> → <code>taskboard-private-rt</code> → <b>Routes</b> → <b>Edit routes</b> → <b>Add route</b>: <code>0.0.0.0/0</code> → <b>NAT Gateway</b> → <code>taskboard-natgw</code> → <b>Save changes</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">CLI · option A</span>Allocate an Elastic IP, create the NAT gateway in public-a, wait for it, and point the private default route at it.</p>
+    <div class="code"><pre><code>EIP_ALLOC=$(aws ec2 allocate-address --domain vpc \
+  --tag-specifications 'ResourceType=elastic-ip,Tags=[{Key=Name,Value=taskboard-nat-eip},{Key=Project,Value=taskboard}]' \
+  --query AllocationId --output text)
+NAT_GW=$(aws ec2 create-nat-gateway --subnet-id "$PUB_A" --allocation-id "$EIP_ALLOC" \
+  --tag-specifications 'ResourceType=natgateway,Tags=[{Key=Name,Value=taskboard-natgw},{Key=Project,Value=taskboard}]' \
+  --query NatGateway.NatGatewayId --output text)
+aws ec2 wait nat-gateway-available --nat-gateway-ids "$NAT_GW"
+
+aws ec2 create-route --route-table-id "$PRIV_RT" \
+  --destination-cidr-block 0.0.0.0/0 --nat-gateway-id "$NAT_GW"
+echo "export EIP_ALLOC=$EIP_ALLOC NAT_GW=$NAT_GW" &gt;&gt; build/ids.env</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>allocate-address --domain vpc</dt><dd>reserve an <b>Elastic IP</b>: a fixed public IPv4 address that stays yours until you release it</dd><dt>create-nat-gateway --subnet-id "$PUB_A"</dt><dd>the NAT gateway lives in a public subnet so it can reach the IGW</dd><dt>wait nat-gateway-available</dt><dd>block until it is ready (creating a route to a pending gateway fails)</dd><dt>--nat-gateway-id</dt><dd>the route target for the private table</dd></dl>
+    <p class="result"><b>You'll see:</b> no output from the waiter, then <code>"Return": true</code>. <b>The meter is now running</b> at roughly a dollar a day.</p>
+  </div>
+  <div class="note careful"><span class="k">One NAT gateway is one AZ</span><p>Both private subnets use the single NAT gateway in AZ a. If AZ a fails, private-b loses internet access too, and traffic from private-b to the NAT crosses AZs (billed per GB). Production designs put <b>one NAT gateway per AZ</b> and give each AZ's private subnet its own route table pointing at its local NAT.</p></div>
+
+  <h3><span class="dot"></span>Option B: NAT instance (free tier)</h3>
+  <div class="term">
+    <p class="does"><span class="tag">nat-user-data.sh</span>Turns a fresh Amazon Linux 2023 instance into a NAT router, following AWS's NAT-instance guide.</p>
+    <div class="code"><pre><code>#!/bin/bash
+# Turn an Amazon Linux 2023 instance into a NAT instance.
+set -euxo pipefail
+dnf install -y iptables-services
+systemctl enable --now iptables
+
+# Let the kernel forward packets between interfaces (survives reboots)
+echo "net.ipv4.ip_forward = 1" &gt; /etc/sysctl.d/90-nat.conf
+sysctl -p /etc/sysctl.d/90-nat.conf
+
+# Rewrite the source address of VPC traffic leaving the main interface
+IFACE=$(ip route show default | awk '{print $5; exit}')
+iptables -t nat -A POSTROUTING -o "$IFACE" -s 10.20.0.0/16 -j MASQUERADE
+iptables -F FORWARD                      # drop the default "REJECT everything" forward rule
+service iptables save</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>dnf install -y iptables-services</dt><dd>the classic <code>iptables</code> firewall tools plus a service that restores saved rules at boot (version 1.8.8 on AL2023 when tested)</dd><dt>net.ipv4.ip_forward = 1</dt><dd>allow the Linux kernel to pass packets from one network to another, i.e. act as a router; the file in <code>/etc/sysctl.d/</code> keeps it after reboots</dd><dt>ip route show default | awk '{print $5}'</dt><dd>find the main network interface name (on Nitro instances usually <code>ens5</code>)</dd><dt>-t nat -A POSTROUTING … -j MASQUERADE</dt><dd>for packets from the VPC leaving that interface, replace the source address with the instance's own (this <i>is</i> the NAT)</dd><dt>iptables -F FORWARD</dt><dd>remove the default rule that rejects forwarded packets</dd><dt>service iptables save</dt><dd>write the rules to <code>/etc/sysconfig/iptables</code> so they survive a reboot</dd></dl>
+  </div>
+  <ol class="steps">
+    <li>EC2 → <b>Security Groups</b> → <b>Create security group</b> → <code>taskboard-nat-sg</code>, VPC <code>taskboard-vpc</code>, inbound rule <b>All traffic</b> from <code>10.20.0.0/16</code> → <b>Create</b>.</li>
+    <li>EC2 → <b>Launch instances</b> → name <code>taskboard-nat</code>, <b>Amazon Linux 2023</b>, <b>t3.micro</b>, key pair: <b>Proceed without a key pair</b>. Network settings → <b>Edit</b>: VPC <code>taskboard-vpc</code>, subnet <code>taskboard-public-a</code>, auto-assign public IP <b>Enable</b>, existing security group <code>taskboard-nat-sg</code>. Advanced details: IAM instance profile <code>taskboard-ec2-ssm</code>, metadata <b>V2 only</b>, user data: paste <code>nat-user-data.sh</code> → <b>Launch instance</b>.</li>
+    <li>Select the instance → <b>Actions</b> → <b>Networking</b> → <b>Change source/destination check</b> → tick <b>Stop</b> → <b>Save</b>.</li>
+    <li><b>Route tables</b> → <code>taskboard-private-rt</code> → <b>Edit routes</b> → <b>Add route</b>: <code>0.0.0.0/0</code> → <b>Instance</b> → <code>taskboard-nat</code> → <b>Save changes</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">CLI · option B</span>Create the NAT security group, launch the instance, switch off its source/destination check, and route the private subnets through it.</p>
+    <div class="code"><pre><code>NAT_SG=$(aws ec2 create-security-group --group-name taskboard-nat-sg \
+  --description "NAT for the VPC" --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=security-group,Tags=[{Key=Project,Value=taskboard}]' \
+  --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$NAT_SG" \
+  --ip-permissions 'IpProtocol=-1,IpRanges=[{CidrIp=10.20.0.0/16,Description=from-vpc}]'
+
+NAT_ID=$(aws ec2 run-instances --image-id "$AMI_ID" --instance-type "$INSTANCE_TYPE" \
+  --subnet-id "$PUB_A" --security-group-ids "$NAT_SG" \
+  --iam-instance-profile Name=taskboard-ec2-ssm \
+  --metadata-options HttpTokens=required \
+  --user-data file://nat-user-data.sh \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=taskboard-nat},{Key=Project,Value=taskboard}]' \
+  --query 'Instances[0].InstanceId' --output text)
+aws ec2 modify-instance-attribute --instance-id "$NAT_ID" --no-source-dest-check
+aws ec2 wait instance-running --instance-ids "$NAT_ID"
+
+aws ec2 create-route --route-table-id "$PRIV_RT" \
+  --destination-cidr-block 0.0.0.0/0 --instance-id "$NAT_ID"
+echo "export NAT_SG=$NAT_SG NAT_ID=$NAT_ID" &gt;&gt; build/ids.env</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>IpProtocol=-1</dt><dd>all protocols (TCP, UDP, ICMP…) from anywhere inside the VPC</dd><dt>--user-data file://</dt><dd><code>run-instances</code> base64-encodes the file for you (launch templates don't)</dd><dt>--no-source-dest-check</dt><dd>by default EC2 drops packets whose source or destination isn't the instance itself; a router must forward other machines' packets, so switch that check off</dd><dt>wait instance-running</dt><dd>the route needs the instance's network interface to exist</dd><dt>create-route --instance-id</dt><dd>target the instance (AWS stores it as its primary network interface)</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>"Return": true</code> twice. The route shows <code>0.0.0.0/0 → eni-… (i-…)</code>, state <code>active</code>; it becomes <code>blackhole</code> if the instance is stopped or terminated.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Private instances can't reach the internet. What do you check?" (1) The private route table has <code>0.0.0.0/0</code> to a NAT that is <code>active</code>, not <code>blackhole</code>. (2) The NAT is in a <b>public</b> subnet whose route table points at the IGW. (3) For a NAT instance: source/dest check off, IP forwarding on, MASQUERADE rule present, its security group allows the VPC. (4) The private NACL allows return traffic on ports 1024–65535 (chapter 7). (5) The instance's security group allows outbound. Flow logs show which hop rejects.</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Step 5</div><h2>Security groups vs network ACLs, and building both</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Two firewalls at two levels: the instance's network card and the subnet's edge</li><li>Stateful vs stateless, allow-only vs allow-and-deny, all-rules vs first-match</li><li>Ephemeral ports, and why a NACL needs a rule for replies</li><li>The bastion and API security groups, and a NACL for the private subnets</li></ul></div>
+  <div class="watchrow"><a class="watch" href="firewalls-flowlogs.html">Lesson 9.2 · SGs, NACLs &amp; flow logs</a><a class="watch" href="https://docs.aws.amazon.com/vpc/latest/userguide/infrastructure-security.html#VPC_Security_Comparison">Read · AWS docs · compare SGs and NACLs</a></div>
+
+  <p>A <b>security group (SG)</b> wraps a single network interface (an instance's virtual network card). A <b>network ACL (NACL)</b> guards the edge of a whole subnet. A packet coming into an instance from another subnet passes the subnet's NACL first, then the instance's SG. The biggest difference is memory. A security group is <b>stateful</b>: if a request was allowed in, the reply is allowed out automatically. A NACL is <b>stateless</b>: it checks every packet on its own, so replies need their own rule.</p>
+  <div class="story"><p>The NACL is the guard at the floor's stairwell door with a numbered checklist. He checks everyone going in <i>and</i> everyone coming out, and doesn't remember faces. The security group is the receptionist at each office: once she has let a visitor in, she lets the same visitor leave without asking again.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 680 300" role="img" aria-label="Left: a security group lets a request in by an inbound rule and lets the reply out automatically because it tracks the connection. Right: a network ACL checks the request against numbered inbound rules and checks the reply again against outbound rules; rules are evaluated lowest number first and the first match wins.">
+      <defs><marker id="ln-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="10" width="322" height="280" rx="12" class="d-box"/>
+      <text x="24" y="34" class="d-th">SECURITY GROUP · STATEFUL</text>
+      <rect x="24" y="52" width="90" height="40" rx="8" class="d-soft"/><text x="69" y="77" text-anchor="middle" class="d-t">bastion</text>
+      <rect x="226" y="52" width="92" height="40" rx="8" class="d-soft"/><text x="272" y="77" text-anchor="middle" class="d-t">API</text>
+      <line x1="114" y1="66" x2="224" y2="66" class="d-good" marker-end="url(#ln-ar2)"/>
+      <text x="170" y="60" text-anchor="middle" class="d-ts">request :8000</text>
+      <line x1="226" y1="82" x2="116" y2="82" class="d-hue d-dash" marker-end="url(#ln-ar2)"/>
+      <text x="170" y="106" text-anchor="middle" class="d-ts">reply: allowed automatically</text>
+      <text x="24" y="140" class="d-t">• inbound rule: 8000 from bastion-sg</text>
+      <text x="24" y="164" class="d-t">• replies tracked, no rule needed</text>
+      <text x="24" y="188" class="d-t">• allow rules only (no deny)</text>
+      <text x="24" y="212" class="d-t">• all rules checked together</text>
+      <text x="24" y="236" class="d-t">• on each network interface</text>
+      <text x="24" y="260" class="d-t">• can name another SG as source</text>
+      <rect x="348" y="10" width="322" height="280" rx="12" class="d-box"/>
+      <text x="362" y="34" class="d-th">NETWORK ACL · STATELESS</text>
+      <rect x="362" y="48" width="294" height="76" rx="8" class="d-soft"/>
+      <text x="374" y="68" class="d-tm">100  ALLOW all      10.20.0.0/16</text>
+      <text x="374" y="88" class="d-tm">110  ALLOW tcp 1024-65535  any</text>
+      <text x="374" y="108" class="d-tm">*    DENY  all      any</text>
+      <line x1="362" y1="146" x2="656" y2="146" class="d-good" marker-end="url(#ln-ar2)"/>
+      <text x="509" y="140" text-anchor="middle" class="d-ts">request in: checked by inbound rules</text>
+      <line x1="656" y1="172" x2="362" y2="172" class="d-bad d-dash" marker-end="url(#ln-ar2)"/>
+      <text x="509" y="192" text-anchor="middle" class="d-ts">reply out: checked AGAIN by outbound rules</text>
+      <text x="362" y="220" class="d-t">• allow and deny rules</text>
+      <text x="362" y="244" class="d-t">• lowest number first, first match wins</text>
+      <text x="362" y="268" class="d-t">• applies to the whole subnet</text>
+    </svg>
+    <figcaption>The same request seen by each firewall. The security group remembers the connection; the NACL doesn't, so its outbound rules must allow the reply, and its inbound rules must allow replies to connections the subnet started (the 1024–65535 rule).</figcaption>
+  </figure>
+
+  <div class="tbl"><table>
+    <tr><th></th><th>Security group</th><th>Network ACL</th></tr>
+    <tr><td>Attached to</td><td>Network interfaces (instances, load balancers, endpoints)</td><td>Subnets (one NACL per subnet)</td></tr>
+    <tr><td>State</td><td>Stateful: replies allowed automatically</td><td>Stateless: replies need their own rule</td></tr>
+    <tr><td>Rules</td><td>Allow only</td><td>Allow and deny</td></tr>
+    <tr><td>Evaluation</td><td>All rules; any match allows</td><td>By rule number, lowest first; first match wins; final <code>*</code> denies</td></tr>
+    <tr><td>Default</td><td>New SG: no inbound, all outbound</td><td>Default NACL: allow all both ways. New custom NACL: deny all both ways</td></tr>
+    <tr><td>Sources</td><td>CIDRs, other security groups, prefix lists</td><td>CIDRs only</td></tr>
+    <tr><td>Typical use</td><td>The main tool for "who may talk to this server"</td><td>Coarse subnet guard rails; blocking a bad IP range</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Ephemeral ports</h3>
+  <p>When the API connects to <code>pypi.org:443</code>, its own side of the connection uses a random high port, an <b>ephemeral port</b> (Linux picks from 32768–60999; other systems use other ranges inside 1024–65535). The reply from pypi.org comes back <i>to</i> that port. A stateless NACL must therefore allow inbound TCP 1024–65535 from the internet, or every download through the NAT hangs. That is rule 110 below.</p>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>EC2 → <b>Security Groups</b> → <b>Create security group</b>: <code>taskboard-bastion-sg</code>, description <code>SSH from my IP only</code>, VPC <code>taskboard-vpc</code>. Inbound: <b>SSH</b>, source <b>My IP</b> → <b>Create</b>.</li>
+    <li>Create <code>taskboard-api-sg</code>, description <code>API and SSH from the bastion only</code>, VPC <code>taskboard-vpc</code>. Inbound: <b>SSH</b> from Custom <code>taskboard-bastion-sg</code>; <b>Custom TCP</b> port <code>8000</code> from Custom <code>taskboard-bastion-sg</code> → <b>Create</b>.</li>
+    <li>VPC → <b>Network ACLs</b> → <b>Create network ACL</b> → <code>taskboard-private-nacl</code>, VPC <code>taskboard-vpc</code> → <b>Create</b>.</li>
+    <li>Select it → <b>Inbound rules</b> → <b>Edit</b>: rule 100, <b>All traffic</b>, source <code>10.20.0.0/16</code>, Allow; rule 110, <b>Custom TCP</b>, ports <code>1024-65535</code>, source <code>0.0.0.0/0</code>, Allow → <b>Save</b>.</li>
+    <li><b>Outbound rules</b> → <b>Edit</b>: rule 100, <b>All traffic</b>, destination <code>0.0.0.0/0</code>, Allow → <b>Save</b>.</li>
+    <li><b>Subnet associations</b> → <b>Edit</b> → tick <code>taskboard-private-a</code> and <code>taskboard-private-b</code> → <b>Save</b>. The public subnets stay on the default NACL.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Create the two security groups (the API's rules point at the bastion's group), the private NACL with its three rules, and move the private subnets onto it.</p>
+    <div class="code"><pre><code>BASTION_SG=$(aws ec2 create-security-group --group-name taskboard-bastion-sg \
+  --description "SSH from my IP only" --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=security-group,Tags=[{Key=Project,Value=taskboard}]' \
+  --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$BASTION_SG" \
+  --protocol tcp --port 22 --cidr "$MY_IP"
+
+API_SG=$(aws ec2 create-security-group --group-name taskboard-api-sg \
+  --description "API and SSH from the bastion only" --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=security-group,Tags=[{Key=Project,Value=taskboard}]' \
+  --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$API_SG" --ip-permissions \
+  "IpProtocol=tcp,FromPort=22,ToPort=22,UserIdGroupPairs=[{GroupId=$BASTION_SG}]" \
+  "IpProtocol=tcp,FromPort=8000,ToPort=8000,UserIdGroupPairs=[{GroupId=$BASTION_SG}]"
+
+NACL_ID=$(aws ec2 create-network-acl --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=network-acl,Tags=[{Key=Name,Value=taskboard-private-nacl},{Key=Project,Value=taskboard}]' \
+  --query NetworkAcl.NetworkAclId --output text)
+aws ec2 create-network-acl-entry --network-acl-id "$NACL_ID" --ingress \
+  --rule-number 100 --protocol -1 --cidr-block "$VPC_CIDR" --rule-action allow
+aws ec2 create-network-acl-entry --network-acl-id "$NACL_ID" --ingress \
+  --rule-number 110 --protocol tcp --port-range From=1024,To=65535 \
+  --cidr-block 0.0.0.0/0 --rule-action allow
+aws ec2 create-network-acl-entry --network-acl-id "$NACL_ID" --egress \
+  --rule-number 100 --protocol -1 --cidr-block 0.0.0.0/0 --rule-action allow
+
+for s in "$PRIV_A" "$PRIV_B"; do
+  ASSOC=$(aws ec2 describe-network-acls --filters Name=association.subnet-id,Values="$s" \
+    --query "NetworkAcls[0].Associations[?SubnetId=='$s'].NetworkAclAssociationId" --output text)
+  aws ec2 replace-network-acl-association --association-id "$ASSOC" --network-acl-id "$NACL_ID"
+done
+echo "export BASTION_SG=$BASTION_SG API_SG=$API_SG NACL_ID=$NACL_ID" &gt;&gt; build/ids.env</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--cidr "$MY_IP"</dt><dd>SSH only from your own <code>/32</code>; the internet's SSH scanners get nothing</dd><dt>--ip-permissions "…UserIdGroupPairs=[{GroupId=…}]"</dt><dd>the long form of a rule; a <b>group pair</b> means "from network interfaces that carry this security group"</dd><dt>create-network-acl</dt><dd>a custom NACL starts with only the final <code>*</code> deny rules both ways</dd><dt>--ingress / --egress</dt><dd>which direction the rule is for</dd><dt>--rule-number 100 / 110</dt><dd>order of evaluation; leave gaps (100, 110, 120) so you can insert rules later</dd><dt>--protocol -1</dt><dd>all protocols</dd><dt>--port-range From=1024,To=65535</dt><dd>ephemeral ports, for replies to connections the private subnet started</dd><dt>replace-network-acl-association</dt><dd>a subnet always has exactly one NACL; you don't "attach", you replace the association it already has (with the default NACL)</dd><dt>Associations[?SubnetId=='…']</dt><dd>JMESPath filter: find this subnet's current association ID</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>"Return": true</code> and the created rules for each SG, nothing for the NACL entries, and a <code>NewAssociationId</code> per subnet. Check with <code>aws ec2 describe-network-acls --network-acl-ids "$NACL_ID" --query 'NetworkAcls[0].Entries'</code>: your three rules plus two <code>32767</code> deny-all rules (that's the <code>*</code>).</p>
+  </div>
+  <div class="note tip"><span class="k">Why the API trusts a group, not an address</span><p>The bastion's private IP could change if it is replaced. "From <code>taskboard-bastion-sg</code>" keeps working for any instance carrying that group, and nothing else, not even other machines in the same subnet.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Step 6</div><h2>A bastion host, SSH agent forwarding, ProxyJump, and Session Manager</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Launching the bastion in a public subnet</li><li>Three ways to reach a private server: agent forwarding, ProxyJump, Session Manager</li><li>Why ProxyJump is safer than agent forwarding</li><li>An <code>~/.ssh/config</code> that makes it one short command</li><li>Port forwarding to the private API without opening anything</li></ul></div>
+  <div class="watchrow"><a class="watch" href="bastion-full-vpc.html">Lesson 9.4 · bastion hosts</a><a class="watch" href="https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html">Read · AWS docs · Session Manager</a></div>
+
+  <p>A <b>bastion host</b> (or <b>jump box</b>) is a small, hardened server in a public subnet whose only job is to be the door into the private network for administrators. You SSH to the bastion, and from there to the private machines. Its security group allows SSH from your IP only, and the private machines allow SSH from the bastion's group only.</p>
+
+  <h3><span class="dot"></span>Launch the bastion</h3>
+  <ol class="steps">
+    <li>EC2 → <b>Launch instances</b>. Name <code>taskboard-bastion</code>, <b>Amazon Linux 2023</b>, <b>t3.micro</b>, key pair <code>taskboard</code>.</li>
+    <li>Network settings → <b>Edit</b>: VPC <code>taskboard-vpc</code>, subnet <code>taskboard-public-a</code>, auto-assign public IP <b>Enable</b>, existing security group <code>taskboard-bastion-sg</code>.</li>
+    <li>Advanced details: IAM instance profile <code>taskboard-ec2-ssm</code>, metadata version <b>V2 only</b> → <b>Launch instance</b>. Copy its <b>Public IPv4 address</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Launch the bastion, wait for it, and SSH in.</p>
+    <div class="code"><pre><code>BASTION_ID=$(aws ec2 run-instances --image-id "$AMI_ID" --instance-type "$INSTANCE_TYPE" \
+  --subnet-id "$PUB_A" --security-group-ids "$BASTION_SG" --key-name taskboard \
+  --iam-instance-profile Name=taskboard-ec2-ssm --metadata-options HttpTokens=required \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=taskboard-bastion},{Key=Project,Value=taskboard}]' \
+  --query 'Instances[0].InstanceId' --output text)
+aws ec2 wait instance-status-ok --instance-ids "$BASTION_ID"
+BASTION_IP=$(aws ec2 describe-instances --instance-ids "$BASTION_ID" \
+  --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+echo "export BASTION_ID=$BASTION_ID BASTION_IP=$BASTION_IP" &gt;&gt; build/ids.env
+
+ssh -i ~/.ssh/taskboard ec2-user@"$BASTION_IP"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--key-name taskboard</dt><dd>EC2 puts your public key into <code>/home/ec2-user/.ssh/authorized_keys</code> on first boot</dd><dt>wait instance-status-ok</dt><dd>sshd is usually ready once both status checks pass</dd><dt>PublicIpAddress</dt><dd>assigned because the subnet auto-assigns public IPs</dd><dt>ssh -i KEY ec2-user@IP</dt><dd><code>ec2-user</code> is the default login on Amazon Linux</dd></dl>
+    <p class="result"><b>You'll see:</b> on the first connection, <code>The authenticity of host … can't be established. ED25519 key fingerprint is SHA256:…</code>; type <code>yes</code>. Then the Amazon Linux 2023 banner and a prompt like <code>[ec2-user@ip-10-20-0-15 ~]$</code>. Type <code>exit</code> to leave.</p>
+  </div>
+
+  <h3><span class="dot"></span>Three ways to the private server</h3>
+  <figure class="figure">
+    <svg viewBox="0 0 680 330" role="img" aria-label="Three rows. Agent forwarding: the laptop connects to the bastion with ssh -A and the bastion uses the laptop's agent to log in to the API, so root on the bastion could use the agent. ProxyJump: the laptop's SSH session is tunnelled through the bastion, which only relays encrypted bytes. Session Manager: the laptop talks to the AWS SSM service over HTTPS with IAM, and the SSM agent on the API connects outward through the NAT; no port 22 and no bastion.">
+      <defs><marker id="ln-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="14" y="22" class="d-th">A · AGENT FORWARDING (ssh -A)</text>
+      <rect x="14" y="32" width="120" height="50" rx="8" class="d-soft"/><text x="74" y="53" text-anchor="middle" class="d-tb">laptop</text><text x="74" y="71" text-anchor="middle" class="d-ts">key in ssh-agent</text>
+      <rect x="276" y="32" width="128" height="50" rx="8" class="d-box"/><text x="340" y="53" text-anchor="middle" class="d-tb">bastion</text><text x="340" y="71" text-anchor="middle" class="d-ts">agent socket here</text>
+      <rect x="540" y="32" width="126" height="50" rx="8" class="d-box"/><text x="603" y="53" text-anchor="middle" class="d-tb">API</text><text x="603" y="71" text-anchor="middle" class="d-ts">10.20.10.25</text>
+      <line x1="134" y1="57" x2="274" y2="57" class="d-line" marker-end="url(#ln-ar3)"/>
+      <line x1="404" y1="57" x2="538" y2="57" class="d-line" marker-end="url(#ln-ar3)"/>
+      <text x="340" y="100" text-anchor="middle" class="d-ts">risk: root on the bastion can use your agent while you are connected</text>
+      <text x="14" y="128" class="d-th">B · PROXYJUMP (ssh -J)</text>
+      <rect x="14" y="138" width="120" height="50" rx="8" class="d-soft"/><text x="74" y="159" text-anchor="middle" class="d-tb">laptop</text><text x="74" y="177" text-anchor="middle" class="d-ts">key never leaves</text>
+      <rect x="276" y="138" width="128" height="50" rx="8" class="d-box"/><text x="340" y="159" text-anchor="middle" class="d-tb">bastion</text><text x="340" y="177" text-anchor="middle" class="d-ts">relays TCP only</text>
+      <rect x="540" y="138" width="126" height="50" rx="8" class="d-box"/><text x="603" y="159" text-anchor="middle" class="d-tb">API</text><text x="603" y="177" text-anchor="middle" class="d-ts">10.20.10.25</text>
+      <line x1="134" y1="163" x2="274" y2="163" class="d-hue d-dash" marker-end="url(#ln-ar3)"/>
+      <line x1="404" y1="163" x2="538" y2="163" class="d-hue d-dash" marker-end="url(#ln-ar3)"/>
+      <text x="340" y="206" text-anchor="middle" class="d-ts">one SSH session, encrypted end to end from laptop to API</text>
+      <text x="14" y="234" class="d-th">C · SESSION MANAGER (aws ssm start-session)</text>
+      <rect x="14" y="244" width="120" height="50" rx="8" class="d-soft"/><text x="74" y="265" text-anchor="middle" class="d-tb">laptop</text><text x="74" y="283" text-anchor="middle" class="d-ts">IAM credentials</text>
+      <rect x="262" y="244" width="156" height="50" rx="8" class="d-soft"/><text x="340" y="265" text-anchor="middle" class="d-tb">AWS SSM service</text><text x="340" y="283" text-anchor="middle" class="d-ts">HTTPS 443</text>
+      <rect x="540" y="244" width="126" height="50" rx="8" class="d-box"/><text x="603" y="265" text-anchor="middle" class="d-tb">API</text><text x="603" y="283" text-anchor="middle" class="d-ts">SSM agent</text>
+      <line x1="134" y1="269" x2="260" y2="269" class="d-good" marker-end="url(#ln-ar3)"/>
+      <line x1="540" y1="269" x2="420" y2="269" class="d-good" marker-end="url(#ln-ar3)"/>
+      <text x="340" y="314" text-anchor="middle" class="d-ts">both sides connect OUT to AWS · no port 22 · no bastion · every session logged</text>
+    </svg>
+    <figcaption>Three ways to reach the private API. A and B need the bastion and port 22; B is the safer of the two. C needs neither: the agent on the instance dials out (through the NAT here, or through VPC interface endpoints), and IAM decides who may open a session.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>A · SSH agent forwarding</h3>
+  <p>An <b>SSH agent</b> is a small program on your laptop that holds your unlocked private key in memory, so you type the passphrase once. <b>Agent forwarding</b> (<code>ssh -A</code>) lets the bastion ask your laptop's agent to sign the login to the next server. The key itself never goes to the bastion, but while you are connected, anyone with root on the bastion can use your agent to log in wherever your key works.</p>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Load the key into the agent, connect with forwarding, and hop to the API from the bastion. (Do this after chapter 9, when the API exists.)</p>
+    <div class="code"><pre><code>eval "$(ssh-agent -s)"            # Linux only; macOS already runs an agent
+ssh-add ~/.ssh/taskboard          # asks for the passphrase once
+ssh-add -l                        # list loaded keys
+
+ssh -A ec2-user@"$BASTION_IP"
+# now on the bastion:
+ssh ec2-user@10.20.10.25          # the API's private IP, from chapter 9</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>eval "$(ssh-agent -s)"</dt><dd>start an agent and export the variables that point to it</dd><dt>ssh-add KEY</dt><dd>unlock the key and keep it in the agent (on macOS add <code>--apple-use-keychain</code> to store the passphrase in the Keychain)</dd><dt>ssh-add -l</dt><dd>shows <code>256 SHA256:… taskboard-lab (ED25519)</code></dd><dt>ssh -A</dt><dd>forward the agent to the bastion</dd><dt>second ssh</dt><dd>runs on the bastion and authenticates using your laptop's agent</dd></dl>
+    <p class="result"><b>You'll see:</b> two prompts in a row: <code>[ec2-user@ip-10-20-0-15 ~]$</code> on the bastion, then <code>[ec2-user@ip-10-20-10-25 ~]$</code> on the API.</p>
+  </div>
+
+  <h3><span class="dot"></span>B · ProxyJump (preferred over agent forwarding)</h3>
+  <p><b>ProxyJump</b> (<code>ssh -J</code>, OpenSSH 7.3+) asks the bastion only to open a TCP connection onward. Your laptop then runs a second SSH session <i>through</i> that tunnel, end to end with the API. The bastion sees only encrypted bytes and never gets access to your agent.</p>
+  <div class="term">
+    <p class="does"><span class="tag">~/.ssh/config</span>Name both hosts once; afterwards <code>ssh taskboard-api</code> is all you type.</p>
+    <div class="code"><pre><code>Host taskboard-bastion
+    HostName 203.0.113.10        # $BASTION_IP
+    User ec2-user
+    IdentityFile ~/.ssh/taskboard
+    IdentitiesOnly yes
+
+Host taskboard-api
+    HostName 10.20.10.25         # $API_IP from chapter 9
+    User ec2-user
+    IdentityFile ~/.ssh/taskboard
+    IdentitiesOnly yes
+    ProxyJump taskboard-bastion</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Host NAME</dt><dd>a nickname you type instead of an address</dd><dt>HostName</dt><dd>the real address (public for the bastion, private for the API)</dd><dt>IdentityFile</dt><dd>which private key to use</dd><dt>IdentitiesOnly yes</dt><dd>offer only that key, so the server doesn't reject you for too many attempts</dd><dt>ProxyJump taskboard-bastion</dt><dd>reach this host by tunnelling through the bastion</dd></dl>
+    <p class="result">Then: <code>ssh taskboard-api</code>, or without the config file, <code>ssh -i ~/.ssh/taskboard -J ec2-user@$BASTION_IP ec2-user@$API_IP</code>. Copy a file the same way: <code>scp notes.txt taskboard-api:</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>C · Session Manager (no bastion at all)</h3>
+  <p><b>AWS Systems Manager Session Manager</b> opens a shell on an instance through the SSM agent, which comes preinstalled on Amazon Linux 2023. The agent makes an <b>outbound</b> HTTPS connection to the SSM service, so the instance needs no inbound rule, no public IP and no SSH key. Access is controlled by IAM policies, and sessions can be logged to CloudWatch or S3. Requirements: the instance profile with <code>AmazonSSMManagedInstanceCore</code> (chapter 2), a path to the SSM endpoints (the NAT, or VPC interface endpoints for <code>ssm</code>, <code>ssmmessages</code> and <code>ec2messages</code>), and the plugin on your laptop.</p>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Check the instance is registered, open a shell, and forward the API's port 8000 to your laptop.</p>
+    <div class="code"><pre><code>aws ssm describe-instance-information \
+  --query 'InstanceInformationList[].[InstanceId,PingStatus,IPAddress]' --output table
+
+aws ssm start-session --target "$API_ID"
+
+aws ssm start-session --target "$API_ID" \
+  --document-name AWS-StartPortForwardingSession \
+  --parameters '{"portNumber":["8000"],"localPortNumber":["8000"]}'
+# in another terminal on your laptop:
+curl -s localhost:8000/healthz</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>describe-instance-information</dt><dd>instances whose SSM agent has checked in; <code>PingStatus</code> should be <code>Online</code></dd><dt>start-session --target</dt><dd>an interactive shell as <code>ssm-user</code> in your terminal</dd><dt>AWS-StartPortForwardingSession</dt><dd>an AWS-provided document that tunnels a port</dd><dt>portNumber / localPortNumber</dt><dd>port on the instance / port on your laptop</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Starting session with SessionId: alice-admin-0abc…</code> and a <code>sh-5.2$</code> prompt; for port forwarding, <code>Port 8000 opened for sessionId …</code> and <code>Waiting for connections...</code>, then the API's JSON from <code>curl</code>. Console: EC2 → instance → <b>Connect</b> → <b>Session Manager</b> → <b>Connect</b> gives the same shell in the browser.</p>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p>Modern AWS practice is <b>no bastion and no port 22</b>: Session Manager (or <b>EC2 Instance Connect Endpoint</b>, which offers SSH to private instances through an AWS-managed endpoint) with IAM-controlled, logged access. Bastions remain common in older setups and in interviews, so know both. If you need SSH tools like <code>scp</code> but not port 22, SSH can run <i>over</i> Session Manager with a <code>ProxyCommand</code> using the <code>AWS-StartSSHSession</code> document.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Step 7</div><h2>The TaskBoard API on a private instance</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Launching an instance with no public IP</li><li>Proving the NAT works (the instance installs packages and sees the NAT's address)</li><li>Calling the API from the bastion, and proving the internet can't</li></ul></div>
+  <div class="watchrow"><a class="watch" href="bastion-full-vpc.html">Lesson 9.4 · a full VPC</a><a class="watch" href="../aws/ec2-userdata-sg-templates.html">Lesson 8.6 · user data</a></div>
+
+  <ol class="steps">
+    <li>EC2 → <b>Launch instances</b>. Name <code>taskboard-api</code>, <b>Amazon Linux 2023</b>, <b>t3.micro</b>, key pair <code>taskboard</code>.</li>
+    <li>Network settings → <b>Edit</b>: VPC <code>taskboard-vpc</code>, subnet <code>taskboard-private-a</code>, auto-assign public IP <b>Disable</b>, existing security group <code>taskboard-api-sg</code>.</li>
+    <li>Advanced details: IAM instance profile <code>taskboard-ec2-ssm</code>, metadata <b>V2 only</b>, user data: paste <code>api-user-data.sh</code> → <b>Launch instance</b>. Note its <b>Private IPv4 address</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Launch the API in private-a with no public address, and wait until it is up.</p>
+    <div class="code"><pre><code>API_ID=$(aws ec2 run-instances --image-id "$AMI_ID" --instance-type "$INSTANCE_TYPE" \
+  --subnet-id "$PRIV_A" --security-group-ids "$API_SG" --key-name taskboard \
+  --no-associate-public-ip-address \
+  --iam-instance-profile Name=taskboard-ec2-ssm --metadata-options HttpTokens=required \
+  --user-data file://api-user-data.sh \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=taskboard-api},{Key=Project,Value=taskboard}]' \
+  --query 'Instances[0].InstanceId' --output text)
+aws ec2 wait instance-status-ok --instance-ids "$API_ID"
+API_IP=$(aws ec2 describe-instances --instance-ids "$API_ID" \
+  --query 'Reservations[0].Instances[0].PrivateIpAddress' --output text)
+echo "export API_ID=$API_ID API_IP=$API_IP" &gt;&gt; build/ids.env
+echo "$API_IP"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--subnet-id "$PRIV_A"</dt><dd>the private subnet: its route table sends internet traffic to the NAT</dd><dt>--no-associate-public-ip-address</dt><dd>explicitly no public IP (the subnet wouldn't give one anyway)</dd><dt>--user-data file://api-user-data.sh</dt><dd>the start-from-here script: waits for the NAT, installs Python 3.11, runs the API on port 8000</dd><dt>PrivateIpAddress</dt><dd>its only address, e.g. <code>10.20.10.25</code></dd></dl>
+    <p class="result"><b>You'll see:</b> an address in <code>10.20.10.0/24</code>. Give the boot script 2–4 more minutes after the status checks pass (assumed from typical package install times).</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Test</span>From the bastion, call the API. From the API, check which public address the internet sees. From your laptop, prove the API is unreachable.</p>
+    <div class="code"><pre><code># 1. on the bastion (ssh -i ~/.ssh/taskboard ec2-user@$BASTION_IP)
+curl -s http://10.20.10.25:8000/healthz
+curl -s -X POST http://10.20.10.25:8000/tasks -H "Content-Type: application/json" -d '{"title":"private!"}'
+curl -s http://10.20.10.25:8000/tasks
+
+# 2. on the API (ssh taskboard-api, or aws ssm start-session --target $API_ID)
+curl -s https://checkip.amazonaws.com
+sudo tail -n 5 /var/log/cloud-init-output.log
+
+# 3. on your laptop
+curl -s --max-time 5 "http://$API_IP:8000/healthz" || echo "unreachable, as it should be"
+aws ec2 describe-instances --instance-ids "$NAT_ID" \
+  --query 'Reservations[0].Instances[0].PublicIpAddress' --output text   # option B
+aws ec2 describe-addresses --allocation-ids "$EIP_ALLOC" \
+  --query 'Addresses[0].PublicIp' --output text                         # option A</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>curl http://10.20.10.25:8000/…</dt><dd>allowed: bastion → API on 8000 matches <code>taskboard-api-sg</code> and NACL rule 100</dd><dt>checkip.amazonaws.com</dt><dd>prints the public address your request came from: the NAT's</dd><dt>cloud-init-output.log</dt><dd>the boot script's output; the last lines should mention <code>Created symlink … taskboard-api.service</code> and cloud-init finishing</dd><dt>--max-time 5 … || echo</dt><dd>a <code>10.x</code> address isn't routable on the internet, so this times out</dd><dt>describe-addresses / PublicIpAddress</dt><dd>the NAT's public IP, to compare with step 2</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>{"status":"ok","instance":"ip-10-20-10-25.ec2.internal"}</code> (the host name, since this script doesn't pass an instance ID), the created task, the list. On the API, <code>checkip</code> prints exactly the NAT's public IP from step 3. On the laptop: <code>unreachable, as it should be</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Step 8</div><h2>VPC Flow Logs into CloudWatch Logs</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What flow logs record (and what they don't)</li><li>The log group, the IAM role, and the flow log itself</li><li>Reading a record field by field</li><li>Finding rejected traffic with <code>aws logs tail</code> and Logs Insights</li></ul></div>
+  <div class="watchrow"><a class="watch" href="firewalls-flowlogs.html">Lesson 9.2 · flow logs</a><a class="watch" href="https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-cwl.html">Read · AWS docs · flow logs to CloudWatch</a><a class="watch" href="https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html">Read · AWS docs · record format</a></div>
+
+  <p><b>VPC Flow Logs</b> record a summary line for each network conversation that passes a network interface: who talked to whom, on which ports, how many bytes, and whether security groups and NACLs <b>ACCEPT</b>ed or <b>REJECT</b>ed it. They are the first tool to reach for when "it can't connect". They record metadata only, never packet contents, and they skip some traffic (for example to the Amazon DNS server and the instance metadata service). A record appears a minute or more after the traffic.</p>
+  <div class="story"><p>Flow logs are the building's visitor book at every door: "14:02, visitor from 198.51.100.7 to office 10.20.0.15, door 22, let in". They don't record what was said in the meeting, only that it happened and whether the guard said yes.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">iam/trust-flow-logs.json</span>The Flow Logs service may assume the role, but only for your account.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "Service": "vpc-flow-logs.amazonaws.com" },
+      "Action": "sts:AssumeRole",
+      "Condition": { "StringEquals": { "aws:SourceAccount": "__ACCOUNT_ID__" } }
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>vpc-flow-logs.amazonaws.com</dt><dd>the service that delivers flow log records</dd><dt>aws:SourceAccount</dt><dd>prevents the "confused deputy" problem: the service may use this role only when acting for your account; <code>__ACCOUNT_ID__</code> is replaced by <code>sed</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">iam/flow-logs-policy.json</span>The role may create streams and write events in one log group.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents",
+        "logs:DescribeLogGroups",
+        "logs:DescribeLogStreams"
+      ],
+      "Resource": "arn:aws:logs:*:__ACCOUNT_ID__:log-group:/taskboard/vpc-flow-logs:*"
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>CreateLogStream / PutLogEvents</dt><dd>one stream per network interface, filled with records</dd><dt>Describe*</dt><dd>the service checks the group and streams exist</dd><dt>Resource …log-group:/taskboard/vpc-flow-logs:*</dt><dd>only this log group and its streams</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>CloudWatch → <b>Log groups</b> → <b>Create log group</b> → name <code>/taskboard/vpc-flow-logs</code>, retention <b>1 day</b> → <b>Create</b>.</li>
+    <li>IAM → <b>Roles</b> → <b>Create role</b> → <b>Custom trust policy</b> → paste <code>trust-flow-logs.json</code> (with your account ID) → <b>Next</b> → skip permissions → name <code>taskboard-flow-logs</code> → <b>Create</b>. Open it → <b>Add permissions</b> → <b>Create inline policy</b> → JSON → paste <code>flow-logs-policy.json</code> → name <code>write-flow-logs</code> → <b>Create</b>.</li>
+    <li>VPC → <b>Your VPCs</b> → select <code>taskboard-vpc</code> → <b>Flow logs</b> tab → <b>Create flow log</b>. Filter <b>All</b>, maximum aggregation interval <b>1 minute</b>, destination <b>Send to CloudWatch Logs</b>, log group <code>/taskboard/vpc-flow-logs</code>, IAM role <code>taskboard-flow-logs</code>, format <b>AWS default format</b> → <b>Create flow log</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Create the log group with 1-day retention, the role, and a flow log for the whole VPC.</p>
+    <div class="code"><pre><code>aws logs create-log-group --log-group-name /taskboard/vpc-flow-logs \
+  --tags Project=taskboard
+aws logs put-retention-policy --log-group-name /taskboard/vpc-flow-logs --retention-in-days 1
+
+sed "s/__ACCOUNT_ID__/$ACCOUNT_ID/" iam/trust-flow-logs.json &gt; build/trust-flow-logs.json
+sed "s/__ACCOUNT_ID__/$ACCOUNT_ID/" iam/flow-logs-policy.json &gt; build/flow-logs-policy.json
+FLOW_ROLE_ARN=$(aws iam create-role --role-name taskboard-flow-logs \
+  --assume-role-policy-document file://build/trust-flow-logs.json \
+  --query Role.Arn --output text)
+aws iam put-role-policy --role-name taskboard-flow-logs --policy-name write-flow-logs \
+  --policy-document file://build/flow-logs-policy.json
+
+FLOW_LOG_ID=$(aws ec2 create-flow-logs --resource-type VPC --resource-ids "$VPC_ID" \
+  --traffic-type ALL --log-destination-type cloud-watch-logs \
+  --log-group-name /taskboard/vpc-flow-logs \
+  --deliver-logs-permission-arn "$FLOW_ROLE_ARN" \
+  --max-aggregation-interval 60 \
+  --tag-specifications 'ResourceType=vpc-flow-log,Tags=[{Key=Project,Value=taskboard}]' \
+  --query 'FlowLogIds[0]' --output text)
+echo "export FLOW_LOG_ID=$FLOW_LOG_ID" &gt;&gt; build/ids.env</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-log-group / put-retention-policy</dt><dd>the destination, deleting records after 1 day so storage stays near zero</dd><dt>sed "s/__ACCOUNT_ID__/…/"</dt><dd>fill your account number into both JSON files</dd><dt>--resource-type VPC</dt><dd>capture every network interface in the VPC (you can also target one subnet or one interface)</dd><dt>--traffic-type ALL</dt><dd>both accepted and rejected traffic (or just <code>ACCEPT</code> / <code>REJECT</code>)</dd><dt>--deliver-logs-permission-arn</dt><dd>the role the service assumes to write to CloudWatch</dd><dt>--max-aggregation-interval 60</dt><dd>summarise per 60 seconds instead of the default 600, so records appear sooner</dd></dl>
+    <p class="result"><b>You'll see:</b> a flow log ID like <code>fl-0abc…</code>. If <code>create-flow-logs</code> returns an <code>Unsuccessful</code> item mentioning the role, wait 20 seconds (new role) and retry.</p>
+  </div>
+
+  <h3><span class="dot"></span>Read the records</h3>
+  <p>Generate some traffic first: SSH to the bastion, run <code>curl</code> to the API, and from a <i>different</i> network (your phone's hotspot, for instance) try <code>ssh ec2-user@$BASTION_IP</code>, which the security group will reject. Wait two or three minutes.</p>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Show the last 15 minutes of rejected traffic, then all records for the API's address.</p>
+    <div class="code"><pre><code>aws logs tail /taskboard/vpc-flow-logs --since 15m --filter-pattern REJECT --format short
+aws logs tail /taskboard/vpc-flow-logs --since 15m --filter-pattern '"10.20.10.25"' --format short</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>logs tail GROUP</dt><dd>print recent events from every stream of the group (add <code>--follow</code> to keep watching)</dd><dt>--since 15m</dt><dd>how far back to start</dd><dt>--filter-pattern REJECT</dt><dd>only events containing that word</dd><dt>'"10.20.10.25"'</dt><dd>a quoted term matches the exact text, dots included</dd><dt>--format short</dt><dd>leave out the stream name</dd></dl>
+    <p class="result"><b>You'll see</b> lines in the default (version 2) format, for example (addresses illustrative):</p>
+    <div class="code"><pre><code>2 123456789012 eni-0b1a2c3d4e5f60789 198.51.100.7 10.20.0.15 50612 22 6 24 4518 1733400060 1733400120 ACCEPT OK
+2 123456789012 eni-0b1a2c3d4e5f60789 45.83.64.12 10.20.0.15 41234 22 6 1 60 1733400060 1733400120 REJECT OK
+2 123456789012 eni-0c9d8e7f6a5b40321 10.20.0.15 10.20.10.25 39802 8000 6 6 520 1733400060 1733400120 ACCEPT OK</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="tbl"><table>
+    <tr><th>Field</th><th>Example</th><th>Meaning</th></tr>
+    <tr><td>version</td><td><code>2</code></td><td>record format version (default format)</td></tr>
+    <tr><td>account-id</td><td><code>123456789012</code></td><td>the account that owns the interface</td></tr>
+    <tr><td>interface-id</td><td><code>eni-0b1a…</code></td><td>which network interface saw it (here the bastion's)</td></tr>
+    <tr><td>srcaddr / dstaddr</td><td><code>198.51.100.7 → 10.20.0.15</code></td><td>source and destination; note the bastion appears with its <b>private</b> address, because the IGW translated the public one</td></tr>
+    <tr><td>srcport / dstport</td><td><code>50612 → 22</code></td><td>ephemeral client port to SSH</td></tr>
+    <tr><td>protocol</td><td><code>6</code></td><td>IANA number: 6 = TCP, 17 = UDP, 1 = ICMP</td></tr>
+    <tr><td>packets / bytes</td><td><code>24 / 4518</code></td><td>volume during the window</td></tr>
+    <tr><td>start / end</td><td><code>1733400060 1733400120</code></td><td>the window, in Unix seconds</td></tr>
+    <tr><td>action</td><td><code>ACCEPT</code> / <code>REJECT</code></td><td>whether security groups and NACLs allowed it</td></tr>
+    <tr><td>log-status</td><td><code>OK</code></td><td><code>NODATA</code> = no traffic; <code>SKIPDATA</code> = records lost</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>A CloudWatch Logs Insights query: who is being rejected most, on which port, over the last 30 minutes.</p>
+    <div class="code"><pre><code>QID=$(aws logs start-query --log-group-name /taskboard/vpc-flow-logs \
+  --start-time $(( $(date +%s) - 1800 )) --end-time "$(date +%s)" \
+  --query-string 'fields srcAddr, dstAddr, dstPort, action
+    | filter action = "REJECT"
+    | stats count(*) as hits by srcAddr, dstAddr, dstPort
+    | sort hits desc
+    | limit 10' \
+  --query queryId --output text)
+sleep 5
+aws logs get-query-results --query-id "$QID" --query 'results' --output json</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>start-query</dt><dd>runs a Logs Insights query in the background and returns an ID</dd><dt>--start-time / --end-time</dt><dd>Unix seconds: from 30 minutes ago until now</dd><dt>--query-string</dt><dd>the Insights query (the CLI's own <code>--query</code> is the JMESPath filter, a different thing)</dd><dt>srcAddr, dstPort, action</dt><dd>Insights discovers flow-log fields automatically with these camel-case names</dd><dt>stats count(*) by …</dt><dd>group and count, like SQL's <code>GROUP BY</code></dd><dt>get-query-results</dt><dd>fetch the rows once the query status is <code>Complete</code></dd></dl>
+    <p class="result"><b>You'll see:</b> rows such as <code>srcAddr 45.83.64.12, dstAddr 10.20.0.15, dstPort 22, hits 17</code>: internet scanners knocking on the bastion's SSH port and being rejected by its security group. Console: CloudWatch → <b>Logs Insights</b> → pick the group → paste the query → <b>Run query</b>.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Flow logs say <i>that</i> traffic was rejected, not <i>which</i> rule did it. A REJECT on the destination's interface with no matching ACCEPT usually means its security group or the destination subnet's NACL. A connection that shows ACCEPT inbound but whose replies are REJECTed outbound is the classic sign of a stateless NACL missing its ephemeral-port rule (security groups never do that). Chapter 12 uses exactly this to break and fix the network on purpose.</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Step 9</div><h2>The same network as Terraform</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why you rebuild what you just clicked, as code</li><li>Seven files that describe the whole lab, with a NAT switch</li><li>A test that plans everything against a fake AWS (no account needed)</li><li><code>init → fmt → validate → test → plan → apply → destroy</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="../terraform/lab-terraform.html">Terraform lab</a><a class="watch" href="../terraform/terraform-on-aws.html">Lesson · Terraform on AWS</a><a class="watch" href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs">Read · Terraform AWS provider</a></div>
+
+  <p>You now understand every piece. Clicking them again for staging, then production, then a colleague's sandbox would be slow and error-prone. <b>Terraform</b> lets you write the network down as code: you describe what should exist, <code>terraform plan</code> shows what it will change, <code>terraform apply</code> makes it so, and <code>terraform destroy</code> removes all of it. If Terraform is new to you, do the <a href="../terraform/lab-terraform.html">Terraform lab</a> first; it explains state, providers and modules. This chapter maps one-to-one onto chapters 3–10.</p>
+  <div class="note careful"><span class="k">Before you apply</span><p>Delete the hand-built version first (<a href="#ch13">chapter 13, part A</a>). The IAM role names (<code>taskboard-ec2-ssm</code>, <code>taskboard-flow-logs</code>), the key pair name <code>taskboard</code> and the log group name must be unique in your account, so <code>apply</code> fails with <code>EntityAlreadyExists</code> while the old ones exist. <code>init</code>, <code>validate</code>, <code>test</code> and even <code>plan</code> are safe to run any time.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Layout</span>The Terraform folder. Copy <code>api-user-data.sh</code> and <code>nat-user-data.sh</code> into it.</p>
+    <div class="code"><pre><code>terraform/
+├── versions.tf               # Terraform + AWS provider versions, region, default tags
+├── variables.tf              # region, CIDR, your IP, nat_mode, instance type, key path
+├── network.tf                # VPC, subnets, IGW, NAT gateway, route tables, NACL
+├── security.tf               # security groups and their rules
+├── compute.tf                # AMI lookup, key pair, SSM role, NAT instance, bastion, API
+├── flowlogs.tf               # log group, flow-log role, flow log
+├── outputs.tf                # IPs and ready-made ssh / ssm commands
+├── terraform.tfvars.example  # copy to terraform.tfvars and edit
+├── api-user-data.sh          # same file as chapter 2
+├── nat-user-data.sh          # same file as chapter 6
+└── tests/
+    ├── network.tftest.hcl    # plan-only tests with a mocked AWS provider
+    └── test.pub              # a dummy public key for the tests</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>*.tf</dt><dd>Terraform reads every <code>.tf</code> file in the folder as one configuration; the split is only for humans</dd><dt>terraform.tfvars</dt><dd>your values (loaded automatically); keep it out of Git if it holds anything personal</dd><dt>tests/</dt><dd><code>terraform test</code> runs every <code>*.tftest.hcl</code> file here</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">versions.tf</span>Pin Terraform and the AWS provider, choose the Region, and tag everything.</p>
+    <div class="code"><pre><code>terraform {
+  required_version = "&gt;= 1.6"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = var.region
+
+  default_tags {
+    tags = {
+      Project   = "taskboard"
+      ManagedBy = "terraform"
+    }
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>required_version = "&gt;= 1.6"</dt><dd>refuse to run on older Terraform (the tests need 1.7+ for mocks; checked with 1.17.3)</dd><dt>version = "~&gt; 6.0"</dt><dd>any 6.x AWS provider (checked with 6.75.0), never 7.0 with its breaking changes</dd><dt>default_tags</dt><dd>every resource gets <code>Project=taskboard</code> and <code>ManagedBy=terraform</code> without repeating them</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">variables.tf</span>The inputs, each with a type, a description and validation where it helps.</p>
+    <div class="code"><pre><code>variable "region" {
+  description = "AWS Region to build in"
+  type        = string
+  default     = "us-east-1"
+}
+
+variable "vpc_cidr" {
+  description = "Address range of the whole VPC"
+  type        = string
+  default     = "10.20.0.0/16"
+}
+
+variable "my_ip_cidr" {
+  description = "Your public IP as a /32, the only address allowed to SSH to the bastion"
+  type        = string
+
+  validation {
+    condition     = can(cidrhost(var.my_ip_cidr, 0)) &amp;&amp; endswith(var.my_ip_cidr, "/32")
+    error_message = "Use your own address with /32, for example 203.0.113.7/32."
+  }
+}
+
+variable "nat_mode" {
+  description = "\"instance\" (free-tier NAT instance) or \"gateway\" (managed NAT gateway, paid)"
+  type        = string
+  default     = "instance"
+
+  validation {
+    condition     = contains(["instance", "gateway"], var.nat_mode)
+    error_message = "nat_mode must be \"instance\" or \"gateway\"."
+  }
+}
+
+variable "instance_type" {
+  description = "EC2 size for the bastion, NAT instance and API"
+  type        = string
+  default     = "t3.micro"
+}
+
+variable "ssh_public_key_path" {
+  description = "Public half of the key pair you made with ssh-keygen"
+  type        = string
+  default     = "~/.ssh/taskboard.pub"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>my_ip_cidr (no default)</dt><dd>required: Terraform asks for it or reads it from <code>terraform.tfvars</code></dd><dt>validation { condition … }</dt><dd>reject anything that isn't a valid <code>/32</code>, so nobody opens SSH to the world by accident</dd><dt>can(cidrhost(…, 0))</dt><dd><code>can()</code> turns an error into <code>false</code>: "is this a CIDR at all?"</dd><dt>nat_mode</dt><dd><code>"instance"</code> (free tier, default) or <code>"gateway"</code> (paid); <code>contains()</code> rejects anything else</dd><dt>ssh_public_key_path</dt><dd>the <code>.pub</code> file from chapter 2</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">network.tf</span>Chapters 3–7 as code: VPC, subnets computed from the CIDR, IGW, the NAT choice, both route tables, and the private NACL.</p>
+    <div class="code"><pre><code>data "aws_availability_zones" "available" {
+  state = "available"
+}
+
+locals {
+  azs = slice(data.aws_availability_zones.available.names, 0, 2)
+
+  # 10.20.0.0/24 and 10.20.1.0/24 (public); 10.20.10.0/24 and 10.20.11.0/24 (private)
+  public_subnets  = { for i, az in local.azs : az =&gt; cidrsubnet(var.vpc_cidr, 8, i) }
+  private_subnets = { for i, az in local.azs : az =&gt; cidrsubnet(var.vpc_cidr, 8, i + 10) }
+}
+
+resource "aws_vpc" "main" {
+  cidr_block           = var.vpc_cidr
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+  tags                 = { Name = "taskboard-vpc" }
+}
+
+resource "aws_subnet" "public" {
+  for_each                = local.public_subnets
+  vpc_id                  = aws_vpc.main.id
+  cidr_block              = each.value
+  availability_zone       = each.key
+  map_public_ip_on_launch = true
+  tags                    = { Name = "taskboard-public-${each.key}", Tier = "public" }
+}
+
+resource "aws_subnet" "private" {
+  for_each          = local.private_subnets
+  vpc_id            = aws_vpc.main.id
+  cidr_block        = each.value
+  availability_zone = each.key
+  tags              = { Name = "taskboard-private-${each.key}", Tier = "private" }
+}
+
+resource "aws_internet_gateway" "igw" {
+  vpc_id = aws_vpc.main.id
+  tags   = { Name = "taskboard-igw" }
+}
+
+resource "aws_route_table" "public" {
+  vpc_id = aws_vpc.main.id
+  tags   = { Name = "taskboard-public-rt" }
+
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.igw.id
+  }
+}
+
+resource "aws_route_table_association" "public" {
+  for_each       = aws_subnet.public
+  subnet_id      = each.value.id
+  route_table_id = aws_route_table.public.id
+}
+
+# ---- NAT, option "gateway": managed, highly available inside one AZ, paid by the hour
+resource "aws_eip" "nat" {
+  count  = var.nat_mode == "gateway" ? 1 : 0
+  domain = "vpc"
+  tags   = { Name = "taskboard-nat-eip" }
+}
+
+resource "aws_nat_gateway" "nat" {
+  count         = var.nat_mode == "gateway" ? 1 : 0
+  allocation_id = aws_eip.nat[0].id
+  subnet_id     = aws_subnet.public[local.azs[0]].id
+  tags          = { Name = "taskboard-natgw" }
+  depends_on    = [aws_internet_gateway.igw]
+}
+
+# ---- Private route table: default route to whichever NAT we built
+resource "aws_route_table" "private" {
+  vpc_id = aws_vpc.main.id
+  tags   = { Name = "taskboard-private-rt" }
+}
+
+resource "aws_route" "private_default" {
+  route_table_id         = aws_route_table.private.id
+  destination_cidr_block = "0.0.0.0/0"
+  nat_gateway_id         = var.nat_mode == "gateway" ? aws_nat_gateway.nat[0].id : null
+  network_interface_id   = var.nat_mode == "instance" ? aws_instance.nat[0].primary_network_interface_id : null
+}
+
+resource "aws_route_table_association" "private" {
+  for_each       = aws_subnet.private
+  subnet_id      = each.value.id
+  route_table_id = aws_route_table.private.id
+}
+
+# ---- Network ACL for the private subnets (stateless: return traffic needs its own rule)
+resource "aws_network_acl" "private" {
+  vpc_id     = aws_vpc.main.id
+  subnet_ids = [for s in aws_subnet.private : s.id]
+  tags       = { Name = "taskboard-private-nacl" }
+
+  ingress {
+    rule_no    = 100
+    protocol   = "-1"
+    action     = "allow"
+    cidr_block = var.vpc_cidr
+    from_port  = 0
+    to_port    = 0
+  }
+
+  ingress {
+    rule_no    = 110
+    protocol   = "tcp"
+    action     = "allow"
+    cidr_block = "0.0.0.0/0"
+    from_port  = 1024
+    to_port    = 65535
+  }
+
+  egress {
+    rule_no    = 100
+    protocol   = "-1"
+    action     = "allow"
+    cidr_block = "0.0.0.0/0"
+    from_port  = 0
+    to_port    = 0
+  }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>data "aws_availability_zones"</dt><dd>reads the Region's AZ names; <code>slice(…, 0, 2)</code> keeps the first two</dd><dt>cidrsubnet(var.vpc_cidr, 8, i)</dt><dd>add 8 bits to the /16 to get /24s and pick number <code>i</code>: 0 → <code>10.20.0.0/24</code>, 1 → <code>10.20.1.0/24</code>, 10 → <code>10.20.10.0/24</code>, 11 → <code>10.20.11.0/24</code></dd><dt>{ for i, az in local.azs : az =&gt; … }</dt><dd>a map keyed by AZ name, so <code>for_each</code> gives stable addresses like <code>aws_subnet.private["us-east-1a"]</code></dd><dt>map_public_ip_on_launch = true</dt><dd>public subnets only</dd><dt>route { cidr_block = "0.0.0.0/0" gateway_id = … }</dt><dd>the public default route to the IGW</dd><dt>count = var.nat_mode == "gateway" ? 1 : 0</dt><dd>create the Elastic IP and NAT gateway only in gateway mode; refer to them as <code>[0]</code></dd><dt>depends_on = [aws_internet_gateway.igw]</dt><dd>a NAT gateway needs the IGW attached first; Terraform can't see that link by itself</dd><dt>aws_route "private_default"</dt><dd>one route whose target is the NAT gateway or the NAT instance's network interface; the other argument is <code>null</code> (left out)</dd><dt>aws_network_acl … subnet_ids</dt><dd>the custom NACL with rules 100/110 in and 100 out, associated with both private subnets</dd><dt>protocol = "-1", from_port/to_port = 0</dt><dd>all protocols (ports must be 0 then)</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">security.tf</span>The security groups, with one resource per rule (the provider's recommended style since v5).</p>
+    <div class="code"><pre><code>resource "aws_security_group" "bastion" {
+  name        = "taskboard-bastion-sg"
+  description = "SSH from my IP only"
+  vpc_id      = aws_vpc.main.id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "bastion_ssh" {
+  security_group_id = aws_security_group.bastion.id
+  description       = "SSH from my laptop"
+  cidr_ipv4         = var.my_ip_cidr
+  ip_protocol       = "tcp"
+  from_port         = 22
+  to_port           = 22
+}
+
+resource "aws_security_group" "api" {
+  name        = "taskboard-api-sg"
+  description = "API and SSH from the bastion only"
+  vpc_id      = aws_vpc.main.id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "api_from_bastion" {
+  for_each                     = toset(["22", "8000"])
+  security_group_id            = aws_security_group.api.id
+  description                  = "port ${each.key} from the bastion"
+  referenced_security_group_id = aws_security_group.bastion.id
+  ip_protocol                  = "tcp"
+  from_port                    = tonumber(each.key)
+  to_port                      = tonumber(each.key)
+}
+
+resource "aws_security_group" "nat" {
+  count       = var.nat_mode == "instance" ? 1 : 0
+  name        = "taskboard-nat-sg"
+  description = "Anything from inside the VPC may be NATed out"
+  vpc_id      = aws_vpc.main.id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "nat_from_vpc" {
+  count             = var.nat_mode == "instance" ? 1 : 0
+  security_group_id = aws_security_group.nat[0].id
+  cidr_ipv4         = var.vpc_cidr
+  ip_protocol       = "-1"
+}
+
+# Every group may send anything out (the AWS default, written explicitly)
+resource "aws_vpc_security_group_egress_rule" "all_out" {
+  for_each = merge(
+    { bastion = aws_security_group.bastion.id, api = aws_security_group.api.id },
+    var.nat_mode == "instance" ? { nat = aws_security_group.nat[0].id } : {}
+  )
+  security_group_id = each.value
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "-1"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws_vpc_security_group_ingress_rule</dt><dd>one rule per resource: changing one rule doesn't rewrite the others, and each gets its own ID</dd><dt>cidr_ipv4 = var.my_ip_cidr</dt><dd>SSH to the bastion from your address only</dd><dt>referenced_security_group_id</dt><dd>"from members of the bastion's group": the chaining from chapter 7</dd><dt>for_each = toset(["22", "8000"])</dt><dd>two rules from one block; <code>tonumber()</code> converts the set's strings to port numbers</dd><dt>ip_protocol = "-1"</dt><dd>all protocols (no ports allowed with it)</dd><dt>aws_vpc_security_group_egress_rule "all_out"</dt><dd>Terraform removes AWS's implicit allow-all egress rule from groups it creates, so we write it back explicitly for each group</dd><dt>merge(…, cond ? { nat = … } : {})</dt><dd>add the NAT group to the map only in instance mode</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">compute.tf</span>Chapters 2, 6, 8 and 9 as code: image lookup, key pair, SSM role, NAT instance, bastion and the private API.</p>
+    <div class="code"><pre><code>data "aws_ssm_parameter" "al2023" {
+  name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+}
+
+resource "aws_key_pair" "taskboard" {
+  key_name   = "taskboard"
+  public_key = file(pathexpand(var.ssh_public_key_path))
+}
+
+# ---- Role that lets Session Manager reach the instances
+resource "aws_iam_role" "ec2_ssm" {
+  name = "taskboard-ec2-ssm"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "ec2.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "ssm_core" {
+  role       = aws_iam_role.ec2_ssm.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+resource "aws_iam_instance_profile" "ec2_ssm" {
+  name = "taskboard-ec2-ssm"
+  role = aws_iam_role.ec2_ssm.name
+}
+
+# ---- NAT instance (only when nat_mode = "instance")
+resource "aws_instance" "nat" {
+  count                  = var.nat_mode == "instance" ? 1 : 0
+  ami                    = data.aws_ssm_parameter.al2023.value
+  instance_type          = var.instance_type
+  subnet_id              = aws_subnet.public[local.azs[0]].id
+  vpc_security_group_ids = [aws_security_group.nat[0].id]
+  source_dest_check      = false
+  user_data              = file("${path.module}/nat-user-data.sh")
+  iam_instance_profile   = aws_iam_instance_profile.ec2_ssm.name
+
+  metadata_options {
+    http_tokens = "required"
+  }
+
+  tags = { Name = "taskboard-nat" }
+}
+
+# ---- Bastion in a public subnet
+resource "aws_instance" "bastion" {
+  ami                    = data.aws_ssm_parameter.al2023.value
+  instance_type          = var.instance_type
+  subnet_id              = aws_subnet.public[local.azs[0]].id
+  vpc_security_group_ids = [aws_security_group.bastion.id]
+  key_name               = aws_key_pair.taskboard.key_name
+  iam_instance_profile   = aws_iam_instance_profile.ec2_ssm.name
+
+  metadata_options {
+    http_tokens = "required"
+  }
+
+  tags = { Name = "taskboard-bastion" }
+}
+
+# ---- The private TaskBoard API (no public IP)
+resource "aws_instance" "api" {
+  ami                         = data.aws_ssm_parameter.al2023.value
+  instance_type               = var.instance_type
+  subnet_id                   = aws_subnet.private[local.azs[0]].id
+  vpc_security_group_ids      = [aws_security_group.api.id]
+  key_name                    = aws_key_pair.taskboard.key_name
+  iam_instance_profile        = aws_iam_instance_profile.ec2_ssm.name
+  associate_public_ip_address = false
+  user_data                   = file("${path.module}/api-user-data.sh")
+  user_data_replace_on_change = true
+
+  metadata_options {
+    http_tokens = "required"
+  }
+
+  tags = { Name = "taskboard-api" }
+
+  # boot only after the private subnet has a way out
+  depends_on = [aws_route.private_default, aws_route_table_association.private]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>data "aws_ssm_parameter" "al2023"</dt><dd>the newest Amazon Linux 2023 image ID; a new AMI makes the next plan replace instances, which is fine in a lab (pin it in production)</dd><dt>file(pathexpand(…))</dt><dd>read your public key; <code>pathexpand</code> turns <code>~</code> into your home folder</dd><dt>jsonencode({ … })</dt><dd>write the trust policy as HCL; Terraform turns it into JSON</dd><dt>source_dest_check = false</dt><dd>the NAT instance forwards other machines' packets</dd><dt>user_data = file(…)</dt><dd>the provider base64-encodes it for you</dd><dt>associate_public_ip_address = false</dt><dd>the API stays private</dd><dt>user_data_replace_on_change = true</dt><dd>edit the script and the next apply replaces the instance (user data only runs on first boot anyway)</dd><dt>depends_on = [aws_route.private_default, …]</dt><dd>don't boot the API until its subnet has a way out, or its first <code>dnf install</code> would have no NAT</dd><dt>metadata_options { http_tokens = "required" }</dt><dd>IMDSv2 only</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">flowlogs.tf</span>Chapter 10 as code: the log group, the role with its account condition, and the flow log.</p>
+    <div class="code"><pre><code>data "aws_caller_identity" "me" {}
+
+resource "aws_cloudwatch_log_group" "flow" {
+  name              = "/taskboard/vpc-flow-logs"
+  retention_in_days = 1
+}
+
+resource "aws_iam_role" "flow_logs" {
+  name = "taskboard-flow-logs"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "vpc-flow-logs.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+      Condition = { StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.me.account_id } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "flow_logs" {
+  name = "write-flow-logs"
+  role = aws_iam_role.flow_logs.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents",
+        "logs:DescribeLogGroups",
+        "logs:DescribeLogStreams"
+      ]
+      Resource = "${aws_cloudwatch_log_group.flow.arn}:*"
+    }]
+  })
+}
+
+resource "aws_flow_log" "vpc" {
+  vpc_id                   = aws_vpc.main.id
+  traffic_type             = "ALL"
+  log_destination_type     = "cloud-watch-logs"
+  log_destination          = aws_cloudwatch_log_group.flow.arn
+  iam_role_arn             = aws_iam_role.flow_logs.arn
+  max_aggregation_interval = 60
+  tags                     = { Name = "taskboard-flow-log" }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>data "aws_caller_identity" "me"</dt><dd>your account ID, for the <code>aws:SourceAccount</code> condition</dd><dt>retention_in_days = 1</dt><dd>keep records one day</dd><dt>"${aws_cloudwatch_log_group.flow.arn}:*"</dt><dd>the log group and all its streams</dd><dt>aws_flow_log</dt><dd><code>traffic_type = "ALL"</code>, destination CloudWatch Logs, 60-second aggregation</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">outputs.tf</span>What <code>terraform output</code> prints after apply, including ready-to-paste commands.</p>
+    <div class="code"><pre><code>output "vpc_id" {
+  value = aws_vpc.main.id
+}
+
+output "bastion_public_ip" {
+  value = aws_instance.bastion.public_ip
+}
+
+output "api_private_ip" {
+  value = aws_instance.api.private_ip
+}
+
+output "nat_public_ip" {
+  value = var.nat_mode == "gateway" ? aws_eip.nat[0].public_ip : aws_instance.nat[0].public_ip
+}
+
+output "ssh_to_api" {
+  value = "ssh -J ec2-user@${aws_instance.bastion.public_ip} ec2-user@${aws_instance.api.private_ip}"
+}
+
+output "ssm_to_api" {
+  value = "aws ssm start-session --target ${aws_instance.api.id}"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>output "ssh_to_api"</dt><dd>the ProxyJump command from chapter 8 with the real addresses filled in</dd><dt>nat_public_ip</dt><dd>the Elastic IP or the NAT instance's public IP, whichever mode you chose; compare it with <code>curl checkip.amazonaws.com</code> on the API</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">terraform.tfvars.example</span>Copy to <code>terraform.tfvars</code> and put in your own IP.</p>
+    <div class="code"><pre><code>region              = "us-east-1"
+my_ip_cidr          = "203.0.113.7/32"   # curl -s https://checkip.amazonaws.com, then add /32
+nat_mode            = "instance"         # or "gateway" (about $1 a day, not free tier)
+instance_type       = "t3.micro"
+ssh_public_key_path = "~/.ssh/taskboard.pub"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>my_ip_cidr</dt><dd>replace the documentation address <code>203.0.113.7</code> with yours</dd><dt>nat_mode</dt><dd>switch to <code>"gateway"</code> to see the managed NAT (and pay for it)</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">tests/network.tftest.hcl</span>Plans the whole configuration three times against a <b>mocked</b> AWS provider and checks the results. It needs no account and creates nothing. Put any one-line SSH public key into <code>tests/test.pub</code> (for example a copy of <code>~/.ssh/taskboard.pub</code>).</p>
+    <div class="code"><pre><code># Plans the whole configuration against a fake AWS: no account, no credentials, no cost.
+mock_provider "aws" {
+  override_data {
+    target = data.aws_availability_zones.available
+    values = { names = ["us-east-1a", "us-east-1b", "us-east-1c"] }
+  }
+}
+
+variables {
+  my_ip_cidr          = "203.0.113.7/32"
+  ssh_public_key_path = "tests/test.pub"
+}
+
+run "nat_instance_mode" {
+  command = plan
+
+  assert {
+    condition     = aws_subnet.public["us-east-1a"].cidr_block == "10.20.0.0/24"
+    error_message = "public-a should be 10.20.0.0/24"
+  }
+  assert {
+    condition     = aws_subnet.private["us-east-1b"].cidr_block == "10.20.11.0/24"
+    error_message = "private-b should be 10.20.11.0/24"
+  }
+  assert {
+    condition     = length(aws_instance.nat) == 1 &amp;&amp; length(aws_nat_gateway.nat) == 0
+    error_message = "instance mode builds a NAT instance and no NAT gateway"
+  }
+  assert {
+    condition     = aws_instance.api.associate_public_ip_address == false
+    error_message = "the API must not get a public IP"
+  }
+}
+
+run "nat_gateway_mode" {
+  command = plan
+
+  variables {
+    nat_mode = "gateway"
+  }
+
+  assert {
+    condition     = length(aws_nat_gateway.nat) == 1 &amp;&amp; length(aws_instance.nat) == 0
+    error_message = "gateway mode builds a NAT gateway and no NAT instance"
+  }
+}
+
+run "rejects_open_ssh" {
+  command = plan
+
+  variables {
+    my_ip_cidr = "0.0.0.0/0"
+  }
+
+  expect_failures = [var.my_ip_cidr]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mock_provider "aws"</dt><dd>replaces the real provider with one that invents values and never calls AWS (Terraform 1.7+)</dd><dt>override_data { target … values … }</dt><dd>the mock would return an empty AZ list; give it three names so <code>slice()</code> works</dd><dt>variables { … }</dt><dd>inputs for every run in the file</dd><dt>run "…" { command = plan }</dt><dd>plan only, then check the <code>assert</code> conditions</dd><dt>assert { condition … error_message … }</dt><dd>fails the run with the message if the condition is false</dd><dt>expect_failures = [var.my_ip_cidr]</dt><dd>this run passes only if the validation rejects <code>0.0.0.0/0</code></dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Run it</h3>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Initialise, format-check, validate, test, plan, apply, inspect, and (in chapter 13) destroy.</p>
+    <div class="code"><pre><code>cd terraform
+cp terraform.tfvars.example terraform.tfvars      # then edit my_ip_cidr
+cp ~/.ssh/taskboard.pub tests/test.pub
+
+terraform init
+terraform fmt -check -recursive
+terraform validate
+terraform test
+terraform plan -out tfplan
+terraform apply tfplan
+terraform output</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>init</dt><dd>download the AWS provider into <code>.terraform/</code> and write <code>.terraform.lock.hcl</code> (commit that file)</dd><dt>fmt -check -recursive</dt><dd>exit with an error if any file isn't in canonical formatting (use plain <code>fmt</code> to fix)</dd><dt>validate</dt><dd>syntax, types and references, without calling AWS</dd><dt>test</dt><dd>run the mocked plans above</dd><dt>plan -out tfplan</dt><dd>compare code with reality and save the exact change set</dd><dt>apply tfplan</dt><dd>perform exactly that saved plan (no second prompt)</dd><dt>output</dt><dd>print the outputs</dd></dl>
+    <p class="result"><b>What was run for this page</b> (Terraform 1.17.3, AWS provider 6.75.0, in the official <code>hashicorp/terraform</code> container): <code>terraform fmt -check -recursive</code> → clean; <code>terraform validate</code> → <code>Success! The configuration is valid.</code>; <code>terraform test</code> → <code>run "nat_instance_mode"... pass</code>, <code>run "nat_gateway_mode"... pass</code>, <code>run "rejects_open_ssh"... pass</code>, <code>Success! 3 passed, 0 failed.</code> <code>plan</code> and <code>apply</code> need your AWS account. Counting the resource blocks, the plan should end with <code>Plan: 35 to add, 0 to change, 0 to destroy.</code> in instance mode (33 in gateway mode), and <code>terraform output</code> prints lines like <code>ssh_to_api = "ssh -J ec2-user@203.0.113.10 ec2-user@10.20.10.25"</code>.</p>
+  </div>
+  <div class="note tip"><span class="k">Try the switch</span><p>After apply, run <code>terraform plan -var nat_mode=gateway</code>. The plan shows the NAT instance, its group and rules being destroyed, an Elastic IP and NAT gateway being created, and the private route being <b>updated in place</b> to the new target. That is the whole of chapter 6's choice, in one variable. Don't apply it unless you're happy to pay for the gateway.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Would you write the VPC by hand in Terraform or use a module?" Most teams use the community <code>terraform-aws-modules/vpc/aws</code> module, which does all of this (plus one NAT per AZ, endpoints, IPv6) with a few inputs. Writing it by hand once, as here, is how you learn what the module's inputs mean and how to debug it.</p></div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Step 10</div><h2>Trace one request through every control</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>An admin request (laptop → bastion → API) hop by hop</li><li>The API's own trip to the internet through NAT, and the reply</li><li>Which control is checked at each hop, and what you'd see in flow logs if it failed</li><li>Breaking the network on purpose, and fixing it</li></ul></div>
+  <div class="watchrow"><a class="watch" href="firewalls-flowlogs.html">Lesson 9.2 · firewalls</a><a class="watch" href="https://docs.aws.amazon.com/vpc/latest/reachability/what-is-reachability-analyzer.html">Read · AWS docs · Reachability Analyzer</a></div>
+
+  <p>When something can't connect in AWS, the cause is almost always one of five controls: a <b>route table</b>, a <b>network ACL</b>, a <b>security group</b>, an <b>address translation</b> (IGW or NAT), or the application not listening. Following one request through all of them, in order, is the skill that turns "it's broken" into "rule 110 is missing".</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 470" role="img" aria-label="Request trace. Solid path: laptop to internet gateway to bastion in the public subnet to the API in the private subnet, with numbered checks 1 to 5. Dashed path: API to NAT to internet gateway to pypi.org, with checks 6 to 10, and check 11 for replies coming back into the private subnet.">
+      <defs><marker id="ln-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="10" y="50" width="110" height="54" rx="8" class="d-soft"/>
+      <text x="65" y="73" text-anchor="middle" class="d-tb">Your laptop</text>
+      <text x="65" y="93" text-anchor="middle" class="d-tm">198.51.100.7</text>
+      <rect x="10" y="360" width="110" height="54" rx="8" class="d-soft"/>
+      <text x="65" y="383" text-anchor="middle" class="d-tb">pypi.org</text>
+      <text x="65" y="403" text-anchor="middle" class="d-ts">the internet</text>
+      <rect x="140" y="190" width="80" height="80" rx="8" class="d-box"/>
+      <text x="180" y="226" text-anchor="middle" class="d-tb">IGW</text>
+      <text x="180" y="246" text-anchor="middle" class="d-ts">1:1 NAT</text>
+      <rect x="240" y="14" width="450" height="420" rx="14" class="d-box d-dash"/>
+      <text x="256" y="36" class="d-th">VPC 10.20.0.0/16</text>
+      <rect x="256" y="50" width="200" height="370" rx="10" class="d-box"/>
+      <text x="266" y="70" class="d-ts">public-a · 10.20.0.0/24</text>
+      <text x="266" y="88" class="d-ts">NACL: default</text>
+      <text x="266" y="106" class="d-tm">rt: 0/0 → igw</text>
+      <rect x="476" y="50" width="200" height="370" rx="10" class="d-box"/>
+      <text x="486" y="70" class="d-ts">private-a · 10.20.10.0/24</text>
+      <text x="486" y="88" class="d-ts">NACL: taskboard-private</text>
+      <text x="486" y="106" class="d-tm">rt: 0/0 → NAT</text>
+      <rect x="276" y="140" width="160" height="60" rx="8" class="d-soft"/>
+      <text x="356" y="165" text-anchor="middle" class="d-tb">Bastion</text>
+      <text x="356" y="186" text-anchor="middle" class="d-ts">10.20.0.15 · bastion-sg</text>
+      <rect x="276" y="310" width="160" height="60" rx="8" class="d-soft"/>
+      <text x="356" y="335" text-anchor="middle" class="d-tb">NAT</text>
+      <text x="356" y="356" text-anchor="middle" class="d-ts">10.20.0.30 · public IP</text>
+      <rect x="496" y="210" width="160" height="70" rx="8" class="d-soft"/>
+      <text x="576" y="236" text-anchor="middle" class="d-tb">TaskBoard API</text>
+      <text x="576" y="256" text-anchor="middle" class="d-tm">10.20.10.25:8000</text>
+      <text x="576" y="272" text-anchor="middle" class="d-ts">api-sg</text>
+      <line x1="120" y1="92" x2="158" y2="188" class="d-hue" marker-end="url(#ln-ar4)"/>
+      <line x1="220" y1="215" x2="274" y2="181" class="d-hue" marker-end="url(#ln-ar4)"/>
+      <line x1="436" y1="180" x2="494" y2="228" class="d-hue" marker-end="url(#ln-ar4)"/>
+      <line x1="496" y1="262" x2="438" y2="328" class="d-line d-dash" marker-end="url(#ln-ar4)"/>
+      <line x1="276" y1="345" x2="222" y2="257" class="d-line d-dash" marker-end="url(#ln-ar4)"/>
+      <line x1="160" y1="270" x2="102" y2="358" class="d-line d-dash" marker-end="url(#ln-ar4)"/>
+      <circle cx="210" cy="188" r="11" class="d-fill"/><text x="210" y="192" text-anchor="middle" class="d-tw">1</text>
+      <circle cx="256" cy="193" r="11" class="d-fill"/><text x="256" y="197" text-anchor="middle" class="d-tw">2</text>
+      <circle cx="290" cy="152" r="11" class="d-fill"/><text x="290" y="156" text-anchor="middle" class="d-tw">3</text>
+      <circle cx="476" cy="213" r="11" class="d-fill"/><text x="476" y="217" text-anchor="middle" class="d-tw">4</text>
+      <circle cx="510" cy="222" r="11" class="d-fill"/><text x="510" y="226" text-anchor="middle" class="d-tw">5</text>
+      <circle cx="510" cy="277" r="11" class="d-fill"/><text x="510" y="281" text-anchor="middle" class="d-tw">6</text>
+      <circle cx="476" cy="285" r="11" class="d-fill"/><text x="476" y="289" text-anchor="middle" class="d-tw">7</text>
+      <circle cx="422" cy="322" r="11" class="d-fill"/><text x="422" y="326" text-anchor="middle" class="d-tw">8</text>
+      <circle cx="256" cy="313" r="11" class="d-fill"/><text x="256" y="317" text-anchor="middle" class="d-tw">9</text>
+      <circle cx="210" cy="272" r="11" class="d-fill"/><text x="210" y="276" text-anchor="middle" class="d-tw">10</text>
+      <circle cx="476" cy="335" r="11" class="d-fill"/><text x="476" y="339" text-anchor="middle" class="d-tw">11</text>
+      <text x="10" y="456" class="d-ts">solid: admin request laptop → bastion → API · dashed: API → pypi.org through NAT · numbers: table below</text>
+    </svg>
+    <figcaption>Every numbered circle is a control the packet must pass. Circles on a subnet's edge are its network ACL (and route table); circles inside a box are that instance's security group or the translation it does. Circle 11 is the reply from pypi.org coming back into the private subnet, which only NACL rule 110 lets through.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Request A: laptop → bastion → API</h3>
+  <p>You run <code>ssh ec2-user@$BASTION_IP</code>, then on the bastion <code>curl http://10.20.10.25:8000/tasks</code>.</p>
+  <div class="tbl"><table>
+    <tr><th>#</th><th>Where</th><th>Control and rule that matches</th><th>If it were missing</th></tr>
+    <tr><td>–</td><td>Internet</td><td>Your packet to <code>203.0.113.10:22</code> reaches AWS because that public IP belongs to the bastion</td><td>No public IP → nothing to connect to</td></tr>
+    <tr><td>1</td><td>IGW</td><td>Translates destination <code>203.0.113.10</code> → <code>10.20.0.15</code> (the bastion's private IP)</td><td>IGW detached → timeout, no flow-log record</td></tr>
+    <tr><td>2</td><td>public-a edge</td><td>Default NACL inbound rule 100: allow all</td><td>A deny here → REJECT on the bastion's interface</td></tr>
+    <tr><td>3</td><td>bastion interface</td><td><code>bastion-sg</code>: TCP 22 from <code>198.51.100.7/32</code>. Flow log: <code>ACCEPT</code></td><td>Wrong/changed IP → <code>REJECT</code>, ssh times out</td></tr>
+    <tr><td>–</td><td>bastion → API</td><td>Bastion's outbound SG rule allows all; public route table: <code>10.20.0.0/16 → local</code> (longest prefix, stays inside the VPC); public NACL outbound allows all</td><td>—</td></tr>
+    <tr><td>4</td><td>private-a edge</td><td><code>taskboard-private-nacl</code> inbound rule 100: all from <code>10.20.0.0/16</code></td><td>REJECT on the API's interface from 10.20.0.15</td></tr>
+    <tr><td>5</td><td>API interface</td><td><code>api-sg</code>: TCP 8000 from <code>bastion-sg</code>. uvicorn answers</td><td>REJECT and timeout; if allowed but nothing listens: "Connection refused" immediately</td></tr>
+    <tr><td>↩</td><td>reply path</td><td><code>api-sg</code> is stateful (reply allowed); private NACL <b>outbound</b> rule 100 must allow it (stateless); public NACL inbound allows it; bastion SG stateful. Back to the laptop: public route <code>0/0 → igw</code>, IGW swaps the source back to <code>203.0.113.10</code></td><td>Missing NACL outbound → request ACCEPTed, reply REJECTed</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Request B: the API downloads from pypi.org</h3>
+  <p>During boot the API ran <code>pip install</code>, opening a connection to <code>pypi.org:443</code> from an ephemeral port such as <code>10.20.10.25:43122</code>.</p>
+  <div class="tbl"><table>
+    <tr><th>#</th><th>Where</th><th>Control and rule that matches</th><th>If it were missing</th></tr>
+    <tr><td>6</td><td>API interface + private route table</td><td><code>api-sg</code> outbound: all allowed. Private route table: <code>0.0.0.0/0 → NAT</code></td><td>No route → packets dropped, no REJECT records at all</td></tr>
+    <tr><td>7</td><td>private-a edge</td><td>Private NACL outbound rule 100: allow all</td><td>REJECT on the API's interface</td></tr>
+    <tr><td>8</td><td>NAT</td><td>NAT instance: <code>taskboard-nat-sg</code> allows all from <code>10.20.0.0/16</code>; source/dest check off; MASQUERADE rewrites the source to <code>10.20.0.30</code>. (NAT gateway: no SG, same translation)</td><td>Source/dest check on or no forwarding → silently dropped</td></tr>
+    <tr><td>9</td><td>public-a edge + public route table</td><td>Default NACL allows; <code>0.0.0.0/0 → igw</code></td><td>NAT in a private subnet → nowhere to go</td></tr>
+    <tr><td>10</td><td>IGW</td><td>Translates <code>10.20.0.30</code> → the NAT's public IP; pypi.org sees only that address</td><td>—</td></tr>
+    <tr><td>11</td><td>reply into private-a</td><td>pypi.org answers from port 443 to the NAT, which translates back to <code>10.20.10.25:43122</code>. Private NACL <b>inbound rule 110</b>: TCP 1024–65535 from <code>0.0.0.0/0</code>. <code>api-sg</code> is stateful</td><td>Without rule 110: outbound ACCEPT, reply REJECT, <code>pip</code>/<code>dnf</code> hang until timeout</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Break it on purpose</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Exercise 1</span>Delete NACL rule 110, watch outbound internet hang and the flow logs show REJECTed replies, then restore it.</p>
+    <div class="code"><pre><code>aws ec2 delete-network-acl-entry --network-acl-id "$NACL_ID" --ingress --rule-number 110
+
+# on the API (aws ssm start-session won't work now either: the agent's replies are blocked too,
+# so use ssh taskboard-api via the bastion, which uses rule 100):
+curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 https://pypi.org/simple/ || echo "timed out"
+
+# back on your laptop, after ~2 minutes:
+aws logs tail /taskboard/vpc-flow-logs --since 5m --filter-pattern '"10.20.10.25" "443" REJECT' --format short
+
+aws ec2 create-network-acl-entry --network-acl-id "$NACL_ID" --ingress \
+  --rule-number 110 --protocol tcp --port-range From=1024,To=65535 \
+  --cidr-block 0.0.0.0/0 --rule-action allow</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete-network-acl-entry --ingress --rule-number 110</dt><dd>remove the ephemeral-port rule for replies</dd><dt>curl -w '%{http_code}'</dt><dd>prints the HTTP status (200) when it works</dd><dt>filter '"10.20.10.25" "443" REJECT'</dt><dd>events containing all three terms</dd><dt>create-network-acl-entry …</dt><dd>put rule 110 back exactly as before</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>timed out</code>, then records like <code>… 151.101.0.223 10.20.10.25 443 43122 6 … REJECT OK</code> (pypi.org's reply rejected at the API's interface; the address depends on the CDN), and after restoring the rule, <code>200</code>.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Exercise 2</span>Remove the API's port-8000 rule; the curl from the bastion now times out and flow logs show a REJECT. Put it back.</p>
+    <div class="code"><pre><code>aws ec2 revoke-security-group-ingress --group-id "$API_SG" --ip-permissions \
+  "IpProtocol=tcp,FromPort=8000,ToPort=8000,UserIdGroupPairs=[{GroupId=$BASTION_SG}]"
+# on the bastion: curl -s --max-time 5 http://10.20.10.25:8000/healthz || echo "timed out"
+aws logs tail /taskboard/vpc-flow-logs --since 5m --filter-pattern '"8000" REJECT' --format short
+aws ec2 authorize-security-group-ingress --group-id "$API_SG" --ip-permissions \
+  "IpProtocol=tcp,FromPort=8000,ToPort=8000,UserIdGroupPairs=[{GroupId=$BASTION_SG}]"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>revoke-security-group-ingress</dt><dd>delete a rule by describing it exactly</dd><dt>timeout vs refused</dt><dd>a firewall drop gives a <b>timeout</b>; an allowed port with nothing listening gives an immediate <b>connection refused</b></dd></dl>
+    <p class="result"><b>You'll see:</b> <code>timed out</code>, then <code>… 10.20.0.15 10.20.10.25 39804 8000 6 … REJECT OK</code>, and the API answers again after the rule is restored.</p>
+  </div>
+  <div class="note tip"><span class="k">Let AWS trace it for you</span><p><b>Reachability Analyzer</b> checks the configuration (routes, NACLs, SGs) between two resources without sending packets and names the blocking component, e.g. <code>aws ec2 create-network-insights-path --source "$BASTION_ID" --destination "$API_ID" --protocol tcp --destination-port 8000</code> followed by <code>aws ec2 start-network-insights-analysis --network-insights-path-id nip-…</code>. Each analysis costs about $0.10 (assumed list price), so use it when the manual trace stalls.</p></div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">Clean up</div><h2>Delete everything, hand-built and Terraform</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Part A: the hand-built network, in dependency order (console and CLI)</li><li>Part B: the Terraform network, with one command</li><li>Checking nothing is left, especially NAT gateways and Elastic IPs</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://docs.aws.amazon.com/vpc/latest/userguide/delete-vpc.html">Read · AWS docs · delete a VPC</a></div>
+  <div class="note careful"><span class="k">The two things that keep billing</span><p>A <b>NAT gateway</b> (about $1 a day) and an <b>Elastic IP</b> that is allocated but not released (public IPv4 charge). Running instances come third. Check these specifically at the end.</p></div>
+
+  <h3><span class="dot"></span>Part A · console</h3>
+  <ol class="steps">
+    <li>EC2 → <b>Instances</b> → select <code>taskboard-api</code>, <code>taskboard-bastion</code> and <code>taskboard-nat</code> (if you built it) → <b>Instance state</b> → <b>Terminate</b>.</li>
+    <li>VPC → <b>NAT gateways</b> → <code>taskboard-natgw</code> (if you built it) → <b>Actions</b> → <b>Delete NAT gateway</b> → type <code>delete</code>. Wait until the state is <b>Deleted</b>. Then <b>Elastic IPs</b> → select its address → <b>Actions</b> → <b>Release Elastic IP addresses</b>.</li>
+    <li>VPC → <b>Your VPCs</b> → <code>taskboard-vpc</code> → <b>Actions</b> → <b>Delete VPC</b> → type <code>delete</code>. This also deletes its subnets, route tables, internet gateway, network ACLs, security groups and flow log. If it complains, an instance or NAT gateway is still shutting down: wait a minute.</li>
+    <li>CloudWatch → <b>Log groups</b> → <code>/taskboard/vpc-flow-logs</code> → <b>Actions</b> → <b>Delete</b>.</li>
+    <li>IAM → <b>Roles</b> → delete <code>taskboard-flow-logs</code> and <code>taskboard-ec2-ssm</code>. EC2 → <b>Key pairs</b> → delete <code>taskboard</code>.</li>
+  </ol>
+  <h3><span class="dot"></span>Part A · CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Remove the hand-built resources from the outside in, waiting where AWS needs time.</p>
+    <div class="code"><pre><code>source build/env.sh; source build/ids.env
+
+# 1. Flow log and its log group
+aws ec2 delete-flow-logs --flow-log-ids "$FLOW_LOG_ID"
+aws logs delete-log-group --log-group-name /taskboard/vpc-flow-logs
+
+# 2. Instances (API, bastion, and the NAT instance if you built one)
+IDS=$(aws ec2 describe-instances \
+  --filters Name=vpc-id,Values="$VPC_ID" Name=instance-state-name,Values=pending,running,stopping,stopped \
+  --query 'Reservations[].Instances[].InstanceId' --output text)
+if [ -n "$IDS" ]; then
+  aws ec2 terminate-instances --instance-ids $IDS
+  aws ec2 wait instance-terminated --instance-ids $IDS
+fi
+
+# 3. NAT gateway and Elastic IP (option A only)
+if [ -n "${NAT_GW:-}" ]; then
+  aws ec2 delete-nat-gateway --nat-gateway-id "$NAT_GW"
+  aws ec2 wait nat-gateway-deleted --nat-gateway-ids "$NAT_GW"
+  aws ec2 release-address --allocation-id "$EIP_ALLOC"
+fi
+
+# 4. Security groups (the API's group refers to the bastion's, so it goes first)
+for sg in "$API_SG" "$BASTION_SG" "${NAT_SG:-}"; do
+  [ -n "$sg" ] &amp;&amp; aws ec2 delete-security-group --group-id "$sg"
+done
+
+# 5. Subnets, then the custom NACL and route tables, then the IGW, then the VPC
+for s in "$PUB_A" "$PUB_B" "$PRIV_A" "$PRIV_B"; do
+  aws ec2 delete-subnet --subnet-id "$s"
+done
+aws ec2 delete-network-acl --network-acl-id "$NACL_ID"
+aws ec2 delete-route-table --route-table-id "$PUB_RT"
+aws ec2 delete-route-table --route-table-id "$PRIV_RT"
+aws ec2 detach-internet-gateway --internet-gateway-id "$IGW_ID" --vpc-id "$VPC_ID"
+aws ec2 delete-internet-gateway --internet-gateway-id "$IGW_ID"
+aws ec2 delete-vpc --vpc-id "$VPC_ID"
+
+# 6. Account-level leftovers
+aws ec2 delete-key-pair --key-name taskboard
+aws iam delete-role-policy --role-name taskboard-flow-logs --policy-name write-flow-logs
+aws iam delete-role --role-name taskboard-flow-logs
+aws iam remove-role-from-instance-profile --instance-profile-name taskboard-ec2-ssm \
+  --role-name taskboard-ec2-ssm
+aws iam delete-instance-profile --instance-profile-name taskboard-ec2-ssm
+aws iam detach-role-policy --role-name taskboard-ec2-ssm \
+  --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+aws iam delete-role --role-name taskboard-ec2-ssm</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>describe-instances --filters vpc-id</dt><dd>every instance still in this VPC, whatever you named it</dd><dt>wait instance-terminated</dt><dd>their network interfaces must be gone before subnets and groups can be deleted</dd><dt>${NAT_GW:-}</dt><dd>"the variable, or empty if unset", so the script works for option A and option B</dd><dt>wait nat-gateway-deleted, then release-address</dt><dd>the Elastic IP can only be released once the gateway lets go of it</dd><dt>API group first</dt><dd>a group referenced by another group's rule can't be deleted</dd><dt>delete-subnet before delete-network-acl</dt><dd>a NACL with subnets associated can't be deleted; deleting a subnet removes its associations</dd><dt>detach, then delete the IGW; delete-vpc last</dt><dd>the VPC goes only when everything inside it is gone</dd><dt>step 6</dt><dd>skip it if you go on to chapter 11 and want Terraform to recreate these names (it needs them gone, so actually do run it)</dd></dl>
+    <p class="result"><b>You'll see:</b> mostly silence. A <code>DependencyViolation</code> means something is still attached: wait 30 seconds and rerun that line.</p>
+  </div>
+
+  <h3><span class="dot"></span>Part B · Terraform</h3>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Destroy everything Terraform created, after showing you the list.</p>
+    <div class="code"><pre><code>cd terraform
+terraform destroy</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>destroy</dt><dd>plans the deletion of every resource in the state, in reverse dependency order, and asks you to type <code>yes</code></dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Plan: 0 to add, 0 to change, 35 to destroy.</code> (33 in gateway mode), a prompt, and finally <code>Destroy complete! Resources: 35 destroyed.</code> NAT gateway deletion takes the longest (about a minute).</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Check</span>Nothing tagged for the lab, no NAT gateways, no Elastic IPs, no running instances.</p>
+    <div class="code"><pre><code>aws ec2 describe-vpcs --filters Name=tag:Project,Values=taskboard --query 'Vpcs[].VpcId'
+aws ec2 describe-nat-gateways --filter Name=state,Values=pending,available \
+  --query 'NatGateways[].NatGatewayId'
+aws ec2 describe-addresses --query 'Addresses[].[PublicIp,AllocationId]'
+aws ec2 describe-instances --filters Name=instance-state-name,Values=pending,running \
+  --query 'Reservations[].Instances[].InstanceId'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>describe-nat-gateways --filter</dt><dd>note the singular <code>--filter</code> on this one command; deleted gateways stay listed as <code>deleted</code> for a while, hence the state filter</dd><dt>describe-addresses</dt><dd>every Elastic IP in the Region; each one still listed is billed</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>[]</code> four times.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 14 ============ -->
+<section class="chapter" id="ch14" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">14</div><div class="ch-label">When things go wrong</div><h2>Troubleshooting, "done when", and stretch goals</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Timeout or refused? The first question for any connection problem</li><li>A table of common errors and fixes</li><li>A checklist to prove you finished</li><li>Where to go next</li></ul></div>
+
+  <p><b>Timeout</b> means packets disappear: a route, a NACL, a security group, or a missing translation. <b>Connection refused</b> means the packet arrived and the machine said "nothing listens on that port": the network is fine, look at the application. <b>Permission denied (publickey)</b> means SSH reached the server and authentication failed: the network is fine, look at keys and user names.</p>
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr>
+    <tr><td><code>ssh</code> to the bastion times out</td><td>Your IP changed; bastion not in a public subnet; no public IP; public route missing</td><td><code>curl checkip.amazonaws.com</code> and update <code>bastion-sg</code>; flow-log REJECT = SG, no record = routing</td></tr>
+    <tr><td><code>Permission denied (publickey)</code></td><td>Wrong key or user; key not in the agent for <code>-A</code>; too many keys offered</td><td>User is <code>ec2-user</code>; <code>ssh-add -l</code>; <code>IdentitiesOnly yes</code></td></tr>
+    <tr><td>From the bastion, <code>ssh</code> to the API asks for a key it doesn't have</td><td>No agent forwarding</td><td>Use <code>ssh -A</code> after <code>ssh-add</code>, or better <code>ssh -J</code></td></tr>
+    <tr><td><code>curl</code> to <code>:8000</code> refused</td><td>API not running yet or the boot script failed</td><td><code>sudo tail -50 /var/log/cloud-init-output.log</code>; <code>systemctl status taskboard-api</code></td></tr>
+    <tr><td>API boot stuck in the <code>until curl … pypi.org</code> loop</td><td>No working NAT path</td><td>Route not <code>blackhole</code>; NAT instance source/dest check off, <code>sysctl net.ipv4.ip_forward</code> = 1, <code>sudo iptables -t nat -L</code> shows MASQUERADE; NACL rule 110 present</td></tr>
+    <tr><td><code>dnf</code>: <code>Curl error (28): Timeout was reached</code></td><td>Same as above</td><td>Same as above</td></tr>
+    <tr><td><code>SessionManagerPlugin is not found</code></td><td>Plugin not installed on the laptop</td><td>Chapter 2 install commands</td></tr>
+    <tr><td><code>TargetNotConnected</code> from <code>start-session</code></td><td>Agent not registered: no instance profile, no path to SSM endpoints, or still booting</td><td>Check the role; check NAT; wait 2 minutes; <code>aws ssm describe-instance-information</code></td></tr>
+    <tr><td>Private route shows <code>blackhole</code></td><td>The NAT instance was stopped/terminated or the NAT gateway deleted</td><td>Start/replace it and recreate the route with the new target</td></tr>
+    <tr><td>Flow log group stays empty</td><td>Role trust or permissions wrong; records take up to 10 minutes the first time</td><td><code>aws ec2 describe-flow-logs</code> → <code>DeliverLogsErrorMessage</code></td></tr>
+    <tr><td><code>delete-vpc</code>: <code>DependencyViolation</code></td><td>A network interface, group, NAT gateway or attached IGW remains</td><td><code>aws ec2 describe-network-interfaces --filters Name=vpc-id,Values=$VPC_ID</code> shows what</td></tr>
+    <tr><td>Terraform: <code>EntityAlreadyExists</code> / <code>InvalidKeyPair.Duplicate</code></td><td>Hand-built leftovers with the same names</td><td>Chapter 13 part A, step 6</td></tr>
+    <tr><td>Terraform: <code>Invalid value for variable</code> on <code>my_ip_cidr</code></td><td>Not a <code>/32</code></td><td>Use <code>x.x.x.x/32</code></td></tr>
+    <tr><td>Terraform: <code>no file exists at "~/.ssh/taskboard.pub"</code></td><td>Key pair not created</td><td>Run the <code>ssh-keygen</code> step from chapter 2</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Done when</h3>
+  <ul>
+    <li>You can explain the CIDR plan and why each subnet is public or private (its route table).</li>
+    <li><code>ssh -J</code> (or <code>ssh taskboard-api</code>) lands you on the API, and <code>aws ssm start-session</code> does too without SSH.</li>
+    <li>From the bastion, <code>curl http://API_IP:8000/healthz</code> returns <code>{"status":"ok",…}</code>; from your laptop it times out.</li>
+    <li>On the API, <code>curl checkip.amazonaws.com</code> prints the NAT's public address.</li>
+    <li>Flow logs show ACCEPT for your SSH and REJECT for a connection from another network.</li>
+    <li>You broke NACL rule 110 and the SG rule on purpose, saw the REJECTs, and fixed them.</li>
+    <li><code>terraform validate</code> and <code>terraform test</code> pass, and (if you applied) <code>terraform output</code> shows working commands.</li>
+    <li>The four check commands in chapter 13 all print <code>[]</code>.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Stretch goals</h3>
+  <ul>
+    <li><b>Endpoints instead of NAT for AWS traffic:</b> add a free S3 <b>gateway endpoint</b> to the private route table, and interface endpoints for <code>ssm</code>, <code>ssmmessages</code> and <code>ec2messages</code> so Session Manager works with the NAT removed (see <a href="endpoints-privatelink.html">Lesson 9.6</a>; interface endpoints cost about $0.01/hour each per AZ).</li>
+    <li><b>High availability:</b> one NAT gateway per AZ with a private route table per AZ (in Terraform: <code>for_each</code> over the AZs).</li>
+    <li><b>Put the AWS lab inside this VPC:</b> an ALB in the public subnets, the Auto Scaling group in the private ones (<a href="../aws/lab-aws.html">AWS lab</a>), with no instance having a public IP.</li>
+    <li><b>A database tier:</b> RDS PostgreSQL in a DB subnet group over both private subnets, a security group allowing 5432 only from <code>api-sg</code>, and <code>DATABASE_URL</code> in the API's service.</li>
+    <li><b>No bastion:</b> delete it, remove port 22 from <code>api-sg</code>, and use only Session Manager or EC2 Instance Connect Endpoint.</li>
+    <li><b>IPv6:</b> add an Amazon-provided IPv6 block, and an <b>egress-only internet gateway</b> as the IPv6 equivalent of NAT.</li>
+    <li><b>Module comparison:</b> rebuild with <code>terraform-aws-modules/vpc/aws</code> and compare the plan to yours.</li>
+    <li><b>Flow logs to S3:</b> send them to an S3 bucket in Parquet and query them with Athena.</li>
+  </ul>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>This lab has no video of its own. It is built from the lessons of this topic and from official documentation. Below, each source and where each part is used.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>5 lessons · 4 documentation sets</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Topic 9 lessons this lab relies on</b><small>DevOps &amp; Cloud Notes · lessons 9.1–9.4, 9.6</small></span></summary>
+    <div class="vbody">
+      <p>The theory behind each step.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>A subnet is public only because its route table points at an internet gateway.</li><li>Security groups are stateful and per interface; NACLs are stateless and per subnet.</li><li>Private instances reach out through NAT; administrators reach in through a bastion or, better, Session Manager.</li></ul>
+      <div class="tbl"><table><tr><th>Lesson</th><th>What this lab uses from it</th></tr>
+        <tr><td><a href="networking-foundations.html">9.1</a></td><td>IP addresses, CIDR, private ranges, routing basics (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="firewalls-flowlogs.html">9.2</a></td><td>Security groups, NACLs, ephemeral ports, flow logs (<a href="#ch7">ch 7</a>, <a href="#ch10">ch 10</a>, <a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="vpc-internet-nat.html">9.3</a></td><td>VPC, subnets, IGW, route tables, NAT gateway (<a href="#ch4">ch 4</a>–<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="bastion-full-vpc.html">9.4</a></td><td>Bastion hosts and a complete two-tier build (<a href="#ch8">ch 8</a>, <a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="endpoints-privatelink.html">9.6</a></td><td>VPC endpoints as a NAT alternative (stretch goals)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Amazon VPC User Guide</b><small>AWS documentation · CIDR, subnets, route tables, gateways, NAT, SGs, NACLs, flow logs</small></span></summary>
+    <div class="vbody">
+      <p class="vk">Key takeaways</p>
+      <ul><li>Five reserved addresses per subnet; VPC sizes /16 to /28.</li><li>NAT gateways are per AZ and billed hourly plus per GB; NAT instances need source/dest check off.</li><li>Flow logs record ACCEPT/REJECT metadata per interface, not packet contents.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-cidr-blocks.html">VPC CIDR blocks</a></td><td>Allowed sizes and ranges</td><td><a href="#ch3">3</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html">Subnet CIDR blocks</a></td><td>The five reserved addresses</td><td><a href="#ch3">3</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/vpc/latest/userguide/create-vpc.html">Create a VPC</a></td><td>VPC only vs VPC and more, DNS settings</td><td><a href="#ch4">4</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Internet_Gateway.html">Internet gateways</a></td><td>Attach, public IP translation</td><td><a href="#ch5">5</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Route_Tables.html">Route tables</a></td><td>Main table, associations, longest prefix</td><td><a href="#ch5">5</a>, <a href="#ch6">6</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html">NAT gateways</a></td><td>Public NAT, Elastic IP, AZ scope, pricing</td><td><a href="#ch6">6</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_NAT_Instance.html">NAT instances</a></td><td>iptables setup on AL2023, source/dest check</td><td><a href="#ch6">6</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html">Security groups</a></td><td>Rules, references, defaults</td><td><a href="#ch7">7</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html">Network ACLs</a></td><td>Rule numbers, ephemeral ports, associations</td><td><a href="#ch7">7</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-cwl.html">Flow logs to CloudWatch Logs</a></td><td>Role, trust condition, delivery</td><td><a href="#ch10">10</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html">Flow log records</a></td><td>Default format fields</td><td><a href="#ch10">10</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/vpc/latest/userguide/delete-vpc.html">Delete your VPC</a></td><td>What the console deletes with it</td><td><a href="#ch13">13</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" style="--hue:var(--c3)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>Systems Manager, EC2 and OpenSSH documentation</b><small>Session Manager, plugin install, port forwarding, Instance Connect Endpoint, ssh_config</small></span></summary>
+    <div class="vbody">
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html">Session Manager</a></td><td>How it works, requirements</td><td><a href="#ch8">8</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html">Install the plugin</a></td><td>macOS and Linux packages</td><td><a href="#ch2">2</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-sessions-start.html">Start a session</a></td><td>Shell, port forwarding, SSH over SSM</td><td><a href="#ch8">8</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connect-with-ec2-instance-connect-endpoint.html">EC2 Instance Connect Endpoint</a></td><td>SSH to private instances without a bastion</td><td><a href="#ch8">8</a></td></tr>
+        <tr><td><a href="https://man.openbsd.org/ssh_config">ssh_config(5)</a></td><td><code>ProxyJump</code>, <code>IdentitiesOnly</code>, <code>ForwardAgent</code></td><td><a href="#ch8">8</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" style="--hue:var(--c4)">
+    <summary><span class="vnum">4</span><span class="vtitle"><b>Terraform documentation</b><small>AWS provider resources, tests and mocks, install</small></span></summary>
+    <div class="vbody">
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs">AWS provider</a></td><td>Every resource in chapter 11</td><td><a href="#ch11">11</a></td></tr>
+        <tr><td><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule">aws_vpc_security_group_ingress_rule</a></td><td>One-rule-per-resource style</td><td><a href="#ch11">11</a></td></tr>
+        <tr><td><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/flow_log">aws_flow_log</a></td><td>Flow log arguments</td><td><a href="#ch11">11</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/language/tests/mocking">Tests: mocks</a></td><td><code>mock_provider</code>, <code>override_data</code></td><td><a href="#ch11">11</a></td></tr>
+        <tr><td><a href="https://developer.hashicorp.com/terraform/install">Install Terraform</a></td><td>Homebrew and apt</td><td><a href="#ch2">2</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Availability Zone</dt><dd>An isolated location inside a Region; a subnet lives in exactly one.</dd>
+    <dt>Bastion host</dt><dd>A hardened server in a public subnet used as the door to private servers.</dd>
+    <dt>Blackhole route</dt><dd>A route whose target no longer exists; matching traffic is dropped.</dd>
+    <dt>CIDR</dt><dd>Notation for an address block: <code>10.20.0.0/16</code> = first 16 bits fixed.</dd>
+    <dt>Connection refused / timeout</dt><dd>Nothing listening on the port / packets dropped on the way.</dd>
+    <dt>Egress / ingress</dt><dd>Outbound / inbound traffic.</dd>
+    <dt>Elastic IP</dt><dd>A static public IPv4 address you allocate and release.</dd>
+    <dt>Ephemeral port</dt><dd>A random high port the client side of a connection uses (1024–65535).</dd>
+    <dt>Flow log</dt><dd>Per-interface record of connections: addresses, ports, bytes, ACCEPT/REJECT.</dd>
+    <dt>Internet gateway (IGW)</dt><dd>The VPC's link to the internet; translates public ↔ private IPs one-to-one.</dd>
+    <dt>Logs Insights</dt><dd>CloudWatch's query language for log groups.</dd>
+    <dt>Longest prefix match</dt><dd>When several routes match, the most specific one wins.</dd>
+    <dt>Main route table</dt><dd>The table subnets use if not explicitly associated with another.</dd>
+    <dt>MASQUERADE</dt><dd>The iptables action that rewrites a packet's source address to the router's own.</dd>
+    <dt>NAT gateway / NAT instance</dt><dd>Managed paid NAT / an EC2 instance configured to do NAT.</dd>
+    <dt>Network ACL (NACL)</dt><dd>A stateless, numbered allow/deny rule list on a subnet's edge.</dd>
+    <dt>Network interface (ENI)</dt><dd>A virtual network card; security groups attach here.</dd>
+    <dt>Private / public subnet</dt><dd>Default route to a NAT (or none) / default route to an internet gateway.</dd>
+    <dt>ProxyJump</dt><dd>SSH through an intermediate host without exposing your agent (<code>ssh -J</code>).</dd>
+    <dt>Reachability Analyzer</dt><dd>AWS tool that checks the path between two resources from configuration.</dd>
+    <dt>RFC 1918</dt><dd>The standard that defines the private IPv4 ranges.</dd>
+    <dt>Route table</dt><dd>Destination → target rules for a subnet.</dd>
+    <dt>Security group</dt><dd>A stateful, allow-only firewall on a network interface.</dd>
+    <dt>Session Manager</dt><dd>Shell and port forwarding through the SSM agent, with no inbound port.</dd>
+    <dt>Source/destination check</dt><dd>EC2 setting that drops traffic not addressed to/from the instance; off for NAT.</dd>
+    <dt>SSH agent / agent forwarding</dt><dd>A process holding unlocked keys / letting a remote host use it (<code>ssh -A</code>).</dd>
+    <dt>Stateful / stateless</dt><dd>Remembers connections so replies pass / judges every packet alone.</dd>
+    <dt>Subnet</dt><dd>A slice of the VPC's addresses in one AZ.</dd>
+    <dt>Two-tier VPC</dt><dd>A VPC split into public and private subnets.</dd>
+    <dt>VPC</dt><dd>Your private, isolated network in an AWS Region.</dd>
+    <dt>VPC endpoint</dt><dd>A private path from the VPC to an AWS service without NAT or internet.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>What makes a subnet "public"?</summary><div><p>Its route table has a route for <code>0.0.0.0/0</code> (or other internet ranges) pointing at an internet gateway. Auto-assigned public IPs are needed too for instances to be reachable, but without that route they are useless.</p></div></details>
+  <details class="q"><summary>How many usable addresses does a /24 subnet have in AWS, and why?</summary><div><p>251: 256 minus five reserved (network address, VPC router, DNS, future use, broadcast).</p></div></details>
+  <details class="q"><summary>Why does the private NACL need an inbound rule for TCP 1024–65535 from 0.0.0.0/0?</summary><div><p>NACLs are stateless. When the API connects out to pypi.org:443, the reply comes back to the API's ephemeral port. Without an inbound rule for those ports, the reply is rejected and downloads hang.</p></div></details>
+  <details class="q"><summary>Name four differences between security groups and network ACLs.</summary><div><p>Stateful vs stateless; allow-only vs allow and deny; all rules evaluated vs lowest number first with first match wins; attached to network interfaces vs subnets. Also: SGs can reference other SGs, NACLs only CIDRs.</p></div></details>
+  <details class="q"><summary>What three things must be true for a NAT instance to work?</summary><div><p>Source/destination check disabled; IP forwarding on and a MASQUERADE (SNAT) rule; it sits in a public subnet with a public IP and the private route table points at it. Its security group must also allow traffic from the VPC.</p></div></details>
+  <details class="q"><summary>Why is ProxyJump safer than agent forwarding?</summary><div><p>With <code>ssh -A</code>, anyone with root on the bastion can use your forwarded agent to authenticate as you while you're connected. With <code>ssh -J</code>, the bastion only relays an encrypted TCP stream; authentication to the API happens end to end from your laptop.</p></div></details>
+  <details class="q"><summary>What does an instance need for Session Manager to work in a private subnet?</summary><div><p>The SSM agent (preinstalled on AL2023), an instance profile with <code>AmazonSSMManagedInstanceCore</code>, and outbound HTTPS to the SSM endpoints via NAT or interface endpoints (<code>ssm</code>, <code>ssmmessages</code>, <code>ec2messages</code>). No inbound rule or public IP.</p></div></details>
+  <details class="q"><summary>curl from the bastion to the API's port 8000 returns "Connection refused" immediately. Is it a security group problem?</summary><div><p>No. A security group drop causes a timeout. "Refused" means the packet arrived and nothing is listening: the API isn't running. Check <code>systemctl status taskboard-api</code> and the cloud-init log.</p></div></details>
+  <details class="q"><summary>What command shows the last 15 minutes of rejected traffic from your flow logs?</summary><div><p><code>aws logs tail /taskboard/vpc-flow-logs --since 15m --filter-pattern REJECT</code>.</p></div></details>
+  <details class="q"><summary>You see ACCEPT for a request into the private subnet but REJECT for its reply. What's wrong?</summary><div><p>A stateless NACL is missing the rule for the return direction (outbound for replies to inbound requests, or inbound ephemeral ports for replies to outbound connections). Security groups never cause this pattern.</p></div></details>
+  <details class="q"><summary>Why put one NAT gateway in each AZ in production?</summary><div><p>A NAT gateway lives in one AZ. If that AZ fails, every private subnet routed through it loses outbound access, and cross-AZ traffic to it is billed. One per AZ with per-AZ route tables removes both problems.</p></div></details>
+  <details class="q"><summary>Which Terraform commands check this lab's code without an AWS account?</summary><div><p><code>terraform init</code> (downloads the provider), <code>terraform fmt -check</code>, <code>terraform validate</code>, and <code>terraform test</code> with the mocked provider. <code>plan</code> and <code>apply</code> need credentials.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="index.html">Topic 9 · AWS Networking</a><small>DevOps &amp; Cloud Notes · the lessons this lab is built on</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/what-is-amazon-vpc.html">What is Amazon VPC?</a><small>Amazon VPC User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-cidr-blocks.html">VPC CIDR blocks</a><small>Amazon VPC User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html">Subnet CIDR blocks</a><small>Amazon VPC User Guide · reserved addresses</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/create-vpc.html">Create a VPC</a><small>Amazon VPC User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Internet_Gateway.html">Enable internet access using an internet gateway</a><small>Amazon VPC User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Route_Tables.html">Configure route tables</a><small>Amazon VPC User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html">NAT gateways</a><small>Amazon VPC User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_NAT_Instance.html">NAT instances</a><small>Amazon VPC User Guide · the iptables configuration used in chapter 6</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html">Security groups</a><small>Amazon VPC User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html">Network ACLs</a><small>Amazon VPC User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-cwl.html">Publish flow logs to CloudWatch Logs</a><small>Amazon VPC User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html">Flow log records</a><small>Amazon VPC User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-example-private-subnets-nat.html">Example: VPC with servers in private subnets and NAT</a><small>Amazon VPC User Guide · reference architecture</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/delete-vpc.html">Delete your VPC</a><small>Amazon VPC User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/reachability/what-is-reachability-analyzer.html">What is Reachability Analyzer?</a><small>Amazon VPC Reachability Analyzer · official docs</small></li>
+    <li><a href="https://aws.amazon.com/vpc/pricing/">Amazon VPC pricing</a><small>AWS · NAT gateway, endpoints, Reachability Analyzer prices</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AnalyzingLogData.html">Analyzing log data with CloudWatch Logs Insights</a><small>Amazon CloudWatch Logs User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html">AWS Systems Manager Session Manager</a><small>AWS Systems Manager · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html">Install the Session Manager plugin for the AWS CLI</a><small>AWS Systems Manager · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-sessions-start.html">Start a session</a><small>AWS Systems Manager · shell and port forwarding</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connect-with-ec2-instance-connect-endpoint.html">Connect using EC2 Instance Connect Endpoint</a><small>Amazon EC2 User Guide · official docs</small></li>
+    <li><a href="https://man.openbsd.org/ssh_config">ssh_config(5)</a><small>OpenSSH manual · ProxyJump, ForwardAgent, IdentitiesOnly</small></li>
+    <li><a href="https://datatracker.ietf.org/doc/html/rfc1918">RFC 1918: Address Allocation for Private Internets</a><small>IETF · private IPv4 ranges</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs">Terraform AWS provider</a><small>Terraform Registry · official provider docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule">aws_vpc_security_group_ingress_rule</a><small>Terraform Registry · resource docs</small></li>
+    <li><a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/flow_log">aws_flow_log</a><small>Terraform Registry · resource docs</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/tests/mocking">Tests: mocks</a><small>HashiCorp Developer · terraform test with mock providers</small></li>
+    <li><a href="https://developer.hashicorp.com/terraform/install">Install Terraform</a><small>HashiCorp Developer · official install instructions</small></li>
+    <li><a href="../terraform/lab-terraform.html">Lab: a VPC, EC2 and S3 with modules and remote state</a><small>DevOps &amp; Cloud Notes · the Terraform lab</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="cloud-wan.html"><small>← Previous</small><b>AWS Cloud WAN</b></a>
+  <a class="next" href="../index.html"><small>Next →</small><b>All topics</b></a>
+</nav>
+</main>
+</div>
+
+<footer>A hands-on lab written for complete beginners, built from the lessons of this topic and the official documentation listed under References. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

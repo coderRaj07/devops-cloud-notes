@@ -1,0 +1,1383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>DaemonSets, Jobs, CronJobs &amp; StatefulSets · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="The other Kubernetes workload types for complete beginners: DaemonSets (one pod per node), Jobs with completions, parallelism and backoffLimit, CronJobs with the cron schedule syntax explained field by field, and StatefulSets with a headless Service, stable pod names and volumeClaimTemplates, built step by step with every YAML line explained, plus the real errors you will hit and how to fix them.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c2)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 2 · Kubernetes Core</a><span>/</span>DaemonSets, Jobs, CronJobs &amp; StatefulSets</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 2 · Lesson 6</div>
+  <h1>One per node, run once, on a timer, with a <em>name</em></h1>
+  <p class="lede">A Deployment keeps a number of identical, interchangeable pods running. Many jobs don't fit that shape. A log collector must run on every machine. A database backup must run once and stop. A report must run every night at 2 a.m. A database needs pods that keep their name and their own disk forever. Kubernetes has a workload type for each: DaemonSet, Job, CronJob and StatefulSet. This lesson builds every one of them from an empty file, explains every line, shows the real errors you will hit along the way, and ends with how to choose between them.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">13 chapters</span><span class="chip">~90 min read</span><span class="chip">no experience needed</span><span class="chip">7 diagrams</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/W04brGNgxN4?t=7608"><img src="https://i.ytimg.com/vi/W04brGNgxN4/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 11:42:52 · Hindi/English, translated here · this page uses 2:06:48 – 2:39:20 (DaemonSets, Jobs, CronJobs)</small></span></a>
+    <a class="source" href="https://youtu.be/W04brGNgxN4?t=13640"><img src="https://i.ytimg.com/vi/W04brGNgxN4/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 11:42:52 · Hindi/English, translated here · this page also uses 3:47:20 – 4:11:10 (StatefulSets with MySQL)</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>The workload family</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>DaemonSets: one pod on every node</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Your first DaemonSet</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>DaemonSets in production</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Jobs: run once, then stop</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>completions, parallelism, backoffLimit</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>CronJobs and the schedule syntax</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>CronJobs in production</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Stateless versus stateful</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Headless Services and stable names</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Building a MySQL StatefulSet</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>StatefulSets in production</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>Choosing the right workload</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The big picture</div><h2>The workload family: who does what</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a "workload" and a "controller" are</li><li>The job of each member: ReplicaSet, Deployment, DaemonSet, StatefulSet, Job, CronJob</li><li>What they all share: a pod template and a label selector</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=7700">TrainWithShubham · 2:08:20</a></div>
+
+  <p>You almost never create bare pods in real life. You create a <b>workload</b>: an object that describes the pods you want and keeps them that way. Behind each workload type runs a <b>controller</b>, a small program in the control plane that loops forever: look at what exists, compare it with what you asked for, fix the difference. In the previous lesson you met two members of the family, the <b>ReplicaSet</b> and the <b>Deployment</b>. This lesson covers the other four.</p>
+  <p>Shubham sums up the whole family in one breath. They all work the same way, they all build on the same replication idea, and only the goal differs:</p>
+  <div class="tbl"><table>
+    <tr><th>Workload</th><th>Its one job</th><th>Typical use</th></tr>
+    <tr><td><b>ReplicaSet</b></td><td>keep exactly <i>N</i> copies of a pod running</td><td>rarely used directly; Deployments make them</td></tr>
+    <tr><td><b>Deployment</b></td><td>manage ReplicaSets so you get rolling updates, rollbacks, scaling, autoscaling and self-healing</td><td>web apps and APIs</td></tr>
+    <tr><td><b>DaemonSet</b></td><td>keep <b>one pod on every node</b> (or every chosen node)</td><td>log collectors, monitoring agents, network plugins</td></tr>
+    <tr><td><b>StatefulSet</b></td><td>keep <i>N</i> pods that each carry a <b>state</b>: a fixed name, a fixed order and their own disk</td><td>databases, queues, clustered systems</td></tr>
+    <tr><td><b>Job</b></td><td>run pods until a task <b>finishes</b>, then stop</td><td>backups, migrations, batch processing</td></tr>
+    <tr><td><b>CronJob</b></td><td>create a Job <b>on a schedule</b></td><td>nightly backups, reports, clean-ups</td></tr>
+  </table></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="The workload family. A CronJob creates Jobs on a schedule; a Job creates pods that run to completion. A Deployment creates ReplicaSets which create interchangeable pods. A DaemonSet creates one pod per node. A StatefulSet creates numbered pods, each with its own volume claim">
+      <defs><marker id="dj-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="22" class="d-th">YOU WRITE</text><text x="20" y="152" class="d-th">CONTROLLERS CREATE</text><text x="20" y="252" class="d-th">PODS</text>
+      <rect x="20" y="34" width="120" height="44" rx="8" class="d-soft"/><text x="80" y="61" text-anchor="middle" class="d-tb">CronJob</text>
+      <rect x="160" y="34" width="120" height="44" rx="8" class="d-soft"/><text x="220" y="61" text-anchor="middle" class="d-tb">Deployment</text>
+      <rect x="370" y="34" width="130" height="44" rx="8" class="d-soft"/><text x="435" y="61" text-anchor="middle" class="d-tb">DaemonSet</text>
+      <rect x="540" y="34" width="140" height="44" rx="8" class="d-soft"/><text x="610" y="61" text-anchor="middle" class="d-tb">StatefulSet</text>
+      <rect x="20" y="164" width="120" height="44" rx="8" class="d-box"/><text x="80" y="191" text-anchor="middle" class="d-tb">Job</text>
+      <rect x="160" y="164" width="120" height="44" rx="8" class="d-box"/><text x="220" y="191" text-anchor="middle" class="d-tb">ReplicaSet</text>
+      <line x1="80" y1="80" x2="80" y2="160" class="d-line" marker-end="url(#dj-ar1)"/><text x="88" y="124" class="d-tm">on schedule</text>
+      <line x1="220" y1="80" x2="220" y2="160" class="d-line" marker-end="url(#dj-ar1)"/><text x="228" y="124" class="d-tm">per version</text>
+      <line x1="80" y1="210" x2="80" y2="258" class="d-line" marker-end="url(#dj-ar1)"/>
+      <line x1="220" y1="210" x2="220" y2="258" class="d-line" marker-end="url(#dj-ar1)"/>
+      <line x1="435" y1="80" x2="435" y2="258" class="d-line" marker-end="url(#dj-ar1)"/><text x="443" y="124" class="d-tm">1 per node</text>
+      <line x1="610" y1="80" x2="610" y2="258" class="d-line" marker-end="url(#dj-ar1)"/><text x="618" y="124" class="d-tm">ordered</text>
+      <rect x="20" y="262" width="120" height="30" rx="6" class="d-box"/><text x="80" y="282" text-anchor="middle" class="d-tm">run → Completed</text>
+      <rect x="160" y="262" width="120" height="30" rx="6" class="d-box"/><text x="220" y="282" text-anchor="middle" class="d-tm">web-7c9f-x2k</text>
+      <rect x="370" y="262" width="130" height="30" rx="6" class="d-box"/><text x="435" y="282" text-anchor="middle" class="d-tm">agent on node1..3</text>
+      <rect x="540" y="262" width="140" height="30" rx="6" class="d-box"/><text x="610" y="282" text-anchor="middle" class="d-tm">db-0, db-1 + disks</text>
+    </svg>
+    <figcaption>What you write (top), what its controller creates (middle) and the pods you end up with (bottom). Every workload contains a <b>pod template</b>; only the rules for how many, where and how long differ.</figcaption>
+  </figure>
+  <p>Shubham's comparison of the first three: a ReplicaSet makes as many replicas as you say; a Deployment does that too but also manages <i>how</i> they change, updating a few at a time (a <b>rolling update</b>) instead of all at once, which a ReplicaSet can't do; a StatefulSet keeps a state with each replica. He holds StatefulSets back until after storage, because they only make sense together with disks. This page does the same: DaemonSets, Jobs and CronJobs first, StatefulSets from chapter 9.</p>
+  <div class="note key"><span class="k">Remember this</span><p>Every workload YAML has the same skeleton: <code>apiVersion</code>, <code>kind</code>, <code>metadata</code>, and a <code>spec</code> that contains a <code>selector</code> (which pods are mine?) and a <code>template</code> (what does each pod look like?). Learn the skeleton once and every workload is a small change.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">DaemonSets</div><h2>DaemonSets: one pod on every node</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The problem: a ReplicaSet doesn't care which nodes its pods land on</li><li>The idea of a DaemonSet, and the community-feast analogy</li><li>What DaemonSets are used for in real clusters</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=7608">TrainWithShubham · 2:06:48</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=7645">TrainWithShubham · 2:07:25 pods per worker</a></div>
+
+  <p>Shubham starts from the nginx ReplicaSet of the previous chapter. His KIND cluster has three worker nodes: worker 1, worker 2 and worker 3. The ReplicaSet asked for 2 replicas. Where did they go?</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>List the pods with the node each one runs on.</p>
+    <div class="code"><pre><code>kubectl get pods -n nginx -o wide</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-n nginx</dt><dd>look in the <code>nginx</code> namespace</dd><dt>-o wide</dt><dd>extra columns, including <code>IP</code> and <code>NODE</code></dd></dl>
+    <p class="result"><b>You'll see</b> something like this: one pod on worker 1, one on worker 2, and "poor worker 3 got nothing".</p>
+    <div class="code"><pre><code>NAME                     READY   STATUS    RESTARTS   AGE   IP           NODE
+nginx-replicaset-4kq7m   1/1     Running   0          12m   10.244.1.5   tws-kind-cluster-worker
+nginx-replicaset-x8zpt   1/1     Running   0          12m   10.244.2.4   tws-kind-cluster-worker2</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>For a web app that is fine. But some software must run on <b>every</b> node, because its job is about the node itself: collecting that node's log files, measuring that node's CPU and disk, setting up that node's networking. A ReplicaSet can't promise that. Even with 3 replicas on 3 nodes, two could land on the same node.</p>
+  <div class="story"><p>Shubham's picture: a <b>bhandara</b>, a free community feast common in North India. There is no guest list. Whoever comes gets fed. A DaemonSet is the same: whichever node is in the cluster gets a pod. A node joins later? It is served too. A node leaves? Its plate is cleared.</p></div>
+  <p>A <b>DaemonSet</b> ensures that every node runs one copy of a pod. "Daemon" is the old Unix word for a background service that is always running on a machine (like <code>sshd</code> or <code>crond</code>). The DaemonSet's simple rule, in Shubham's words: on however many nodes you have, at least one pod keeps running.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 290" role="img" aria-label="Left: a ReplicaSet with 2 replicas places pods on worker 1 and worker 2; worker 3 has none. Right: a DaemonSet places exactly one pod on each of the three workers, and when a fourth node joins, the DaemonSet automatically starts a pod there too">
+      <defs><marker id="dj-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="22" class="d-th">REPLICASET (replicas: 2)</text>
+      <rect x="20" y="36" width="90" height="100" rx="8" class="d-box"/><text x="65" y="56" text-anchor="middle" class="d-tb">worker 1</text><rect x="32" y="70" width="66" height="30" rx="6" class="d-fill"/><text x="65" y="90" text-anchor="middle" class="d-tw">pod</text>
+      <rect x="120" y="36" width="90" height="100" rx="8" class="d-box"/><text x="165" y="56" text-anchor="middle" class="d-tb">worker 2</text><rect x="132" y="70" width="66" height="30" rx="6" class="d-fill"/><text x="165" y="90" text-anchor="middle" class="d-tw">pod</text>
+      <rect x="220" y="36" width="90" height="100" rx="8" class="d-box"/><text x="265" y="56" text-anchor="middle" class="d-tb">worker 3</text><text x="265" y="92" text-anchor="middle" class="d-ts">nothing</text>
+      <text x="20" y="160" class="d-ts">The scheduler spreads pods where it likes.</text><text x="20" y="178" class="d-ts">No promise per node.</text>
+      <text x="370" y="22" class="d-th">DAEMONSET (no replicas field)</text>
+      <rect x="370" y="36" width="70" height="100" rx="8" class="d-box"/><text x="405" y="56" text-anchor="middle" class="d-tb">w1</text><rect x="378" y="70" width="54" height="30" rx="6" class="d-fill"/><text x="405" y="90" text-anchor="middle" class="d-tw">pod</text>
+      <rect x="450" y="36" width="70" height="100" rx="8" class="d-box"/><text x="485" y="56" text-anchor="middle" class="d-tb">w2</text><rect x="458" y="70" width="54" height="30" rx="6" class="d-fill"/><text x="485" y="90" text-anchor="middle" class="d-tw">pod</text>
+      <rect x="530" y="36" width="70" height="100" rx="8" class="d-box"/><text x="565" y="56" text-anchor="middle" class="d-tb">w3</text><rect x="538" y="70" width="54" height="30" rx="6" class="d-fill"/><text x="565" y="90" text-anchor="middle" class="d-tw">pod</text>
+      <rect x="610" y="36" width="70" height="100" rx="8" class="d-box d-dash"/><text x="645" y="56" text-anchor="middle" class="d-tb">w4 new</text><rect x="618" y="70" width="54" height="30" rx="6" class="d-soft"/><text x="645" y="90" text-anchor="middle" class="d-tm">pod</text>
+      <line x1="645" y1="190" x2="645" y2="106" class="d-hue" marker-end="url(#dj-ar2)"/>
+      <text x="680" y="208" text-anchor="end" class="d-ts">a node joins → a pod is added</text>
+      <text x="370" y="160" class="d-ts">Exactly one per node, automatically.</text>
+      <rect x="20" y="232" width="660" height="44" rx="8" class="d-box"/><text x="350" y="259" text-anchor="middle" class="d-t">Real DaemonSets: kube-proxy, Calico, Cilium, Fluent Bit, node-exporter, CSI drivers</text>
+    </svg>
+    <figcaption>A ReplicaSet counts pods; a DaemonSet counts nodes. Node 4 joins and gets its pod without anyone touching the YAML.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>What runs as a DaemonSet in real clusters</h3>
+  <ul>
+    <li><b>Networking</b>: <code>kube-proxy</code> (programs each node's Service routing rules) and the CNI plugin, such as <b>Calico</b> or <b>Cilium</b>. Run <code>kubectl get daemonsets -n kube-system</code> on any cluster and you'll see them.</li>
+    <li><b>Log collection</b>: <b>Fluent Bit</b>, <b>Vector</b> or the Grafana <b>Alloy</b> agent read every container's log files from the node's disk and ship them to central storage.</li>
+    <li><b>Monitoring</b>: Prometheus <b>node-exporter</b> exposes each node's CPU, memory, disk and network numbers (Topic 5).</li>
+    <li><b>Storage</b>: CSI node drivers (for example the AWS EBS CSI node plugin) that attach and mount disks on each node.</li>
+    <li><b>Security</b>: runtime security agents such as Falco.</li>
+  </ul>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">DaemonSets, hands-on</div><h2>Your first DaemonSet, from a ReplicaSet</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Turn a ReplicaSet file into a DaemonSet by changing two things</li><li>The complete YAML, line by line</li><li>Apply it, see one pod per worker, and clean up</li><li>Why the control-plane node got no pod</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=7672">TrainWithShubham · 2:07:52</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=7779">TrainWithShubham · 2:09:39 the YAML</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=7830">TrainWithShubham · 2:10:30 apply</a></div>
+
+  <p>"Making a DaemonSet works exactly like making a ReplicaSet," says Shubham, because all of them are the same underneath. His recipe: delete the ReplicaSet, copy its file, change the <code>kind</code>, remove <code>replicas</code>. That's it.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Remove the ReplicaSet and start the DaemonSet file from a copy of it.</p>
+    <div class="code"><pre><code>kubectl delete -f replicasets.yml
+cp replicasets.yml daemonsets.yml
+vim daemonsets.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete -f FILE</dt><dd>delete every object described in that file (here the ReplicaSet and, with it, its pods)</dd><dt>cp A B</dt><dd>copy the file; you will edit the copy</dd><dt>vim</dt><dd>the terminal text editor used in the video; any editor works</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>daemonsets.yml</code>: one nginx pod on every worker node.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nginx-daemonset
+  namespace: nginx
+spec:
+  selector:
+    matchLabels:
+      app: nginx
+  template:
+    metadata:
+      name: nginx-daemon-pod
+      labels:
+        app: nginx
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.29
+          ports:
+            - containerPort: 80</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apiVersion: apps/v1</dt><dd>the same API group as ReplicaSets and Deployments</dd><dt>kind: DaemonSet</dt><dd>change #1: <code>ReplicaSet</code> becomes <code>DaemonSet</code></dd><dt>metadata.name / namespace</dt><dd>the DaemonSet's own name, in the <code>nginx</code> namespace</dd><dt>(no replicas)</dt><dd>change #2: delete <code>replicas</code>. A DaemonSet decides the count itself: one per eligible node. Leaving it in is an error: <code>strict decoding error: unknown field "spec.replicas"</code></dd><dt>selector.matchLabels</dt><dd>still required: which pods belong to this DaemonSet</dd><dt>template.metadata.labels</dt><dd>must match the selector, or the API server rejects the object</dd><dt>template.metadata.name</dt><dd>ignored for pods made from a template (each pod gets <code>nginx-daemonset-xxxxx</code>); harmless</dd><dt>template.spec.containers</dt><dd>the pod blueprint: an nginx container on port 80</dd></dl>
+  </div>
+  <p>Shubham uses this moment to recap how to read <i>any</i> manifest, because once it clicks, every new workload is easy: <code>kind</code> is the type of thing you are making; <code>apiVersion</code> is which API version to use for it; <code>metadata</code> holds the name and namespace; <code>spec</code> describes how it should work; and if the thing makes pods, <code>spec.template</code> is the pod blueprint.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Create it, then see where the pods landed.</p>
+    <div class="code"><pre><code>kubectl apply -f daemonsets.yml
+kubectl get pods -n nginx -o wide
+kubectl get daemonset -n nginx</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apply -f</dt><dd>create the DaemonSet (prints <code>daemonset.<wbr>apps/<wbr>nginx-daemonset created</code>)</dd><dt>get pods -o wide</dt><dd>the NODE column shows one pod per worker</dd><dt>get daemonset</dt><dd>DESIRED = number of eligible nodes; CURRENT, READY, UP-TO-DATE and AVAILABLE should match it</dd></dl>
+    <p class="result"><b>You'll see:</b> three nodes, three pods, "and nowhere did I say how many replicas I want":</p>
+    <div class="code"><pre><code>NAME                    READY   STATUS    RESTARTS   AGE   IP           NODE
+nginx-daemonset-7kq2d   1/1     Running   0          20s   10.244.1.6   tws-kind-cluster-worker
+nginx-daemonset-g5xwn   1/1     Running   0          20s   10.244.3.3   tws-kind-cluster-worker3
+nginx-daemonset-r9m4t   1/1     Running   0          20s   10.244.2.5   tws-kind-cluster-worker2
+
+NAME              DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR   AGE
+nginx-daemonset   3         3         3       3            3           &lt;none&gt;          20s</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>He calls it a really neat concept: a DaemonSet guarantees at least one pod on every node, and you can still add more pods for the same app another way if you need them. Then he cleans up with <code>kubectl delete -f daemonsets.yml</code>.</p>
+  <div class="note careful"><span class="k">Why no pod on the control-plane node?</span><p>KIND's control-plane node carries a <b>taint</b>: <code>node-role.<wbr>kubernetes.<wbr>io/<wbr>control-plane:NoSchedule</code>, a "keep out" sign for normal pods. DaemonSets respect taints like everyone else. To run on the control plane too (as <code>kube-proxy</code> and Calico do), add a <b>toleration</b> for that taint; chapter 4 shows how. Taints and tolerations get a full lesson in Topic 3.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Going deeper</div><h2>DaemonSets in production</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A real monitoring agent: Prometheus node-exporter as a DaemonSet</li><li>Host access: <code>hostNetwork</code>, <code>hostPID</code>, <code>hostPath</code></li><li>Running on the control plane (tolerations) or only on some nodes (<code>nodeSelector</code>)</li><li>Rolling updates, rollback and the commands to drive them</li></ul></div>
+
+  <p>The nginx DaemonSet shows the mechanics but has no reason to be one. Here is a DaemonSet you would really run: <b>node-exporter</b>, the Prometheus agent that reports each node's hardware and OS numbers. It needs to see the <i>node</i>, not just its own container, so it uses host access settings.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>node-exporter.yaml</code>: one metrics agent per node, including the control plane, reading the host's <code>/proc</code>, <code>/sys</code> and root file system.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-exporter
+  namespace: monitoring
+  labels:
+    app: node-exporter
+spec:
+  selector:
+    matchLabels:
+      app: node-exporter
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app: node-exporter
+    spec:
+      hostNetwork: true
+      hostPID: true
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: node-exporter
+          image: quay.io/prometheus/node-exporter:v1.9.1
+          args:
+            - --path.procfs=/host/proc
+            - --path.sysfs=/host/sys
+            - --path.rootfs=/host/root
+          ports:
+            - name: metrics
+              containerPort: 9100
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          readinessProbe:
+            httpGet:
+              path: /
+              port: metrics
+          volumeMounts:
+            - name: proc
+              mountPath: /host/proc
+              readOnly: true
+            - name: sys
+              mountPath: /host/sys
+              readOnly: true
+            - name: root
+              mountPath: /host/root
+              mountPropagation: HostToContainer
+              readOnly: true
+      volumes:
+        - name: proc
+          hostPath:
+            path: /proc
+        - name: sys
+          hostPath:
+            path: /sys
+        - name: root
+          hostPath:
+            path: /</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: Namespace + ---</dt><dd>two objects in one file: first the <code>monitoring</code> namespace, then the DaemonSet</dd><dt>updateStrategy: RollingUpdate</dt><dd>when you change the template (e.g. a new image), replace pods node by node (the default)</dd><dt>maxUnavailable: 1</dt><dd>at most one node may be without a ready agent at a time during an update</dd><dt>hostNetwork: true</dt><dd>use the node's network directly, so port 9100 is open on the node's own IP (Prometheus scrapes <code>NODE_IP:9100</code>)</dd><dt>hostPID: true</dt><dd>see the node's processes, not just the container's</dd><dt>tolerations: control-plane, Exists, NoSchedule</dt><dd>"I accept the control-plane keep-out sign", so the agent runs there too</dd><dt>image ...:v1.9.1</dt><dd>a pinned node-exporter release from Quay</dd><dt>--path.procfs / sysfs / rootfs</dt><dd>tell node-exporter where the host's folders are mounted inside the container</dd><dt>ports: name: metrics, 9100</dt><dd>node-exporter's standard port, named so the probe can refer to it</dd><dt>resources</dt><dd>small and fixed: it runs on <i>every</i> node, so its cost is multiplied by your node count</dd><dt>readinessProbe</dt><dd>lesson 2.4: only report ready once the HTTP page answers</dd><dt>volumeMounts ... readOnly: true</dt><dd>mount the host folders inside the container, read-only</dd><dt>mountPropagation: HostToContainer</dt><dd>disks mounted on the host later also become visible inside</dd><dt>volumes: hostPath</dt><dd>a volume that is a folder on the node itself: <code>/proc</code>, <code>/sys</code> and <code>/</code></dd></dl>
+    <p class="result"><b>Test it:</b> <code>kubectl apply -f node-exporter.yaml</code>, <code>kubectl -n monitoring get ds,pods -o wide</code> (one pod per node, control plane included), then <code>kubectl -n monitoring port-forward ds/node-exporter 9100:9100</code> and <code>curl -s localhost:9100/metrics | grep node_load1</code> prints a line such as <code>node_load1 0.42</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p><code>hostPath</code>, <code>hostNetwork</code> and <code>hostPID</code> break the wall between the container and the node. A bug or a compromised image in such a pod can read or change the node. Use them only for trusted system agents, always read-only where possible, and expect security policies (Pod Security "restricted" or "baseline") to block them in normal application namespaces.</p></div>
+
+  <h3><span class="dot"></span>Only some nodes: <code>nodeSelector</code></h3>
+  <p>Sometimes the agent belongs only on certain machines, for example a GPU driver plugin on GPU nodes. Label those nodes and select them in the template:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Snippet</span>Run the DaemonSet only on nodes labelled <code>disktype=ssd</code>.</p>
+    <div class="code"><pre><code>kubectl label node tws-kind-cluster-worker2 disktype=ssd
+
+<span class="c"># in the DaemonSet, under spec.template.spec:</span>
+      nodeSelector:
+        disktype: ssd</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl label node NODE key=value</dt><dd>put a label on a node</dd><dt>nodeSelector</dt><dd>the DaemonSet now only counts nodes carrying all these labels; DESIRED drops to the number of matching nodes, and NODE SELECTOR shows <code>disktype=ssd</code></dd></dl>
+    <p class="result"><b>Live effect:</b> label another node and a pod appears on it within seconds; remove the label (<code>kubectl label node NODE disktype-</code>) and its pod is deleted.</p>
+  </div>
+
+  <h3><span class="dot"></span>Updating and rolling back</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Change the image, watch the node-by-node rollout, look at the history, roll back.</p>
+    <div class="code"><pre><code>kubectl -n monitoring set image ds/node-exporter node-exporter=quay.io/prometheus/node-exporter:v1.9.0
+kubectl -n monitoring rollout status ds/node-exporter
+kubectl -n monitoring rollout history ds/node-exporter
+kubectl -n monitoring rollout undo ds/node-exporter
+kubectl -n monitoring rollout restart ds/node-exporter</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>set image ds/NAME CONTAINER=IMAGE</dt><dd>change one container's image in the template, which triggers a rolling update</dd><dt>rollout status</dt><dd>wait and print progress until every node runs the new version</dd><dt>rollout history</dt><dd>list the saved revisions of the template</dd><dt>rollout undo</dt><dd>go back to the previous revision</dd><dt>rollout restart</dt><dd>replace every pod with the same template (e.g. to pick up a changed ConfigMap)</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Waiting for daemon set "node-exporter" rollout to finish: 1 out of 4 new pods have been updated...</code> and finally <code>daemon set "node-exporter" successfully rolled out</code>.</p>
+  </div>
+  <div class="note tip"><span class="k">Two more update settings</span><ul><li><code>updateStrategy.type: OnDelete</code>: changing the template does nothing until <i>you</i> delete each pod. Used when updates must be done by hand, node by node.</li><li><code>rollingUpdate.maxSurge: 1</code> (with <code>maxUnavailable: 0</code>): start the new pod on a node <i>before</i> stopping the old one, so the node is never without an agent. It can't be used with <code>hostNetwork</code> agents that bind a fixed host port, because two pods can't hold the same port.</li></ul></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Why is the log collector a DaemonSet and not a Deployment with N replicas?" Because each copy must read <i>its own node's</i> log files from disk. A Deployment could put two copies on one node and none on another, and wouldn't follow nodes as they are added or removed.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Jobs</div><h2>Jobs: run a task once, then stop</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A server runs forever; a Job runs to the end of a task</li><li>Shubham's first Job: busybox prints a message and sleeps 10 seconds</li><li><code>restartPolicy</code> for Jobs, and the typo that broke the demo</li><li>Pod states you should be able to name in an interview</li><li>Re-running a Job</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=7937">TrainWithShubham · 2:12:17</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=8040">TrainWithShubham · 2:14:00 the YAML</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=8285">TrainWithShubham · 2:18:05 apply</a></div>
+
+  <p>"Not the MNC-or-startup kind of job," Shubham jokes. A <b>Job</b> in Kubernetes means: get <b>one task</b> done by a container. You don't want it running as a server all day long, the way a website runs. You want it to run, finish, and be done. Examples he gives: taking a backup, patching (updating a system), creating a folder. Task done, Job done.</p>
+  <div class="story"><p>A Deployment is a shop that stays open all day; if a shopkeeper goes home, another is sent in. A Job is a plumber you call for one repair: they arrive, fix the leak, and leave. If they get sick halfway, the agency sends another plumber, but once the leak is fixed, nobody else is sent.</p></div>
+  <p>The task can run <b>one at a time</b> (one pod takes the backup and finishes) or <b>in parallel</b> (three pods attack the same pile of work together). That's why Jobs live in the <code>batch</code> API group: batch processing, possibly in parallel.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>job.yml</code>: one pod prints "Hello Dosto!" (Hindi for "hello friends"), sleeps 10 seconds, and finishes.</p>
+    <div class="code"><pre><code>apiVersion: batch/v1
+kind: Job
+metadata:
+  name: demo-job
+  namespace: nginx
+spec:
+  completions: 1
+  parallelism: 1
+  template:
+    metadata:
+      name: demo-job-pod
+      labels:
+        app: batch-task
+    spec:
+      containers:
+        - name: batch-container
+          image: busybox:1.37
+          command: ["sh", "-c", "echo Hello Dosto! &amp;&amp; sleep 10"]
+      restartPolicy: Never</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apiVersion: batch/v1</dt><dd>Jobs and CronJobs live in the <code>batch</code> API group, version 1</dd><dt>kind: Job</dt><dd>run pods until the task succeeds</dd><dt>namespace: nginx</dt><dd>he runs it in his practice namespace; any namespace works</dd><dt>completions: 1</dt><dd>how many times the task must finish successfully: once</dd><dt>parallelism: 1</dt><dd>how many pods may work at the same time. "If I make it 2, two pods will run the same work." He wants just one</dd><dt>template</dt><dd>"you're making a pod, think of it like that": the pod blueprint</dd><dt>labels: app: batch-task</dt><dd>any label you like; Kubernetes also adds its own <code>job-name</code> label</dd><dt>image: busybox</dt><dd>"a container whose only job is to run commands" (nginx serves websites, MySQL runs a database, busybox runs commands); pinned here instead of <code>latest</code></dd><dt>command: ["sh", "-c", "..."]</dt><dd>run a shell command: print the message, then sleep 10 seconds so you can watch it running</dd><dt>restartPolicy: Never</dt><dd>if the task ends or fails, don't restart the container in place. A Job must use <code>Never</code> or <code>OnFailure</code>; the pod default, <code>Always</code>, is not allowed</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Create the Job, watch its pod go from Running to Completed, read its output.</p>
+    <div class="code"><pre><code>kubectl apply -f job.yml
+kubectl get pods -n nginx
+kubectl get jobs -n nginx
+kubectl logs job/demo-job -n nginx</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get pods</dt><dd>the Job's pod is named <code>demo-job-</code> plus a random suffix</dd><dt>get jobs</dt><dd>shows status and completions, e.g. <code>1/1</code></dd><dt>logs job/demo-job</dt><dd>logs of the Job's pod (he uses <code>kubectl logs pod/demo-job-xxxxx</code>, which is the same thing)</dd></dl>
+    <p class="result"><b>You'll see:</b> first <code>ContainerCreating</code>, then <code>Running</code> for 10 seconds, then:</p>
+    <div class="code"><pre><code>NAME             READY   STATUS      RESTARTS   AGE
+demo-job-8x7kd   0/1     Completed   0          24s
+
+NAME       STATUS     COMPLETIONS   DURATION   AGE
+demo-job   Complete   1/1           14s        24s
+
+Hello Dosto!</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="note careful"><span class="k">The typo in the live demo</span><p>His first apply failed because he had typed <code>retartPolicy</code>. Kubernetes checks every field name strictly: <code>strict decoding error: unknown field "spec.<wbr>template.<wbr>spec.<wbr>retartPolicy"</code>. When you see "unknown field", read the dotted path: it tells you exactly which line is misspelled or mis-indented.</p></div>
+
+  <h3><span class="dot"></span>Pod states: an interview favourite</h3>
+  <p>This demo shows a pod's whole life, and Shubham warns that interviewers love asking "name the states of a pod". Answer with confidence:</p>
+  <div class="tbl"><table>
+    <tr><th>You see</th><th>Meaning</th></tr>
+    <tr><td><code>Pending</code></td><td>accepted, but not yet running (waiting for a node or a volume)</td></tr>
+    <tr><td><code>ContainerCreating</code></td><td>placed on a node; pulling the image, mounting volumes</td></tr>
+    <tr><td><code>Running</code></td><td>at least one container is running</td></tr>
+    <tr><td><code>Completed</code></td><td>all containers exited with code 0 (the official phase is <code>Succeeded</code>)</td></tr>
+    <tr><td><code>Error</code></td><td>a container exited with a non-zero code (phase <code>Failed</code>)</td></tr>
+    <tr><td><code>Terminating</code></td><td>being shut down after a delete</td></tr>
+    <tr><td><code>ErrImagePull</code> / <code>ImagePullBackOff</code></td><td>the image can't be downloaded; retrying with growing delays</td></tr>
+    <tr><td><code>CrashLoopBackOff</code></td><td>the container keeps exiting and is restarted with growing delays</td></tr>
+  </table></div>
+  <p>The official pod <b>phases</b> are only five: <code>Pending</code>, <code>Running</code>, <code>Succeeded</code>, <code>Failed</code>, <code>Unknown</code>. The other words in the STATUS column are container <b>reasons</b> that kubectl shows to be more helpful.</p>
+
+  <h3><span class="dot"></span>Running it again</h3>
+  <p>A Job is "one job". It did its work, and it's finished. Running <code>kubectl apply -f job.yml</code> again only says <code>job.batch/demo-job unchanged</code>, because the Job object already exists and is complete. To run it again you delete it and create it again:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Re-run a finished Job.</p>
+    <div class="code"><pre><code>kubectl delete -f job.yml
+kubectl apply -f job.yml
+kubectl get pods -n nginx           <span class="c"># Running for 10 s, then Completed</span>
+kubectl delete -f job.yml           <span class="c"># clean up when done</span></code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete -f</dt><dd>removes the Job and (by default) its pods</dd><dt>apply -f</dt><dd>a brand-new Job, which starts a brand-new pod</dd></dl>
+    <p class="result"><b>Why not just edit it?</b> A Job's pod template can't be changed after creation (<code>field is immutable</code>). Delete and re-create, or give the new run a new name.</p>
+  </div>
+  <div class="note tip"><span class="k">Quick one-off Jobs</span><p><code>kubectl create job hello --image=busybox:1.37 -- echo "hi"</code> creates a Job without a file. Add <code>--dry-run=client -o yaml &gt; job.yml</code> to get a correct starting YAML instead.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Going deeper</div><h2>completions, parallelism, backoffLimit and friends</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>How <code>completions</code> and <code>parallelism</code> work together</li><li>Retries: <code>backoffLimit</code>, and <code>Never</code> versus <code>OnFailure</code></li><li>Time limits and clean-up: <code>activeDeadlineSeconds</code>, <code>ttlSecondsAfterFinished</code></li><li>Indexed Jobs: give each pod its own slice of the work</li></ul></div>
+
+  <p>The demo used <code>completions: 1</code> and <code>parallelism: 1</code>. Real batch work changes these numbers. Think of a pile of 6 invoices to render with 2 workers:</p>
+  <figure class="figure">
+    <svg viewBox="0 0 700 260" role="img" aria-label="A Job with completions 6 and parallelism 2. Two pods run at a time. Pods 1 and 2 finish, then pods 3 and 4 start, then 5 and 6. In wave 2 one pod fails and is replaced by a retry, which counts against backoffLimit. The Job is Complete when 6 pods have succeeded">
+      <defs><marker id="dj-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="22" class="d-th">completions: 6 · parallelism: 2 · backoffLimit: 3</text>
+      <text x="20" y="66" class="d-tb">slot A</text><text x="20" y="126" class="d-tb">slot B</text>
+      <rect x="90" y="46" width="150" height="32" rx="6" class="d-fill"/><text x="165" y="67" text-anchor="middle" class="d-tw">pod 1 ✓</text>
+      <rect x="250" y="46" width="90" height="32" rx="6" class="d-box"/><text x="295" y="67" text-anchor="middle" class="d-tb">pod 3 ✗</text>
+      <rect x="350" y="46" width="150" height="32" rx="6" class="d-fill"/><text x="425" y="67" text-anchor="middle" class="d-tw">retry ✓</text>
+      <rect x="510" y="46" width="150" height="32" rx="6" class="d-fill"/><text x="585" y="67" text-anchor="middle" class="d-tw">pod 5 ✓</text>
+      <rect x="90" y="106" width="170" height="32" rx="6" class="d-fill"/><text x="175" y="127" text-anchor="middle" class="d-tw">pod 2 ✓</text>
+      <rect x="270" y="106" width="170" height="32" rx="6" class="d-fill"/><text x="355" y="127" text-anchor="middle" class="d-tw">pod 4 ✓</text>
+      <rect x="450" y="106" width="170" height="32" rx="6" class="d-fill"/><text x="535" y="127" text-anchor="middle" class="d-tw">pod 6 ✓</text>
+      <line x1="90" y1="168" x2="680" y2="168" class="d-line" marker-end="url(#dj-ar3)"/><text x="680" y="188" text-anchor="end" class="d-tm">time</text>
+      <text x="295" y="100" text-anchor="middle" class="d-ts">failed: 1 of 3 retries used</text>
+      <rect x="20" y="206" width="660" height="40" rx="8" class="d-soft"/><text x="350" y="231" text-anchor="middle" class="d-t">Complete after 6 successes. A 4th failure (backoffLimit + 1) marks it Failed.</text>
+    </svg>
+    <figcaption>At most <code>parallelism</code> pods run at once; the Job keeps starting pods until <code>completions</code> of them have succeeded. A failed pod is replaced, and each failure counts toward <code>backoffLimit</code>.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>batch-job.yaml</code>: 6 successful runs, 2 at a time, up to 3 retries, a 2-minute deadline, and automatic clean-up 5 minutes after it finishes.</p>
+    <div class="code"><pre><code>apiVersion: batch/v1
+kind: Job
+metadata:
+  name: render-invoices
+  namespace: default
+spec:
+  completions: 6
+  parallelism: 2
+  backoffLimit: 3
+  activeDeadlineSeconds: 120
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: worker
+          image: busybox:1.37
+          command: ["sh", "-c", "echo rendering on $(hostname); sleep 5; echo done"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 64Mi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>completions: 6</dt><dd>the Job is done after 6 pods have exited with code 0</dd><dt>parallelism: 2</dt><dd>never more than 2 of its pods running at the same time</dd><dt>backoffLimit: 3</dt><dd>allow 3 retries (default 6); one more failure marks the Job <code>Failed</code> with reason <code>BackoffLimitExceeded</code>. Retries wait 10 s, 20 s, 40 s… (capped at 6 minutes)</dd><dt>activeDeadlineSeconds: 120</dt><dd>whatever happens, stop the whole Job after 2 minutes (reason <code>DeadlineExceeded</code>); this wins over <code>backoffLimit</code></dd><dt>ttlSecondsAfterFinished: 300</dt><dd>delete the Job and its pods 5 minutes after it completes or fails, so finished Jobs don't pile up</dd><dt>restartPolicy: Never</dt><dd>a failed pod stays (for its logs) and a <i>new</i> pod is created for the retry</dd><dt>$(hostname)</dt><dd>each pod prints its own name, so you can see six different pods</dd><dt>resources</dt><dd>lesson 2.4: batch pods need budgets too; a quota-limited namespace requires them</dd></dl>
+    <p class="result"><b>Run and wait:</b> <code>kubectl apply -f batch-job.yaml</code>, then <code>kubectl wait --for=condition=complete job/render-invoices --timeout=120s</code> blocks until it's done (handy in CI scripts). <code>kubectl get job render-invoices</code> then shows <code>Complete   6/6   20s</code>, and <code>kubectl get pods -l job-name=render-invoices</code> lists six <code>Completed</code> pods.</p>
+  </div>
+
+  <h3><span class="dot"></span><code>Never</code> versus <code>OnFailure</code></h3>
+  <div class="compare">
+    <div style="--hue:var(--c4)"><h4><code>restartPolicy: Never</code></h4><p>On failure, the pod stays as <code>Error</code> and the Job creates a <b>new pod</b>. You keep every failed pod's logs. More pods, easier debugging.</p></div>
+    <div style="--hue:var(--c8)"><h4><code>restartPolicy: OnFailure</code></h4><p>On failure, the kubelet restarts the <b>container in the same pod</b>. Fewer pods, but the old attempt's logs are only reachable with <code>kubectl logs --previous</code>.</p></div>
+  </div>
+
+  <h3><span class="dot"></span>Indexed Jobs: each pod gets its own piece</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>indexed-job.yaml</code>: 5 pods, numbered 0 to 4, each processing its own shard of the work.</p>
+    <div class="code"><pre><code>apiVersion: batch/v1
+kind: Job
+metadata:
+  name: process-shards
+spec:
+  completionMode: Indexed
+  completions: 5
+  parallelism: 5
+  backoffLimitPerIndex: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: worker
+          image: busybox:1.37
+          command: ["sh", "-c", "echo processing shard $JOB_COMPLETION_INDEX of 5"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>completionMode: Indexed</dt><dd>each pod gets a number from 0 to completions − 1; the Job is done when every index has succeeded once</dd><dt>$JOB_COMPLETION_INDEX</dt><dd>environment variable set in each pod to its index (also in the annotation <code>batch.<wbr>kubernetes.<wbr>io/<wbr>job-completion-index</code>)</dd><dt>backoffLimitPerIndex: 1</dt><dd>each index may be retried once on its own, so one bad shard doesn't use up the retries of the others (stable since Kubernetes 1.33)</dd></dl>
+    <p class="result"><b>You'll see:</b> pods named <code>process-shards-0-xxxxx</code> … <code>process-shards-4-xxxxx</code>, and <code>kubectl logs</code> on each prints its own shard number.</p>
+  </div>
+  <div class="note tip"><span class="k">Other Job fields worth knowing</span><ul><li><code>suspend: true</code>: create the Job paused; set it to <code>false</code> to start (queue systems such as Kueue use this).</li><li><code>podFailurePolicy</code>: rules like "exit code 42 means a bug, fail the Job at once; a pod killed by node maintenance doesn't count as a failure".</li><li><code>successPolicy</code> (Indexed Jobs): declare the Job done when, say, index 0 succeeds, as with a leader/worker setup.</li></ul></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"A Job's pods keep failing. What controls how many times Kubernetes retries, and how do you stop it running forever?" <code>backoffLimit</code> (default 6) caps retries with exponential back-off; <code>activeDeadlineSeconds</code> caps total run time; <code>ttlSecondsAfterFinished</code> cleans up afterwards.</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">CronJobs</div><h2>CronJobs and the schedule syntax, field by field</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A CronJob = a Job template + a schedule</li><li>The five cron fields, in the right order, with examples</li><li>Shubham's every-minute backup CronJob with two volumes, line by line</li><li>The four errors he hit, and what each one teaches</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=8470">TrainWithShubham · 2:21:10</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=8554">TrainWithShubham · 2:22:34 schedule</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=8690">TrainWithShubham · 2:24:50 job template</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=9083">TrainWithShubham · 2:31:23 apply and errors</a></div>
+
+  <p>What if the task should run on a <b>particular schedule</b>? That is a <b>CronJob</b>. "Cron" means following a schedule (the name comes from <i>chronos</i>, Greek for time, and from the Unix <code>cron</code> program that has run scheduled tasks since the 1970s). A CronJob is a task you can schedule; it keeps creating a Job each time the schedule fires.</p>
+
+  <h3><span class="dot"></span>The schedule: five fields</h3>
+  <p>A schedule is five values separated by spaces. Each says <i>when</i>, and <code>*</code> means "every". Shubham reads the fields out quickly and admits it's confusing; the order he says is slightly off, so learn this, the real order:</p>
+  <figure class="figure">
+    <svg viewBox="0 0 700 250" role="img" aria-label="A cron schedule has five fields in this order: minute 0 to 59, hour 0 to 23, day of month 1 to 31, month 1 to 12, day of week 0 to 6 where 0 is Sunday. Example 30 2 star star 1 to 5 means 02:30 on Monday to Friday">
+      <text x="20" y="26" class="d-th">FIELD ORDER</text>
+      <rect x="20" y="40" width="124" height="70" rx="10" class="d-soft"/><text x="82" y="68" text-anchor="middle" class="d-tb">minute</text><text x="82" y="92" text-anchor="middle" class="d-tm">0–59</text>
+      <rect x="154" y="40" width="124" height="70" rx="10" class="d-soft"/><text x="216" y="68" text-anchor="middle" class="d-tb">hour</text><text x="216" y="92" text-anchor="middle" class="d-tm">0–23</text>
+      <rect x="288" y="40" width="124" height="70" rx="10" class="d-soft"/><text x="350" y="68" text-anchor="middle" class="d-tb">day of month</text><text x="350" y="92" text-anchor="middle" class="d-tm">1–31</text>
+      <rect x="422" y="40" width="124" height="70" rx="10" class="d-soft"/><text x="484" y="68" text-anchor="middle" class="d-tb">month</text><text x="484" y="92" text-anchor="middle" class="d-tm">1–12</text>
+      <rect x="556" y="40" width="124" height="70" rx="10" class="d-soft"/><text x="618" y="68" text-anchor="middle" class="d-tb">day of week</text><text x="618" y="92" text-anchor="middle" class="d-tm">0–6 (0 = Sun)</text>
+      <text x="82" y="150" text-anchor="middle" class="d-tb">30</text><text x="216" y="150" text-anchor="middle" class="d-tb">2</text><text x="350" y="150" text-anchor="middle" class="d-tb">*</text><text x="484" y="150" text-anchor="middle" class="d-tb">*</text><text x="618" y="150" text-anchor="middle" class="d-tb">1-5</text>
+      <text x="82" y="172" text-anchor="middle" class="d-ts">at minute 30</text><text x="216" y="172" text-anchor="middle" class="d-ts">of hour 2</text><text x="350" y="172" text-anchor="middle" class="d-ts">any day</text><text x="484" y="172" text-anchor="middle" class="d-ts">any month</text><text x="618" y="172" text-anchor="middle" class="d-ts">Mon to Fri</text>
+      <rect x="20" y="196" width="660" height="40" rx="8" class="d-box"/><text x="350" y="221" text-anchor="middle" class="d-t">"30 2 * * 1-5" = 02:30 every weekday · "* * * * *" = every minute</text>
+    </svg>
+    <figcaption>The five cron fields, left to right. Shubham's tip: don't memorise, use <a href="https://crontab.guru">crontab.guru</a>, which turns a schedule into plain English as you type.</figcaption>
+  </figure>
+  <p>Inside a field you can write:</p>
+  <ul>
+    <li><code>*</code>: every value ("every minute", "every hour"…).</li>
+    <li>A number: exactly that value (<code>0</code> in the minute field = on the hour).</li>
+    <li><code>*/2</code>: every 2nd value ("every 2nd minute").</li>
+    <li><code>1-5</code>: a range; <code>1,15</code>: a list.</li>
+  </ul>
+  <div class="tbl"><table>
+    <tr><th>Schedule</th><th>Means</th></tr>
+    <tr><td><code>* * * * *</code></td><td>every minute (Shubham's final demo)</td></tr>
+    <tr><td><code>*/2 * * * *</code></td><td>every 2nd minute (his first version)</td></tr>
+    <tr><td><code>2 */2 * * *</code></td><td>at minute 2 past every 2nd hour (his "every second minute past every second hour" example)</td></tr>
+    <tr><td><code>0 * * * *</code></td><td>every hour, on the hour</td></tr>
+    <tr><td><code>0 2 * * *</code></td><td>every day at 02:00</td></tr>
+    <tr><td><code>30 2 * * 1-5</code></td><td>02:30, Monday to Friday</td></tr>
+    <tr><td><code>0 0 1 * *</code></td><td>midnight on the 1st of every month</td></tr>
+    <tr><td><code>0 9 * * 0</code></td><td>09:00 every Sunday</td></tr>
+    <tr><td><code>@hourly</code>, <code>@daily</code>, <code>@weekly</code>, <code>@monthly</code>, <code>@yearly</code></td><td>shortcuts Kubernetes also accepts (<code>@daily</code> = <code>0 0 * * *</code>)</td></tr>
+  </table></div>
+  <div class="note careful"><span class="k">Time zone</span><p>Schedules run in the time zone of the <code>kube-controller-manager</code>, which is almost always <b>UTC</b>. <code>0 2 * * *</code> is 02:00 UTC, which is 07:30 in India. Set <code>spec.timeZone: "Asia/Kolkata"</code> (stable since Kubernetes 1.27) to use local time. Writing <code>TZ=...</code> inside the schedule string is not supported.</p></div>
+
+  <h3><span class="dot"></span>Shubham's backup CronJob</h3>
+  <p>He builds a "crazy" every-minute backup Job: print "Backup started", make two folders, copy everything from one into the other, print "Backup completed". Because folders and copied files need somewhere to live, it also introduces <b>volumes</b>.</p>
+  <div class="story"><p>A volume is a folder that lives outside the container's throw-away file system. Shubham's picture: the container sits inside the pod on a host machine; you want data to persist between the container and the device so it isn't lost, so you create a volume and mount it into the container. (The Storage lesson covers volumes in depth.)</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>cron-job.yml</code>: every minute, copy <code>/demo-data</code> to <code>/backups</code>, both folders on the node.</p>
+    <div class="code"><pre><code>apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: minute-backup
+  namespace: nginx
+spec:
+  schedule: "* * * * *"
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          name: minute-backup
+          labels:
+            app: minute-backup
+        spec:
+          containers:
+            - name: backup-container
+              image: busybox:1.37
+              command:
+                - sh
+                - -c
+                - |
+                  echo "Backup started"
+                  mkdir -p /backups
+                  mkdir -p /demo-data
+                  cp -r /demo-data/. /backups/
+                  echo "Backup completed"
+              volumeMounts:
+                - name: data-volume
+                  mountPath: /demo-data
+                - name: backup-volume
+                  mountPath: /backups
+          restartPolicy: OnFailure
+          volumes:
+            - name: data-volume
+              hostPath:
+                path: /demo-data
+                type: DirectoryOrCreate
+            - name: backup-volume
+              hostPath:
+                path: /backups
+                type: DirectoryOrCreate</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: CronJob, apiVersion: batch/v1</dt><dd>same API group as Job ("because the work is done in batches")</dd><dt>name: minute-backup</dt><dd>"I want a backup every minute"</dd><dt>schedule: "* * * * *"</dt><dd>every minute. Quote it: a value starting with <code>*</code> means something else in YAML</dd><dt>jobTemplate</dt><dd>the Job to create each time. Three layers: CronJob spec → <b>jobTemplate.spec</b> (the Job) → <b>template.spec</b> (the pod)</dd><dt>template.metadata.labels</dt><dd>"don't forget labels": put anything here, e.g. <code>app: minute-backup</code> or <code>env: production</code></dd><dt>image: busybox</dt><dd>again, because we only need to run commands</dd><dt>command: [sh, -c, |]</dt><dd>the <code>|</code> starts a multi-line block: after it you write commands line by line, no extra dashes needed</dd><dt>mkdir -p</dt><dd>create the folder if it doesn't exist (no error if it does)</dd><dt>cp -r /demo-data/. /backups/</dt><dd>copy everything inside <code>/demo-data</code> (recursively) into <code>/backups</code>. Written with <code>/.</code> so it also works when the folder is empty; <code>cp -r /demo-data/* /backups</code> fails on an empty folder and the Job retries</dd><dt>volumeMounts</dt><dd>inside the container: mount <code>data-volume</code> at <code>/demo-data</code> and <code>backup-volume</code> at <code>/backups</code></dd><dt>restartPolicy: OnFailure</dt><dd>"if this pod fails, restart it; otherwise don't". Sits at <b>pod</b> level, next to <code>containers</code></dd><dt>volumes: hostPath</dt><dd>at pod level: each volume is a folder on the node</dd><dt>type: DirectoryOrCreate</dt><dd>create the folder on the node if it's missing (<code>Directory</code> would fail instead)</dd></dl>
+  </div>
+  <div class="note careful"><span class="k">hostPath is for demos</span><p>The node's folder is used, so each run may land on a different node and see different files. Real backups write to a PersistentVolumeClaim or straight to object storage (S3). Chapter 8 shows a production version.</p></div>
+
+  <h3><span class="dot"></span>The four errors, and the lesson in each</h3>
+  <p>Shubham deliberately kept his mistakes in the video ("I want you to learn to solve these errors"). Each one is a nesting mistake, and each message tells you where:</p>
+  <ol class="steps">
+    <li><code>unknown field "spec.<wbr>jobTemplate.<wbr>spec.<wbr>template.<wbr>labels"</code>. Labels must be inside <code>metadata</code>: <code>template.metadata.labels</code>.</li>
+    <li><code>unknown field "spec.jobTemplate.spec.spec"</code>. The pod spec (<code>containers</code> and the rest) was one level too high. It belongs inside the template: <code>jobTemplate.<wbr>spec.<wbr>template.<wbr>spec</code>. He suggests copying the structure from the official documentation; the CKA exam lets you open the Kubernetes docs too.</li>
+    <li><code>unknown field "spec.<wbr>jobTemplate.<wbr>spec.<wbr>template.<wbr>spec.<wbr>containers[0].<wbr>volumes"</code>. <code>volumeMounts</code> go in the container; <code>volumes</code> stand on their own at pod level.</li>
+    <li><code>spec.<wbr>jobTemplate.<wbr>spec.<wbr>template.<wbr>spec.<wbr>containers[0].<wbr>restartPolicy: Forbidden: may not be set for non-init containers</code> plus <code>spec.<wbr>jobTemplate.<wbr>spec.<wbr>template.<wbr>spec.<wbr>restartPolicy: Required value: valid values: "OnFailure", "Never"</code>. <code>restartPolicy</code> had been put inside the container. Move it up to the pod spec.</li>
+  </ol>
+  <p>After the fourth fix: <code>cronjob.batch/minute-backup created</code>. He points out that a minimal CronJob is much shorter (just a schedule, a job template and a container that echoes something); he added volumes only to teach them now because they'll be needed later.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Check the CronJob, its pods and their logs.</p>
+    <div class="code"><pre><code>kubectl apply -f cron-job.yml
+kubectl get cronjob -n nginx
+kubectl get pods -n nginx
+kubectl logs pod/minute-backup-29941081-k2xwq -n nginx
+kubectl delete -f cron-job.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get cronjob</dt><dd>schedule, time zone, whether it is suspended, how many Jobs are active, and when it last fired</dd><dt>get pods</dt><dd>one new <code>Completed</code> pod per minute; the number in its name is the scheduled time in minutes since 1970</dd><dt>logs pod/...</dt><dd>use a real pod name from the previous command</dd><dt>delete -f</dt><dd>removes the CronJob and the Jobs and pods it made</dd></dl>
+    <p class="result"><b>You'll see:</b></p>
+    <div class="code"><pre><code>NAME            SCHEDULE    TIMEZONE   SUSPEND   ACTIVE   LAST SCHEDULE   AGE
+minute-backup   * * * * *   &lt;none&gt;     False     0        38s             2m
+
+NAME                           READY   STATUS      RESTARTS   AGE
+minute-backup-29941080-7tnbs   0/1     Completed   0          66s
+minute-backup-29941081-k2xwq   0/1     Completed   0          6s
+
+Backup started
+Backup completed</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>Every minute a new container is created, takes its periodic backup and completes. Shubham's summary: a task you need once → make a Job; the same task daily or repeatedly → make a CronJob. The hard part is remembering the YAML structure, but interviews ask for definitions and use cases, not for YAML from memory. Use cases he mentions: anything that must fetch something from a website every minute, at scale.</p>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Going deeper</div><h2>CronJobs in production</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What happens when a run is still going and the next one is due (<code>concurrencyPolicy</code>)</li><li>Missed schedules, history limits, suspending</li><li>Running a CronJob by hand right now</li><li>A real nightly PostgreSQL backup for the TaskBoard database</li></ul></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 250" role="img" aria-label="Over time, the CronJob controller creates a Job at each scheduled time: 02:00, 03:00, 04:00. Each Job creates a pod. At 04:00 the previous run is still active; with concurrencyPolicy Forbid the new run is skipped, with Replace the old one is stopped, with Allow both run. Only the last 3 successful and 1 failed Jobs are kept">
+      <defs><marker id="dj-ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="20" width="160" height="44" rx="8" class="d-soft"/><text x="100" y="47" text-anchor="middle" class="d-tb">CronJob "0 * * * *"</text>
+      <line x1="20" y1="210" x2="680" y2="210" class="d-line" marker-end="url(#dj-ar4)"/>
+      <text x="230" y="232" text-anchor="middle" class="d-tm">02:00</text><text x="400" y="232" text-anchor="middle" class="d-tm">03:00</text><text x="550" y="232" text-anchor="middle" class="d-tm">04:00</text>
+      <rect x="190" y="80" width="80" height="34" rx="6" class="d-box"/><text x="230" y="102" text-anchor="middle" class="d-tb">Job</text>
+      <rect x="360" y="80" width="80" height="34" rx="6" class="d-box"/><text x="400" y="102" text-anchor="middle" class="d-tb">Job</text>
+      <rect x="510" y="80" width="80" height="34" rx="6" class="d-box d-dash"/><text x="550" y="102" text-anchor="middle" class="d-tb">Job?</text>
+      <line x1="180" y1="48" x2="226" y2="78" class="d-line" marker-end="url(#dj-ar4)"/>
+      <path d="M180 42 C 300 30, 360 40, 396 78" class="d-line" marker-end="url(#dj-ar4)"/>
+      <path d="M180 36 C 380 14, 500 30, 546 78" class="d-line d-dash" marker-end="url(#dj-ar4)"/>
+      <rect x="200" y="136" width="70" height="30" rx="6" class="d-fill"/><text x="235" y="156" text-anchor="middle" class="d-tw">pod ✓</text>
+      <rect x="370" y="136" width="210" height="30" rx="6" class="d-fill"/><text x="475" y="156" text-anchor="middle" class="d-tw">still running at 04:00…</text>
+      <line x1="230" y1="116" x2="230" y2="134" class="d-line"/><line x1="400" y1="116" x2="400" y2="134" class="d-line"/>
+      <text x="600" y="102" class="d-th">Forbid: skip</text><text x="600" y="120" class="d-th">Replace: swap</text><text x="600" y="138" class="d-th">Allow: both</text>
+      <text x="20" y="190" class="d-ts">Afterwards only the last 3 successful and 1 failed Jobs are kept (the history limits).</text>
+    </svg>
+    <figcaption>A CronJob creates a Job at each scheduled time, and each Job creates its pod(s). When the 03:00 run is still going at 04:00, <code>concurrencyPolicy</code> decides what happens.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>taskboard-db-backup.yaml</code>: every night at 02:00 India time, dump the TaskBoard PostgreSQL database into a compressed file on a persistent volume, and delete backups older than 7 days.</p>
+    <div class="code"><pre><code>apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: taskboard-db-backup
+  namespace: taskboard
+spec:
+  schedule: "0 2 * * *"
+  timeZone: "Asia/Kolkata"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  suspend: false
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app: taskboard-db-backup
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: pg-dump
+              image: postgres:17-alpine
+              env:
+                - name: PGHOST
+                  value: postgres
+                - name: PGUSER
+                  value: taskboard
+                - name: PGDATABASE
+                  value: taskboard
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres-credentials
+                      key: password
+              command:
+                - sh
+                - -c
+                - |
+                  set -euo pipefail
+                  FILE=/backups/taskboard-$(date +%F-%H%M).sql.gz
+                  pg_dump | gzip &gt; "$FILE"
+                  echo "wrote $FILE ($(du -h "$FILE" | cut -f1))"
+                  find /backups -name 'taskboard-*.sql.gz' -mtime +7 -delete
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  memory: 256Mi
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: taskboard-backups</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>schedule "0 2 * * *" + timeZone</dt><dd>02:00 every day, Kolkata time, not UTC</dd><dt>concurrencyPolicy: Forbid</dt><dd>if last night's backup is somehow still running, skip this run. <code>Allow</code> (default) runs both; <code>Replace</code> stops the old run and starts the new one</dd><dt>startingDeadlineSeconds: 600</dt><dd>if the controller was down at 02:00, still start the run up to 10 minutes late; later than that, count it as missed. (If more than 100 runs are missed in a row, the CronJob stops trying and logs an error.)</dd><dt>successfulJobsHistoryLimit / failedJobsHistoryLimit</dt><dd>how many finished Jobs (and their pods and logs) to keep; defaults 3 and 1</dd><dt>suspend: false</dt><dd>set <code>true</code> to pause future runs without deleting anything</dd><dt>backoffLimit, activeDeadlineSeconds, ttlSecondsAfterFinished</dt><dd>the Job fields from chapter 6: 2 retries, 30 minutes max, clean up after a day</dd><dt>image: postgres:17-alpine</dt><dd>contains <code>pg_dump</code>; match the major version of your server</dd><dt>PGHOST, PGUSER, PGDATABASE, PGPASSWORD</dt><dd>standard PostgreSQL variables, read by <code>pg_dump</code>; the password comes from a Secret (lesson 2.4)</dd><dt>set -euo pipefail</dt><dd>make the script stop with a non-zero exit at the first error, so a broken dump marks the Job failed</dd><dt>pg_dump | gzip &gt; "$FILE"</dt><dd>dump the database as SQL and compress it into a dated file</dd><dt>find ... -mtime +7 -delete</dt><dd>remove backups older than 7 days</dd><dt>persistentVolumeClaim</dt><dd>backups go to a real persistent disk (the Storage lesson), not a node folder</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Everyday CronJob operations.</p>
+    <div class="code"><pre><code>kubectl -n taskboard create job backup-now --from=cronjob/taskboard-db-backup
+kubectl -n taskboard logs -f job/backup-now
+kubectl -n taskboard patch cronjob taskboard-db-backup -p '{"spec":{"suspend":true}}'
+kubectl -n taskboard get jobs --sort-by=.metadata.creationTimestamp</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create job NAME --from=cronjob/X</dt><dd>run the CronJob's job template right now, by hand: the way to test a CronJob without waiting until 02:00</dd><dt>logs -f job/NAME</dt><dd>follow the logs of that Job's pod</dd><dt>patch ... suspend: true</dt><dd>pause the schedule (e.g. during a database migration); set <code>false</code> to resume</dd><dt>get jobs --sort-by</dt><dd>the Jobs the CronJob made, oldest first</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>job.batch/backup-now created</code>, then a line such as <code>wrote /<wbr>backups/<wbr>taskboard-2026-12-05-1012.<wbr>sql.<wbr>gz (36K)</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">Make CronJob work idempotent</span><p>Kubernetes promises "about once" per schedule, not "exactly once": in rare cases (controller restarts, clock issues) a run can be skipped or happen twice. Write tasks so that running twice is harmless (dated file names, "insert if not exists"), and alert on failed Jobs (Topic 5 shows how with Prometheus).</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Your hourly CronJob sometimes takes 90 minutes and runs pile up. What do you change?" Set <code>concurrencyPolicy: Forbid</code> (or <code>Replace</code>), add <code>activeDeadlineSeconds</code> to the job template, and fix the slowness or the schedule.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">StatefulSets</div><h2>Stateless versus stateful apps</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What "state" means, with Django and MySQL as examples</li><li>Why a Deployment is wrong for a database</li><li>The three promises of a StatefulSet: stable name, stable order, stable disk</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=13746">TrainWithShubham · 3:49:06</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=13866">TrainWithShubham · 3:51:06</a></div>
+
+  <p>Shubham explains it the way production apps are really built. Web applications, for example in <b>Django</b>, <b>Flask</b> or <b>Spring Boot</b>, are the user interface. Users open them, close them, come back any time. If one copy of the app disappears and another takes its place, nobody notices, because the app doesn't keep anything important inside itself. That is a <b>stateless</b> app.</p>
+  <p>Databases such as <b>MySQL</b> and <b>MongoDB</b> are different. The data inside must always persist, and reads and writes (transactions) must happen exactly right. "You can never play around with state when it comes to databases." That is a <b>stateful</b> app.</p>
+  <div class="compare">
+    <div style="--hue:var(--c4)"><h4>Stateless → Deployment</h4><p>Any copy can answer any request. Copies are interchangeable and can be thrown away. Also ReplicaSets and DaemonSets.</p></div>
+    <div style="--hue:var(--c9)"><h4>Stateful → StatefulSet</h4><p>Each copy owns specific data. It must come back as <i>the same</i> copy, with <i>the same</i> data. MySQL, MongoDB, PostgreSQL, Kafka, Elasticsearch, ZooKeeper.</p></div>
+  </div>
+  <div class="story"><p>A Deployment's pods are like taxis at a stand: take whichever is first, they're all the same, and if one breaks down another fills the spot. A StatefulSet's pods are like numbered lockers: locker 2 always has <i>your</i> things in it. If the door of locker 2 is replaced, the new door is still "locker 2" and opens onto the same shelf.</p></div>
+  <p>A <b>StatefulSet</b> belongs to the same family as the others ("its own brotherhood", in Shubham's words): it also keeps replicas running. The difference is that every pod carries a state. If you create five MySQL replicas, the pods are numbered 0, 1, 2, 3, 4. When pod 4 is deleted, the pod that replaces it is also number 4, and its state is handed over as it was.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Left: a Deployment named web has pods with random suffixes and no own disk; when one is deleted the replacement gets a new random name. Right: a StatefulSet named mysql-statefulset has pods 0, 1 and 2, each attached to its own volume claim; when pod 1 is deleted, the new pod is again named mysql-statefulset-1 and reattaches to the same claim">
+      <defs><marker id="dj-ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="20" y="22" class="d-th">DEPLOYMENT "web"</text>
+      <rect x="20" y="36" width="140" height="36" rx="6" class="d-box"/><text x="90" y="59" text-anchor="middle" class="d-tm">web-7c9f8-x2kqd</text>
+      <rect x="20" y="80" width="140" height="36" rx="6" class="d-box d-dash"/><text x="90" y="103" text-anchor="middle" class="d-tm">web-7c9f8-p9lmz ✗</text>
+      <rect x="20" y="124" width="140" height="36" rx="6" class="d-box"/><text x="90" y="147" text-anchor="middle" class="d-tm">web-7c9f8-zz81w</text>
+      <line x1="164" y1="98" x2="196" y2="98" class="d-line" marker-end="url(#dj-ar5)"/>
+      <rect x="200" y="80" width="140" height="36" rx="6" class="d-soft"/><text x="270" y="103" text-anchor="middle" class="d-tm">web-7c9f8-q4rtb</text>
+      <text x="20" y="190" class="d-ts">new random name, any node,</text><text x="20" y="208" class="d-ts">created all at once, no own disk</text>
+      <text x="370" y="22" class="d-th">STATEFULSET "mysql-statefulset"</text>
+      <rect x="370" y="36" width="160" height="36" rx="6" class="d-box"/><text x="450" y="59" text-anchor="middle" class="d-tm">mysql-statefulset-0</text>
+      <rect x="370" y="80" width="160" height="36" rx="6" class="d-box d-dash"/><text x="450" y="103" text-anchor="middle" class="d-tm">mysql-statefulset-1</text>
+      <rect x="370" y="124" width="160" height="36" rx="6" class="d-box"/><text x="450" y="147" text-anchor="middle" class="d-tm">mysql-statefulset-2</text>
+      <rect x="570" y="36" width="110" height="36" rx="6" class="d-soft"/><text x="625" y="59" text-anchor="middle" class="d-tm">PVC data-0</text>
+      <rect x="570" y="80" width="110" height="36" rx="6" class="d-soft"/><text x="625" y="103" text-anchor="middle" class="d-tm">PVC data-1</text>
+      <rect x="570" y="124" width="110" height="36" rx="6" class="d-soft"/><text x="625" y="147" text-anchor="middle" class="d-tm">PVC data-2</text>
+      <line x1="530" y1="54" x2="568" y2="54" class="d-hue"/><line x1="530" y1="98" x2="568" y2="98" class="d-hue d-dash"/><line x1="530" y1="142" x2="568" y2="142" class="d-hue"/>
+      <text x="370" y="190" class="d-ts">pod 1 deleted → a new "mysql-statefulset-1"</text><text x="370" y="208" class="d-ts">is created and reattaches PVC data-1</text>
+      <rect x="20" y="236" width="660" height="50" rx="8" class="d-box"/>
+      <text x="350" y="258" text-anchor="middle" class="d-t">StatefulSet promises: stable name (-0, -1, -2) · stable DNS name · own disk per pod</text>
+      <text x="350" y="276" text-anchor="middle" class="d-ts">· created 0 → 1 → 2, removed 2 → 1 → 0</text>
+    </svg>
+    <figcaption>Same family, different promise. Deployment pods are cattle with random tags; StatefulSet pods are numbered, and each number keeps its own persistent volume claim (PVC) for life.</figcaption>
+  </figure>
+  <div class="note key"><span class="k">Remember this</span><p>A StatefulSet guarantees three things a Deployment doesn't: <b>(1) a stable identity</b>, the name <code>&lt;statefulset&gt;-&lt;ordinal&gt;</code> and a DNS name that follows it; <b>(2) ordered</b> start, stop and update; <b>(3) stable storage</b>, one PersistentVolumeClaim per pod, re-attached whenever that pod comes back.</p></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">StatefulSet parts</div><h2>Headless Services, stable DNS names and volumeClaimTemplates</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What <code>clusterIP: None</code> means and why a StatefulSet needs it</li><li>The DNS name each pod gets</li><li>How <code>volumeClaimTemplates</code> stamps out one disk per pod</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=14395">TrainWithShubham · 3:59:55 headless</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=14792">TrainWithShubham · 4:06:32 DNS names</a></div>
+
+  <p>A StatefulSet is built from three pieces that are all declared together. Shubham stresses this: the service name, the environment variables and the volume claim template are all wired into the one StatefulSet manifest.</p>
+
+  <h3><span class="dot"></span>Piece 1: a headless Service</h3>
+  <p>A normal Service (type <code>ClusterIP</code>) gets one virtual IP address and spreads traffic across all its pods. That is perfect for interchangeable pods, and wrong for a database where you must reach <i>a specific</i> pod (for example, writes go to the primary, pod 0). A <b>headless Service</b> sets <code>clusterIP: None</code>: no virtual IP, no load balancing. Instead, cluster DNS publishes a name for every pod behind it. Shubham: it's for internal use only, it won't be exposed later on; other pods connect through the service name, but it is not reachable by the outside world.</p>
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="An app pod asks cluster DNS for names. A normal ClusterIP service name resolves to one virtual IP that load-balances. The headless service name mysql-service resolves to all three pod IPs. The name mysql-statefulset-0.mysql-service.mysql.svc.cluster.local resolves to the IP of pod 0 only">
+      <defs><marker id="dj-ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="110" width="90" height="56" rx="10" class="d-box"/><text x="65" y="134" text-anchor="middle" class="d-tb">app pod</text><text x="65" y="154" text-anchor="middle" class="d-ts">asks DNS</text>
+      <rect x="134" y="98" width="104" height="80" rx="10" class="d-soft"/><text x="186" y="132" text-anchor="middle" class="d-tb">CoreDNS</text><text x="186" y="152" text-anchor="middle" class="d-ts">cluster DNS</text>
+      <line x1="112" y1="138" x2="130" y2="138" class="d-line" marker-end="url(#dj-ar6)"/>
+      <text x="266" y="30" class="d-tm">mysql-service.mysql.svc.cluster.local</text>
+      <text x="266" y="50" class="d-t">→ 10.244.1.7, 10.244.2.9, 10.244.3.4 (all pods)</text>
+      <line x1="240" y1="110" x2="262" y2="52" class="d-line" marker-end="url(#dj-ar6)"/>
+      <text x="266" y="124" class="d-tm">mysql-statefulset-0.mysql-service.mysql.svc.cluster.local</text>
+      <text x="266" y="144" class="d-t">→ 10.244.1.7 (only pod 0, always)</text>
+      <line x1="240" y1="138" x2="262" y2="138" class="d-hue" marker-end="url(#dj-ar6)"/>
+      <text x="266" y="210" class="d-tm">a normal ClusterIP Service name, for comparison</text>
+      <text x="266" y="230" class="d-t">→ 10.96.14.20 (one virtual IP, load-balanced)</text>
+      <line x1="240" y1="168" x2="262" y2="208" class="d-line d-dash" marker-end="url(#dj-ar6)"/>
+      <text x="20" y="268" class="d-tm">pattern: &lt;pod&gt;.&lt;headless-service&gt;.&lt;namespace&gt;.svc.cluster.local</text>
+      <text x="20" y="288" class="d-ts">Inside the same namespace, "mysql-statefulset-0.mysql-service" is enough.</text>
+    </svg>
+    <figcaption>With a headless Service, DNS answers with pod IPs instead of one virtual IP, and each StatefulSet pod gets its own permanent name. If pod 0 is recreated with a new IP, its name points to the new IP.</figcaption>
+  </figure>
+  <p>The StatefulSet points at this Service with <code>spec.serviceName</code>. That field is what gives each pod its DNS name.</p>
+
+  <h3><span class="dot"></span>Piece 2: <code>volumeClaimTemplates</code></h3>
+  <p>In a Deployment, every pod would share the same PersistentVolumeClaim, which for a database means several MySQL servers writing to one folder: corruption. A StatefulSet instead has a <b>template for claims</b>. For each pod it creates a new PVC named <code>&lt;template-name&gt;-&lt;pod-name&gt;</code>, for example <code>mysql-data-mysql-statefulset-0</code>. Shubham's note: "it's only a template; you don't have to create anything extra". If the cluster has a default <b>StorageClass</b> (KIND, minikube and every cloud do), a disk is created automatically for each claim (the Storage lesson explains how).</p>
+
+  <h3><span class="dot"></span>Piece 3: the pods and their order</h3>
+  <p>Pods are created <b>one at a time, in order</b>: pod 0 first, and pod 1 only after pod 0 is Running and Ready, then pod 2. They are removed in reverse. A database cluster usually needs that: the first member must exist before the others can join it.</p>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">StatefulSets, hands-on</div><h2>Building a MySQL StatefulSet step by step</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Namespace, headless Service and StatefulSet, every line explained</li><li>The two errors in the demo (<code>templates</code> and indentation)</li><li>Watching ordered creation, logging into MySQL, deleting a pod and seeing it return with the same name</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=13694">TrainWithShubham · 3:48:14</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=13944">TrainWithShubham · 3:52:24 the YAML</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=14579">TrainWithShubham · 4:02:59 apply</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=14898">TrainWithShubham · 4:08:18 inside MySQL</a></div>
+
+  <p>First he tidies up. All the nginx experiments (CronJob, Ingress, persistent volume, ReplicaSet, Service, Job and so on) live in the <code>nginx</code> namespace, so deleting that namespace deletes all of them at once: "in one click you blew away the namespace, and everything inside it is gone". It takes a little while, because every object inside is removed first.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Clean up the old namespace and make a folder for the MySQL files.</p>
+    <div class="code"><pre><code>kubectl delete -f namespace.yml       <span class="c"># the nginx namespace and everything in it</span>
+kubectl get pods -n nginx             <span class="c"># No resources found</span>
+mkdir mysql &amp;&amp; cd mysql</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete -f namespace.yml</dt><dd>deleting a namespace deletes every namespaced object in it: pods, Services, Ingresses, PVCs, Jobs… Powerful and dangerous</dd><dt>mkdir mysql &amp;&amp; cd mysql</dt><dd>make a folder and move into it (the <code>&amp;&amp;</code> runs the second command only if the first worked)</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File 1</span><code>namespace.yml</code>: a namespace for the database.</p>
+    <div class="code"><pre><code>kind: Namespace
+apiVersion: v1
+metadata:
+  name: mysql</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: Namespace</dt><dd>he creates it first, "before I forget"; the order of keys in YAML doesn't matter</dd><dt>name: mysql</dt><dd>every other file uses <code>namespace: mysql</code></dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File 2</span><code>service.yml</code>: the headless Service the StatefulSet's pods are named under.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Service
+metadata:
+  name: mysql-service
+  namespace: mysql
+spec:
+  clusterIP: None
+  selector:
+    app: mysql
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: 3306
+      protocol: TCP</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: Service, apiVersion: v1</dt><dd>"everything stays the same" as a normal Service…</dd><dt>clusterIP: None</dt><dd>…except this: no virtual IP, so it is <b>headless</b>. Internal use only</dd><dt>selector: app: mysql</dt><dd>the pods it covers: the StatefulSet's pods carry this label</dd><dt>ports: name: mysql</dt><dd>"you also have to give the port a name" here</dd><dt>port / targetPort: 3306</dt><dd>MySQL's standard port, on the Service and on the container</dd><dt>protocol: TCP</dt><dd>the default, written out</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File 3</span><code>statefulset.yml</code>: three MySQL pods, each with its own 1 GiB disk.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql-statefulset
+  namespace: mysql
+spec:
+  serviceName: mysql-service
+  replicas: 3
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.0
+          ports:
+            - containerPort: 3306
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              value: root
+            - name: MYSQL_DATABASE
+              value: devops
+          volumeMounts:
+            - name: mysql-data
+              mountPath: /var/lib/mysql
+  volumeClaimTemplates:
+    - metadata:
+        name: mysql-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: StatefulSet, apiVersion: apps/v1</dt><dd>a workload like Deployment and ReplicaSet, so same API group</dd><dt>name: mysql-statefulset</dt><dd>pods will be named <code>mysql-statefulset-0</code>, <code>-1</code>, <code>-2</code></dd><dt>serviceName: mysql-service</dt><dd>bind it to the headless Service above; this gives each pod its DNS name</dd><dt>replicas: 3</dt><dd>"I want three pods"</dd><dt>selector.matchLabels / template.metadata.labels</dt><dd>the labels-and-selectors idea: the same <code>app: mysql</code> in both places, so the template's pods belong to this StatefulSet</dd><dt>image: mysql:8.0</dt><dd>MySQL version 8.0, as in the video (8.4 is the current long-term release)</dd><dt>containerPort: 3306</dt><dd>"not 80, that's nginx"; MySQL uses 3306</dd><dt>env: MYSQL_ROOT_PASSWORD</dt><dd>the MySQL image always asks for this; without it the container exits with an error</dd><dt>env: MYSQL_DATABASE: devops</dt><dd>optional: create a database called <code>devops</code> on first start</dd><dt>volumeMounts: mysql-data → /var/lib/mysql</dt><dd>MySQL keeps its data files in <code>/var/lib/mysql</code>; mount the pod's own disk there</dd><dt>volumeClaimTemplates</dt><dd>at the <b>StatefulSet spec</b> level, the same level as <code>template</code>: one PVC per pod</dd><dt>metadata.name: mysql-data</dt><dd>must equal the <code>volumeMounts</code> name</dd><dt>accessModes: ["ReadWriteOnce"]</dt><dd>the disk is mounted read-write by one node at a time</dd><dt>(no storageClassName)</dt><dd>he removed the line from the docs example so the cluster's default StorageClass is used (KIND: <code>standard</code>, local disk)</dd><dt>storage: 1Gi</dt><dd>"give me one gibibyte"</dd></dl>
+    <p class="result"><b>Note:</b> a password in plain text is fine for a demo only. Chapter 12 moves it into a Secret.</p>
+  </div>
+  <p>He searched "kubernetes statefulset" and opened the official page to copy the <code>volumeClaimTemplates</code> structure. The docs example runs nginx, which needs no environment variables, so the <code>env</code> part he writes himself. The lesson he draws: never try to memorise YAML; always take the structure from the documentation. Even the CKA exam lets you keep the docs open.</p>
+
+  <h3><span class="dot"></span>Apply, and the two errors</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Create the three objects. The Service first, because the StatefulSet refers to it (either order works in practice).</p>
+    <div class="code"><pre><code>kubectl apply -f namespace.yml
+kubectl apply -f service.yml
+kubectl apply -f statefulset.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>service.yml first</dt><dd>prints <code>service/mysql-service created</code>: a Service whose cluster IP is None, also called a headless Service</dd><dt>statefulset.yml</dt><dd>prints <code>statefulset.<wbr>apps/<wbr>mysql-statefulset created</code> once the YAML is right</dd></dl>
+  </div>
+  <ol class="steps">
+    <li><b><code>unknown field "spec.templates"</code></b>. He had typed <code>templates</code>. The pod template field is <code>template</code> (singular); only <code>volumeClaimTemplates</code> is plural.</li>
+    <li><b><code>unknown field "spec.<wbr>template.<wbr>spec.<wbr>volumeClaimTemplates"</code></b>. The spelling was right this time; the <b>indentation</b> wasn't. He had put <code>volumeClaimTemplates</code> inside the pod's spec. It belongs one level out, at the same level as <code>template</code>. "You weren't wrong about templates, just a little wrong about indentation."</li>
+  </ol>
+
+  <h3><span class="dot"></span>Watch the ordered start</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Watch pods appear one after another, then look at the Service and the claims.</p>
+    <div class="code"><pre><code>watch kubectl get pods -n mysql        <span class="c"># Ctrl+C to leave</span>
+kubectl get svc -n mysql
+kubectl get pvc -n mysql</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>watch CMD</dt><dd>instead of pressing Enter again and again, re-run the command every 2 seconds (the AGE column ticks up by 2)</dd><dt>get svc</dt><dd>the headless Service has no cluster IP and no external IP</dd><dt>get pvc</dt><dd>one claim per pod, created from the template</dd></dl>
+    <p class="result"><b>You'll see</b> pod 0 first, then 1, then 2; never a random suffix:</p>
+    <div class="code"><pre><code>NAME                  READY   STATUS              RESTARTS   AGE
+mysql-statefulset-0   1/1     Running             0          65s
+mysql-statefulset-1   1/1     Running             0          40s
+mysql-statefulset-2   0/1     ContainerCreating   0          6s
+
+NAME            TYPE        CLUSTER-IP   EXTERNAL-IP   PORT(S)    AGE
+mysql-service   ClusterIP   None         &lt;none&gt;        3306/TCP   3m
+
+NAME                             STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   AGE
+mysql-data-mysql-statefulset-0   Bound    pvc-3f1c2a9e-5b7d-4c1e-9a0f-2d6e8b1c4a77   1Gi        RWO            standard       65s
+mysql-data-mysql-statefulset-1   Bound    pvc-8b20d4c1-7e3a-4f62-b1d9-6c5a0e9f3b12   1Gi        RWO            standard       40s
+mysql-data-mysql-statefulset-2   Bound    pvc-c94e7f30-1a2b-4d8c-9e6f-5b3a7d2c1e08   1Gi        RWO            standard       6s</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>"With a Deployment the pod is called nginx-deployment-xyz-something. Here, look at the name: zero." And because the Service is headless, any app in the cluster can reach a specific database pod by name, <code>mysql-statefulset-0.<wbr>mysql-service</code>: making a domain name (DNS) becomes very easy.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Try it</span>Prove the DNS names from a throwaway pod.</p>
+    <div class="code"><pre><code>kubectl run dns-test -n mysql --rm -it --image=busybox:1.37 -- \
+  nslookup mysql-statefulset-0.mysql-service.mysql.svc.cluster.local</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--rm -it</dt><dd>interactive, and delete the pod when the command ends</dd><dt>nslookup NAME</dt><dd>ask cluster DNS what IP the name points to</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Name: mysql-statefulset-0.<wbr>mysql-service.<wbr>mysql.<wbr>svc.<wbr>cluster.<wbr>local</code> and <code>Address: 10.244.1.7</code> (pod 0's IP). <code>nslookup mysql-service.<wbr>mysql.<wbr>svc.<wbr>cluster.<wbr>local</code> returns all three pod IPs.</p>
+  </div>
+
+  <h3><span class="dot"></span>Log in to MySQL</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Open a shell in pod 0, connect to MySQL as root, list the databases.</p>
+    <div class="code"><pre><code>kubectl exec -it mysql-statefulset-0 -n mysql -- bash
+mysql -u root -p                  <span class="c"># password: root</span>
+SHOW DATABASES;
+exit                              <span class="c"># leave mysql</span>
+exit                              <span class="c"># leave the container</span></code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>exec -it ... -- bash</dt><dd>an interactive shell inside the MySQL container (lesson 2.4)</dd><dt>mysql -u root -p</dt><dd>the MySQL client: user root, ask for the password (the <code>MYSQL_ROOT_PASSWORD</code> you set)</dd><dt>SHOW DATABASES;</dt><dd>SQL: list databases (statements end with <code>;</code>)</dd></dl>
+    <p class="result"><b>You'll see</b> <code>devops</code> in the list, next to MySQL's own <code>information_schema</code>, <code>mysql</code>, <code>performance_schema</code> and <code>sys</code>. The environment variable <code>MYSQL_DATABASE=devops</code> created it. "That's how easy your life becomes": a running, scalable MySQL made with a StatefulSet.</p>
+  </div>
+
+  <h3><span class="dot"></span>The proof: delete a pod</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Delete pod 0 and watch what comes back.</p>
+    <div class="code"><pre><code>kubectl delete pod mysql-statefulset-0 -n mysql
+kubectl get pods -n mysql</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>delete pod</dt><dd>remove the pod; the StatefulSet controller notices that ordinal 0 is missing</dd></dl>
+    <p class="result"><b>You'll see</b> a pod with <b>the same name</b>, a few seconds old, re-attached to <code>mysql-data-mysql-statefulset-0</code>, so <code>devops</code> and any data you added are still there:</p>
+    <div class="code"><pre><code>pod "mysql-statefulset-0" deleted
+NAME                  READY   STATUS    RESTARTS   AGE
+mysql-statefulset-0   1/1     Running   0          8s
+mysql-statefulset-1   1/1     Running   0          6m
+mysql-statefulset-2   1/1     Running   0          5m</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>"That is how Kubernetes maintains the state." Delete any of four Deployment pods and the replacement gets a new random name; with a StatefulSet you get back exactly the pod you deleted. Its Service, its volume template and its environment are tightly coupled, so every new pod carries its state with it. Shubham's final comparison: Deployment pods get a different name every time, which is the big challenge for stateful apps; a ReplicaSet also uses random names and can't do rolling updates or rollouts; a Deployment can. Each has its own speciality.</p>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Going deeper</div><h2>StatefulSets in production</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The trap: three MySQL pods are three separate databases</li><li>Ordering policies, scaling, and rolling updates with <code>partition</code></li><li>What happens to the disks when you scale down or delete</li><li>Node failures and the "stuck pod" problem</li><li>A production-grade MySQL StatefulSet</li></ul></div>
+
+  <div class="note careful"><span class="k">The biggest misunderstanding</span><p>The demo's three pods are <b>three independent MySQL servers</b>, each with its own empty data. Writing a row to pod 0 does not copy it to pods 1 and 2. A StatefulSet gives each pod a stable name and disk; it does <i>not</i> know how to replicate a database. Real replicated databases use an <b>operator</b> (a controller that knows the database: MySQL Operator, Percona Operator, CloudNativePG for PostgreSQL, Strimzi for Kafka) or a managed service (Amazon RDS). Use <code>replicas: 1</code> unless your setup configures replication.</p></div>
+
+  <h3><span class="dot"></span>Ordering and scaling</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Commands</span>Scale up and down, and see the order.</p>
+    <div class="code"><pre><code>kubectl scale statefulset mysql-statefulset -n mysql --replicas=5
+kubectl get pods -n mysql -w           <span class="c"># -3 appears, becomes Ready, then -4</span>
+kubectl scale statefulset mysql-statefulset -n mysql --replicas=2
+kubectl get pvc -n mysql               <span class="c"># all 5 claims are still there</span></code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>scale --replicas=5</dt><dd>new pods are added in order, each waiting for the one before it to be Ready</dd><dt>--replicas=2</dt><dd>pods are removed highest number first: -4, then -3, then -2</dd><dt>get pvc</dt><dd>claims are <b>kept</b> on scale-down, so scaling back up re-attaches the same data</dd></dl>
+    <p class="result"><b>Faster start:</b> <code>podManagementPolicy: Parallel</code> creates and deletes all pods at once (ordering is dropped, names and disks are kept). Use it when members don't depend on each other.</p>
+  </div>
+
+  <h3><span class="dot"></span>Updates</h3>
+  <ul>
+    <li><b><code>RollingUpdate</code></b> (default): after a template change, pods are replaced one at a time from the <b>highest ordinal down</b> (2, then 1, then 0), each waiting until the previous one is Ready.</li>
+    <li><b><code>partition: N</code></b>: only pods with ordinal ≥ N are updated. With 3 replicas and <code>partition: 2</code>, only pod 2 gets the new version: a canary. Lower the partition to roll further.</li>
+    <li><b><code>OnDelete</code></b>: nothing changes until you delete pods yourself, one by one, at the moment you choose.</li>
+  </ul>
+
+  <h3><span class="dot"></span>What happens to the disks</h3>
+  <p>By default the PVCs outlive everything: scaling down keeps them, and even <code>kubectl delete statefulset</code> keeps them, because losing a database by accident is worse than paying for an unused disk. Delete them yourself when you mean it (<code>kubectl delete pvc -n mysql -l app=mysql</code>), or set a policy:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Snippet</span>Delete claims when the StatefulSet is deleted, keep them on scale-down (stable since Kubernetes 1.32).</p>
+    <div class="code"><pre><code>spec:
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Delete
+    whenScaled: Retain</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>whenDeleted</dt><dd><code>Retain</code> (default) or <code>Delete</code>: what happens to the claims when the StatefulSet itself is deleted</dd><dt>whenScaled</dt><dd><code>Retain</code> (default) or <code>Delete</code>: what happens to the claims of pods removed by scaling down</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>When a node dies</h3>
+  <p>If the node running <code>mysql-statefulset-1</code> loses power, the pod shows <code>Terminating</code> or <code>Unknown</code>, and the StatefulSet does <b>not</b> start a replacement elsewhere. That is on purpose: Kubernetes can't tell a dead node from a network split, and two pods called <code>-1</code> writing to the same disk would corrupt it. Only when you are <i>sure</i> the node is gone: <code>kubectl delete pod mysql-statefulset-1 -n mysql --force --grace-period=0</code>, or mark the node with the <code>node.<wbr>kubernetes.<wbr>io/<wbr>out-of-service</code> taint so Kubernetes cleans up safely.</p>
+
+  <h3><span class="dot"></span>A production-grade version</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>mysql-prod.yaml</code>: a single-instance MySQL done properly: password in a Secret, resources, probes, an explicit storage class and a safe update strategy.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Secret
+metadata:
+  name: mysql-credentials
+  namespace: mysql
+type: Opaque
+stringData:
+  root-password: change-me-please
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+  namespace: mysql
+spec:
+  serviceName: mysql-service
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      partition: 0
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: mysql
+          image: mysql:8.4
+          ports:
+            - name: mysql
+              containerPort: 3306
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-credentials
+                  key: root-password
+            - name: MYSQL_DATABASE
+              value: devops
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              memory: 1Gi
+          startupProbe:
+            exec:
+              command: ["sh", "-c", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\""]
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "mysql -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\" -e 'SELECT 1'"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\""]
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: mysql-data
+              mountPath: /var/lib/mysql
+  volumeClaimTemplates:
+    - metadata:
+        name: mysql-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: standard
+        resources:
+          requests:
+            storage: 10Gi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: Secret, stringData</dt><dd>the root password lives in a Secret (written as plain text here only for the example; in real life create it with <code>kubectl create secret</code> or an external secrets tool, never commit it)</dd><dt>replicas: 1</dt><dd>one server; replication needs an operator (see the warning above)</dd><dt>partition: 0</dt><dd>update every pod on a template change; raise it to hold some pods back</dd><dt>persistentVolumeClaimRetentionPolicy: Retain</dt><dd>never delete the data automatically</dd><dt>terminationGracePeriodSeconds: 60</dt><dd>give MySQL time to flush and shut down cleanly</dd><dt>image: mysql:8.4</dt><dd>the current long-term-support MySQL line</dd><dt>secretKeyRef</dt><dd>read the password from the Secret (lesson 2.4 ch 13)</dd><dt>resources: memory 1Gi = limit</dt><dd>a predictable budget; set MySQL's buffer pool to fit inside it</dd><dt>startupProbe 5 s × 60</dt><dd>up to 5 minutes for first start (initialising the data folder takes a while)</dd><dt>readinessProbe SELECT 1</dt><dd>ready only when queries work</dd><dt>livenessProbe mysqladmin ping, threshold 6</dt><dd>restart only after ~2 minutes of no answer: a database must not be restarted lightly</dd><dt>-h 127.0.0.1</dt><dd>connect over TCP inside the pod, so the probe tests the network listener</dd><dt>storageClassName: standard</dt><dd>name the class explicitly (on AWS EKS this would be e.g. <code>gp3</code>)</dd><dt>storage: 10Gi</dt><dd>room to grow; most classes allow growing a PVC later, never shrinking</dd></dl>
+    <p class="result"><b>Use it</b> with the same headless <code>service.yml</code> as before. Your apps connect to <code>mysql-0.<wbr>mysql-service.<wbr>mysql.<wbr>svc.<wbr>cluster.<wbr>local:3306</code>.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"You scaled a StatefulSet from 3 to 1 and back to 3. Is the data on pods 1 and 2 still there?" Yes: by default the PVCs <code>data-…-1</code> and <code>-2</code> were retained and are re-attached to the new pods with the same names.</p></div>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">Summary</div><h2>Choosing the right workload</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>One table comparing all six workloads</li><li>Four questions that pick the right one</li></ul></div>
+
+  <div class="tbl"><table>
+    <tr><th>Workload</th><th>Pod names</th><th>How many pods</th><th>Finishes?</th><th>Own disk per pod</th><th>Use for</th></tr>
+    <tr><td>Deployment</td><td>random</td><td><code>replicas</code></td><td>no</td><td>no</td><td>web apps, APIs, workers</td></tr>
+    <tr><td>DaemonSet</td><td>random</td><td>one per (selected) node</td><td>no</td><td>no (often hostPath)</td><td>node agents: logs, metrics, network, storage drivers</td></tr>
+    <tr><td>StatefulSet</td><td><code>name-0</code>, <code>name-1</code>…</td><td><code>replicas</code>, in order</td><td>no</td><td>yes, <code>volumeClaimTemplates</code></td><td>databases, queues, clustered systems</td></tr>
+    <tr><td>Job</td><td>random</td><td><code>completions</code> / <code>parallelism</code></td><td>yes</td><td>no</td><td>migrations, backups, batch tasks</td></tr>
+    <tr><td>CronJob</td><td>random (per run)</td><td>one Job per schedule tick</td><td>each run, yes</td><td>no</td><td>nightly backups, reports, clean-ups</td></tr>
+    <tr><td>ReplicaSet</td><td>random</td><td><code>replicas</code></td><td>no</td><td>no</td><td>created for you by Deployments</td></tr>
+  </table></div>
+  <ol class="steps">
+    <li><b>Does it finish?</b> Once → <b>Job</b>. Repeatedly on a timetable → <b>CronJob</b>. Never → keep going.</li>
+    <li><b>Must it run on every node because its work is about the node?</b> → <b>DaemonSet</b>.</li>
+    <li><b>Does each copy need its own name and its own data?</b> → <b>StatefulSet</b> (and consider an operator or a managed database).</li>
+    <li><b>Otherwise</b> → <b>Deployment</b>. It's the default for most apps.</li>
+  </ol>
+  <div class="note key"><span class="k">Remember this</span><p>Interviews ask for definitions and use cases, not YAML from memory (Shubham's point). Be able to say in one sentence what each workload guarantees, give one real example, and explain the StatefulSet trio: headless Service, stable names, volumeClaimTemplates.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Deployment or StatefulSet for Redis used as a cache?" A cache that can be rebuilt is stateless enough for a Deployment. Redis used as a primary data store, or a Redis cluster where members have identities, needs a StatefulSet (or an operator).</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the two video ranges this lesson uses, in order, with the chapter that explains it. The video is in Hindi and English; the lines are translated. Tap a time to open the video there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>1 video · 2 ranges · ~56 min</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c5)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 2:06:48 – 2:39:20 of 11:42:52 · Hindi/English, translated · chapters "DaemonSets", "Jobs", "CronJobs"</small></span></summary>
+    <div class="vbody">
+      <p>Shubham turns his nginx ReplicaSet into a DaemonSet (change the kind, drop replicas) and shows one pod per worker. He explains Jobs as single tasks that run and finish, builds a busybox Job that echoes "Hello Dosto!" and sleeps 10 seconds, walks through pod states for interviews and shows that a finished Job must be deleted to re-run. He then explains cron schedules, builds an every-minute backup CronJob with two hostPath volumes and a multi-line command, fixes four nesting errors live, and watches a new backup pod complete every minute.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>DaemonSet = at least one pod on every node; no <code>replicas</code> field.</li><li>Job = <code>batch/v1</code>; <code>completions</code> and <code>parallelism</code>; <code>restartPolicy</code> Never or OnFailure.</li><li>Pod states: ContainerCreating, Running, Completed, Terminating, ImagePullBackOff… (interview question).</li><li>CronJob = schedule + jobTemplate → template → pod spec; use crontab.guru.</li><li>Read "unknown field" errors as a path; copy structure from the docs.</li><li>Interviews ask definitions and use cases, not YAML.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7608">2:06:48</a></td><td>What is a DaemonSet? The bhandara (community feast) analogy: whoever comes gets food (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7645">2:07:25</a></td><td><code>get pods -o wide</code>: ReplicaSet pods on workers 1 and 2, none on 3; a DaemonSet keeps at least one pod per node (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7672">2:07:52</a></td><td>Delete the ReplicaSet, create <code>daemonsets.yml</code>; made the same way as a ReplicaSet (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7700">2:08:20</a></td><td>The family: ReplicaSet, StatefulSet, Deployment and DaemonSet all build on replication (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7726">2:08:46</a></td><td>Each one's job: one per node; N replicas; replicas with state; rolling updates, scaling, autoscaling, auto-healing (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7751">2:09:11</a></td><td>Copy the ReplicaSet file; only the kind changes (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7779">2:09:39</a></td><td><code>kind: DaemonSet</code>, <code>apps/v1</code>, namespace nginx; no <code>replicas</code> (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7804">2:10:04</a></td><td>Selector, template labels, containers; how to read any manifest: kind, apiVersion, metadata, spec, template (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7830">2:10:30</a></td><td><code>kubectl apply -f daemonsets.yml</code>: created (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7856">2:10:56</a></td><td>3 nodes → 3 pods, one per worker, without asking for replicas (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7883">2:11:23</a></td><td>Minimum one per node; <code>kubectl delete -f</code>; a water break (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7910">2:11:50</a></td><td>Asks viewers to comment if the video is valuable, recap of what's done (left out here)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7937">2:12:17</a></td><td>Jobs and CronJobs: a Job is a single task done by a container (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7962">2:12:42</a></td><td>Not a server that runs all day; it runs and finishes (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=7988">2:13:08</a></td><td>Examples: taking a backup, patching a system (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8015">2:13:35</a></td><td>Or creating a folder; start <code>job.yml</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8040">2:14:00</a></td><td>Run single or in parallel: three pods on the same task (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8067">2:14:27</a></td><td><code>kind: Job</code>, <code>apiVersion: batch/v1</code> (batch processing) (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8094">2:14:54</a></td><td>Name <code>demo-job</code>, namespace nginx; the spec says how many completions (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8120">2:15:20</a></td><td><code>completions: 1</code>; <code>parallelism: 1</code> (2 would mean two pods doing the same work) (<a href="#ch5">ch 5</a>, <a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8146">2:15:46</a></td><td>Template metadata: name and labels (<code>batch-task</code>) (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8173">2:16:13</a></td><td>Containers: <code>batch-container</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8201">2:16:41</a></td><td>busybox: a container only for running commands (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8228">2:17:08</a></td><td>Command: echo "Hello Dosto" and sleep 10 (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8256">2:17:36</a></td><td><code>restartPolicy: Never</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8285">2:18:05</a></td><td>Apply fails: typo <code>retartPolicy</code>; fixed (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8311">2:18:31</a></td><td><code>demo-job</code> created; the pod is Running because of the 10-second timer (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8338">2:18:58</a></td><td>Status Completed; the pod lifecycle: ContainerCreating, Running, Terminating, Completed (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8366">2:19:26</a></td><td>Interview: list pod states; <code>kubectl logs pod/demo-job-…</code> prints Hello Dosto (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8393">2:19:53</a></td><td>Re-running: a finished Job must be deleted and created again (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8419">2:20:19</a></td><td>Running again; logs after 10 seconds (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8445">2:20:45</a></td><td>Once done, the pod stops running: Completed; delete; recap (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8470">2:21:10</a></td><td>CronJob: a task on a particular schedule (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8497">2:21:37</a></td><td><code>cron-job.yml</code>: <code>kind: CronJob</code>, <code>batch/v1</code> (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8525">2:22:05</a></td><td>Name <code>minute-backup</code>, namespace nginx (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8554">2:22:34</a></td><td><code>spec.schedule</code>: you have to learn cron (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8583">2:23:03</a></td><td>The five stars read out (his order is slightly off; the correct order is in ch 7) (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8609">2:23:29</a></td><td><code>*</code> means every; "just go to crontab.guru" (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8636">2:23:56</a></td><td>Examples: every minute, every 2nd minute (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8662">2:24:22</a></td><td>Every 2nd minute past every 2nd hour; paste the schedule (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8690">2:24:50</a></td><td><code>jobTemplate</code> → <code>spec</code> → <code>template</code> → metadata name and labels (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8718">2:25:18</a></td><td>Labels can be anything; job template vs CronJob spec explained (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8745">2:25:45</a></td><td>The pod spec: containers, name (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8771">2:26:11</a></td><td>busybox; one-line command in brackets, or multi-line with <code>|</code> (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8797">2:26:37</a></td><td>echo "Backup started" (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8822">2:27:02</a></td><td><code>mkdir -p</code> for backups and demo-data (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8848">2:27:28</a></td><td>Copy everything in demo-data recursively into backups (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8874">2:27:54</a></td><td>echo "Backup completed"; data needs volumes → <code>volumeMounts</code> (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8900">2:28:20</a></td><td>What a volume is; <code>data-volume</code> at <code>/demo-data</code> (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8925">2:28:45</a></td><td><code>backup-volume</code> at <code>/backups</code> (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8951">2:29:11</a></td><td><code>restartPolicy: OnFailure</code>; mounts need <code>volumes</code>; container and host picture (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=8978">2:29:38</a></td><td>A volume persists data between container and device (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9004">2:30:04</a></td><td><code>volumes</code>: <code>hostPath</code> <code>/demo-data</code> with a directory type (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9031">2:30:31</a></td><td>The same for the backup volume (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9057">2:30:57</a></td><td>A working example; change <code>*/2</code> to every minute to avoid waiting (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9083">2:31:23</a></td><td>Apply → error: labels outside <code>metadata</code> (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9111">2:31:51</a></td><td>Fixed; next error about <code>spec.jobTemplate.spec</code> nesting (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9163">2:32:43</a></td><td>The containers belong inside the template; copy from the official docs (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9189">2:33:09</a></td><td>The CKA exam allows the docs; everything goes inside the job template's spec (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9215">2:33:35</a></td><td>Error: <code>volumes</code> inside containers; move them out (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9241">2:34:01</a></td><td>Errors kept on purpose so you learn; code on GitHub; <code>restartPolicy</code> error (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9268">2:34:28</a></td><td>"Required value: OnFailure or Never" puzzles him (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9296">2:34:56</a></td><td><code>restartPolicy</code> moved to the template; CronJob created; it could be much shorter (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9322">2:35:22</a></td><td>The minimal CronJob from the docs: schedule, job template, container (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9347">2:35:47</a></td><td>Volumes taught now for later; <code>kubectl get cronjob -n nginx</code> (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9373">2:36:13</a></td><td>Schedule, time zone, suspend False, last schedule 38 s ago; the pods (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9398">2:36:38</a></td><td>A new completed pod every minute; check logs (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9425">2:37:05</a></td><td>"Backup started / Backup completed"; the next container comes in 10 s (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9451">2:37:31</a></td><td>Once → Job; repeatedly → CronJob; the YAML structure is the hard part (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9477">2:37:57</a></td><td>Interviews ask definitions and use cases, never YAML from memory (<a href="#ch7">ch 7</a>, <a href="#ch13">ch 13</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9505">2:38:25</a></td><td>Use case: fetch something from a website every minute; delete (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=9530">2:38:50</a></td><td>CronJob deleted; volumes lead into the storage topic (Storage lesson)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c9)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 3:47:20 – 4:11:10 of 11:42:52 · Hindi/English, translated · chapter "StatefulSets"</small></span></summary>
+    <div class="vbody">
+      <p>Shubham deletes the nginx namespace, explains stateless apps (Django, Flask, Spring Boot) versus stateful ones (MySQL, MongoDB), and builds a MySQL StatefulSet: a namespace, a headless Service (<code>clusterIP: None</code>), and a StatefulSet with three replicas, root password and database environment variables, a volume mount at <code>/var/lib/mysql</code> and a 1 GiB <code>volumeClaimTemplates</code> entry. After fixing a <code>templates</code> typo and an indentation mistake, he watches pods 0, 1 and 2 start in order, logs in to MySQL to find the <code>devops</code> database, and deletes pod 0 to show it returns with the same name.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Stateless → Deployments; stateful (databases) → StatefulSets.</li><li>StatefulSet pods are numbered and keep their number and state when replaced.</li><li>A headless Service gives pods DNS names like <code>mysql-statefulset-0.<wbr>mysql-service</code>.</li><li><code>volumeClaimTemplates</code> sits next to <code>template</code>, not inside it.</li><li>Never memorise YAML; copy the structure from the docs (allowed in the CKA).</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=13640">3:47:20</a></td><td>Before ConfigMaps and Secrets: StatefulSets are still left; a new example (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=13668">3:47:48</a></td><td>Enough nginx (CronJob, Ingress, PV, ReplicaSet, Service, pod, Job, namespace) (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=13694">3:48:14</a></td><td>Delete the nginx namespace: everything inside goes; it takes a moment (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=13719">3:48:39</a></td><td>StatefulSets next; no namespace, no pods; <code>mkdir mysql</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=13746">3:49:06</a></td><td>How apps are built in production (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=13772">3:49:32</a></td><td>Django, Flask, Spring Boot: UIs that work without keeping state (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=13813">3:50:13</a></td><td>Databases (MySQL, MongoDB) are stateful: data must persist, transactions correct (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=13839">3:50:39</a></td><td>Stateless apps → Deployment, ReplicaSet, DaemonSet (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=13866">3:51:06</a></td><td>Stateful apps → StatefulSet: same family, also replicas (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=13893">3:51:33</a></td><td>Pods numbered 0–4; a replaced pod gets the same number and its state (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=13918">3:51:58</a></td><td>Pods numbered in sequence; <code>cd mysql</code>; "same maths as a Deployment" (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=13944">3:52:24</a></td><td><code>statefulset.yml</code>: <code>kind: StatefulSet</code>, <code>apps/v1</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=13972">3:52:52</a></td><td>Name, namespace <code>mysql</code>; create <code>namespace.yml</code> first (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14001">3:53:21</a></td><td>The Namespace manifest (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14027">3:53:47</a></td><td><code>replicas: 3</code>; selector <code>matchLabels: app: mysql</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14055">3:54:15</a></td><td>The same label in the template, so it can make three replicas (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14082">3:54:42</a></td><td>Container <code>mysql</code>, image <code>mysql:8.0</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14109">3:55:09</a></td><td><code>containerPort: 3306</code> (not 80); MySQL needs environment variables (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14137">3:55:37</a></td><td><code>MYSQL_ROOT_PASSWORD</code>; search the StatefulSet docs (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14162">3:56:02</a></td><td>The docs example runs nginx with no env vars; write our own (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14187">3:56:27</a></td><td><code>MYSQL_ROOT_PASSWORD: root</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14213">3:56:53</a></td><td><code>MYSQL_DATABASE: devops</code>; a simple template is ready (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14238">3:57:18</a></td><td>The pod's storage must be declared inside the StatefulSet itself (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14264">3:57:44</a></td><td><code>volumeMounts</code>: a mount named <code>mysql-data</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14289">3:58:09</a></td><td>Mount path <code>/var/lib/mysql</code>; a claim template is needed too (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14315">3:58:35</a></td><td><code>volumeClaimTemplates</code> metadata name <code>mysql-data</code>; copy the spec from the docs (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14342">3:59:02</a></td><td><code>ReadWriteOnce</code>; storage class removed (local storage); request 1Gi (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14368">3:59:28</a></td><td>The claim summarised; the pods need a Service: <code>service.yml</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14395">3:59:55</a></td><td>It is a headless Service; kind, apiVersion and metadata as usual (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14423">4:00:23</a></td><td><code>clusterIP: None</code>: internal use only, never exposed (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14449">4:00:49</a></td><td>Not accessible from the outside world (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14476">4:01:16</a></td><td>Port name <code>mysql</code>, port and targetPort 3306, protocol TCP (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14501">4:01:41</a></td><td>The Service is bound to one StatefulSet: <code>serviceName: mysql-service</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14526">4:02:06</a></td><td>Each replica keeps its Service and claim template; everything lives in one manifest (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14552">4:02:32</a></td><td>Apply the Service first (it's referenced), though either order works (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14579">4:02:59</a></td><td>Headless Service created; StatefulSet error: <code>templates</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14604">4:03:24</a></td><td>Fixed to <code>template</code>; apply again (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14631">4:03:51</a></td><td>Error about <code>volumeClaimTemplates</code>; "never memorise YAML" (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14657">4:04:17</a></td><td>The real cause: it was placed inside <code>spec</code> instead of at the template's level (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14684">4:04:44</a></td><td>No need to memorise; docs are open in the CKA exam; find the right level (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14711">4:05:11</a></td><td>Moved out to the template's level; StatefulSet created (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14739">4:05:39</a></td><td><code>mysql-statefulset-0</code> ContainerCreating; names end in 0, 1… not random (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14765">4:06:05</a></td><td>0 ready, 1 creating, then 2; <code>watch</code> refreshes every 2 seconds (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14792">4:06:32</a></td><td>Leave with Ctrl+C; <code>get svc</code>: no external or cluster IP; reach pods as <code>mysql-0.service-name</code> (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14818">4:06:58</a></td><td>Creating domain names (DNS) becomes easy; explained more later (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14844">4:07:24</a></td><td>An aside about where his webcam sits on screen (left out here)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14869">4:07:49</a></td><td>Into the pod: <code>kubectl exec -it mysql-statefulset-0 -n mysql -- bash</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14898">4:08:18</a></td><td><code>mysql -u root -p</code>, password root; <code>SHOW DATABASES</code> shows <code>devops</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14924">4:08:44</a></td><td><code>devops</code> came from <code>MYSQL_DATABASE</code>; exit (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14950">4:09:10</a></td><td><code>kubectl delete pod mysql-statefulset-0 -n mysql</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=14975">4:09:35</a></td><td>A pod with the same name is back 8 s later; Deployment pods would get random names (<a href="#ch9">ch 9</a>, <a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=15000">4:10:00</a></td><td>Service, volume template and env are tightly coupled, so each new pod carries its state (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=15027">4:10:27</a></td><td>Deployment vs ReplicaSet vs StatefulSet; workloads done; ConfigMaps next (<a href="#ch13">ch 13</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>activeDeadlineSeconds</dt><dd>Maximum run time of a whole Job before it is stopped.</dd>
+    <dt>backoffLimit</dt><dd>How many times a Job retries failed pods (default 6) before it is marked Failed.</dd>
+    <dt>batch/v1</dt><dd>The API group and version of Job and CronJob.</dd>
+    <dt>busybox</dt><dd>A tiny image full of basic Unix commands, used for scripts and tests.</dd>
+    <dt>completions</dt><dd>How many pods of a Job must finish successfully.</dd>
+    <dt>concurrencyPolicy</dt><dd>What a CronJob does if the previous run is still going: Allow, Forbid or Replace.</dd>
+    <dt>Controller</dt><dd>A control-plane loop that makes reality match what you declared.</dd>
+    <dt>Cron expression</dt><dd>Five fields: minute, hour, day of month, month, day of week.</dd>
+    <dt>CronJob</dt><dd>Creates a Job on a schedule.</dd>
+    <dt>DaemonSet</dt><dd>Keeps one pod on every (selected) node.</dd>
+    <dt>Headless Service</dt><dd>A Service with <code>clusterIP: None</code>; DNS returns pod IPs and gives each StatefulSet pod a name.</dd>
+    <dt>hostPath</dt><dd>A volume that is a folder on the node itself.</dd>
+    <dt>Indexed Job</dt><dd>A Job whose pods get numbers 0…N−1 (<code>JOB_COMPLETION_INDEX</code>).</dd>
+    <dt>jobTemplate</dt><dd>The Job blueprint inside a CronJob.</dd>
+    <dt>nodeSelector</dt><dd>Labels a node must have for a pod (or DaemonSet pod) to run there.</dd>
+    <dt>Operator</dt><dd>A custom controller that knows how to run one specific application, such as a database cluster.</dd>
+    <dt>Ordinal</dt><dd>The number at the end of a StatefulSet pod's name (-0, -1, -2).</dd>
+    <dt>parallelism</dt><dd>How many pods of a Job may run at once.</dd>
+    <dt>partition</dt><dd>StatefulSet rolling-update setting: only pods with ordinal ≥ partition are updated.</dd>
+    <dt>Pod phase</dt><dd>Pending, Running, Succeeded, Failed or Unknown.</dd>
+    <dt>podManagementPolicy</dt><dd>OrderedReady (one by one, default) or Parallel, for StatefulSets.</dd>
+    <dt>PVC</dt><dd>PersistentVolumeClaim: a request for a disk; a StatefulSet makes one per pod.</dd>
+    <dt>restartPolicy</dt><dd>Pod-level: Always (default), OnFailure or Never; Jobs allow only the last two.</dd>
+    <dt>Rolling update</dt><dd>Replacing pods a few at a time with a new version.</dd>
+    <dt>serviceName</dt><dd>The headless Service a StatefulSet's pods are named under.</dd>
+    <dt>Stateful / stateless</dt><dd>Keeps data that must survive (databases) / doesn't (web front-ends).</dd>
+    <dt>StatefulSet</dt><dd>Keeps numbered pods with stable names, order and their own disks.</dd>
+    <dt>StorageClass</dt><dd>Describes how disks are created automatically for claims.</dd>
+    <dt>suspend</dt><dd>Pauses a CronJob (or starts a Job paused).</dd>
+    <dt>Taint / toleration</dt><dd>A node's "keep out" mark / a pod's permission to ignore it.</dd>
+    <dt>timeZone</dt><dd>CronJob field for the schedule's time zone (default: the controller's, usually UTC).</dd>
+    <dt>ttlSecondsAfterFinished</dt><dd>Delete a finished Job and its pods after this many seconds.</dd>
+    <dt>updateStrategy</dt><dd>How DaemonSets and StatefulSets roll out changes: RollingUpdate or OnDelete.</dd>
+    <dt>volumeClaimTemplates</dt><dd>StatefulSet field that creates one PVC per pod.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>A cluster has 1 control-plane node and 3 workers. You apply a plain DaemonSet. How many pods do you get, and why?</summary><div><p>Three: one per worker. The control-plane node has a <code>NoSchedule</code> taint, which the DaemonSet doesn't tolerate. Add a toleration for <code>node-role.<wbr>kubernetes.<wbr>io/<wbr>control-plane</code> to get four.</p></div></details>
+  <details class="q"><summary>You turned a ReplicaSet file into a DaemonSet by changing the kind, and apply fails with <code>unknown field "spec.replicas"</code>. Fix?</summary><div><p>Delete the <code>replicas</code> line. A DaemonSet has no replica count; it runs one pod per eligible node.</p></div></details>
+  <details class="q"><summary>Which command shows which node each DaemonSet pod runs on?</summary><div><p><code>kubectl get pods -n NAMESPACE -o wide</code> (NODE column). <code>kubectl get ds -n NAMESPACE</code> shows DESIRED/CURRENT/READY counts.</p></div></details>
+  <details class="q"><summary>A Job has <code>completions: 10</code>, <code>parallelism: 3</code>. How many pods run at most at once, and when is it done?</summary><div><p>At most 3 at a time; it is Complete when 10 pods have succeeded (about 4 waves if each takes the same time).</p></div></details>
+  <details class="q"><summary>Why can't a Job's pod template use <code>restartPolicy: Always</code>, and what's the difference between <code>Never</code> and <code>OnFailure</code>?</summary><div><p>Always would restart a finished task forever, so a Job could never complete. <code>Never</code>: a failed pod stays and a new pod is created for each retry. <code>OnFailure</code>: the container is restarted inside the same pod. Both count toward <code>backoffLimit</code>.</p></div></details>
+  <details class="q"><summary>What do <code>backoffLimit: 4</code>, <code>activeDeadlineSeconds: 600</code> and <code>ttlSecondsAfterFinished: 3600</code> do together?</summary><div><p>Up to 4 retries with growing delays; the Job is stopped after 10 minutes whatever happens; one hour after it finishes (success or failure), the Job and its pods are deleted.</p></div></details>
+  <details class="q"><summary>Write the schedule for "every 15 minutes", "at 18:30 every Friday" and "at midnight on the 1st of each month".</summary><div><p><code>*/15 * * * *</code>, <code>30 18 * * 5</code>, <code>0 0 1 * *</code>.</p></div></details>
+  <details class="q"><summary>Your CronJob says <code>0 2 * * *</code> but runs at 07:30 in India. Why, and how do you fix it?</summary><div><p>It runs in the controller's time zone, UTC (02:00 UTC = 07:30 IST). Add <code>timeZone: "Asia/Kolkata"</code> to the CronJob spec.</p></div></details>
+  <details class="q"><summary>How do you run a CronJob right now to test it, without waiting for the schedule?</summary><div><p><code>kubectl create job test-run --from=cronjob/NAME -n NAMESPACE</code>, then <code>kubectl logs -f job/test-run -n NAMESPACE</code>.</p></div></details>
+  <details class="q"><summary>Name the three things a StatefulSet guarantees that a Deployment doesn't.</summary><div><p>Stable identity (name <code>name-0</code>, <code>name-1</code>… and a DNS name through the headless Service), ordered creation/deletion/updates, and stable storage (one PVC per pod from <code>volumeClaimTemplates</code>, reattached when the pod returns).</p></div></details>
+  <details class="q"><summary>What is a headless Service, and what DNS name does pod 2 of StatefulSet <code>db</code> get with Service <code>db-svc</code> in namespace <code>prod</code>?</summary><div><p>A Service with <code>clusterIP: None</code>: no virtual IP, DNS returns the pod IPs. Pod 2 is <code>db-2.<wbr>db-svc.<wbr>prod.<wbr>svc.<wbr>cluster.<wbr>local</code>.</p></div></details>
+  <details class="q"><summary>You delete a StatefulSet with 3 replicas. What happens to its data, and to the PVCs?</summary><div><p>The pods are deleted, but by default the PVCs (and their volumes) are kept. Recreate the StatefulSet with the same name and template and the pods re-attach to them. Delete the PVCs yourself, or set <code>persistentVolumeClaimRetentionPolicy.<wbr>whenDeleted: Delete</code>, to remove the data.</p></div></details>
+  <details class="q"><summary>A teammate says "our MySQL StatefulSet has 3 replicas, so it's highly available." Is it?</summary><div><p>Not by itself. Each pod is an independent MySQL server with its own empty data; nothing replicates between them. Use an operator or a managed database for replication and failover.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://www.youtube.com/watch?v=W04brGNgxN4">Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</a><small>TrainWithShubham · YouTube · 2:06:48 – 2:39:20 and 3:47:20 – 4:11:10 · the source of this page</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/">DaemonSet</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/manage-daemon/update-daemon-set/">Perform a Rolling Update on a DaemonSet</a><small>Kubernetes docs · maxUnavailable, maxSurge, rollout commands</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/">Taints and Tolerations</a><small>Kubernetes docs</small></li>
+    <li><a href="https://github.com/prometheus/node_exporter">node_exporter</a><small>Prometheus · GitHub · flags and host mounts</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/job/">Jobs</a><small>Kubernetes docs · completions, parallelism, backoffLimit, Indexed Jobs, podFailurePolicy</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/">Automatic Cleanup for Finished Jobs</a><small>Kubernetes docs · ttlSecondsAfterFinished</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/">CronJob</a><small>Kubernetes docs · schedule syntax, timeZone, concurrencyPolicy, history limits</small></li>
+    <li><a href="https://crontab.guru/">crontab.guru</a><small>schedule expression editor recommended in the video</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/">Pod Lifecycle</a><small>Kubernetes docs · phases, container states, restartPolicy</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/">StatefulSets</a><small>Kubernetes docs · identity, ordering, update strategies, PVC retention</small></li>
+    <li><a href="https://kubernetes.io/docs/tutorials/stateful-application/basic-stateful-set/">StatefulSet Basics</a><small>Kubernetes tutorial</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/run-application/run-replicated-stateful-application/">Run a Replicated Stateful Application</a><small>Kubernetes docs · a replicated MySQL example with init containers</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/services-networking/service/#headless-services">Headless Services</a><small>Kubernetes docs</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/">DNS for Services and Pods</a><small>Kubernetes docs · pod DNS names</small></li>
+    <li><a href="https://hub.docker.com/_/mysql">mysql official image</a><small>Docker Hub · MYSQL_ROOT_PASSWORD, MYSQL_DATABASE</small></li>
+    <li><a href="https://www.postgresql.org/docs/current/app-pgdump.html">pg_dump</a><small>PostgreSQL docs · used in the backup CronJob</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="deployments.html"><small>← Previous</small><b>Deployments, ReplicaSets &amp; labels</b></a>
+  <a class="next" href="configmaps-secrets.html"><small>Next →</small><b>ConfigMaps &amp; Secrets</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the video listed under References, written for complete beginners. All credit for the original teaching goes to the creator. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

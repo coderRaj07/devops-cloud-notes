@@ -1,0 +1,1509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lab: a scalable web tier on AWS · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="A hands-on AWS lab for complete beginners: an IAM admin user with MFA, an AWS CLI profile, an S3 bucket, a launch template with user data that runs the TaskBoard API, an Auto Scaling group across two Availability Zones behind an Application Load Balancer, a scaling policy, a load test, and a full clean-up. Every step as a console click-path and as AWS CLI commands.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c9)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 8 · AWS Core Services</a><span>/</span>Lab: a scalable web tier on AWS</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 8 · Lesson 16 · hands-on lab</div>
+  <h1>A web tier that <em>grows</em> by itself</h1>
+  <p class="lede">In this lab you build, on real AWS, the classic shape of a web application: a load balancer in front of a group of servers that adds servers when traffic rises and removes them when it falls. The servers run TaskBoard, the small to-do app used in every lab of these notes. You start the right way (a personal admin user with MFA instead of the root account), keep everything inside the free tier as far as AWS allows, watch the group scale under a load test, and then delete every resource so nothing keeps billing you. Each step is shown twice: as clicks in the AWS web console, and as AWS CLI commands you can paste.</p>
+  <div class="meta"><span class="prio core">Core</span><span class="chip">12 chapters</span><span class="chip">~2–3 hours hands-on</span><span class="chip">no experience needed</span><span class="chip">3 diagrams</span><span class="chip">real AWS · free-tier sized</span></div>
+  <div class="sources">
+    <a class="source" href="index.html"><span><b>Built from the lessons of Topic 8 · AWS Core Services</b><small>lab page · no video of its own · uses lessons 8.1, 8.2, 8.3, 8.5, 8.6, 8.7, 8.11 and 8.12</small></span></a>
+    <a class="source" href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/tutorial-ec2-auto-scaling-load-balancer.html"><span><b>Amazon EC2 Auto Scaling User Guide · Use Elastic Load Balancing to distribute traffic</b><small>AWS documentation · reading · the official walkthrough this lab follows and extends</small></span></a>
+    <a class="source" href="https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-welcome.html"><span><b>AWS Command Line Interface User Guide (version 2)</b><small>AWS documentation · reading · install, profiles, aws login, output and queries</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Goal, architecture &amp; cost</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Install tools &amp; start-from-here files</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Step 1 · Admin user, MFA &amp; a budget</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Step 2 · An AWS CLI profile</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Step 3 · S3 bucket for the app files</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Step 4 · Instance role &amp; security groups</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Step 5 · Launch template &amp; user data</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Step 6 · Target group &amp; load balancer</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Step 7 · Auto Scaling group in 2 AZs</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Step 8 · Scaling policy &amp; load test</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Step 9 · Clean up everything</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Troubleshooting, done-when &amp; stretch</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The plan</div><h2>What you will build, and what it can cost</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The finished system in one picture</li><li>Why a load balancer plus an Auto Scaling group is the standard web tier</li><li>Free tier facts, the parts that are never free, and how to stay safe</li><li>The order of the nine steps and how long each takes</li></ul></div>
+  <div class="watchrow"><a class="watch" href="autoscaling-alb.html">Lesson 8.7 · Auto Scaling &amp; ALB</a><a class="watch" href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/tutorial-ec2-auto-scaling-load-balancer.html">Read · AWS docs · ASG + ELB</a></div>
+
+  <p>A website that runs on one server has two problems. If that server breaks, the site is down. If too many people visit at once, the server slows to a crawl. The fix used by almost every company on AWS is the same: run <b>several identical servers</b>, put a <b>load balancer</b> in front that spreads visitors across them, and let AWS <b>add or remove servers automatically</b> as traffic changes.</p>
+
+  <div class="story"><p>Think of a supermarket. Shoppers (web requests) arrive at the entrance. A floor manager (the <b>load balancer</b>) sends each shopper to a free checkout. The checkouts (the <b>servers</b>) are identical. When queues get long, the store manager (the <b>Auto Scaling group</b>) opens another checkout, following a written rule (the <b>scaling policy</b>): "open one more till when each till has more than ten people waiting". Every new till is set up from the same instruction card (the <b>launch template</b>), so it works exactly like the others. If a till breaks, the floor manager stops sending people there and the store manager replaces it.</p></div>
+
+  <h3><span class="dot"></span>The finished system</h3>
+  <figure class="figure">
+    <svg viewBox="0 0 680 400" role="img" aria-label="You send requests to an Application Load Balancer that spans two Availability Zones. Behind it an Auto Scaling group runs EC2 instances in each zone, each with nginx forwarding to the TaskBoard API. Instances read their code from an S3 bucket using an IAM role.">
+      <defs><marker id="la-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="14" y="48" width="112" height="46" rx="10" class="d-box"/>
+      <text x="70" y="68" text-anchor="middle" class="d-tb">You</text>
+      <text x="70" y="85" text-anchor="middle" class="d-ts">browser · curl · hey</text>
+      <rect x="140" y="14" width="526" height="372" rx="14" class="d-box d-dash"/>
+      <text x="156" y="36" class="d-th">REGION us-east-1 · DEFAULT VPC</text>
+      <line x1="126" y1="71" x2="168" y2="71" class="d-line" marker-end="url(#la-ar1)"/>
+      <rect x="170" y="50" width="460" height="42" rx="10" class="d-soft"/>
+      <text x="400" y="69" text-anchor="middle" class="d-tb">Application Load Balancer · listener HTTP :80</text>
+      <text x="400" y="85" text-anchor="middle" class="d-ts">alb-sg: port 80 from anywhere · health check GET /healthz</text>
+      <rect x="170" y="110" width="220" height="200" rx="10" class="d-box d-dash"/>
+      <text x="182" y="129" class="d-ts">AZ a · default subnet</text>
+      <rect x="410" y="110" width="220" height="200" rx="10" class="d-box d-dash"/>
+      <text x="422" y="129" class="d-ts">AZ b · default subnet</text>
+      <rect x="182" y="138" width="436" height="162" rx="10" class="d-hue d-dash"/>
+      <line x1="330" y1="92" x2="330" y2="148" class="d-line" marker-end="url(#la-ar1)"/>
+      <line x1="570" y1="92" x2="570" y2="148" class="d-line" marker-end="url(#la-ar1)"/>
+      <rect x="192" y="150" width="176" height="70" rx="8" class="d-box"/>
+      <text x="280" y="171" text-anchor="middle" class="d-tb">EC2 t3.micro</text>
+      <text x="280" y="190" text-anchor="middle" class="d-tm">nginx :80 → api :8000</text>
+      <text x="280" y="208" text-anchor="middle" class="d-ts">app-sg: 80 from alb-sg</text>
+      <rect x="432" y="150" width="176" height="70" rx="8" class="d-box"/>
+      <text x="520" y="171" text-anchor="middle" class="d-tb">EC2 t3.micro</text>
+      <text x="520" y="190" text-anchor="middle" class="d-tm">nginx :80 → api :8000</text>
+      <text x="520" y="208" text-anchor="middle" class="d-ts">app-sg: 80 from alb-sg</text>
+      <rect x="192" y="232" width="176" height="56" rx="8" class="d-box d-dash"/>
+      <text x="280" y="256" text-anchor="middle" class="d-t">3rd instance</text>
+      <text x="280" y="274" text-anchor="middle" class="d-ts">added under load</text>
+      <text x="520" y="252" text-anchor="middle" class="d-th">AUTO SCALING GROUP</text>
+      <text x="520" y="270" text-anchor="middle" class="d-ts">taskboard-asg</text>
+      <text x="520" y="287" text-anchor="middle" class="d-ts">min 1 · desired 2 · max 3</text>
+      <line x1="280" y1="300" x2="280" y2="326" class="d-line d-dash" marker-end="url(#la-ar1)"/>
+      <rect x="170" y="328" width="220" height="46" rx="10" class="d-soft"/>
+      <text x="280" y="348" text-anchor="middle" class="d-tb">S3 bucket</text>
+      <text x="280" y="365" text-anchor="middle" class="d-ts">app code + web page, read at boot</text>
+      <rect x="410" y="328" width="220" height="46" rx="10" class="d-soft"/>
+      <text x="520" y="348" text-anchor="middle" class="d-tb">IAM role on every instance</text>
+      <text x="520" y="365" text-anchor="middle" class="d-ts">read S3 app/* · Session Manager</text>
+    </svg>
+    <figcaption>The whole lab. Requests reach the load balancer, which has a foothold in two Availability Zones and forwards each request to a healthy instance. The Auto Scaling group (dashed coloured box) keeps between one and three identical instances alive, spread over both zones. Every instance downloads TaskBoard from S3 when it boots, using the permissions of its IAM role.</figcaption>
+  </figure>
+
+  <p>The words in the picture, in plain language:</p>
+  <ul>
+    <li>A <b>Region</b> is a group of AWS data centres in one part of the world, for example <code>us-east-1</code> (North Virginia). An <b>Availability Zone (AZ)</b> is one or more separate buildings inside a Region, with their own power and network. Spreading servers over two AZs means a fire or power cut in one building doesn't take your site down. Lesson <a href="ec2-launch.html">8.5</a> explains this in detail.</li>
+    <li>The <b>default VPC</b> is a private network AWS creates for you in every Region, with one public <b>subnet</b> (a slice of that network) per AZ. We use it here so this lab can focus on compute. The <a href="../aws-networking/lab-aws-networking.html">networking lab</a> builds a VPC by hand.</li>
+    <li>An <b>EC2 instance</b> is a virtual server. <b>t3.micro</b> is a small size (2 virtual CPUs, 1 GiB memory) that is free-tier eligible.</li>
+    <li>A <b>security group</b> is a firewall attached to a resource. It lists which traffic may come in.</li>
+    <li>An <b>Application Load Balancer (ALB)</b> receives HTTP requests and forwards them to members of a <b>target group</b>. It sends a test request (a <b>health check</b>) to each member every few seconds and only uses the ones that answer correctly.</li>
+    <li>A <b>launch template</b> is the saved recipe for an instance: which operating system image, which size, which firewall, which role, and which <b>user data</b> (a script that runs on first boot).</li>
+    <li>An <b>Auto Scaling group (ASG)</b> keeps a number of instances running from the launch template. A <b>scaling policy</b> changes that number based on a measurement such as "requests per instance".</li>
+    <li><b>S3</b> is AWS's file storage. Files are <b>objects</b> inside a <b>bucket</b>. An <b>IAM role</b> gives an instance permissions without storing any password or key on it.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Money first: free tier, and what is never free</h3>
+  <div class="note careful"><span class="k">Cost warning: read before you start</span>
+    <p>This lab uses real AWS resources that are billed by the hour. If you finish it in one sitting and run <a href="#ch11">Step 9 · Clean up</a>, the bill should be zero or a few cents. If you forget the clean-up, the load balancer alone costs roughly <b>$16–20 a month</b>.</p>
+    <ul>
+      <li><b>Accounts created on or after 15 July 2025</b> are on the AWS <b>Free plan</b>: up to $200 of credits (about $100 at sign-up and up to $100 more for trying services) for up to six months. Everything in this lab is paid from those credits. Free-plan accounts can only launch free-tier-eligible instance types, such as t3.micro.</li>
+      <li><b>Older accounts</b> keep the old 12-month free tier: 750 hours a month of t2.micro or t3.micro (depending on the Region), 750 hours of a load balancer plus 15 load balancer capacity units, 5 GB of S3 storage, and 750 hours of public IPv4 addresses. After the 12 months, everything is billed.</li>
+      <li><b>750 hours is for all instances together.</b> Three instances running for 10 hours use 30 hours. That is fine for a lab, not for leaving it running all month.</li>
+      <li><b>Public IPv4 addresses</b> cost $0.005 per hour each (since February 2024) outside the free allowance. Every instance in this lab has one, and the ALB has one per AZ.</li>
+      <li>Approximate us-east-1 list prices if you are outside the free tier (assumed from the AWS pricing pages at the time of writing; check them for your Region): t3.micro about $0.0104/hour, ALB about $0.0225/hour plus capacity units, S3 about $0.023 per GB-month. Three hours of this lab outside the free tier is well under $1.</li>
+    </ul>
+    <p>Step 1 creates a <b>budget alert</b> so AWS emails you as soon as anything costs money.</p>
+  </div>
+
+  <div class="note tip"><span class="k">No AWS account, or no card?</span><p>You can still practise the commands. AWS CloudShell (a browser terminal inside the console) has the AWS CLI preinstalled and is free. For a throwaway Linux machine with no AWS at all, a free browser playground such as <a href="https://labex.io/playgrounds">LabEx playgrounds</a> lets you run the local parts (the API, Docker, the CLI install). The cloud parts of this lab need a real AWS account.</p></div>
+
+  <h3><span class="dot"></span>The nine steps</h3>
+  <div class="lstack">
+    <a class="layer" href="#ch3" style="--hue:var(--c3)"><span class="ln">1</span><span class="lt"><b>Admin user with MFA, and a budget</b><span>Stop using the root account; get billing alerts</span></span><em>15 min</em></a>
+    <a class="layer" href="#ch4" style="--hue:var(--c4)"><span class="ln">2</span><span class="lt"><b>AWS CLI profile</b><span>Let your terminal act as that admin user</span></span><em>10 min</em></a>
+    <a class="layer" href="#ch5" style="--hue:var(--c5)"><span class="ln">3</span><span class="lt"><b>S3 bucket</b><span>Upload the TaskBoard code and web page</span></span><em>10 min</em></a>
+    <a class="layer" href="#ch6" style="--hue:var(--c6)"><span class="ln">4</span><span class="lt"><b>Instance role and security groups</b><span>Permissions for instances; firewalls for ALB and app</span></span><em>15 min</em></a>
+    <a class="layer" href="#ch7" style="--hue:var(--c7)"><span class="ln">5</span><span class="lt"><b>Launch template with user data</b><span>The recipe every instance is built from</span></span><em>20 min</em></a>
+    <a class="layer" href="#ch8" style="--hue:var(--c8)"><span class="ln">6</span><span class="lt"><b>Target group and ALB</b><span>The front door, with health checks</span></span><em>15 min</em></a>
+    <a class="layer" href="#ch9" style="--hue:var(--c9)"><span class="ln">7</span><span class="lt"><b>Auto Scaling group across 2 AZs</b><span>Two instances, replaced automatically if they fail</span></span><em>15 min</em></a>
+    <a class="layer" href="#ch10" style="--hue:var(--c10)"><span class="ln">8</span><span class="lt"><b>Scaling policy and load test</b><span>Send traffic and watch a third instance appear</span></span><em>30 min</em></a>
+    <a class="layer" href="#ch11" style="--hue:var(--c11)"><span class="ln">9</span><span class="lt"><b>Clean up</b><span>Delete everything, in the right order, and check</span></span><em>15 min</em></a>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p>The pattern <b>ALB → target group → Auto Scaling group → launch template</b> is the backbone of EC2 web hosting, and it is a very common interview whiteboard question. If you can explain why each piece exists and in what order to create and delete them, you understand the core of AWS compute.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Before you start</div><h2>Install the tools and create the project files</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What you need: an AWS account, a terminal, the AWS CLI, a load-testing tool</li><li>Exact install commands for macOS and Linux</li><li>The folder layout and every file of the TaskBoard "start from here" kit</li><li>Run the API on your own computer first (free)</li></ul></div>
+  <div class="watchrow"><a class="watch" href="aws-account-cli.html">Lesson 8.1 · account &amp; CLI</a><a class="watch" href="https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html">Read · AWS docs · install CLI v2</a></div>
+
+  <h3><span class="dot"></span>Prerequisites</h3>
+  <ul>
+    <li><b>An AWS account</b> you can sign in to, with a payment method. Sign-up is covered in <a href="aws-account-cli.html">Lesson 8.1</a>.</li>
+    <li><b>A terminal</b>: the Terminal app on macOS, any terminal on Linux. On Windows, install WSL (Windows Subsystem for Linux) and follow the Linux commands. A terminal is a window where you type commands instead of clicking.</li>
+    <li><b>An authenticator app</b> on your phone for MFA, such as Google Authenticator, Microsoft Authenticator or 1Password.</li>
+    <li>Optional but useful: <b>Docker</b> or <b>Python 3.11+</b> to test the API locally before paying for anything.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Install the AWS CLI version 2</h3>
+  <p>The <b>AWS CLI</b> (command line interface) is a program called <code>aws</code> that talks to every AWS service. Anything you can click in the console, you can type with it. This lab was checked with <b>aws-cli 2.36</b>; any 2.32 or newer works (2.32 added <code>aws login</code>, used in Step 2).</p>
+  <div class="term">
+    <p class="does"><span class="tag">macOS</span>Download Amazon's official installer package and install it for all users.</p>
+    <div class="code"><pre><code>curl "https://awscli.amazonaws.com/AWSCLIV2.pkg" -o "AWSCLIV2.pkg"
+sudo installer -pkg AWSCLIV2.pkg -target /
+aws --version</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>curl URL -o file</dt><dd>download the file at the URL and save it as <code>AWSCLIV2.pkg</code></dd><dt>sudo</dt><dd>run the next command as administrator; macOS asks for your login password</dd><dt>installer -pkg … -target /</dt><dd>install the package onto the main disk</dd><dt>aws --version</dt><dd>prove it worked by printing the version</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>aws-cli/2.36.18 Python/3.14.6 Darwin/25.5.0 exe/arm64</code> (your numbers will differ). With Homebrew you can instead run <code>brew install awscli</code>.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Linux</span>Download the official zip for your CPU, unpack it and run its installer.</p>
+    <div class="code"><pre><code># x86_64 (most PCs and servers). On ARM (Graviton, Raspberry Pi) use awscli-exe-linux-aarch64.zip
+curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+unzip awscliv2.zip
+sudo ./aws/install
+aws --version</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>awscli-exe-linux-x86_64.zip</dt><dd>the bundled CLI with its own Python inside, so it doesn't depend on your system Python</dd><dt>unzip awscliv2.zip</dt><dd>unpack into a folder called <code>aws/</code> (install <code>unzip</code> with <code>sudo apt install unzip</code> if missing)</dd><dt>sudo ./aws/install</dt><dd>copy it to <code>/usr/local/aws-cli</code> and link <code>/usr/local/bin/aws</code></dd></dl>
+    <p class="result"><b>You'll see:</b> <code>aws-cli/2.x.y Python/3.x Linux/... exe/x86_64</code>. If you see version 1.x, an old <code>apt</code> package is first on your PATH: remove it with <code>sudo apt remove awscli</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Install a load-testing tool</h3>
+  <p>In Step 8 you will send lots of requests at once. <b>hey</b> is a tiny open-source program that does exactly that and prints a summary.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Install</span>Install <code>hey</code> on macOS with Homebrew, or on Linux with Go.</p>
+    <div class="code"><pre><code># macOS
+brew install hey
+
+# Linux (needs Go 1.21+: sudo apt install golang-go)
+go install github.com/rakyll/hey@latest
+export PATH="$PATH:$(go env GOPATH)/bin"
+
+hey 2&gt;&amp;1 | head -3</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>brew install hey</dt><dd>Homebrew downloads and installs the program</dd><dt>go install …@latest</dt><dd>Go compiles the latest release into <code>~/go/bin</code></dd><dt>export PATH=…</dt><dd>add that folder to the list of places your shell searches for programs</dd><dt>hey 2&gt;&amp;1 | head -3</dt><dd>run it with no arguments; it prints its usage text, which proves it is installed</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>Usage: hey [options...] &lt;url&gt;</code>. No hey? Chapter 10 also shows a plain <code>curl</code> loop that does the same job, more slowly.</p>
+  </div>
+
+  <h3><span class="dot"></span>Start from here: the project files</h3>
+  <p>Every lab in these notes uses <b>TaskBoard</b>: a Python <b>FastAPI</b> web API with <code>GET /tasks</code>, <code>POST /tasks</code>, <code>GET /healthz</code> and a <code>/metrics</code> page for Prometheus, plus a static web page. In other labs it talks to PostgreSQL; here, to stay free, it keeps tasks in memory when no database address is given. Create this folder layout (the <code>build/</code> folder fills up as you go):</p>
+  <div class="term">
+    <p class="does"><span class="tag">Layout</span>The folders and files of this lab.</p>
+    <div class="code"><pre><code>taskboard-aws-lab/
+├── api/
+│   ├── main.py            # the TaskBoard API
+│   └── requirements.txt   # pinned Python packages
+├── web/
+│   └── index.html         # the static page nginx serves
+├── aws/
+│   ├── user-data.sh       # first-boot script for every instance
+│   ├── trust-ec2.json     # "EC2 may use this role"
+│   └── s3-read.json       # "this role may read the app files"
+└── build/                 # files generated by the steps (lt-data.json, ...)</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>api/</dt><dd>the Python code; nginx forwards API paths to it</dd><dt>web/</dt><dd>the page visitors see; it calls the API with JavaScript</dd><dt>aws/</dt><dd>files only AWS needs: the boot script and two IAM policy documents</dd><dt>build/</dt><dd>files the commands create with your real IDs filled in; never edit by hand</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Create</span>Make the folders. Then create each file below with any text editor (for example <code>nano api/main.py</code>, paste, <kbd>Ctrl</kbd>+<kbd>O</kbd>, <kbd>Enter</kbd>, <kbd>Ctrl</kbd>+<kbd>X</kbd>).</p>
+    <div class="code"><pre><code>mkdir -p taskboard-aws-lab/{api,web,aws,build}
+cd taskboard-aws-lab</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mkdir -p</dt><dd>make directories, including parents, without complaining if they exist</dd><dt>{api,web,aws,build}</dt><dd>shell shorthand that expands to four folder names</dd><dt>cd</dt><dd>move into the project; every later command runs from here</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">api/main.py</span>The whole TaskBoard API. Each response says which instance answered, so you can see the load balancer at work.</p>
+    <div class="code"><pre><code>"""TaskBoard API: a tiny to-do service used in every lab."""
+import os
+import socket
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from prometheus_client import Counter, make_asgi_app
+from pydantic import BaseModel
+
+DATABASE_URL = os.getenv("DATABASE_URL")          # unset = keep tasks in memory
+INSTANCE = os.getenv("INSTANCE_ID", socket.gethostname())
+
+REQUESTS = Counter("taskboard_requests_total", "Requests served", ["endpoint"])
+_memory: list[dict] = []
+
+
+class TaskIn(BaseModel):
+    title: str
+
+
+def db():
+    import psycopg
+    return psycopg.connect(DATABASE_URL, autocommit=True)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if DATABASE_URL:
+        with db() as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS tasks ("
+                "id SERIAL PRIMARY KEY, title TEXT NOT NULL, "
+                "done BOOLEAN NOT NULL DEFAULT FALSE)"
+            )
+    yield
+
+
+app = FastAPI(title="TaskBoard API", lifespan=lifespan)
+app.mount("/metrics", make_asgi_app())
+
+
+@app.get("/healthz")
+def healthz():
+    REQUESTS.labels("healthz").inc()
+    return {"status": "ok", "instance": INSTANCE}
+
+
+@app.get("/tasks")
+def list_tasks():
+    REQUESTS.labels("list").inc()
+    if DATABASE_URL:
+        with db() as conn:
+            rows = conn.execute("SELECT id, title, done FROM tasks ORDER BY id").fetchall()
+        tasks = [{"id": r[0], "title": r[1], "done": r[2]} for r in rows]
+    else:
+        tasks = _memory
+    return {"instance": INSTANCE, "tasks": tasks}
+
+
+@app.post("/tasks", status_code=201)
+def create_task(task: TaskIn):
+    REQUESTS.labels("create").inc()
+    if DATABASE_URL:
+        with db() as conn:
+            row = conn.execute(
+                "INSERT INTO tasks (title) VALUES (%s) RETURNING id", (task.title,)
+            ).fetchone()
+        new = {"id": row[0], "title": task.title, "done": False}
+    else:
+        new = {"id": len(_memory) + 1, "title": task.title, "done": False}
+        _memory.append(new)
+    return {"instance": INSTANCE, "task": new}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>DATABASE_URL</dt><dd>if this environment variable is set (e.g. <code>postgresql://user:pw@host/db</code>), tasks go to PostgreSQL; if not, to a Python list in memory</dd><dt>INSTANCE</dt><dd>the instance ID passed in by the boot script, or the machine name; returned in every response</dd><dt>Counter(…)</dt><dd>a Prometheus counter; <code>/metrics</code> shows how many requests each endpoint served</dd><dt>class TaskIn(BaseModel)</dt><dd>the shape of a new task: JSON with a <code>title</code> string; FastAPI rejects anything else with HTTP 422</dd><dt>lifespan</dt><dd>runs once at start-up; creates the <code>tasks</code> table if a database is configured</dd><dt>app.mount("/metrics", …)</dt><dd>serves the Prometheus text format at <code>/metrics/</code> (a request to <code>/metrics</code> is redirected there)</dd><dt>@app.get("/healthz")</dt><dd>the health-check endpoint: cheap, always 200 while the process is alive</dd><dt>@app.get("/tasks")</dt><dd>list all tasks</dd><dt>@app.post("/tasks", status_code=201)</dt><dd>add a task; 201 means "created"</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">api/requirements.txt</span>Exact versions, so every instance installs the same thing. These were the newest releases when this lab was tested (December 2026); they need Python 3.11 or newer.</p>
+    <div class="code"><pre><code>fastapi==0.165.1
+uvicorn[standard]==0.55.0
+prometheus-client==0.26.0
+psycopg[binary]==3.3.9</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>fastapi</dt><dd>the web framework</dd><dt>uvicorn[standard]</dt><dd>the server process that runs the FastAPI app</dd><dt>prometheus-client</dt><dd>the <code>/metrics</code> page</dd><dt>psycopg[binary]</dt><dd>PostgreSQL driver with a prebuilt binary, only used when <code>DATABASE_URL</code> is set</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">web/index.html</span>A one-file web page: it lists tasks, adds tasks, and shows which instance answered.</p>
+    <div class="code"><pre><code>&lt;!doctype html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;meta name="viewport" content="width=device-width,initial-scale=1"&gt;
+  &lt;title&gt;TaskBoard&lt;/title&gt;
+  &lt;style&gt;body{font-family:system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem}&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;h1&gt;TaskBoard&lt;/h1&gt;
+  &lt;p id="who"&gt;Asking the API…&lt;/p&gt;
+  &lt;form id="add"&gt;&lt;input id="title" placeholder="New task" required&gt; &lt;button&gt;Add&lt;/button&gt;&lt;/form&gt;
+  &lt;ul id="list"&gt;&lt;/ul&gt;
+  &lt;script&gt;
+    async function load() {
+      const r = await fetch("/tasks");
+      const data = await r.json();
+      document.getElementById("who").textContent = "Served by instance " + data.instance;
+      const ul = document.getElementById("list");
+      ul.innerHTML = "";
+      for (const t of data.tasks) {
+        const li = document.createElement("li");
+        li.textContent = t.title;
+        ul.appendChild(li);
+      }
+    }
+    document.getElementById("add").addEventListener("submit", async (e) =&gt; {
+      e.preventDefault();
+      const title = document.getElementById("title").value;
+      await fetch("/tasks", {method: "POST", headers: {"Content-Type": "application/json"},
+                             body: JSON.stringify({title})});
+      document.getElementById("title").value = "";
+      load();
+    });
+    load();
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>fetch("/tasks")</dt><dd>a relative URL: the browser calls the same host that served the page, i.e. the load balancer, so no extra configuration (no CORS) is needed</dd><dt>data.instance</dt><dd>the instance ID from the API's answer, shown at the top</dd><dt>method: "POST"</dt><dd>sends the new task as JSON; then <code>load()</code> refreshes the list</dd><dt>li.textContent</dt><dd>inserts the title as plain text, so a title like <code>&lt;script&gt;</code> can't run as code</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Test it on your computer first (free)</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Local run</span>Run the API in a throwaway Python 3.11 container, then call it from a second terminal.</p>
+    <div class="code"><pre><code># terminal 1 (from taskboard-aws-lab/)
+docker run --rm -p 8000:8000 -v "$PWD/api":/app -w /app python:3.11-slim \
+  sh -c "pip install -q -r requirements.txt &amp;&amp; uvicorn main:app --host 0.0.0.0 --port 8000"
+
+# terminal 2
+curl -s localhost:8000/healthz
+curl -s -X POST localhost:8000/tasks -H "Content-Type: application/json" -d '{"title":"learn AWS"}'
+curl -s localhost:8000/tasks</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker run --rm</dt><dd>start a container and delete it when it stops</dd><dt>-p 8000:8000</dt><dd>port 8000 on your computer goes to port 8000 in the container</dd><dt>-v "$PWD/api":/app</dt><dd>show your <code>api/</code> folder inside the container as <code>/app</code></dd><dt>-w /app</dt><dd>start in that folder</dd><dt>python:3.11-slim</dt><dd>the official small Python 3.11 image</dd><dt>--host 0.0.0.0</dt><dd>listen on all interfaces, so traffic from outside the container is accepted</dd><dt>curl -X POST … -d '…'</dt><dd>send a POST request with a JSON body</dd></dl>
+    <p class="result"><b>You'll see</b> (output shape seen when testing this lab; the instance value is the container's name):<br><code>{"status":"ok",<wbr>"instance":"0c58b1909da6"}</code><br><code>{"instance":"0c58b1909da6","task":{"id":1,"title":"learn AWS","done":false}}</code><br><code>{"instance":"0c58b1909da6","tasks":[{"id":1,"title":"learn AWS","done":false}]}</code><br>No Docker? <code>python3.11 -m venv .venv &amp;&amp; . .venv/bin/activate &amp;&amp; pip install -r api/requirements.txt &amp;&amp; cd api &amp;&amp; uvicorn main:app</code> does the same.</p>
+  </div>
+  <p>The remaining three files (<code>aws/user-data.sh</code>, <code>aws/trust-ec2.json</code>, <code>aws/s3-read.json</code>) are shown and explained in the steps that use them (chapters 6 and 7). Create them when you get there.</p>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Step 1</div><h2>An admin user with MFA instead of root, and a budget alarm</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why the root user should be locked away after day one</li><li>Turning on MFA for root, creating an IAM admin user, and MFA for that user</li><li>Letting IAM users see the bill</li><li>A zero-spend budget that emails you the moment anything costs money</li><li>The same steps with the AWS CLI, for when you add teammates later</li></ul></div>
+  <div class="watchrow"><a class="watch" href="aws-account-cli.html">Lesson 8.1 · sign-up &amp; MFA</a><a class="watch" href="iam.html">Lesson 8.2 · IAM users &amp; policies</a><a class="watch" href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user.html">Read · AWS docs · root user</a></div>
+
+  <p>The email address and password you signed up with belong to the <b>root user</b>. Root can do absolutely everything, including closing the account and changing the payment method, and no policy can limit it. If someone steals the root password, they own your account. So the rule is: protect root with <b>MFA</b> (multi-factor authentication: a second proof, here a six-digit code from your phone that changes every 30 seconds), then stop using it. For daily work you create an <b>IAM user</b> (an identity inside the account) with admin rights and its own MFA.</p>
+  <div class="story"><p>Root is the master key to a building, the one that also opens the safe and the fire doors. You lock it in a safe deposit box. For daily work you cut yourself a staff key that opens every office (admin rights) but can be cancelled at any time, and you add a PIN pad (MFA) so a stolen key alone is useless.</p></div>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li><b>Sign in as root.</b> Go to <code>https://console.aws.amazon.com/</code>, choose <b>Root user</b>, enter the sign-up email and password.</li>
+    <li><b>Add MFA to root.</b> Click your account name (top right) → <b>Security credentials</b> → <b>Assign MFA device</b>. Device name <code>root-phone</code>, choose <b>Authenticator app</b> → <b>Next</b> → <b>Show QR code</b>. Scan it with your phone app, type two codes in a row (wait for the code to change between them) → <b>Add MFA</b>.</li>
+    <li><b>Let IAM users see billing.</b> Account name → <b>Account</b> → scroll to <b>IAM user and role access to Billing information</b> → <b>Edit</b> → tick <b>Activate IAM Access</b> → <b>Update</b>. Without this, even an admin user gets "access denied" on billing pages.</li>
+    <li><b>Create the admin user.</b> Search bar → <b>IAM</b> → <b>Users</b> → <b>Create user</b>. User name <code>alice-admin</code> (use your own name). Tick <b>Provide user access to the AWS Management Console</b>. If asked, choose <b>I want to create an IAM user</b>. Choose <b>Custom password</b> and type a long one; untick "must create a new password at next sign-in" (it's you). <b>Next</b>.</li>
+    <li><b>Give it admin rights.</b> Choose <b>Attach policies directly</b>, search <code>AdministratorAccess</code>, tick it → <b>Next</b> → <b>Create user</b>. Click <b>Download .csv file</b>: it holds your personal <b>console sign-in URL</b>, which looks like <code>https://123456789012.<wbr>signin.aws.amazon.com/<wbr>console</code>.</li>
+    <li><b>Switch users.</b> Sign out of root. Open the sign-in URL from the .csv and sign in as <code>alice-admin</code>. From now on, root stays unused.</li>
+    <li><b>Add MFA to the admin user.</b> IAM → <b>Users</b> → <code>alice-admin</code> → <b>Security credentials</b> tab → <b>Multi-factor authentication (MFA)</b> → <b>Assign MFA device</b> → name <code>alice-phone</code> → <b>Authenticator app</b> → scan, two codes → <b>Add MFA</b>. Sign out and back in: you are now asked for a code.</li>
+    <li><b>Create the budget alarm.</b> Search → <b>Billing and Cost Management</b> → <b>Budgets</b> → <b>Create budget</b> → <b>Use a template (simplified)</b> → <b>Zero spend budget</b> → type your email → <b>Create budget</b>. AWS now emails you once your spending goes above $0.01.</li>
+  </ol>
+  <div class="note tip"><span class="k">Why not IAM Identity Center?</span><p>For a company, or for several AWS accounts, AWS recommends <b>IAM Identity Center</b> (single sign-on with short-lived credentials) instead of IAM users. For one personal learning account an IAM user with MFA is simpler and still far safer than root. Lesson <a href="multi-account.html">8.4</a> covers Organizations and Identity Center.</p></div>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <p>The very first admin user has to be made in the console: the CLI needs credentials, and you should never create access keys for root. Once your <code>taskboard</code> profile exists (Step 2), this is how you would add another admin, for example a teammate, from the terminal.</p>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Create a user with a console password, give it admin rights, and attach a virtual MFA device.</p>
+    <div class="code"><pre><code>aws iam create-user --user-name bob-admin
+
+read -s -p "Console password for bob-admin: " PW; echo
+aws iam create-login-profile --user-name bob-admin --password "$PW" --password-reset-required
+unset PW
+
+aws iam attach-user-policy --user-name bob-admin \
+  --policy-arn arn:aws:iam::aws:policy/AdministratorAccess
+
+aws iam create-virtual-mfa-device --virtual-mfa-device-name bob-phone \
+  --outfile build/bob-mfa-qr.png --bootstrap-method QRCodePNG
+
+# scan build/bob-mfa-qr.png with the phone app, then type two consecutive codes:
+aws iam enable-mfa-device --user-name bob-admin \
+  --serial-number "arn:aws:iam::${ACCOUNT_ID}:mfa/bob-phone" \
+  --authentication-code1 123456 --authentication-code2 654321
+rm build/bob-mfa-qr.png
+
+aws iam list-mfa-devices --user-name bob-admin</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-user</dt><dd>makes an identity with no permissions and no way to sign in yet</dd><dt>read -s -p</dt><dd>asks for the password without showing it on screen or saving it in your shell history</dd><dt>create-login-profile</dt><dd>gives the user a console password</dd><dt>--password-reset-required</dt><dd>forces the person to choose their own password at first sign-in</dd><dt>attach-user-policy</dt><dd>attaches an existing policy; <code>arn:aws:iam::aws:policy/…</code> is an AWS-managed policy</dd><dt>create-virtual-mfa-device</dt><dd>creates the MFA secret and writes it as a QR-code picture</dd><dt>--bootstrap-method QRCodePNG</dt><dd>output a PNG image (the other choice, <code>Base32StringSeed</code>, writes the secret as text)</dd><dt>enable-mfa-device</dt><dd>links the device to the user; the two codes prove the phone has the secret</dd><dt>--serial-number</dt><dd>the ARN (Amazon Resource Name, a unique ID for any AWS thing) of the MFA device</dd><dt>rm …png</dt><dd>delete the picture: anyone with it can generate codes</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>create-user</code> prints a JSON block with <code>"UserName": "bob-admin"</code> and <code>"Arn": "arn:aws:iam::123456789012:user/bob-admin"</code>. <code>list-mfa-devices</code> prints one entry with <code>"SerialNumber": "arn:aws:iam::123456789012:mfa/bob-phone"</code>.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>A $5 monthly budget that emails you when actual spending passes $1, and again if AWS forecasts you will pass $5.</p>
+    <div class="code"><pre><code>aws budgets create-budget --account-id "$ACCOUNT_ID" \
+  --budget '{"BudgetName":"taskboard-lab","BudgetLimit":{"Amount":"5","Unit":"USD"},"TimeUnit":"MONTHLY","BudgetType":"COST"}' \
+  --notifications-with-subscribers '[
+    {"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":1,"ThresholdType":"ABSOLUTE_VALUE"},
+     "Subscribers":[{"SubscriptionType":"EMAIL","Address":"you@example.com"}]},
+    {"Notification":{"NotificationType":"FORECASTED","ComparisonOperator":"GREATER_THAN","Threshold":100,"ThresholdType":"PERCENTAGE"},
+     "Subscribers":[{"SubscriptionType":"EMAIL","Address":"you@example.com"}]}
+  ]'
+aws budgets describe-budgets --account-id "$ACCOUNT_ID" --query 'Budgets[].BudgetName'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--account-id</dt><dd>your 12-digit account number (set in Step 2's <code>env.sh</code>)</dd><dt>BudgetLimit 5 USD, MONTHLY, COST</dt><dd>the budget: five dollars of cost per calendar month</dd><dt>ACTUAL … Threshold 1 ABSOLUTE_VALUE</dt><dd>email when real spending this month is above $1</dd><dt>FORECASTED … 100 PERCENTAGE</dt><dd>email when AWS predicts you will end the month above 100% of $5</dd><dt>you@example.com</dt><dd>replace with your real address</dd></dl>
+    <p class="result"><b>You'll see:</b> no output from <code>create-budget</code> (silence means success), then <code>["taskboard-lab"]</code>. Budgets are free for the first two per account.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Budget emails can arrive hours after the spending happens, because billing data is updated a few times a day. A budget is a smoke alarm, not a circuit breaker: it does not stop resources. The only real protection is the clean-up in Step 9.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Step 2</div><h2>Give your terminal an AWS CLI profile</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a CLI profile is and where it lives</li><li>Option A: <code>aws login</code>, short-lived credentials from your console sign-in (recommended)</li><li>Option B: an access key with <code>aws configure</code>, and its risks</li><li>One small <code>env.sh</code> file with every name this lab uses</li></ul></div>
+  <div class="watchrow"><a class="watch" href="aws-account-cli.html">Lesson 8.1 · CLI &amp; profiles</a><a class="watch" href="https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-files.html">Read · AWS docs · config files</a></div>
+
+  <p>Every <code>aws</code> command must prove who you are. A <b>profile</b> is a named set of settings (which identity, which Region, which output format) stored in two small text files in your home folder: <code>~/.aws/config</code> and <code>~/.aws/credentials</code>. You pick a profile per command with <code>--profile NAME</code>, or for the whole terminal session with the <code>AWS_PROFILE</code> environment variable. We call ours <code>taskboard</code>.</p>
+  <div class="story"><p>A profile is like a saved login on a shared computer. "taskboard" means "act as alice-admin, in North Virginia, and show answers as JSON". Keeping it named means you never accidentally run lab commands as some other account you also use.</p></div>
+
+  <h3><span class="dot"></span>Option A (recommended): aws login</h3>
+  <p><code>aws login</code> (AWS CLI 2.32+, November 2025) opens your browser, lets you sign in to the console as usual (with MFA), and hands the CLI <b>temporary credentials</b> that refresh themselves. No long-lived secret key ever sits on your disk.</p>
+  <ol class="steps">
+    <li>In the terminal run <code>aws login --profile taskboard</code>. If it asks for a Region, type <code>us-east-1</code>.</li>
+    <li>Your browser opens the AWS sign-in page. Sign in as <code>alice-admin</code> with your MFA code (or pick the session if you are already signed in) and approve the request.</li>
+    <li>The browser says you can close the tab; the terminal confirms the login. On a machine without a browser (SSH), use <code>aws login --remote</code> and paste the code it shows.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Sign in, set the Region and output format for the profile, and check who you are.</p>
+    <div class="code"><pre><code>aws login --profile taskboard
+aws configure set region us-east-1 --profile taskboard
+aws configure set output json --profile taskboard
+export AWS_PROFILE=taskboard
+aws sts get-caller-identity</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws login --profile taskboard</dt><dd>browser sign-in; stores refreshable temporary credentials for the profile</dd><dt>aws configure set KEY VALUE</dt><dd>writes one setting into <code>~/.aws/config</code> without the interactive questions</dd><dt>export AWS_PROFILE=taskboard</dt><dd>every later <code>aws</code> command in this terminal uses this profile</dd><dt>sts get-caller-identity</dt><dd>"who am I?": works for any identity and needs no permissions, so it is the first thing to run when debugging credentials</dd></dl>
+    <p class="result"><b>You'll see:</b></p>
+    <div class="code"><pre><code>{
+    "UserId": "AIDAEXAMPLEUSERID1234",
+    "Account": "123456789012",
+    "Arn": "arn:aws:iam::123456789012:user/alice-admin"
+}</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <h3><span class="dot"></span>Option B: an access key</h3>
+  <p>An <b>access key</b> is a long-lived pair: an <b>access key ID</b> (like a username, starts with <code>AKIA</code>) and a <b>secret access key</b> (like a password). Use this only if <code>aws login</code> is not available to you.</p>
+  <ol class="steps">
+    <li>IAM → <b>Users</b> → <code>alice-admin</code> → <b>Security credentials</b> → <b>Access keys</b> → <b>Create access key</b>.</li>
+    <li>Use case: <b>Command Line Interface (CLI)</b>. AWS suggests alternatives (that is Option A); tick the confirmation → <b>Next</b> → description <code>laptop-taskboard-lab</code> → <b>Create access key</b>.</li>
+    <li>Copy both values or <b>Download .csv file</b>. The secret is shown only once. Click <b>Done</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Store the key in a profile. The command asks four questions.</p>
+    <div class="code"><pre><code>aws configure --profile taskboard
+# AWS Access Key ID [None]: AKIA................
+# AWS Secret Access Key [None]: ........................................
+# Default region name [None]: us-east-1
+# Default output format [None]: json</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>aws configure --profile taskboard</dt><dd>interactive set-up of the named profile</dd><dt>Access Key ID / Secret</dt><dd>saved in plain text in <code>~/.aws/credentials</code></dd><dt>region / output</dt><dd>saved in <code>~/.aws/config</code> under <code>[profile taskboard]</code></dd></dl>
+    <p class="result"><b>The two files now contain:</b></p>
+    <div class="code"><pre><code># ~/.aws/credentials
+[taskboard]
+aws_access_key_id = AKIAIOSFODNN7EXAMPLE
+aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+
+# ~/.aws/config
+[profile taskboard]
+region = us-east-1
+output = json</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="note careful"><span class="k">Careful with access keys</span><ul><li>Never paste a key into code, a Git repository, a chat or a screenshot. Bots scan public GitHub for <code>AKIA</code> strings within minutes and start crypto-miners on your account.</li><li>Notice the file names: in <code>config</code> a named profile is written <code>[profile taskboard]</code>, in <code>credentials</code> just <code>[taskboard]</code>. Mixing these up is a classic "profile not found" cause.</li><li>Delete the key when you finish the lab (chapter 11 shows how).</li></ul></div>
+
+  <h3><span class="dot"></span>One file with every name the lab uses</h3>
+  <div class="term">
+    <p class="does"><span class="tag">build/env.sh</span>Create a small settings file, load it, and check which instance types are free-tier eligible in your Region.</p>
+    <div class="code"><pre><code>cat &gt; build/env.sh &lt;&lt;'EOF'
+export AWS_PROFILE=taskboard
+export AWS_REGION=us-east-1
+export ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+export BUCKET="taskboard-assets-${ACCOUNT_ID}-${AWS_REGION}"
+export INSTANCE_TYPE=t3.micro
+EOF
+source build/env.sh
+touch build/ids.env
+echo "$ACCOUNT_ID $BUCKET"
+
+aws ec2 describe-instance-types \
+  --filters Name=free-tier-eligible,Values=true \
+  --query 'InstanceTypes[].InstanceType' --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>cat &gt; file &lt;&lt;'EOF' … EOF</dt><dd>a "here document": write the lines between the markers into the file; the quotes around <code>'EOF'</code> keep <code>$(…)</code> unexpanded until the file is loaded</dd><dt>AWS_REGION</dt><dd>the Region every command uses (it overrides the profile's region)</dd><dt>--query Account --output text</dt><dd><code>--query</code> picks one field from the JSON answer (it uses the JMESPath language); <code>text</code> prints it without quotes</dd><dt>BUCKET</dt><dd>bucket names are global across all AWS customers, so we add your account ID and Region to make it unique</dd><dt>source build/env.sh</dt><dd>run the file in the current shell so the variables stay set</dd><dt>build/ids.env</dt><dd>an empty file; each step appends the IDs it creates, so a new terminal can reload them</dd><dt>--filters Name=free-tier-eligible,Values=true</dt><dd>only list sizes the free tier covers in this Region</dd></dl>
+    <p class="result"><b>You'll see:</b> your account number and bucket name, then a short list such as <code>t3.micro t3.small t4g.micro …</code> (the list depends on your account's plan and Region). If <code>t3.micro</code> is not in it, set <code>INSTANCE_TYPE</code> in <code>build/env.sh</code> to one that is (e.g. <code>t2.micro</code>), keeping an <b>x86_64</b> type because the image we use is x86_64.</p>
+  </div>
+  <div class="note tip"><span class="k">Opened a new terminal?</span><p>Run <code>cd taskboard-aws-lab &amp;&amp; source build/env.sh &amp;&amp; source build/ids.env</code> and every variable from earlier steps is back.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Step 3</div><h2>An S3 bucket for the static assets and app code</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why the servers fetch their files from S3 instead of having them baked in</li><li>Creating a private bucket (and the us-east-1 quirk)</li><li>Block Public Access, object ownership and default encryption</li><li>Uploading <code>api/</code> and <code>web/</code> with <code>aws s3 sync</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="s3.html">Lesson 8.11 · S3 storage</a><a class="watch" href="s3-security-cloudfront.html">Lesson 8.12 · securing S3</a><a class="watch" href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/create-bucket-overview.html">Read · AWS docs · create a bucket</a></div>
+
+  <p>The Auto Scaling group will start and stop servers on its own, at any time. Each new server must get the same code without a human. We put the code and the web page in <b>S3</b> (Simple Storage Service), and the boot script copies them down. S3 stores files as <b>objects</b> (the file plus metadata) in a <b>bucket</b>; a "folder" like <code>app/web/</code> is just the beginning of an object's name, called a <b>prefix</b>. S3 is designed for 99.999999999% (eleven nines) durability, costs about two cents per GB-month, and the free tier includes 5 GB.</p>
+  <div class="story"><p>S3 is a warehouse with shelves (buckets) and labelled boxes (objects). Our servers are new employees: on their first morning each one goes to shelf <code>taskboard-assets-…</code>, takes the box labelled <code>app/</code>, and sets up their desk from it. The warehouse is locked to the public; only staff wearing the right badge (the IAM role, next chapter) may take boxes.</p></div>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>Search → <b>S3</b> → <b>Create bucket</b>. Check the Region shown in the top bar is <b>US East (N. Virginia) us-east-1</b>.</li>
+    <li>Bucket type: <b>General purpose</b>. Bucket name: <code>taskboard-assets-&lt;your-account-id&gt;-us-east-1</code> (lowercase letters, numbers and hyphens, 3–63 characters, unique in the world).</li>
+    <li>Object Ownership: <b>ACLs disabled (recommended)</b>. Block Public Access: leave <b>Block all public access</b> ticked. Bucket Versioning: <b>Disable</b> (it makes clean-up harder). Default encryption: <b>SSE-S3</b>. Click <b>Create bucket</b>.</li>
+    <li>Open the bucket → <b>Create folder</b> → name <code>app</code> → <b>Create folder</b>. Open <code>app/</code> → <b>Upload</b> → <b>Add folder</b> → choose your <code>api</code> folder; again <b>Add folder</b> → <code>web</code>. Click <b>Upload</b>.</li>
+    <li>Check: <code>app/</code> now contains <code>api/main.py</code>, <code>api/requirements.txt</code> and <code>web/index.html</code>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Create the private bucket, confirm public access is blocked, tag it, and upload the two folders.</p>
+    <div class="code"><pre><code>if [ "$AWS_REGION" = "us-east-1" ]; then
+  aws s3api create-bucket --bucket "$BUCKET"
+else
+  aws s3api create-bucket --bucket "$BUCKET" \
+    --create-bucket-configuration LocationConstraint="$AWS_REGION"
+fi
+
+aws s3api get-public-access-block --bucket "$BUCKET"
+aws s3api put-bucket-tagging --bucket "$BUCKET" \
+  --tagging 'TagSet=[{Key=Project,Value=taskboard}]'
+
+aws s3 sync api/ "s3://$BUCKET/app/api/" --exclude "__pycache__/*"
+aws s3 sync web/ "s3://$BUCKET/app/web/"
+aws s3 ls "s3://$BUCKET/app/" --recursive</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>s3api create-bucket</dt><dd>the low-level S3 API call that makes a bucket</dd><dt>if … us-east-1</dt><dd>quirk: in us-east-1 you must <b>not</b> pass a location constraint; everywhere else you must, or you get <code>IllegalLocationConstraintException</code></dd><dt>get-public-access-block</dt><dd>shows the four Block Public Access switches; new buckets have all four on (default since April 2023)</dd><dt>put-bucket-tagging</dt><dd>adds a <code>Project=taskboard</code> label so you can find every lab resource later</dd><dt>s3 sync SRC DEST</dt><dd>the high-level command: upload only files that are new or changed</dd><dt>--exclude "__pycache__/*"</dt><dd>skip Python's compiled cache files</dd><dt>s3 ls --recursive</dt><dd>list every object under the prefix</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>{"Location": "/taskboard-assets-123456789012-us-east-1"}</code>, then four <code>true</code> values (<code>BlockPublicAcls</code>, <code>IgnorePublicAcls</code>, <code>BlockPublicPolicy</code>, <code>RestrictPublicBuckets</code>), then <code>upload: api/main.py to s3://…/app/api/main.py</code> lines, and finally three objects with their dates and sizes.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Why not make the bucket public and serve the page straight from S3?" You could (S3 static website hosting), but a public bucket is the most common AWS data leak. The modern pattern for public static files is a private bucket behind <b>CloudFront</b> with <b>Origin Access Control</b>, covered in Lesson <a href="s3-security-cloudfront.html">8.12</a> and listed as a stretch goal. Here nginx on each instance serves the page, so the bucket stays fully private.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Step 4</div><h2>An IAM role for the instances, and two security groups</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Roles, trust policies and instance profiles in plain words</li><li>A least-privilege policy: read only <code>app/*</code> of one bucket</li><li>Session Manager access instead of SSH keys and port 22</li><li>Security group chaining: the app accepts traffic only from the load balancer</li></ul></div>
+  <div class="watchrow"><a class="watch" href="iam-roles.html">Lesson 8.3 · IAM roles</a><a class="watch" href="ec2-userdata-sg-templates.html">Lesson 8.6 · security groups</a><a class="watch" href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2.html">Read · AWS docs · roles for EC2</a></div>
+
+  <p>The boot script runs <code>aws s3 cp</code>, so the instance needs permission to read the bucket. We never copy access keys onto servers. Instead we create an <b>IAM role</b>: an identity with permissions but no password, which a trusted service can "put on" to get <b>temporary credentials</b>. A role has two policies: the <b>trust policy</b> says <i>who</i> may assume it (here: the EC2 service), and <b>permission policies</b> say <i>what</i> it may do. EC2 attaches a role through a small wrapper called an <b>instance profile</b>. The AWS CLI on the instance finds the credentials automatically through the instance metadata service.</p>
+  <div class="story"><p>A role is a visitor badge kept at reception. The trust policy is the receptionist's rule "only EC2 instances may wear this badge". The permission policy printed on the badge says "may open shelf app/ in warehouse taskboard-assets". Badges expire every few hours and are swapped automatically, so a stolen one is soon useless.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">aws/trust-ec2.json</span>The trust policy: the EC2 service may assume this role.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "Service": "ec2.amazonaws.com" },
+      "Action": "sts:AssumeRole"
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>"Version": "2012-10-17"</dt><dd>the policy language version; always this exact date</dd><dt>"Principal": {"Service": "ec2.amazonaws.com"}</dt><dd>who is trusted: the EC2 service, acting for your instances</dd><dt>"Action": "sts:AssumeRole"</dt><dd>the one thing they may do: obtain this role's temporary credentials from STS (Security Token Service)</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">aws/s3-read.json</span>The permission policy: list and read only the <code>app/</code> files of our bucket. <code>__BUCKET__</code> is replaced with the real name by <code>sed</code>.</p>
+    <div class="code"><pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListOnlyTheAppFolder",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::__BUCKET__",
+      "Condition": { "StringLike": { "s3:prefix": ["app/*"] } }
+    },
+    {
+      "Sid": "ReadTheAppFiles",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::__BUCKET__/app/*"
+    }
+  ]
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>"Sid"</dt><dd>a label for the statement, for humans</dd><dt>s3:ListBucket on arn:aws:s3:::BUCKET</dt><dd>listing applies to the <b>bucket</b> ARN (no slash); <code>aws s3 cp --recursive</code> needs it to discover the files</dd><dt>"Condition" … "s3:prefix": ["app/*"]</dt><dd>may only list names starting with <code>app/</code></dd><dt>s3:GetObject on …/app/*</dt><dd>reading applies to <b>object</b> ARNs (bucket/key); only under <code>app/</code></dd><dt>no Put / Delete</dt><dd>a hacked instance can't change or wipe your code: <b>least privilege</b></dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Console click-path: the role</h3>
+  <ol class="steps">
+    <li>IAM → <b>Roles</b> → <b>Create role</b>. Trusted entity type: <b>AWS service</b>; Use case: <b>EC2</b> → <b>Next</b>. (This writes the trust policy above for you.)</li>
+    <li>Search and tick <code>AmazonSSMManagedInstanceCore</code> → <b>Next</b>. It lets Systems Manager <b>Session Manager</b> open a shell on the instance, so you never need SSH keys or port 22.</li>
+    <li>Role name <code>taskboard-ec2-role</code> → <b>Create role</b>. The console also creates an instance profile with the same name.</li>
+    <li>Open the role → <b>Add permissions</b> → <b>Create inline policy</b> → <b>JSON</b>. Paste <code>s3-read.json</code> with <code>__BUCKET__</code> replaced by your bucket name (two places) → <b>Next</b> → name <code>read-taskboard-assets</code> → <b>Create policy</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Create the role, attach both policies, and wrap it in an instance profile.</p>
+    <div class="code"><pre><code>aws iam create-role --role-name taskboard-ec2-role \
+  --assume-role-policy-document file://aws/trust-ec2.json \
+  --tags Key=Project,Value=taskboard
+
+aws iam attach-role-policy --role-name taskboard-ec2-role \
+  --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+sed "s/__BUCKET__/$BUCKET/g" aws/s3-read.json &gt; build/s3-read.json
+aws iam put-role-policy --role-name taskboard-ec2-role \
+  --policy-name read-taskboard-assets --policy-document file://build/s3-read.json
+
+aws iam create-instance-profile --instance-profile-name taskboard-ec2-role
+aws iam add-role-to-instance-profile --instance-profile-name taskboard-ec2-role \
+  --role-name taskboard-ec2-role</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>create-role … file://</dt><dd><code>file://</code> tells the CLI to read the parameter from a local file</dd><dt>attach-role-policy</dt><dd>attach a <b>managed</b> policy (reusable, versioned by AWS)</dd><dt>sed "s/A/B/g" in &gt; out</dt><dd>replace every <code>__BUCKET__</code> with your bucket name and write the result into <code>build/</code></dd><dt>put-role-policy</dt><dd>add an <b>inline</b> policy that lives only inside this role</dd><dt>create-instance-profile / add-role-to-instance-profile</dt><dd>the console does these two for you; with the CLI you do them yourself</dd></dl>
+    <p class="result"><b>You'll see:</b> JSON for the new role (<code>"Arn": "arn:aws:iam::123456789012:role/taskboard-ec2-role"</code>) and the instance profile; the other commands print nothing on success.</p>
+  </div>
+  <div class="note careful"><span class="k">IAM is eventually consistent</span><p>A brand-new role or instance profile can take 10–20 seconds to be usable everywhere. If the next step says <code>Invalid IAM Instance Profile name</code>, wait half a minute and retry. The boot script retries its S3 copy for the same reason.</p></div>
+
+  <h3><span class="dot"></span>Two security groups, chained</h3>
+  <p>A <b>security group</b> is a <b>stateful</b> firewall around a network interface: you list allowed <b>inbound</b> traffic, and replies to allowed traffic go back out automatically. By default all outbound traffic is allowed and all inbound is denied. The trick here is <b>chaining</b>: the app group's rule says "port 80 from <i>members of</i> <code>taskboard-alb-sg</code>" instead of an IP address. Only the load balancer can reach the instances, however many instances or ALB addresses there are.</p>
+  <ol class="steps">
+    <li>EC2 → <b>Security Groups</b> → <b>Create security group</b>. Name <code>taskboard-alb-sg</code>, description <code>HTTP from the internet</code>, VPC: the default VPC.</li>
+    <li>Inbound rules → <b>Add rule</b> → Type <b>HTTP</b> (TCP 80), Source <b>Anywhere-IPv4</b> (<code>0.0.0.0/0</code>) → <b>Create security group</b>.</li>
+    <li>Create another: <code>taskboard-app-sg</code>, description <code>HTTP from the ALB only</code>, default VPC. Inbound → <b>Add rule</b> → Type <b>HTTP</b>, Source <b>Custom</b> → start typing <code>sg-</code> and pick <code>taskboard-alb-sg</code> → <b>Create security group</b>.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Find the default VPC and two of its subnets in different AZs, then create and chain the two groups.</p>
+    <div class="code"><pre><code>VPC_ID=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true \
+  --query 'Vpcs[0].VpcId' --output text)
+read SUBNET_A SUBNET_B &lt;&lt;&lt; "$(aws ec2 describe-subnets \
+  --filters Name=vpc-id,Values="$VPC_ID" Name=default-for-az,Values=true \
+  --query 'Subnets[0:2].SubnetId' --output text)"
+echo "$VPC_ID $SUBNET_A $SUBNET_B"
+
+ALB_SG=$(aws ec2 create-security-group --group-name taskboard-alb-sg \
+  --description "HTTP from the internet" --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=security-group,Tags=[{Key=Project,Value=taskboard}]' \
+  --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$ALB_SG" \
+  --protocol tcp --port 80 --cidr 0.0.0.0/0
+
+APP_SG=$(aws ec2 create-security-group --group-name taskboard-app-sg \
+  --description "HTTP from the ALB only" --vpc-id "$VPC_ID" \
+  --tag-specifications 'ResourceType=security-group,Tags=[{Key=Project,Value=taskboard}]' \
+  --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$APP_SG" \
+  --protocol tcp --port 80 --source-group "$ALB_SG"
+
+cat &gt;&gt; build/ids.env &lt;&lt;EOF
+export VPC_ID=$VPC_ID SUBNET_A=$SUBNET_A SUBNET_B=$SUBNET_B
+export ALB_SG=$ALB_SG APP_SG=$APP_SG
+EOF</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Name=is-default,Values=true</dt><dd>the VPC AWS made for you; if you deleted it, recreate it with <code>aws ec2 create-default-vpc</code></dd><dt>default-for-az=true</dt><dd>the one default subnet per AZ, so the first two are in two different AZs</dd><dt>read A B &lt;&lt;&lt; "…"</dt><dd>split the two IDs printed on one line into two variables</dd><dt>create-security-group</dt><dd>returns the new <code>sg-…</code> ID, captured by <code>--query GroupId</code></dd><dt>--tag-specifications</dt><dd>tag the resource at creation time</dd><dt>--cidr 0.0.0.0/0</dt><dd>any IPv4 address on the internet</dd><dt>--source-group "$ALB_SG"</dt><dd>the chaining rule: traffic from any network interface that carries the ALB's group</dd><dt>cat &gt;&gt; build/ids.env</dt><dd>append the new IDs so you can reload them later; unquoted <code>EOF</code> means the variables are expanded now</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>vpc-0a1b2c3d subnet-0aa11bb2 subnet-0cc33dd4</code>, and each <code>authorize-…</code> prints <code>"Return": true</code> plus the rule it created (<code>"IpProtocol": "tcp", "FromPort": 80</code>).</p>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p>There is no rule for SSH (port 22) anywhere in this lab. Session Manager reaches the instance through the SSM agent's outbound connection, authorised by IAM and logged by AWS. Fewer open ports, no keys to lose.</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Step 5</div><h2>A launch template whose user data runs the TaskBoard API</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>User data and cloud-init: a script that runs once, as root, on first boot</li><li>The complete boot script, line by line</li><li>Finding the latest Amazon Linux 2023 image without hard-coding an ID</li><li>Creating the launch template in the console and with the CLI</li><li>Testing one instance from the template before building the group</li></ul></div>
+  <div class="watchrow"><a class="watch" href="ec2-userdata-sg-templates.html">Lesson 8.6 · user data &amp; launch templates</a><a class="watch" href="ec2-launch.html">Lesson 8.5 · launching EC2</a><a class="watch" href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/user-data.html">Read · AWS docs · user data</a></div>
+
+  <p>An Auto Scaling group creates instances while you sleep, so the instance must configure itself. <b>User data</b> is a script you hand to EC2 at launch. On the first boot a program called <b>cloud-init</b> runs it <b>once, as root</b>. Everything it prints goes to <code>/var/log/cloud-init-output.log</code> on the instance (and to the instance's console output, which you can read from your laptop). The <b>launch template</b> stores this script together with the image, size, security group and role.</p>
+  <div class="story"><p>The launch template is the recipe card taped inside a restaurant's kitchen door. Any cook who arrives, even at 3 a.m., reads it and makes the dish exactly the same way. User data is the "method" section of the card.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 680 330" role="img" aria-label="Left: the five things the boot script does once. Right: how each request flows from the load balancer into nginx, which serves the page itself or forwards API paths to uvicorn on localhost port 8000.">
+      <defs><marker id="la-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <text x="14" y="22" class="d-th">FIRST BOOT · USER DATA, ONCE</text>
+      <rect x="14" y="34" width="300" height="40" rx="8" class="d-soft"/><text x="164" y="59" text-anchor="middle" class="d-t">1 · cloud-init runs the script as root</text>
+      <line x1="164" y1="74" x2="164" y2="84" class="d-line" marker-end="url(#la-ar2)"/>
+      <rect x="14" y="86" width="300" height="40" rx="8" class="d-box"/><text x="164" y="111" text-anchor="middle" class="d-t">2 · dnf install python3.11, nginx</text>
+      <line x1="164" y1="126" x2="164" y2="136" class="d-line" marker-end="url(#la-ar2)"/>
+      <rect x="14" y="138" width="300" height="40" rx="8" class="d-box"/><text x="164" y="163" text-anchor="middle" class="d-t">3 · copy app/ from S3 with the role</text>
+      <line x1="164" y1="178" x2="164" y2="188" class="d-line" marker-end="url(#la-ar2)"/>
+      <rect x="14" y="190" width="300" height="40" rx="8" class="d-box"/><text x="164" y="215" text-anchor="middle" class="d-t">4 · venv + pip install requirements</text>
+      <line x1="164" y1="230" x2="164" y2="240" class="d-line" marker-end="url(#la-ar2)"/>
+      <rect x="14" y="242" width="300" height="40" rx="8" class="d-soft"/><text x="164" y="267" text-anchor="middle" class="d-t">5 · systemd starts the API and nginx</text>
+      <text x="14" y="306" class="d-tm">log: /var/log/cloud-init-output.log</text>
+      <text x="350" y="22" class="d-th">EVERY REQUEST</text>
+      <rect x="350" y="34" width="316" height="40" rx="8" class="d-soft"/><text x="508" y="59" text-anchor="middle" class="d-t">ALB → instance, port 80</text>
+      <line x1="508" y1="74" x2="508" y2="104" class="d-line" marker-end="url(#la-ar2)"/>
+      <rect x="350" y="106" width="316" height="50" rx="8" class="d-box"/>
+      <text x="508" y="127" text-anchor="middle" class="d-tb">nginx :80</text>
+      <text x="508" y="146" text-anchor="middle" class="d-ts">default server + default.d/taskboard.conf</text>
+      <line x1="420" y1="156" x2="420" y2="194" class="d-line" marker-end="url(#la-ar2)"/>
+      <line x1="586" y1="156" x2="586" y2="194" class="d-line" marker-end="url(#la-ar2)"/>
+      <rect x="350" y="196" width="140" height="60" rx="8" class="d-box"/>
+      <text x="420" y="221" text-anchor="middle" class="d-tb">/ → page</text>
+      <text x="420" y="240" text-anchor="middle" class="d-ts">index.html on disk</text>
+      <rect x="506" y="196" width="160" height="60" rx="8" class="d-box"/>
+      <text x="586" y="221" text-anchor="middle" class="d-tb">/tasks, /healthz</text>
+      <text x="586" y="240" text-anchor="middle" class="d-ts">proxy_pass</text>
+      <line x1="586" y1="256" x2="586" y2="274" class="d-line" marker-end="url(#la-ar2)"/>
+      <rect x="506" y="276" width="160" height="46" rx="8" class="d-soft"/>
+      <text x="586" y="296" text-anchor="middle" class="d-tb">uvicorn :8000</text>
+      <text x="586" y="313" text-anchor="middle" class="d-ts">127.0.0.1 only</text>
+      <text x="350" y="282" class="d-ts">/metrics → 404</text>
+      <text x="350" y="300" class="d-ts">(kept private)</text>
+    </svg>
+    <figcaption>Left: what the boot script does, once, on every new instance (2–4 minutes on a t3.micro, assumed from typical package install times). Right: what happens to every request afterwards. The API listens only on 127.0.0.1, so the only way in from outside is through nginx, and nginx only exposes the paths the app needs.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">aws/user-data.sh</span>The boot script. Tested on an Amazon Linux 2023 container: packages install, nginx config passes <code>nginx -t</code>, and <code>/</code>, <code>/healthz</code> and <code>/tasks</code> answer through nginx.</p>
+    <div class="code"><pre><code>#!/bin/bash
+# TaskBoard boot script. Runs once, as root, on the first boot of every instance.
+set -euxo pipefail
+BUCKET="__BUCKET__"                      # replaced by sed in step 6
+
+# 1. Packages: Python 3.11 (the default python3 on AL2023 is 3.9, too old) and nginx
+dnf install -y python3.11 python3.11-pip nginx
+
+# 2. App code and static files from S3 (the instance role allows this read)
+mkdir -p /opt/taskboard
+for i in 1 2 3 4 5; do
+  aws s3 cp "s3://${BUCKET}/app/" /opt/taskboard/ --recursive &amp;&amp; break
+  sleep 10                               # IAM role can take a few seconds to work
+done
+cp /opt/taskboard/web/* /usr/share/nginx/html/
+
+# 3. Python virtual environment with the pinned requirements
+python3.11 -m venv /opt/taskboard/venv
+/opt/taskboard/venv/bin/pip install -r /opt/taskboard/api/requirements.txt
+
+# 4. Ask the metadata service (IMDSv2) who we are, so responses show the instance
+TOKEN=$(curl -sX PUT http://169.254.169.254/latest/api/token \
+  -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: ${TOKEN}" \
+  http://169.254.169.254/latest/meta-data/instance-id)
+
+# 5. Run the API as a systemd service on 127.0.0.1:8000
+cat &gt; /etc/systemd/system/taskboard-api.service &lt;&lt;UNIT
+[Unit]
+Description=TaskBoard API
+After=network-online.target
+
+[Service]
+Environment=INSTANCE_ID=${INSTANCE_ID}
+WorkingDirectory=/opt/taskboard/api
+ExecStart=/opt/taskboard/venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=always
+DynamicUser=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# 6. nginx: serve the static page, forward API paths to uvicorn
+cat &gt; /etc/nginx/default.d/taskboard.conf &lt;&lt;'NGINX'
+location /tasks {
+    proxy_pass http://127.0.0.1:8000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+location = /healthz {
+    proxy_pass http://127.0.0.1:8000;
+}
+NGINX
+
+systemctl daemon-reload
+systemctl enable --now taskboard-api nginx</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>#!/bin/bash</dt><dd>must be the very first line, or cloud-init won't treat the text as a script</dd><dt>set -euxo pipefail</dt><dd>stop at the first error (<code>e</code>), treat unset variables as errors (<code>u</code>), print each command to the log (<code>x</code>), and fail a pipeline if any part fails</dd><dt>BUCKET="__BUCKET__"</dt><dd>a placeholder; the CLI step swaps in your bucket name with <code>sed</code></dd><dt>dnf install -y python3.11 python3.11-pip nginx</dt><dd><code>dnf</code> is Amazon Linux 2023's package manager. The default <code>python3</code> there is 3.9, and the pinned FastAPI needs 3.11+, so we install 3.11 explicitly</dd><dt>for i in 1 2 3 4 5 … break; sleep 10</dt><dd>retry the copy up to five times, because a new role can take seconds to work</dd><dt>aws s3 cp … --recursive</dt><dd>download everything under <code>app/</code>; the AWS CLI is preinstalled on Amazon Linux 2023 and picks up the role's credentials by itself</dd><dt>cp … /usr/share/nginx/html/</dt><dd>put the page where nginx's default server looks for files</dd><dt>python3.11 -m venv</dt><dd>a private Python environment so our packages don't touch the system's</dd><dt>TOKEN=$(curl -X PUT …/api/token …)</dt><dd><b>IMDSv2</b>: ask the instance metadata service at 169.254.169.254 for a session token first (the launch template requires this)</dd><dt>…/meta-data/instance-id</dt><dd>read this instance's ID with the token, so the API can report who answered</dd><dt>cat &gt; …service &lt;&lt;UNIT</dt><dd>write a <b>systemd</b> unit; unquoted <code>UNIT</code> means <code>${INSTANCE_ID}</code> is filled in now</dd><dt>--host 127.0.0.1 --port 8000 --workers 1</dt><dd>listen only locally; one worker process, because tasks are kept in that process's memory (two workers would each have their own list)</dd><dt>Restart=always</dt><dd>systemd restarts the API if it crashes</dd><dt>DynamicUser=yes</dt><dd>run as a throwaway unprivileged user, not root</dd><dt>&lt;&lt;'NGINX'</dt><dd>quoted marker: <code>$host</code> must reach nginx literally, not be expanded by bash</dd><dt>location /tasks { proxy_pass … }</dt><dd>forward <code>/tasks</code> (and below) to uvicorn, passing the original host and client address</dd><dt>location = /healthz</dt><dd><code>=</code> means exactly this path</dd><dt>systemctl enable --now</dt><dd>start both services now and on every reboot</dd></dl>
+  </div>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <p>First make a copy of the script with your bucket name filled in. Open <code>aws/user-data.sh</code>, replace <code>__BUCKET__</code> with your bucket name, and keep it open to paste. (The CLI version below does this with <code>sed</code>.)</p>
+  <ol class="steps">
+    <li>EC2 → <b>Launch Templates</b> → <b>Create launch template</b>. Name <code>taskboard-lt</code>, version description <code>v1 nginx + api</code>. Tick <b>Provide guidance to help me set up a template that I can use with EC2 Auto Scaling</b>.</li>
+    <li>Application and OS Images: <b>Quick Start</b> → <b>Amazon Linux</b> → <b>Amazon Linux 2023 AMI</b>, architecture <b>64-bit (x86)</b>.</li>
+    <li>Instance type: <b>t3.micro</b> (it shows "Free tier eligible"). Key pair: <b>Don't include in launch template</b>.</li>
+    <li>Network settings: Subnet <b>Don't include in launch template</b> (the group decides). Firewall: <b>Select existing security group</b> → <code>taskboard-app-sg</code>.</li>
+    <li>Expand <b>Advanced details</b>. IAM instance profile: <code>taskboard-ec2-role</code>. Metadata version: <b>V2 only (token required)</b>. User data: paste the edited script.</li>
+    <li>Click <b>Create launch template</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Look up the newest Amazon Linux 2023 image, fill in the bucket name, base64-encode the script, and create the template.</p>
+    <div class="code"><pre><code>AMI_ID=$(aws ssm get-parameter \
+  --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
+  --query Parameter.Value --output text)
+
+sed "s/__BUCKET__/$BUCKET/" aws/user-data.sh &gt; build/user-data.sh
+USER_DATA=$(base64 &lt; build/user-data.sh | tr -d '\n')
+
+cat &gt; build/lt-data.json &lt;&lt;EOF
+{
+  "ImageId": "$AMI_ID",
+  "InstanceType": "$INSTANCE_TYPE",
+  "IamInstanceProfile": { "Name": "taskboard-ec2-role" },
+  "SecurityGroupIds": ["$APP_SG"],
+  "UserData": "$USER_DATA",
+  "MetadataOptions": { "HttpTokens": "required", "HttpEndpoint": "enabled" },
+  "TagSpecifications": [
+    { "ResourceType": "instance",
+      "Tags": [ { "Key": "Name", "Value": "taskboard-api" },
+                { "Key": "Project", "Value": "taskboard" } ] }
+  ]
+}
+EOF
+
+aws ec2 create-launch-template --launch-template-name taskboard-lt \
+  --version-description "v1 nginx + api" \
+  --launch-template-data file://build/lt-data.json \
+  --tag-specifications 'ResourceType=launch-template,Tags=[{Key=Project,Value=taskboard}]'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ssm get-parameter --name /aws/service/…</dt><dd>AWS publishes the ID of the newest Amazon Linux 2023 image as a public Systems Manager parameter; image IDs differ per Region and change with every patch, so never hard-code them</dd><dt>al2023-ami-kernel-default-x86_64</dt><dd>Amazon Linux 2023, default kernel, Intel/AMD CPUs (use <code>…-arm64</code> for t4g Graviton sizes)</dd><dt>base64 &lt; file | tr -d '\n'</dt><dd>the API wants user data base64-encoded (text-safe encoding); <code>tr</code> removes line breaks that Linux's <code>base64</code> adds every 76 characters</dd><dt>"IamInstanceProfile"</dt><dd>the role from Step 4, by instance-profile name</dd><dt>"SecurityGroupIds"</dt><dd>the app group: port 80 from the ALB only</dd><dt>"HttpTokens": "required"</dt><dd>enforce IMDSv2, which blocks a whole class of server-side request forgery attacks that steal role credentials</dd><dt>"TagSpecifications" → instance</dt><dd>every instance launched from the template gets these tags; <code>Name</code> is what the console shows</dd><dt>--launch-template-data file://…</dt><dd>read the whole template body from the JSON file</dd></dl>
+    <p class="result"><b>You'll see:</b> JSON with <code>"LaunchTemplateId": "lt-0abc…"</code>, <code>"LatestVersionNumber": 1</code> and <code>"DefaultVersionNumber": 1</code>. Changing the template later creates version 2, 3…; the group can follow <code>$Latest</code> or a fixed number.</p>
+  </div>
+
+  <h3><span class="dot"></span>Optional but wise: test one instance from the template</h3>
+  <p>Debugging a broken boot script inside an Auto Scaling group is painful, because the group keeps killing and replacing the broken instances. Launch one by hand first.</p>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Launch one instance, wait for it, read its boot log from your laptop, run <code>curl</code> on it through Systems Manager, then terminate it.</p>
+    <div class="code"><pre><code>TEST_ID=$(aws ec2 run-instances \
+  --launch-template 'LaunchTemplateName=taskboard-lt,Version=$Latest' \
+  --subnet-id "$SUBNET_A" --query 'Instances[0].InstanceId' --output text)
+aws ec2 wait instance-status-ok --instance-ids "$TEST_ID"
+
+aws ec2 get-console-output --instance-id "$TEST_ID" --latest --output text | tail -n 15
+
+CMD_ID=$(aws ssm send-command --instance-ids "$TEST_ID" \
+  --document-name AWS-RunShellScript \
+  --parameters 'commands=["curl -s localhost/healthz","systemctl is-active taskboard-api nginx"]' \
+  --query Command.CommandId --output text)
+sleep 5
+aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$TEST_ID" \
+  --query StandardOutputContent --output text
+
+aws ec2 terminate-instances --instance-ids "$TEST_ID"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>run-instances --launch-template</dt><dd>launch from the template; single quotes stop the shell from treating <code>$Latest</code> as a variable</dd><dt>--subnet-id</dt><dd>the template has no subnet, so give one here</dd><dt>wait instance-status-ok</dt><dd>block until EC2's two status checks pass (about 2–3 minutes)</dd><dt>get-console-output --latest</dt><dd>the instance's serial console text, including cloud-init's output; works without logging in</dd><dt>ssm send-command … AWS-RunShellScript</dt><dd>run shell commands on the instance through the SSM agent (this is why the role has <code>AmazonSSMManagedInstanceCore</code>); no SSH, no open port</dd><dt>get-command-invocation</dt><dd>fetch the command's output</dd><dt>terminate-instances</dt><dd>delete the test instance so it doesn't keep billing</dd></dl>
+    <p class="result"><b>You'll see:</b> the console output ends with cloud-init lines such as <code>Cloud-init v. … finished at …</code>. The SSM output is <code>{"status":"ok","instance":"i-0abc…"}</code> followed by <code>active</code> and <code>active</code>. If the SSM call says <code>InvalidInstanceId</code>, the agent hasn't registered yet: wait a minute and retry. In the console, the same check is <b>EC2 → instance → Connect → Session Manager → Connect</b>, then <code>curl -s localhost/healthz</code> in the browser shell.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Step 6</div><h2>A target group with health checks, and the Application Load Balancer</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Load balancer, listener, rule, target group: who does what</li><li>Health check settings and what each number changes</li><li>Deregistration delay (connection draining)</li><li>Creating both in the console and with the CLI; why you get a 503 at first</li></ul></div>
+  <div class="watchrow"><a class="watch" href="autoscaling-alb.html">Lesson 8.7 · the ALB</a><a class="watch" href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html">Read · AWS docs · health checks</a></div>
+
+  <p>An <b>Application Load Balancer</b> works at the HTTP level (layer 7): it can look at paths and headers. It has a public DNS name and runs in at least two AZs. A <b>listener</b> waits on a port (80 here) and applies <b>rules</b>; our only rule is the default action "forward to the target group". The <b>target group</b> is the list of backends plus the health check. The Auto Scaling group will add and remove instances from it automatically.</p>
+  <div class="story"><p>The listener is the shop entrance, the rules are the signs ("Pharmacy → aisle 9"), and the target group is the row of checkouts. The health check is the floor manager walking past each till every 15 seconds asking "are you open?". Two "no" answers in a row and that till gets no more shoppers; two "yes" answers and it is back in use.</p></div>
+
+  <div class="tbl"><table>
+    <tr><th>Setting</th><th>Our value</th><th>What it means</th></tr>
+    <tr><td>Path</td><td><code>/healthz</code></td><td>The page the ALB requests on each instance</td></tr>
+    <tr><td>Interval</td><td>15 s</td><td>How often it asks (default 30 s)</td></tr>
+    <tr><td>Timeout</td><td>5 s</td><td>No answer within 5 s counts as a failure</td></tr>
+    <tr><td>Healthy threshold</td><td>2</td><td>Two successes in a row → healthy (default 5). New instances join in about 30 s</td></tr>
+    <tr><td>Unhealthy threshold</td><td>2</td><td>Two failures in a row → unhealthy, traffic stops in about 30 s</td></tr>
+    <tr><td>Success codes</td><td><code>200</code></td><td>Any other status (302, 404, 500) counts as a failure</td></tr>
+    <tr><td>Deregistration delay</td><td>30 s</td><td>When an instance leaves, the ALB stops sending new requests but lets running ones finish for up to this long (default 300 s)</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>EC2 → <b>Target groups</b> → <b>Create target group</b>. Target type <b>Instances</b>. Name <code>taskboard-tg</code>. Protocol <b>HTTP</b>, port <b>80</b>. VPC: default. Protocol version <b>HTTP1</b>.</li>
+    <li>Health checks: protocol <b>HTTP</b>, path <code>/healthz</code>. Expand <b>Advanced health check settings</b>: healthy threshold 2, unhealthy threshold 2, timeout 5, interval 15, success codes 200. <b>Next</b>.</li>
+    <li>Register targets: register nothing (the Auto Scaling group will) → <b>Create target group</b>.</li>
+    <li>Open <code>taskboard-tg</code> → <b>Attributes</b> → <b>Edit</b> → Deregistration delay <b>30</b> seconds → <b>Save changes</b>.</li>
+    <li>EC2 → <b>Load balancers</b> → <b>Create load balancer</b> → <b>Application Load Balancer</b> → <b>Create</b>. Name <code>taskboard-alb</code>, scheme <b>Internet-facing</b>, IP address type <b>IPv4</b>.</li>
+    <li>Network mapping: VPC default; tick two Availability Zones (e.g. us-east-1a and us-east-1b) and their default subnets. Security groups: remove <code>default</code>, choose <code>taskboard-alb-sg</code>.</li>
+    <li>Listeners and routing: <b>HTTP : 80</b>, default action <b>Forward to</b> <code>taskboard-tg</code> → <b>Create load balancer</b>. Wait until State says <b>Active</b> (2–4 minutes) and copy the <b>DNS name</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Create the target group with the health check, shorten the draining time, create the ALB in two subnets, wait for it, and add the listener.</p>
+    <div class="code"><pre><code>TG_ARN=$(aws elbv2 create-target-group --name taskboard-tg \
+  --protocol HTTP --port 80 --vpc-id "$VPC_ID" --target-type instance \
+  --health-check-protocol HTTP --health-check-path /healthz \
+  --health-check-interval-seconds 15 --health-check-timeout-seconds 5 \
+  --healthy-threshold-count 2 --unhealthy-threshold-count 2 \
+  --matcher HttpCode=200 --tags Key=Project,Value=taskboard \
+  --query 'TargetGroups[0].TargetGroupArn' --output text)
+
+aws elbv2 modify-target-group-attributes --target-group-arn "$TG_ARN" \
+  --attributes Key=deregistration_delay.timeout_seconds,Value=30
+
+ALB_ARN=$(aws elbv2 create-load-balancer --name taskboard-alb \
+  --type application --scheme internet-facing --ip-address-type ipv4 \
+  --subnets "$SUBNET_A" "$SUBNET_B" --security-groups "$ALB_SG" \
+  --tags Key=Project,Value=taskboard \
+  --query 'LoadBalancers[0].LoadBalancerArn' --output text)
+aws elbv2 wait load-balancer-available --load-balancer-arns "$ALB_ARN"
+
+ALB_DNS=$(aws elbv2 describe-load-balancers --load-balancer-arns "$ALB_ARN" \
+  --query 'LoadBalancers[0].DNSName' --output text)
+
+aws elbv2 create-listener --load-balancer-arn "$ALB_ARN" \
+  --protocol HTTP --port 80 \
+  --default-actions Type=forward,TargetGroupArn="$TG_ARN"
+
+cat &gt;&gt; build/ids.env &lt;&lt;EOF
+export TG_ARN=$TG_ARN ALB_ARN=$ALB_ARN ALB_DNS=$ALB_DNS
+EOF
+curl -i "http://$ALB_DNS/healthz"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>elbv2</dt><dd>the CLI name for Elastic Load Balancing version 2 (ALB, NLB, GWLB)</dd><dt>--target-type instance</dt><dd>targets are instance IDs (other types: <code>ip</code>, <code>lambda</code>, <code>alb</code>)</dd><dt>--health-check-…</dt><dd>the numbers from the table above</dd><dt>--matcher HttpCode=200</dt><dd>which status codes mean healthy; ranges like <code>200-299</code> are allowed</dd><dt>deregistration_delay.timeout_seconds</dt><dd>connection draining time, lowered so scale-in is quick to watch</dd><dt>--scheme internet-facing</dt><dd>public DNS name and public addresses (the alternative, <code>internal</code>, is reachable only inside the VPC)</dd><dt>--subnets A B</dt><dd>at least two subnets in different AZs are required for an ALB</dd><dt>wait load-balancer-available</dt><dd>poll until state is <code>active</code></dd><dt>create-listener … Type=forward</dt><dd>port 80, default action: forward everything to the target group</dd><dt>curl -i</dt><dd>show the response status line and headers too</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>HTTP/1.1 503 Service Temporarily Unavailable</code>, <code>Server: awselb/2.0</code>. That is correct for now: the load balancer works, but its target group is empty. The next step fills it.</p>
+  </div>
+  <div class="note tip"><span class="k">Cross-zone load balancing</span><p>On an ALB, cross-zone load balancing is always on by default: each ALB node spreads requests across healthy targets in <i>all</i> enabled AZs, not just its own. So two instances in AZ a and one in AZ b each get about a third of the traffic.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Step 7</div><h2>An Auto Scaling group across two Availability Zones</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Minimum, desired and maximum capacity</li><li>ELB health checks and the grace period</li><li>Creating the group and watching targets go from <code>initial</code> to <code>healthy</code></li><li>Self-healing: kill an instance and watch it come back</li><li>Why the in-memory task list proves servers should be stateless</li></ul></div>
+  <div class="watchrow"><a class="watch" href="autoscaling-alb.html">Lesson 8.7 · Auto Scaling</a><a class="watch" href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-health-checks.html">Read · AWS docs · ASG health checks</a></div>
+
+  <p>The <b>Auto Scaling group</b> has three numbers. <b>Minimum</b> (1): never fewer. <b>Maximum</b> (3): never more, which is your cost ceiling. <b>Desired</b> (2): how many it should run right now; you set it, and a scaling policy changes it. The group spreads instances evenly across the AZs you give it. With <b>health check type ELB</b>, an instance that the target group marks unhealthy is terminated and replaced, not just one whose hardware fails. The <b>health check grace period</b> (180 s) tells the group to ignore failed checks while a new instance is still booting; set it shorter than your boot time and the group kills instances before they ever finish starting.</p>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>EC2 → <b>Auto Scaling Groups</b> → <b>Create Auto Scaling group</b>. Name <code>taskboard-asg</code>. Launch template <code>taskboard-lt</code>, version <b>Latest</b> → <b>Next</b>.</li>
+    <li>Network: VPC default; Availability Zones and subnets: choose the same two default subnets the ALB uses → <b>Next</b>.</li>
+    <li>Load balancing: <b>Attach to an existing load balancer</b> → <b>Choose from your load balancer target groups</b> → <code>taskboard-tg</code>.</li>
+    <li>Health checks: tick <b>Turn on Elastic Load Balancing health checks</b>; grace period <b>180</b> seconds. Additional settings: tick <b>Enable group metrics collection within CloudWatch</b>; <b>Enable default instance warmup</b>, 120 seconds → <b>Next</b>.</li>
+    <li>Group size: Desired <b>2</b>, Min <b>1</b>, Max <b>3</b>. Automatic scaling: <b>No scaling policies</b> (Step 8 adds one). Instance maintenance policy: <b>No policy</b> → <b>Next</b>.</li>
+    <li>Notifications: skip. Tags: <code>Project</code> = <code>taskboard</code> → <b>Next</b> → <b>Create Auto Scaling group</b>.</li>
+    <li>Open the group → <b>Activity</b> tab: two "Launching a new EC2 instance" entries. Then open <b>Target groups</b> → <code>taskboard-tg</code> → <b>Targets</b> and watch the status change from <b>initial</b> to <b>healthy</b>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Create the group, turn on its CloudWatch metrics, and look at instances and target health.</p>
+    <div class="code"><pre><code>aws autoscaling create-auto-scaling-group --auto-scaling-group-name taskboard-asg \
+  --launch-template 'LaunchTemplateName=taskboard-lt,Version=$Latest' \
+  --min-size 1 --max-size 3 --desired-capacity 2 \
+  --vpc-zone-identifier "$SUBNET_A,$SUBNET_B" \
+  --target-group-arns "$TG_ARN" \
+  --health-check-type ELB --health-check-grace-period 180 \
+  --default-instance-warmup 120 \
+  --tags Key=Project,Value=taskboard,PropagateAtLaunch=true
+
+aws autoscaling enable-metrics-collection --auto-scaling-group-name taskboard-asg \
+  --granularity 1Minute
+
+aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names taskboard-asg \
+  --query 'AutoScalingGroups[0].Instances[].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]' \
+  --output table
+
+aws elbv2 describe-target-health --target-group-arn "$TG_ARN" \
+  --query 'TargetHealthDescriptions[].[Target.Id,TargetHealth.State,TargetHealth.Reason]' \
+  --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--launch-template '…Version=$Latest'</dt><dd>always launch from the newest template version</dd><dt>--min-size / --max-size / --desired-capacity</dt><dd>1 / 3 / 2, as explained above</dd><dt>--vpc-zone-identifier "A,B"</dt><dd>comma-separated subnets, one per AZ; the group balances instances across them</dd><dt>--target-group-arns</dt><dd>the group registers each new instance in the target group and deregisters it before terminating it</dd><dt>--health-check-type ELB</dt><dd>also replace instances the load balancer calls unhealthy (default type <code>EC2</code> only notices dead hardware)</dd><dt>--health-check-grace-period 180</dt><dd>seconds to ignore health checks after launch</dd><dt>--default-instance-warmup 120</dt><dd>for 120 s a new instance's metrics don't count towards scaling decisions, so a booting instance doesn't trigger more scaling</dd><dt>PropagateAtLaunch=true</dt><dd>copy this tag onto every instance the group launches</dd><dt>enable-metrics-collection</dt><dd>publish group metrics (desired, in-service, pending…) to CloudWatch every minute, free of charge, for the Monitoring tab</dd></dl>
+    <p class="result"><b>You'll see</b> after 3–4 minutes (shape shown; IDs will differ):</p>
+    <div class="code"><pre><code>---------------------------------------------------------------
+|                 DescribeAutoScalingGroups                   |
++----------------------+-------------+------------+-----------+
+|  i-0a1b2c3d4e5f60718 |  us-east-1a |  InService |  Healthy  |
+|  i-0f9e8d7c6b5a40321 |  us-east-1b |  InService |  Healthy  |
++----------------------+-------------+------------+-----------+
+---------------------------------------------
+|           DescribeTargetHealth            |
++----------------------+----------+---------+
+|  i-0a1b2c3d4e5f60718 |  healthy |  None   |
+|  i-0f9e8d7c6b5a40321 |  healthy |  None   |
++----------------------+----------+---------+</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result">Earlier you may see <code>Pending</code> and <code>initial</code> with reason <code>Elb.InitialHealthChecking</code>. That is normal while the boot script runs.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Try it</span>Call the load balancer six times and see the answers alternate between instances. Then open the DNS name in a browser.</p>
+    <div class="code"><pre><code>for i in 1 2 3 4 5 6; do curl -s "http://$ALB_DNS/healthz"; echo; done
+echo "open http://$ALB_DNS/ in your browser"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>for i in 1 … 6; do …; done</dt><dd>repeat the command six times</dd><dt>echo</dt><dd>print a line break after each JSON answer</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>{"status":"ok","instance":"i-0a1b…"}</code> and <code>{"status":"ok","instance":"i-0f9e…"}</code> mixed together. The browser shows the TaskBoard page with "Served by instance i-…".</p>
+  </div>
+
+  <div class="note careful"><span class="k">Notice the bug on purpose</span><p>Add a task in the browser and refresh a few times: the task appears and disappears. Each instance keeps its own list in memory, and the load balancer sends each request to any instance. This is why web servers behind a load balancer must be <b>stateless</b>: keep data in a shared database (TaskBoard's real home is PostgreSQL, e.g. Amazon RDS) and sessions in a shared cache, never on the server itself. Enabling <b>sticky sessions</b> on the target group would hide the symptom, not fix it: data would still vanish when an instance is replaced. A stretch goal at the end connects RDS.</p></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Self-healing</span>Terminate one instance on purpose and watch the group replace it.</p>
+    <div class="code"><pre><code>VICTIM=$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names taskboard-asg \
+  --query 'AutoScalingGroups[0].Instances[0].InstanceId' --output text)
+aws ec2 terminate-instances --instance-ids "$VICTIM"
+
+sleep 60
+aws autoscaling describe-scaling-activities --auto-scaling-group-name taskboard-asg \
+  --max-items 3 --query 'Activities[].[StatusCode,Description,Cause]' --output text</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>Instances[0].InstanceId</dt><dd>pick the first instance of the group</dd><dt>terminate-instances</dt><dd>kill it from outside, like a hardware failure would</dd><dt>describe-scaling-activities</dt><dd>the group's diary: what it did and why</dd></dl>
+    <p class="result"><b>You'll see:</b> an activity like <code>Successful  Launching a new EC2 instance: i-0…</code> with a cause like "an instance was taken out of service in response to an EC2 health check indicating it has been terminated or stopped", with the desired capacity still 2. Within a few minutes the target group shows two healthy targets again.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Step 8</div><h2>A scaling policy, a load test, and watching it scale</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Target tracking scaling, and why "requests per target" is a good metric here</li><li>The alarms AWS creates for you and their timings</li><li>Running the load test with <code>hey</code> (or plain <code>curl</code>)</li><li>Watching scale-out, then scale-in, from the CLI and the console</li><li>The CPU-based alternative</li></ul></div>
+  <div class="watchrow"><a class="watch" href="autoscaling-alb.html">Lesson 8.7 · scaling policies</a><a class="watch" href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-scaling-target-tracking.html">Read · AWS docs · target tracking</a></div>
+
+  <p>A <b>target tracking</b> policy works like a thermostat: you name a metric and a target value, and the group adds or removes instances to keep the metric near the target. We track <b>ALBRequestCountPerTarget</b>: requests per minute that the load balancer sent to each instance. Our target is <b>1,000 per instance per minute</b> (about 17 per second). A request-based metric is easier to steer in a lab than CPU, because our API does very little work per request and might never push a CPU high.</p>
+  <div class="story"><p>The thermostat says "keep 1,000 shoppers per till per minute". If 3,000 shoppers a minute arrive and two tills are open, that's 1,500 per till: open a third till (3,000 ÷ 3 = 1,000). When the rush ends, close tills again, but slowly, in case it was a short lull.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 680 300" role="img" aria-label="The scaling loop: hey sends requests, the load balancer reports request count per target to CloudWatch, a high alarm fires after three minutes above target, the Auto Scaling group raises desired capacity, the new instance boots from the launch template, passes health checks and joins, which lowers requests per target.">
+      <defs><marker id="la-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="14" y="30" width="196" height="76" rx="10" class="d-soft"/>
+      <text x="112" y="56" text-anchor="middle" class="d-tb">1 · Load arrives</text>
+      <text x="112" y="76" text-anchor="middle" class="d-ts">hey: ~50 requests/second</text>
+      <text x="112" y="93" text-anchor="middle" class="d-ts">= ~3,000 per minute</text>
+      <line x1="210" y1="68" x2="240" y2="68" class="d-line" marker-end="url(#la-ar3)"/>
+      <rect x="242" y="30" width="196" height="76" rx="10" class="d-box"/>
+      <text x="340" y="56" text-anchor="middle" class="d-tb">2 · ALB measures</text>
+      <text x="340" y="76" text-anchor="middle" class="d-ts">RequestCountPerTarget</text>
+      <text x="340" y="93" text-anchor="middle" class="d-ts">2 targets → ~1,500 each</text>
+      <line x1="438" y1="68" x2="468" y2="68" class="d-line" marker-end="url(#la-ar3)"/>
+      <rect x="470" y="30" width="196" height="76" rx="10" class="d-box"/>
+      <text x="568" y="56" text-anchor="middle" class="d-tb">3 · AlarmHigh fires</text>
+      <text x="568" y="76" text-anchor="middle" class="d-ts">above 1,000 for</text>
+      <text x="568" y="93" text-anchor="middle" class="d-ts">3 one-minute periods</text>
+      <line x1="568" y1="106" x2="568" y2="166" class="d-line" marker-end="url(#la-ar3)"/>
+      <rect x="470" y="168" width="196" height="76" rx="10" class="d-box"/>
+      <text x="568" y="194" text-anchor="middle" class="d-tb">4 · ASG scales out</text>
+      <text x="568" y="214" text-anchor="middle" class="d-ts">desired 2 → 3</text>
+      <text x="568" y="231" text-anchor="middle" class="d-ts">(never above max 3)</text>
+      <line x1="470" y1="206" x2="440" y2="206" class="d-line" marker-end="url(#la-ar3)"/>
+      <rect x="242" y="168" width="196" height="76" rx="10" class="d-box"/>
+      <text x="340" y="194" text-anchor="middle" class="d-tb">5 · New instance boots</text>
+      <text x="340" y="214" text-anchor="middle" class="d-ts">launch template + user data</text>
+      <text x="340" y="231" text-anchor="middle" class="d-ts">2–4 minutes</text>
+      <line x1="242" y1="206" x2="212" y2="206" class="d-line" marker-end="url(#la-ar3)"/>
+      <rect x="14" y="168" width="196" height="76" rx="10" class="d-soft"/>
+      <text x="112" y="194" text-anchor="middle" class="d-tb">6 · Joins the target group</text>
+      <text x="112" y="214" text-anchor="middle" class="d-ts">2 healthy checks → InService</text>
+      <text x="112" y="231" text-anchor="middle" class="d-ts">3 targets → ~1,000 each</text>
+      <line x1="112" y1="168" x2="112" y2="108" class="d-hue d-dash" marker-end="url(#la-ar3)"/>
+      <text x="124" y="143" class="d-th">metric drops back to target</text>
+      <text x="340" y="282" text-anchor="middle" class="d-ts">When load stops: AlarmLow needs 15 one-minute periods below target, then the group removes instances down to min 1.</text>
+    </svg>
+    <figcaption>The scaling loop with this lab's numbers. The timings (3 periods to scale out, 15 to scale in) are the alarms that target tracking creates for you; boot time is assumed from typical package installs. Expect roughly 5–8 minutes from the start of the load test to a third healthy instance.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Console click-path: the policy</h3>
+  <ol class="steps">
+    <li>EC2 → <b>Auto Scaling Groups</b> → <code>taskboard-asg</code> → <b>Automatic scaling</b> tab → <b>Create dynamic scaling policy</b>.</li>
+    <li>Policy type <b>Target tracking scaling</b>. Name <code>requests-per-target-1000</code>. Metric type <b>Application Load Balancer request count per target</b>; target group <code>taskboard-tg</code>. Target value <b>1000</b>. Instance warmup: leave the default (it uses the group's 120 s). Leave <b>Disable scale in</b> unticked → <b>Create</b>.</li>
+    <li>Search → <b>CloudWatch</b> → <b>Alarms</b>: two new alarms named <code>TargetTracking-taskboard-asg-AlarmHigh-…</code> and <code>…-AlarmLow-…</code>. Never edit or delete these yourself; the policy owns them.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Build the metric's resource label from the two ARNs, write the policy, apply it, and list its alarms.</p>
+    <div class="code"><pre><code>RESOURCE_LABEL="${ALB_ARN#*:loadbalancer/}/${TG_ARN##*:}"
+echo "$RESOURCE_LABEL"
+
+cat &gt; build/scaling.json &lt;&lt;EOF
+{
+  "PredefinedMetricSpecification": {
+    "PredefinedMetricType": "ALBRequestCountPerTarget",
+    "ResourceLabel": "$RESOURCE_LABEL"
+  },
+  "TargetValue": 1000,
+  "DisableScaleIn": false
+}
+EOF
+
+aws autoscaling put-scaling-policy --auto-scaling-group-name taskboard-asg \
+  --policy-name requests-per-target-1000 --policy-type TargetTrackingScaling \
+  --target-tracking-configuration file://build/scaling.json
+
+aws cloudwatch describe-alarms --alarm-name-prefix TargetTracking-taskboard-asg \
+  --query 'MetricAlarms[].[AlarmName,StateValue,Threshold,EvaluationPeriods]' --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>${ALB_ARN#*:loadbalancer/}</dt><dd>bash "remove the shortest prefix up to <code>:loadbalancer/</code>", leaving <code>app/taskboard-alb/50dc6c495c0c9188</code></dd><dt>${TG_ARN##*:}</dt><dd>"remove everything up to the last colon", leaving <code>targetgroup/taskboard-tg/943f017f100becff</code></dd><dt>ResourceLabel</dt><dd>the two joined with <code>/</code>: tells AWS which load balancer and target group the metric is about</dd><dt>PredefinedMetricType</dt><dd>one of four built-ins: <code>ASGAverageCPUUtilization</code>, <code>ASGAverageNetworkIn</code>, <code>ASGAverageNetworkOut</code>, <code>ALBRequestCountPerTarget</code></dd><dt>"TargetValue": 1000</dt><dd>requests per target per minute to aim for</dd><dt>"DisableScaleIn": false</dt><dd>the policy may also remove instances</dd><dt>--policy-type TargetTrackingScaling</dt><dd>the thermostat type (others: <code>StepScaling</code>, <code>SimpleScaling</code>, <code>PredictiveScaling</code>)</dd><dt>describe-alarms --alarm-name-prefix</dt><dd>show the alarms the policy created</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>app/taskboard-alb/…/targetgroup/taskboard-tg/…</code>, then JSON with a <code>PolicyARN</code> and two <code>Alarms</code>, then a table where AlarmHigh has threshold 1000 and 3 evaluation periods and AlarmLow has a slightly lower threshold (around 900) and 15 periods, so the group scales in only when clearly below target. Both may show <code>INSUFFICIENT_DATA</code> until traffic arrives.</p>
+  </div>
+
+  <h3><span class="dot"></span>The load test</h3>
+  <p>Open <b>two terminals</b> (in both: <code>cd taskboard-aws-lab &amp;&amp; source build/env.sh &amp;&amp; source build/ids.env</code>). Terminal 1 generates load, terminal 2 watches.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal 1</span>Send about 50 requests per second to the load balancer for 12 minutes.</p>
+    <div class="code"><pre><code>hey -z 12m -c 10 -q 5 "http://$ALB_DNS/tasks"
+
+# no hey? a slower plain-curl version (20 parallel loops; stop with Ctrl+C):
+seq 1 40000 | xargs -P 20 -I{} curl -s -o /dev/null "http://$ALB_DNS/tasks"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-z 12m</dt><dd>run for 12 minutes (scale-out needs several)</dd><dt>-c 10</dt><dd>10 concurrent workers</dd><dt>-q 5</dt><dd>each worker sends at most 5 requests per second → at most 50 per second in total, ~3,000 per minute</dd><dt>/tasks</dt><dd>a real API path through nginx to uvicorn</dd><dt>seq … | xargs -P 20</dt><dd>run <code>curl</code> 40,000 times, 20 at a time</dd></dl>
+    <p class="result"><b>You'll see</b> after 12 minutes a summary like this (shape shown; your numbers depend on your connection):</p>
+    <div class="code"><pre><code>Summary:
+  Total:        720.0123 secs
+  Slowest:      0.4210 secs
+  Fastest:      0.0190 secs
+  Average:      0.0420 secs
+  Requests/sec: 49.9
+
+Status code distribution:
+  [200] 35930 responses</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Terminal 2</span>Every 30 seconds, print desired capacity, number of instances, and each target's health.</p>
+    <div class="code"><pre><code>while true; do
+  date +%T
+  aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names taskboard-asg \
+    --query 'AutoScalingGroups[0].[DesiredCapacity,length(Instances)]' --output text
+  aws elbv2 describe-target-health --target-group-arn "$TG_ARN" \
+    --query 'TargetHealthDescriptions[].TargetHealth.State' --output text
+  sleep 30
+done</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>while true; do … done</dt><dd>loop forever; stop with <kbd>Ctrl</kbd>+<kbd>C</kbd></dd><dt>date +%T</dt><dd>print the time, e.g. <code>14:03:30</code></dd><dt>[DesiredCapacity,length(Instances)]</dt><dd>a JMESPath list of two values: what the group wants, and how many it has</dd><dt>TargetHealth.State</dt><dd><code>initial</code>, <code>healthy</code>, <code>unhealthy</code> or <code>draining</code></dd></dl>
+    <p class="result"><b>You'll see</b> something like (times illustrative):</p>
+    <div class="code"><pre><code>14:00:00
+2       2
+healthy healthy
+14:04:30
+3       3
+healthy healthy initial
+14:06:30
+3       3
+healthy healthy healthy</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <ol class="steps">
+    <li>In the console: <b>Auto Scaling Groups</b> → <code>taskboard-asg</code> → <b>Activity</b> shows "Launching a new EC2 instance … in response to an alarm … changing the desired capacity from 2 to 3".</li>
+    <li><b>Monitoring</b> tab → <b>Auto Scaling</b> shows desired and in-service capacity stepping to 3; the <b>EC2</b> view shows CPU per instance.</li>
+    <li><b>CloudWatch</b> → <b>Alarms</b>: AlarmHigh is <b>In alarm</b> during the test.</li>
+    <li>After hey finishes, keep terminal 2 running. About 15–20 minutes later AlarmLow fires and the group removes instances, first to 2 and eventually to the minimum of 1 (no traffic at all means fewer instances are enough). Removed targets show <code>draining</code> for 30 seconds first.</li>
+  </ol>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Read the group's diary to see why it scaled.</p>
+    <div class="code"><pre><code>aws autoscaling describe-scaling-activities --auto-scaling-group-name taskboard-asg \
+  --max-items 5 --query 'Activities[].[StartTime,StatusCode,Description]' --output table</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--max-items 5</dt><dd>only the five newest activities</dd><dt>[StartTime,StatusCode,Description]</dt><dd>when, whether it worked, and what happened</dd></dl>
+    <p class="result"><b>You'll see:</b> rows such as <code>Successful | Launching a new EC2 instance: i-0…</code> and later <code>Successful | Terminating EC2 instance: i-0…</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Alternative: scale on CPU</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Variant</span>The most common policy in real life: keep average CPU across the group near 50%.</p>
+    <div class="code"><pre><code>aws autoscaling put-scaling-policy --auto-scaling-group-name taskboard-asg \
+  --policy-name cpu-50 --policy-type TargetTrackingScaling \
+  --target-tracking-configuration '{"PredefinedMetricSpecification":{"PredefinedMetricType":"ASGAverageCPUUtilization"},"TargetValue":50.0}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ASGAverageCPUUtilization</dt><dd>average CPU % of all instances in the group, from basic EC2 monitoring (5-minute data unless detailed monitoring is on, so it reacts more slowly)</dd><dt>TargetValue 50.0</dt><dd>leave headroom: at 50% an instance can absorb a spike while a new one boots</dd></dl>
+    <p class="result">With two policies, the group follows whichever asks for <b>more</b> instances on scale-out, and scales in only when all policies agree. t3 instances are "burstable": they earn CPU credits when idle and spend them under load; long CPU tests on t3.micro use the "unlimited" mode, which can cost a little extra. That is one more reason this lab scales on requests.</p>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>"Your app gets a traffic spike every day at 9 a.m. and target tracking is always a few minutes late. What do you do?" Add a <b>scheduled action</b> (raise the minimum at 8:50) or <b>predictive scaling</b> (AWS forecasts from the last 14 days of history); speed up boot by baking packages into a custom AMI instead of installing them in user data; or keep pre-initialised instances in a <b>warm pool</b>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Step 9</div><h2>Clean up everything, in the right order</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why the order matters (dependencies)</li><li>Deleting every resource in the console and with the CLI</li><li>Checking that nothing is left that can bill you</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-process-shutdown.html">Read · AWS docs · ASG clean-up</a></div>
+
+  <p>AWS refuses to delete things that other things still use. A security group can't go while a network interface carries it; a target group can't go while a listener points at it. And if you delete instances but not the Auto Scaling group, the group simply launches new ones. So delete from the outside in: <b>group → load balancer → target group → launch template → security groups → role → bucket</b>.</p>
+  <div class="note careful"><span class="k">Do this today</span><p>A forgotten load balancer costs money every hour, free tier or not, once your allowance or credits run out. Do the clean-up as soon as you finish, then check again tomorrow on the Billing page.</p></div>
+
+  <h3><span class="dot"></span>Console click-path</h3>
+  <ol class="steps">
+    <li>EC2 → <b>Auto Scaling Groups</b> → tick <code>taskboard-asg</code> → <b>Actions</b> → <b>Delete</b> → type <code>delete</code>. The group terminates its instances first; wait until it disappears (a few minutes).</li>
+    <li>EC2 → <b>Load balancers</b> → tick <code>taskboard-alb</code> → <b>Actions</b> → <b>Delete load balancer</b> → type <code>confirm</code>.</li>
+    <li>EC2 → <b>Target groups</b> → tick <code>taskboard-tg</code> → <b>Actions</b> → <b>Delete</b>.</li>
+    <li>EC2 → <b>Launch Templates</b> → tick <code>taskboard-lt</code> → <b>Actions</b> → <b>Delete template</b> → type <code>Delete</code>.</li>
+    <li>EC2 → <b>Instances</b>: make sure no <code>taskboard-api</code> instance is still running (terminated ones stay listed for about an hour; that's fine).</li>
+    <li>EC2 → <b>Security Groups</b> → tick <code>taskboard-app-sg</code> and <code>taskboard-alb-sg</code> → <b>Actions</b> → <b>Delete security groups</b>. If it says they are in use, wait two minutes for the ALB's network interfaces to disappear and retry.</li>
+    <li>IAM → <b>Roles</b> → <code>taskboard-ec2-role</code> → <b>Delete</b> → type the name. The console removes its instance profile too.</li>
+    <li>S3 → <code>taskboard-assets-…</code> → <b>Empty</b> → type <code>permanently delete</code>. Then back in the list → <b>Delete</b> → type the bucket name.</li>
+    <li>If you used Option B in Step 2: IAM → <b>Users</b> → <code>alice-admin</code> → <b>Security credentials</b> → your access key → <b>Actions</b> → <b>Deactivate</b>, then <b>Delete</b>. Keep the user, its MFA and the budget for the next labs.</li>
+  </ol>
+
+  <h3><span class="dot"></span>The same with the AWS CLI</h3>
+  <div class="term">
+    <p class="does"><span class="tag">CLI</span>Delete everything this lab created, waiting where AWS needs time.</p>
+    <div class="code"><pre><code>source build/env.sh; source build/ids.env
+
+# 1. The group (and its instances, scaling policy and alarms)
+aws autoscaling delete-auto-scaling-group --auto-scaling-group-name taskboard-asg --force-delete
+while [ "$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names taskboard-asg \
+          --query 'length(AutoScalingGroups)' --output text)" != "0" ]; do
+  echo "waiting for the group to go..."; sleep 15
+done
+
+# 2. Load balancer, then target group
+aws elbv2 delete-load-balancer --load-balancer-arn "$ALB_ARN"
+aws elbv2 wait load-balancers-deleted --load-balancer-arns "$ALB_ARN"
+aws elbv2 delete-target-group --target-group-arn "$TG_ARN"
+
+# 3. Launch template; make sure no lab instance is left
+aws ec2 delete-launch-template --launch-template-name taskboard-lt
+LEFT=$(aws ec2 describe-instances \
+  --filters Name=tag:Project,Values=taskboard Name=instance-state-name,Values=pending,running,stopping,stopped \
+  --query 'Reservations[].Instances[].InstanceId' --output text)
+if [ -n "$LEFT" ]; then
+  aws ec2 terminate-instances --instance-ids $LEFT
+  aws ec2 wait instance-terminated --instance-ids $LEFT
+fi
+
+# 4. Security groups (retry while the ALB's network interfaces disappear)
+for sg in "$APP_SG" "$ALB_SG"; do
+  until aws ec2 delete-security-group --group-id "$sg"; do sleep 20; done
+done
+
+# 5. Role and instance profile
+aws iam remove-role-from-instance-profile --instance-profile-name taskboard-ec2-role \
+  --role-name taskboard-ec2-role
+aws iam delete-instance-profile --instance-profile-name taskboard-ec2-role
+aws iam delete-role-policy --role-name taskboard-ec2-role --policy-name read-taskboard-assets
+aws iam detach-role-policy --role-name taskboard-ec2-role \
+  --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+aws iam delete-role --role-name taskboard-ec2-role
+
+# 6. Bucket: empty it, then delete it
+aws s3 rm "s3://$BUCKET" --recursive
+aws s3api delete-bucket --bucket "$BUCKET"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>--force-delete</dt><dd>delete the group even though it still has instances; it terminates them and removes its scaling policies and their CloudWatch alarms</dd><dt>while [ … != "0" ]</dt><dd>poll until the group is really gone (there is no built-in waiter for this)</dd><dt>wait load-balancers-deleted</dt><dd>built-in waiter; the target group can only be deleted once no load balancer uses it</dd><dt>describe-instances --filters tag:Project</dt><dd>safety net: find any lab instance still alive, e.g. the optional test instance</dd><dt>until … do sleep 20; done</dt><dd>retry while AWS answers <code>DependencyViolation</code></dd><dt>remove-role-from-instance-profile … delete-role</dt><dd>a role can only be deleted when it has no policies and is in no instance profile</dd><dt>s3 rm --recursive, then delete-bucket</dt><dd>a bucket must be empty before it can be deleted</dd></dl>
+    <p class="result"><b>You'll see:</b> a few "waiting…" lines, possibly one or two <code>DependencyViolation</code> errors that the retry loop handles, and silence for the rest. Optional: delete the access key with <code>aws iam delete-access-key --user-name alice-admin --access-key-id AKIA…</code> (Option B only).</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Check</span>Ask AWS for anything still tagged <code>Project=taskboard</code>, and list load balancers and running instances in the Region.</p>
+    <div class="code"><pre><code>aws resourcegroupstaggingapi get-resources --tag-filters Key=Project,Values=taskboard \
+  --query 'ResourceTagMappingList[].ResourceARN'
+aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName'
+aws ec2 describe-instances --filters Name=instance-state-name,Values=running \
+  --query 'Reservations[].Instances[].InstanceId'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>resourcegroupstaggingapi get-resources</dt><dd>search across services for resources with a tag (the console equivalent is <b>Resource Groups → Tag Editor</b>)</dd><dt>describe-load-balancers / describe-instances</dt><dd>the two things that cost the most in this lab</dd></dl>
+    <p class="result"><b>You'll see:</b> <code>[]</code> three times. The tagging API can list just-deleted resources for a while; if an ARN shows up, check that service directly.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">When things go wrong</div><h2>Troubleshooting, "done when", and stretch goals</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A table of the errors you are most likely to meet, and their fixes</li><li>A debugging order that works for any EC2 web tier</li><li>A checklist to prove you finished</li><li>Ideas to take the lab further</li></ul></div>
+
+  <h3><span class="dot"></span>Debug from the outside in</h3>
+  <ol class="steps">
+    <li><b>Load balancer:</b> <code>curl -i http://$ALB_DNS/healthz</code>. 503 = no healthy targets; 502 = target answered badly; 504 = target didn't answer in time.</li>
+    <li><b>Target group:</b> <code>aws elbv2 describe-target-health …</code> and read the <b>Reason</b> column (<code>Target.Timeout</code>, <code>Target.ResponseCodeMismatch</code>, <code>Target.FailedHealthChecks</code>).</li>
+    <li><b>Instance boot:</b> <code>aws ec2 get-console-output --instance-id i-… --latest --output text</code>; find the first line that failed.</li>
+    <li><b>On the instance</b> (Session Manager): <code>sudo tail -50 /var/log/cloud-init-output.log</code>, <code>systemctl status taskboard-api nginx</code>, <code>journalctl -u taskboard-api -n 50</code>, <code>curl -s localhost/healthz</code>, <code>curl -s 127.0.0.1:8000/healthz</code>.</li>
+    <li><b>Group:</b> <code>aws autoscaling describe-scaling-activities …</code> explains every launch and termination.</li>
+  </ol>
+
+  <div class="tbl"><table>
+    <tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr>
+    <tr><td>Targets stay <code>unhealthy</code>, reason <code>Target.Timeout</code></td><td>app-sg doesn't allow port 80 from alb-sg, or nginx isn't running</td><td>Check the inbound rule's source is the ALB's group; check the boot log</td></tr>
+    <tr><td>Reason <code>Target.ResponseCodeMismatch</code> with 502</td><td>nginx is up but uvicorn isn't (pip failed, wrong Python)</td><td><code>journalctl -u taskboard-api</code>; rerun the failed boot step by hand to see the error</td></tr>
+    <tr><td>Instances replaced every few minutes in a loop</td><td>Boot takes longer than the 180 s grace period, or user data fails</td><td>Raise the grace period; fix the script on a single test instance first (chapter 7)</td></tr>
+    <tr><td>Boot log: <code>No match for argument: python3.11</code></td><td>The image is Amazon Linux 2, not 2023</td><td>Use the <code>al2023-ami-kernel-default-x86_64</code> parameter</td></tr>
+    <tr><td>pip: <code>Requires-Python &gt;=3.11</code> / "no matching distribution"</td><td>Venv made with the default <code>python3</code> (3.9)</td><td>Create it with <code>python3.11 -m venv</code></td></tr>
+    <tr><td>Boot log: <code>AccessDenied … ListObjectsV2</code></td><td>Inline S3 policy missing, wrong bucket name, or <code>__BUCKET__</code> never replaced</td><td><code>grep BUCKET= build/user-data.sh</code>; check the role's policies</td></tr>
+    <tr><td>Boot log: <code>Unable to locate credentials</code></td><td>No instance profile in the launch template</td><td>Create a new template version with <code>IamInstanceProfile</code></td></tr>
+    <tr><td><code>Invalid IAM Instance Profile name</code></td><td>The profile is seconds old (IAM is eventually consistent)</td><td>Wait 20–30 s and retry</td></tr>
+    <tr><td><code>InvalidUserData.Malformed</code></td><td>User data not base64, or contains line breaks</td><td>Use <code>base64 &lt; file | tr -d '\n'</code></td></tr>
+    <tr><td>"instance type is not eligible for Free Tier"</td><td>Free-plan account and a non-eligible size</td><td>Pick one from the <code>free-tier-eligible</code> list (chapter 4)</td></tr>
+    <tr><td><code>IllegalLocationConstraintException</code></td><td>Location constraint given in us-east-1, or missing elsewhere</td><td>Use the <code>if</code> block from chapter 5</td></tr>
+    <tr><td><code>BucketAlreadyExists</code></td><td>Someone in the world already has that name</td><td>Change <code>BUCKET</code> in <code>env.sh</code></td></tr>
+    <tr><td>The group never scales out</td><td>Load below 1,000/target/minute, alarm in <code>INSUFFICIENT_DATA</code>, or already at max</td><td>CloudWatch → Metrics → ApplicationELB → RequestCountPerTarget; raise <code>-q</code></td></tr>
+    <tr><td>Tasks appear and vanish</td><td>Each instance keeps its own in-memory list</td><td>Expected here; fix with a shared database (stretch goal)</td></tr>
+    <tr><td><code>DependencyViolation</code> deleting a security group</td><td>ALB or instance network interfaces still exist</td><td>Wait a minute and retry</td></tr>
+    <tr><td><code>ExpiredToken</code> or "session has expired"</td><td>Temporary credentials ran out</td><td>Run <code>aws login --profile taskboard</code> again</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Done when</h3>
+  <ul>
+    <li>You sign in as your IAM admin user with an MFA code, and root has MFA too.</li>
+    <li><code>aws sts get-caller-identity</code> shows <code>user/alice-admin</code> (your name).</li>
+    <li><code>aws s3 ls s3://$BUCKET/app/ --recursive</code> lists the three app files, and the bucket blocks public access.</li>
+    <li><code>curl http://$ALB_DNS/healthz</code> answers from two different instance IDs in two AZs.</li>
+    <li>The browser shows the TaskBoard page through the load balancer.</li>
+    <li>Terminating an instance makes the group launch a replacement by itself.</li>
+    <li>During the load test the desired capacity went from 2 to 3, and later back down.</li>
+    <li>After clean-up, the three check commands in chapter 11 all print <code>[]</code>.</li>
+  </ul>
+
+  <h3><span class="dot"></span>Stretch goals</h3>
+  <ul>
+    <li><b>Shared data:</b> create a free-tier Amazon RDS for PostgreSQL instance (<code>db.t4g.micro</code>, the default VPC, a security group allowing 5432 only from <code>taskboard-app-sg</code>), store the connection string in SSM Parameter Store as a <code>SecureString</code>, have user data read it and set <code>Environment=DATABASE_URL=…</code>. Tasks now survive refreshes and instance replacement.</li>
+    <li><b>Rolling deploy:</b> change <code>web/index.html</code>, upload it, and run <code>aws autoscaling start-instance-refresh --auto-scaling-group-name taskboard-asg --preferences '{"MinHealthyPercentage":50,<wbr>"InstanceWarmup":120}'</code> to replace instances one at a time without downtime.</li>
+    <li><b>HTTPS:</b> with a domain in Route 53, request an ACM certificate and add a 443 listener; redirect 80 to 443 (see <a href="../aws-networking/acm.html">ACM</a> and <a href="../aws-networking/route53.html">Route 53</a>).</li>
+    <li><b>Faster boots:</b> bake Python, nginx and the packages into your own AMI (EC2 Image Builder or Packer) so user data only starts services.</li>
+    <li><b>Private instances:</b> rebuild this in the private subnets of the VPC from the <a href="../aws-networking/lab-aws-networking.html">networking lab</a>, with only the ALB public.</li>
+    <li><b>As code:</b> express the whole lab in <a href="cloudformation.html">CloudFormation</a> or in Terraform (<a href="../terraform/lab-terraform.html">Terraform lab</a>), so creating and deleting it is one command.</li>
+    <li><b>Metrics:</b> scrape <code>/metrics</code> from each instance with Prometheus (see the <a href="../observability/index.html">observability topic</a>).</li>
+  </ul>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>This lab has no video of its own. It is built from the lessons of this topic and from the official AWS documentation. Below, each source and which part of it each chapter uses.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>8 lessons · 6 AWS documentation sets</span></div>
+  <div class="vids">
+  <details class="vdet" open style="--hue:var(--c1)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Topic 8 lessons this lab relies on</b><small>DevOps &amp; Cloud Notes · lessons 8.1–8.12</small></span></summary>
+    <div class="vbody">
+      <p>The theory behind each step. If a step feels like magic, read the lesson first.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Root is for emergencies; daily work uses an IAM identity with MFA.</li><li>Roles give servers temporary credentials; never put keys on instances.</li><li>Launch template + ASG + ALB is the standard self-healing, scalable EC2 tier.</li></ul>
+      <div class="tbl"><table><tr><th>Lesson</th><th>What this lab uses from it</th></tr>
+        <tr><td><a href="aws-account-cli.html">8.1</a></td><td>Account sign-up, MFA, access keys, CLI install, profiles (<a href="#ch2">ch 2</a>, <a href="#ch3">ch 3</a>, <a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="iam.html">8.2</a></td><td>IAM users, managed and inline policies, policy JSON (<a href="#ch3">ch 3</a>, <a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="iam-roles.html">8.3</a></td><td>Roles, trust policies, instance profiles (<a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="ec2-launch.html">8.5</a></td><td>Regions, AZs, AMIs, instance types, status checks (<a href="#ch1">ch 1</a>, <a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="ec2-userdata-sg-templates.html">8.6</a></td><td>User data, security groups, launch templates (<a href="#ch6">ch 6</a>, <a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="autoscaling-alb.html">8.7</a></td><td>ALB, target groups, health checks, ASGs, scaling policies (<a href="#ch8">ch 8</a>–<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="s3.html">8.11</a></td><td>Buckets, objects, prefixes, <code>aws s3</code> commands (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="s3-security-cloudfront.html">8.12</a></td><td>Block Public Access, bucket policies, CloudFront (<a href="#ch5">ch 5</a>, stretch goals)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" open style="--hue:var(--c2)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Amazon EC2 Auto Scaling User Guide</b><small>AWS documentation · ASG + ELB tutorial, health checks, target tracking, warmup, deletion</small></span></summary>
+    <div class="vbody">
+      <p>The official description of how groups launch, check, replace and scale instances, and the tutorial that attaches a group to a load balancer.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>ELB health checks make the group replace instances the load balancer rejects; the grace period protects booting instances.</li><li>Target tracking creates and owns its CloudWatch alarms; scale-out is fast, scale-in deliberately slow.</li><li>Delete the group first, or it relaunches what you delete.</li></ul>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/tutorial-ec2-auto-scaling-load-balancer.html">Use ELB to distribute traffic</a></td><td>Attaching a target group, ELB health checks</td><td><a href="#ch9">9</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-health-checks.html">Health checks</a></td><td>EC2 vs ELB checks, grace period, replacement</td><td><a href="#ch9">9</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-scaling-target-tracking.html">Target tracking</a></td><td>Predefined metrics, resource label, alarms, multiple policies</td><td><a href="#ch10">10</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-default-instance-warmup.html">Default instance warmup</a></td><td>Why new instances' metrics are ignored for a while</td><td><a href="#ch9">9</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-process-shutdown.html">Delete your infrastructure</a></td><td>Clean-up order</td><td><a href="#ch11">11</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" style="--hue:var(--c3)">
+    <summary><span class="vnum">3</span><span class="vtitle"><b>Elastic Load Balancing: Application Load Balancers</b><small>AWS documentation · listeners, target groups, health checks, attributes</small></span></summary>
+    <div class="vbody">
+      <p>How an ALB is put together and what each health-check and target-group setting does.</p>
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/introduction.html">What is an ALB</a></td><td>Load balancer, listeners, rules, target groups, AZ requirements, cross-zone</td><td><a href="#ch8">8</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html">Health checks for target groups</a></td><td>Settings, defaults, reason codes</td><td><a href="#ch8">8</a>, <a href="#ch12">12</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" style="--hue:var(--c4)">
+    <summary><span class="vnum">4</span><span class="vtitle"><b>Amazon EC2 User Guide and Systems Manager</b><small>AWS documentation · user data, IMDSv2, launch templates, public AMI parameters, Session Manager</small></span></summary>
+    <div class="vbody">
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/user-data.html">Run commands at launch</a></td><td>User data, cloud-init, logs, base64</td><td><a href="#ch7">7</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html">Instance metadata service</a></td><td>IMDSv2 tokens</td><td><a href="#ch7">7</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-launch-templates.html">Launch templates</a></td><td>Template parameters, versions</td><td><a href="#ch7">7</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-public-parameters-ami.html">Public AMI parameters</a></td><td>Latest Amazon Linux image ID by name</td><td><a href="#ch7">7</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html">Session Manager</a></td><td>Shell access without SSH</td><td><a href="#ch6">6</a>, <a href="#ch7">7</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" style="--hue:var(--c5)">
+    <summary><span class="vnum">5</span><span class="vtitle"><b>IAM, S3 and AWS CLI User Guides</b><small>AWS documentation · root user, MFA, roles for EC2, buckets, Block Public Access, CLI install and profiles</small></span></summary>
+    <div class="vbody">
+      <div class="tbl"><table><tr><th>Section</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user.html">Root user</a></td><td>What only root can do, protecting it</td><td><a href="#ch3">3</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_mfa_enable_virtual.html">Virtual MFA</a></td><td>Assigning an authenticator app</td><td><a href="#ch3">3</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2.html">Roles for EC2</a></td><td>Instance profiles, temporary credentials</td><td><a href="#ch6">6</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/create-bucket-overview.html">Creating a bucket</a></td><td>Naming, Region, defaults</td><td><a href="#ch5">5</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html">Block Public Access</a></td><td>The four settings</td><td><a href="#ch5">5</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html">Install the CLI</a></td><td>macOS and Linux installers</td><td><a href="#ch2">2</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-files.html">Config and credentials files</a></td><td>Profiles, file format</td><td><a href="#ch4">4</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  <details class="vdet" style="--hue:var(--c6)">
+    <summary><span class="vnum">6</span><span class="vtitle"><b>AWS Free Tier, pricing and Budgets</b><small>AWS pages · free plan vs legacy free tier, ELB and EC2 prices, public IPv4 charge, budgets</small></span></summary>
+    <div class="vbody">
+      <div class="tbl"><table><tr><th>Page</th><th>What it covers</th><th>Chapter</th></tr>
+        <tr><td><a href="https://aws.amazon.com/free/">AWS Free Tier</a></td><td>Free plan credits, eligible services</td><td><a href="#ch1">1</a></td></tr>
+        <tr><td><a href="https://aws.amazon.com/elasticloadbalancing/pricing/">ELB pricing</a></td><td>Hourly and LCU charges</td><td><a href="#ch1">1</a></td></tr>
+        <tr><td><a href="https://aws.amazon.com/ec2/pricing/on-demand/">EC2 On-Demand pricing</a></td><td>Instance hourly prices</td><td><a href="#ch1">1</a></td></tr>
+        <tr><td><a href="https://aws.amazon.com/blogs/aws/new-aws-public-ipv4-address-charge-public-ip-insights/">Public IPv4 charge</a></td><td>$0.005 per IP-hour from February 2024</td><td><a href="#ch1">1</a></td></tr>
+        <tr><td><a href="https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create.html">Creating a budget</a></td><td>Templates, alerts</td><td><a href="#ch3">3</a></td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Access key</dt><dd>A long-lived key ID + secret pair for programmatic access; avoid when you can.</dd>
+    <dt>ALB</dt><dd>Application Load Balancer: an HTTP-level load balancer with listeners, rules and target groups.</dd>
+    <dt>AMI</dt><dd>Amazon Machine Image: the disk image an instance boots from.</dd>
+    <dt>ARN</dt><dd>Amazon Resource Name, a unique ID such as <code>arn:aws:iam::123456789012:role/x</code>.</dd>
+    <dt>Auto Scaling group (ASG)</dt><dd>Keeps between min and max identical instances running and replaces unhealthy ones.</dd>
+    <dt>Availability Zone (AZ)</dt><dd>An isolated data-centre location inside a Region.</dd>
+    <dt>aws login</dt><dd>CLI command (2.32+) that gets temporary credentials from a console sign-in.</dd>
+    <dt>Budget</dt><dd>A spending limit that sends alerts; it does not stop resources.</dd>
+    <dt>cloud-init</dt><dd>The program that runs user data on first boot.</dd>
+    <dt>Cross-zone load balancing</dt><dd>Each load balancer node spreads traffic across targets in all AZs.</dd>
+    <dt>Deregistration delay</dt><dd>Time a leaving target keeps finishing in-flight requests (connection draining).</dd>
+    <dt>Desired capacity</dt><dd>How many instances the ASG should run right now.</dd>
+    <dt>Grace period</dt><dd>Seconds the ASG ignores health checks on a new instance.</dd>
+    <dt>Health check</dt><dd>A periodic test request; targets that fail are taken out of service.</dd>
+    <dt>IAM role</dt><dd>An identity with permissions and no password, assumed for temporary credentials.</dd>
+    <dt>IAM user</dt><dd>A long-lived identity inside an account for a person or program.</dd>
+    <dt>IMDSv2</dt><dd>Token-based access to the instance metadata service at 169.254.169.254.</dd>
+    <dt>Inline / managed policy</dt><dd>A policy embedded in one identity / a standalone reusable policy.</dd>
+    <dt>Instance profile</dt><dd>The container that attaches a role to an EC2 instance.</dd>
+    <dt>Instance warmup</dt><dd>Time after launch before an instance's metrics count for scaling.</dd>
+    <dt>JMESPath</dt><dd>The query language of the CLI's <code>--query</code> option.</dd>
+    <dt>Launch template</dt><dd>A versioned recipe for instances: image, size, network, role, user data.</dd>
+    <dt>Least privilege</dt><dd>Granting only the permissions a task needs.</dd>
+    <dt>Listener</dt><dd>The load balancer process on a port that applies rules.</dd>
+    <dt>MFA</dt><dd>Multi-factor authentication: a second proof such as a phone code.</dd>
+    <dt>Profile (CLI)</dt><dd>A named set of credentials and settings in <code>~/.aws/</code>.</dd>
+    <dt>Region</dt><dd>A geographic area with several AZs, e.g. us-east-1.</dd>
+    <dt>Root user</dt><dd>The account's all-powerful sign-up identity.</dd>
+    <dt>S3 bucket / object / prefix</dt><dd>Container / stored file / the "folder" part of an object's name.</dd>
+    <dt>Security group</dt><dd>A stateful firewall attached to network interfaces.</dd>
+    <dt>Session Manager</dt><dd>Systems Manager feature for shell access without SSH or open ports.</dd>
+    <dt>Stateless server</dt><dd>A server that keeps no user data locally, so any instance can serve any request.</dd>
+    <dt>Target group</dt><dd>The set of backends a listener forwards to, plus their health check.</dd>
+    <dt>Target tracking</dt><dd>A scaling policy that keeps a metric near a target value, like a thermostat.</dd>
+    <dt>Trust policy</dt><dd>The part of a role that says who may assume it.</dd>
+    <dt>User data</dt><dd>A script passed at launch and run once, as root, on first boot.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Why do you create an IAM admin user instead of using root, and what extra step protects both?</summary><div><p>Root can do everything (close the account, change payment) and no policy can restrict it, so a stolen root password is total loss. An IAM user's rights can be limited, monitored and revoked. MFA on both means a stolen password alone isn't enough.</p></div></details>
+  <details class="q"><summary>What command shows which identity and account your terminal is using?</summary><div><p><code>aws sts get-caller-identity</code> (add <code>--profile taskboard</code> or set <code>AWS_PROFILE</code>). It needs no permissions, so it works even when everything else is denied.</p></div></details>
+  <details class="q"><summary>Your bucket creation fails with IllegalLocationConstraintException in us-east-1. Why?</summary><div><p>In us-east-1 you must not pass <code>--create-bucket-configuration LocationConstraint=…</code>; in every other Region you must. Remove it for us-east-1.</p></div></details>
+  <details class="q"><summary>How does an instance get permission to read S3 without any keys on it?</summary><div><p>Its launch template names an instance profile containing an IAM role. The role's trust policy allows <code>ec2.amazonaws.com</code> to assume it; the instance metadata service hands temporary credentials to the AWS CLI/SDK on the instance, refreshed automatically.</p></div></details>
+  <details class="q"><summary>Why does the app security group use the ALB's security group as its source instead of 0.0.0.0/0?</summary><div><p>Chaining means only network interfaces carrying the ALB's group can reach port 80 on the instances, whatever their IPs. Nobody can bypass the load balancer and hit an instance directly.</p></div></details>
+  <details class="q"><summary>Targets show unhealthy with Target.Timeout. List what you would check, in order.</summary><div><p>(1) The app group allows port 80 from the ALB group. (2) The instance booted: <code>aws ec2 get-console-output --instance-id … --latest</code>. (3) On the instance via Session Manager: <code>systemctl status nginx taskboard-api</code>, <code>curl localhost/healthz</code>. (4) The health-check path and port in the target group match what nginx serves.</p></div></details>
+  <details class="q"><summary>What goes wrong if the ASG health-check grace period is 30 seconds but boot takes 3 minutes?</summary><div><p>With ELB health checks, the group sees the new instance fail checks while it's still installing packages, marks it unhealthy and replaces it, forever. Set the grace period longer than the boot time (or use lifecycle hooks / a baked AMI).</p></div></details>
+  <details class="q"><summary>Target 1,000 requests per target per minute; traffic is 4,500 requests per minute; max is 3. How many instances, and what happens to the extra load?</summary><div><p>Ideal is 4,500 ÷ 1,000 = 4.5 → 5 instances, but max caps it at 3, so each instance takes about 1,500 per minute. Max size is a cost ceiling; raise it if latency suffers.</p></div></details>
+  <details class="q"><summary>Why does the scale-in alarm wait about 15 minutes while scale-out waits about 3?</summary><div><p>Adding capacity late hurts users; removing it too early causes flapping (scale in, then immediately out again). Target tracking is deliberately quick to add and slow to remove.</p></div></details>
+  <details class="q"><summary>Tasks appear and disappear when you refresh. Is sticky sessions the fix?</summary><div><p>No. Each instance keeps tasks in its own memory. Stickiness only hides it until the instance is replaced or scaled in. The fix is stateless servers with a shared database (e.g. RDS PostgreSQL via <code>DATABASE_URL</code>).</p></div></details>
+  <details class="q"><summary>What AWS CLI command would you run to roll a new launch template version out to all instances without downtime?</summary><div><p><code>aws autoscaling start-instance-refresh --auto-scaling-group-name taskboard-asg --preferences '{"MinHealthyPercentage":50,<wbr>"InstanceWarmup":120}'</code>, with the group using <code>$Latest</code> (or update it to the new version first).</p></div></details>
+  <details class="q"><summary>Why must the Auto Scaling group be deleted before the instances, and the load balancer before the target group?</summary><div><p>If you terminate instances first, the group replaces them. A target group can't be deleted while a listener forwards to it, and security groups can't be deleted while network interfaces (ALB, instances) use them.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="index.html">Topic 8 · AWS Core Services</a><small>DevOps &amp; Cloud Notes · the lessons this lab is built on</small></li>
+    <li><a href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/tutorial-ec2-auto-scaling-load-balancer.html">Use Elastic Load Balancing to distribute incoming application traffic in your Auto Scaling group</a><small>Amazon EC2 Auto Scaling User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-health-checks.html">Health checks for instances in an Auto Scaling group</a><small>Amazon EC2 Auto Scaling User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-scaling-target-tracking.html">Target tracking scaling policies</a><small>Amazon EC2 Auto Scaling User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-default-instance-warmup.html">Set the default instance warmup</a><small>Amazon EC2 Auto Scaling User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-process-shutdown.html">Delete your Auto Scaling infrastructure</a><small>Amazon EC2 Auto Scaling User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/introduction.html">What is an Application Load Balancer?</a><small>Elastic Load Balancing · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html">Health checks for Application Load Balancer target groups</a><small>Elastic Load Balancing · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/user-data.html">Run commands when you launch an EC2 instance with user data input</a><small>Amazon EC2 User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html">Use the Instance Metadata Service to access instance metadata</a><small>Amazon EC2 User Guide · IMDSv2</small></li>
+    <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-launch-templates.html">Store instance launch parameters in Amazon EC2 launch templates</a><small>Amazon EC2 User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-public-parameters-ami.html">Calling AMI public parameters in Parameter Store</a><small>AWS Systems Manager · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html">AWS Systems Manager Session Manager</a><small>AWS Systems Manager · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user.html">AWS account root user</a><small>IAM User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_mfa_enable_virtual.html">Assign a virtual MFA device</a><small>IAM User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2.html">Use an IAM role to grant permissions to applications running on Amazon EC2 instances</a><small>IAM User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/create-bucket-overview.html">Creating a general purpose bucket</a><small>Amazon S3 User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html">Blocking public access to your Amazon S3 storage</a><small>Amazon S3 User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html">Installing or updating to the latest version of the AWS CLI</a><small>AWS CLI User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-files.html">Configuration and credential file settings in the AWS CLI</a><small>AWS CLI User Guide · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/cli/latest/reference/login/">aws login</a><small>AWS CLI Command Reference · official docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create.html">Creating a budget</a><small>AWS Cost Management User Guide · official docs</small></li>
+    <li><a href="https://aws.amazon.com/free/">AWS Free Tier</a><small>AWS · free plan and legacy free tier</small></li>
+    <li><a href="https://aws.amazon.com/elasticloadbalancing/pricing/">Elastic Load Balancing pricing</a><small>AWS · pricing page</small></li>
+    <li><a href="https://aws.amazon.com/ec2/pricing/on-demand/">Amazon EC2 On-Demand pricing</a><small>AWS · pricing page</small></li>
+    <li><a href="https://aws.amazon.com/blogs/aws/new-aws-public-ipv4-address-charge-public-ip-insights/">New – AWS Public IPv4 Address Charge + Public IP Insights</a><small>AWS News Blog · July 2023</small></li>
+    <li><a href="https://docs.aws.amazon.com/linux/al2023/ug/what-is-amazon-linux.html">What is Amazon Linux 2023?</a><small>Amazon Linux 2023 User Guide · official docs</small></li>
+    <li><a href="https://github.com/rakyll/hey">hey: HTTP load generator</a><small>GitHub · the load-testing tool</small></li>
+    <li><a href="https://fastapi.tiangolo.com/">FastAPI documentation</a><small>FastAPI · the TaskBoard API framework</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="api-gateway.html"><small>← Previous</small><b>API Gateway</b></a>
+  <a class="next" href="../aws-networking/index.html"><small>Next →</small><b>Topic 9 · AWS Networking</b></a>
+</nav>
+</main>
+</div>
+
+<footer>A hands-on lab written for complete beginners, built from the lessons of this topic and the official AWS documentation listed under References. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

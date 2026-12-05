@@ -1,0 +1,1345 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Scheduling: taints, tolerations &amp; affinity · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Control which nodes run which pods: how the kube-scheduler filters and scores nodes, node labels and nodeSelector, taints and tolerations with all three effects, required and preferred node affinity, pod affinity and anti-affinity, topology spread constraints, dedicated node pools, priority, and how to debug Pending pods. Complete YAML and kubectl commands.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c5)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 3 · Kubernetes Advanced &amp; Operations</a><span>/</span>Scheduling: taints, tolerations &amp; affinity</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 3 · Lesson 1</div>
+  <h1>Decide <em>where</em> every pod runs</h1>
+  <p class="lede">When you ask Kubernetes for a pod, a component called the <b>scheduler</b> picks the machine it runs on. Most of the time its choice is fine. In real clusters it is not: databases need fast disks, GPU machines are expensive and must be kept for GPU work, production machines must not run test pods, and copies of the same app must not all sit on one machine that can die. This lesson teaches every tool you have to steer the scheduler: <b>labels</b> and <b>nodeSelector</b>, <b>taints</b> and <b>tolerations</b> (keep pods away), <b>node affinity</b> (pull pods towards nodes), <b>pod affinity and anti-affinity</b> (place pods near or away from other pods), and <b>topology spread constraints</b> (spread copies evenly). You will also learn to read the scheduler's error messages and fix a pod stuck in <code>Pending</code>.</p>
+  <div class="meta"><span class="prio rec">Recommended</span><span class="chip">11 chapters</span><span class="chip">~75 min read</span><span class="chip">no experience needed</span><span class="chip">7 diagrams</span><span class="chip">Kubernetes v1.36 (kubectl v1.36.1)</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/W04brGNgxN4?t=17335"><img src="https://i.ytimg.com/vi/W04brGNgxN4/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 11:42:52 · Hindi/Hinglish · this lesson uses 4:48:55 → 4:59:30 (taints and tolerations)</small></span></a>
+    <a class="source" href="https://youtu.be/W04brGNgxN4?t=22150"><img src="https://i.ytimg.com/vi/W04brGNgxN4/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 11:42:52 · Hindi/Hinglish · this lesson uses 6:09:10 → 6:11:55 (node affinity)</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>How the scheduler picks a node</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Node labels, nodeSelector and nodeName</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Taints and tolerations: the idea</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>The demo: taint every worker</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Tolerations in YAML, every field</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>NoExecute, built-in taints, cordon and drain</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Node affinity: required and preferred</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Pod affinity and anti-affinity</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Topology spread constraints</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Putting it together: dedicated pools, priority</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Debugging Pending pods, pitfalls, interviews</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The big picture</div><h2>How the scheduler picks a node</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a node, a pod and the scheduler are, in plain words</li><li>The path from <code>kubectl apply</code> to a running container</li><li>The two phases of every decision: <b>filter</b> and <b>score</b></li><li>A map of the tools in this lesson: which ones repel, which ones attract</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=17335">TrainWithShubham · 4:48:55</a></div>
+
+  <p>A Kubernetes <b>cluster</b> is a group of computers that work as one. Each computer is a <b>node</b>. A few nodes form the <b>control plane</b>, the cluster's brain. The rest are <b>worker nodes</b>, where your apps run. Your app runs inside a <b>pod</b>: one or more containers that always run together on the same node.</p>
+  <p>Someone has to decide which node gets each new pod. That someone is the <b>kube-scheduler</b>, a program in the control plane. Its only job is to choose a node. It does not start containers; the <b>kubelet</b> (the agent on every node) does that once the choice is made.</p>
+  <div class="story"><p>Think of a hotel. Guests (pods) arrive at the front desk (the API server). The receptionist (the scheduler) looks at the free rooms (nodes), throws out the ones that don't fit ("this guest needs a ground-floor room", "this floor is closed for a private event"), ranks the rest ("sea view is better"), and writes the room number on the booking. The housekeeper on that floor (the kubelet) sees the booking and prepares the room.</p></div>
+
+  <h3><span class="dot"></span>From <code>kubectl apply</code> to a running pod</h3>
+  <p>The video starts the topic at its architecture diagram. When you run <code>kubectl apply</code> with a Deployment or Pod file, the <b>API server</b> (the front door of the cluster) stores the new pod in <b>etcd</b> (the cluster database) with no node assigned. The scheduler notices the unassigned pod and decides whether it goes to worker node 1, 2 or 3. In the speaker's words, the scheduler is "the one who decides on which node our pod will be scheduled".</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="kubectl sends a Pod to the API server, which saves it in etcd with no node. The kube-scheduler receives the new Pod, filters out unfit nodes, scores the rest and binds the Pod to a node by setting nodeName. The kubelet on worker 2 sees the Pod and starts it. Worker 1 was filtered out because of a taint, worker 3 because it had too little CPU.">
+      <defs><marker id="sc-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="130" height="54" rx="10" class="d-box"/>
+      <text x="85" y="54" text-anchor="middle" class="d-tb">kubectl apply</text><text x="85" y="72" text-anchor="middle" class="d-tm">pod.yml</text>
+      <rect x="190" y="30" width="150" height="54" rx="10" class="d-box"/>
+      <text x="265" y="54" text-anchor="middle" class="d-tb">API server</text><text x="265" y="72" text-anchor="middle" class="d-ts">nodeName: empty</text>
+      <rect x="20" y="130" width="130" height="44" rx="10" class="d-box"/>
+      <text x="85" y="150" text-anchor="middle" class="d-tb">etcd</text><text x="85" y="166" text-anchor="middle" class="d-ts">cluster database</text>
+      <rect x="440" y="16" width="240" height="170" rx="12" class="d-soft"/>
+      <text x="456" y="40" class="d-th">KUBE-SCHEDULER</text>
+      <text x="456" y="66" class="d-tb">1 · Filter: drop unfit nodes</text><text x="472" y="84" class="d-ts">taints · selectors · CPU/memory</text>
+      <text x="456" y="112" class="d-tb">2 · Score: rank the rest</text><text x="472" y="130" class="d-ts">affinity weights · spreading</text>
+      <text x="456" y="158" class="d-tb">3 · Bind: set nodeName</text><text x="472" y="176" class="d-ts">best score wins</text>
+      <line x1="150" y1="57" x2="188" y2="57" class="d-line" marker-end="url(#sc-ar1)"/>
+      <line x1="230" y1="84" x2="122" y2="128" class="d-line" marker-end="url(#sc-ar1)"/><text x="184" y="122" class="d-tm">save</text>
+      <text x="390" y="38" text-anchor="middle" class="d-tm">new Pod</text>
+      <line x1="342" y1="46" x2="436" y2="46" class="d-hue" marker-end="url(#sc-ar1)"/>
+      <line x1="438" y1="72" x2="344" y2="72" class="d-hue" marker-end="url(#sc-ar1)"/>
+      <text x="390" y="92" text-anchor="middle" class="d-tm">bind node</text>
+      <line x1="300" y1="84" x2="345" y2="218" class="d-line d-dash" marker-end="url(#sc-ar1)"/><text x="352" y="204" class="d-ts">kubelet starts it</text>
+      <rect x="20" y="222" width="200" height="58" rx="10" class="d-box"/><text x="120" y="246" text-anchor="middle" class="d-tb">worker 1</text><text x="120" y="266" text-anchor="middle" class="d-ts">✗ filtered: tainted</text>
+      <rect x="250" y="222" width="200" height="58" rx="10" class="d-soft"/><text x="350" y="246" text-anchor="middle" class="d-tb">worker 2</text><text x="350" y="266" text-anchor="middle" class="d-ts">✓ highest score: chosen</text>
+      <rect x="480" y="222" width="200" height="58" rx="10" class="d-box"/><text x="580" y="246" text-anchor="middle" class="d-tb">worker 3</text><text x="580" y="266" text-anchor="middle" class="d-ts">✗ filtered: too little CPU</text>
+    </svg>
+    <figcaption>The scheduler never talks to nodes directly. It reads pods and nodes from the API server, makes a decision, and writes the node's name into the pod (<code>spec.nodeName</code>). The kubelet on that node is watching and starts the containers.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Filter, then score</h3>
+  <p>Every scheduling decision has two phases. In the <b>filter</b> phase the scheduler removes every node that <i>cannot</i> run the pod: not enough free CPU or memory, a taint the pod doesn't tolerate, a label the pod requires but the node lacks, a port already in use. The nodes that survive are called <b>feasible</b>. In the <b>score</b> phase the scheduler gives each feasible node points (0–100 per rule) for things the pod would <i>like</i>: preferred labels, being close to or far from other pods, an even spread, an image already downloaded. The highest total wins; ties are broken at random. If no node survives the filter, the pod stays <code>Pending</code> and the scheduler records a <code>FailedScheduling</code> event that explains why (chapter 11 teaches you to read it).</p>
+  <p>Internally each rule is a <b>plugin</b> of the <b>scheduling framework</b>: <code>NodeResourcesFit</code>, <code>TaintToleration</code>, <code>NodeAffinity</code>, <code>InterPodAffinity</code>, <code>PodTopologySpread</code>, <code>NodeUnschedulable</code>, <code>ImageLocality</code> and others. You don't configure them for this lesson; you just need to know that each YAML field below feeds one of them.</p>
+
+  <h3><span class="dot"></span>The toolbox at a glance</h3>
+  <div class="lstack">
+    <div class="layer" style="--hue:var(--c2)"><span class="ln">1</span><span class="lt"><b>nodeSelector</b><span>pod says "only nodes with these labels" (hard rule, simple equality)</span></span><em>attract · ch 2</em></div>
+    <div class="layer" style="--hue:var(--c3)"><span class="ln">2</span><span class="lt"><b>Taints on nodes + tolerations on pods</b><span>node says "keep out unless you tolerate me"</span></span><em>repel · ch 3–6</em></div>
+    <div class="layer" style="--hue:var(--c7)"><span class="ln">3</span><span class="lt"><b>Node affinity</b><span>expressive nodeSelector: In, NotIn, Exists, Gt…; required or preferred</span></span><em>attract · ch 7</em></div>
+    <div class="layer" style="--hue:var(--c8)"><span class="ln">4</span><span class="lt"><b>Pod affinity / anti-affinity</b><span>"run near pods labelled X" or "never next to pods labelled X"</span></span><em>pod ↔ pod · ch 8</em></div>
+    <div class="layer" style="--hue:var(--c9)"><span class="ln">5</span><span class="lt"><b>Topology spread constraints</b><span>"spread my replicas evenly over zones and nodes"</span></span><em>balance · ch 9</em></div>
+    <div class="layer" style="--hue:var(--c10)"><span class="ln">6</span><span class="lt"><b>PriorityClass</b><span>who gets a seat first when the cluster is full</span></span><em>order · ch 10</em></div>
+  </div>
+  <div class="note key"><span class="k">Remember</span><p>Taints <b>push pods away</b> from nodes. Affinity and nodeSelector <b>pull pods towards</b> nodes. A toleration only <i>allows</i> a pod onto a tainted node; it never forces it there. To put a pod <i>only</i> on special nodes, you need both (chapter 10).</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Foundations</div><h2>Node labels, nodeSelector and nodeName</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Labels: the name tags every rule in this lesson matches against</li><li>The well-known labels Kubernetes puts on every node</li><li>Adding, changing and removing your own node labels</li><li><code>nodeSelector</code>, the simplest placement rule, with a full example</li><li><code>nodeName</code>, which skips the scheduler (and why you rarely want it)</li></ul></div>
+
+  <p>A <b>label</b> is a <code>key=value</code> tag stuck on any Kubernetes object, for example <code>disktype=ssd</code> on a node or <code>app=web</code> on a pod. Labels mean nothing to Kubernetes by themselves; they only matter when a rule <b>selects</b> objects by them. Almost everything in this lesson works by matching labels, so start here.</p>
+  <div class="story"><p>Labels are the coloured stickers a teacher puts on lockers: "blue = ground floor", "star = has a power socket". The stickers don't do anything. The rules do: "pupils with laptops get a locker with a star".</p></div>
+
+  <h3><span class="dot"></span>Labels every node already has</h3>
+  <p>The kubelet and the cloud provider add <b>well-known labels</b> automatically. Use these before inventing your own: they are standard across clusters.</p>
+  <div class="tbl"><table>
+    <tr><th>Label</th><th>Example value</th><th>Meaning</th></tr>
+    <tr><td><code>kubernetes.io/hostname</code></td><td><code>tws-cluster-worker2</code></td><td>The node's name. Used as the "one node" topology in affinity and spreading.</td></tr>
+    <tr><td><code>kubernetes.io/os</code></td><td><code>linux</code>, <code>windows</code></td><td>Operating system of the node.</td></tr>
+    <tr><td><code>kubernetes.io/arch</code></td><td><code>amd64</code>, <code>arm64</code></td><td>CPU architecture. Your image must be built for it.</td></tr>
+    <tr><td><code>topology.kubernetes.io/zone</code></td><td><code>us-east-1a</code></td><td>Availability zone (a separate data centre) set by the cloud.</td></tr>
+    <tr><td><code>topology.kubernetes.io/region</code></td><td><code>us-east-1</code></td><td>Cloud region.</td></tr>
+    <tr><td><code>node.kubernetes.io/instance-type</code></td><td><code>m6i.large</code></td><td>Machine size from the cloud provider.</td></tr>
+    <tr><td><code>node-role.kubernetes.io/control-plane</code></td><td>(empty)</td><td>Marks control-plane nodes (kubeadm, kind).</td></tr>
+  </table></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>See every node with all its labels, then add, overwrite and remove your own label.</p>
+    <div class="code"><pre><code>kubectl get nodes --show-labels
+kubectl get nodes -L disktype,topology.kubernetes.io/zone
+
+kubectl label node tws-cluster-worker disktype=ssd
+kubectl label node tws-cluster-worker disktype=nvme --overwrite
+kubectl label node tws-cluster-worker disktype-
+
+kubectl get nodes -l disktype=ssd</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get nodes --show-labels</dt><dd>list nodes with a LABELS column (long; every label, comma-separated)</dd><dt>-L disktype,…</dt><dd>add one column per listed label key, much easier to read</dd><dt>label node NAME key=value</dt><dd>add a label to that node. Fails if the key already exists with another value</dd><dt>--overwrite</dt><dd>allow replacing an existing value</dd><dt>disktype-</dt><dd>a trailing minus removes the label key (the same "minus means remove" trick you will use for taints)</dd><dt>get nodes -l disktype=ssd</dt><dd>filter: only nodes carrying that label (a <b>label selector</b>)</dd></dl>
+    <p class="result"><b>You see</b> (for <code>-L</code>):</p>
+    <div class="code"><pre><code>NAME                        STATUS   ROLES           AGE   VERSION   DISKTYPE   ZONE
+tws-cluster-control-plane   Ready    control-plane   5h    v1.36.1
+tws-cluster-worker          Ready    &lt;none&gt;          5h    v1.36.1   ssd
+tws-cluster-worker2         Ready    &lt;none&gt;          5h    v1.36.1
+tws-cluster-worker3         Ready    &lt;none&gt;          5h    v1.36.1</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>Labels you add with <code>kubectl label</code> live on the Node object. If the machine is replaced (autoscaling, upgrades, a spot interruption), the new node won't have them. In production, set node labels where nodes are created: the node group config in EKS/GKE/AKS, Karpenter NodePools, or the kubelet's <code>--node-labels</code> flag.</p></div>
+
+  <h3><span class="dot"></span><code>nodeSelector</code>: the simplest rule</h3>
+  <p><code>nodeSelector</code> is a field in the pod spec holding a map of labels. The pod can only go to nodes that have <b>all</b> of them. It is a filter (a hard rule): if no node matches, the pod stays Pending.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>pod-ssd.yml</code>: a pod that may only run on Linux nodes labelled <code>disktype=ssd</code>.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: nginx-ssd
+  namespace: default
+  labels:
+    app: nginx-ssd
+spec:
+  nodeSelector:
+    disktype: ssd
+    kubernetes.io/os: linux
+  containers:
+    - name: nginx
+      image: nginx:1.29
+      ports:
+        - containerPort: 80</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apiVersion: v1 / kind: Pod</dt><dd>a Pod from the core API group, version v1</dd><dt>metadata.name / namespace / labels</dt><dd>the pod's name, the namespace it lives in, and its own labels (used by Services and by pod affinity later)</dd><dt>spec.nodeSelector</dt><dd>a map; <b>every</b> pair must match a node label exactly (logical AND)</dd><dt>disktype: ssd</dt><dd>our custom label from the command above</dd><dt>kubernetes.io/os: linux</dt><dd>a well-known label; common in mixed Linux/Windows clusters</dd><dt>containers</dt><dd>the container list: name, image (pin a version instead of <code>latest</code>), port</dd></dl>
+    <p class="result"><b>Check:</b> <code>kubectl apply -f pod-ssd.yml</code> then <code>kubectl get pod nginx-ssd -o wide</code>. The NODE column shows <code>tws-cluster-worker</code>, the only node with the label. Remove the label from every node and create the pod again: it stays <code>Pending</code> with <code>0/4 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 node(s) didn't match Pod's node affinity/selector</code>.</p>
+  </div>
+  <p>In a Deployment, the same field goes under <code>spec.template.spec</code>, because the Deployment's template is the pod it stamps out. That rule holds for every field in this lesson.</p>
+
+  <h3><span class="dot"></span><code>nodeName</code>: skipping the scheduler</h3>
+  <p>If a pod's <code>spec.nodeName</code> is already set, the scheduler ignores it, and the kubelet on that node runs it directly. That is how the scheduler's own "bind" step works.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span>A pod pinned by name to one node. Useful for debugging a single node; avoid it for apps.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: debug-on-worker3
+spec:
+  nodeName: tws-cluster-worker3
+  containers:
+    - name: shell
+      image: busybox:1.37
+      command: ["sleep", "3600"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>spec.nodeName</dt><dd>the exact node name; no filtering or scoring happens</dd><dt>busybox:1.37 + sleep 3600</dt><dd>a tiny image kept alive for an hour so you can <code>kubectl exec</code> into it</dd></dl>
+    <p class="result"><b>Why not for apps:</b> if that node is gone, the pod fails with no fallback. <code>NoSchedule</code> taints are not checked (no scheduler), but the kubelet still rejects the pod if the node lacks resources (status <code>OutOfcpu</code>/<code>OutOfmemory</code>) and still evicts it for <code>NoExecute</code> taints. For "debug this node", <code>kubectl debug node/NAME -it --image=busybox:1.37</code> is the modern way.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Repel</div><h2>Taints and tolerations: the idea</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The speaker's "taunting relative" story for taints and tolerations</li><li>What a taint is made of: key, value, effect</li><li>The three effects in one sentence each</li><li>Why the control-plane node never gets your pods</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=17414">TrainWithShubham · 4:50:14</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=17469">TrainWithShubham · 4:51:09</a></div>
+
+  <p>A <b>taint</b> is a mark you put on a <b>node</b> that says "pods, stay away". A <b>toleration</b> is a line you put in a <b>pod</b> that says "I can put up with that mark". The scheduler will only place a pod on a tainted node if the pod tolerates every taint on it (strictly: every taint with the effects <code>NoSchedule</code> and <code>NoExecute</code>).</p>
+  <div class="story"><p>The speaker plays on the word: a <i>taint</i> sounds like a <i>taunt</i>. Imagine a relative who keeps taunting you: "what a useless fellow, good for nothing". You stop visiting his house. That is a taint: the scheduler stops sending pods to that node. But some relatives taunt us and we still visit; we put up with it, we <i>tolerate</i> it. That is a toleration: even though the node is tainted, a pod with the matching toleration can still be placed there.</p></div>
+  <p>He sums it up: "a taint is a way of telling your Kubernetes cluster that it should not schedule pods on this particular node", and "if a server is tainted and you still want to run on it, you add a toleration".</p>
+
+  <h3><span class="dot"></span>Anatomy of a taint</h3>
+  <p>A taint has three parts, written <code>key=value:effect</code>:</p>
+  <ul>
+    <li><b>key</b>: any label-style name you choose, such as <code>prod</code>, <code>dedicated</code>, <code>nvidia.com/gpu</code>.</li>
+    <li><b>value</b>: optional text, such as <code>true</code> or <code>database</code>. A taint can be just <code>key:effect</code>.</li>
+    <li><b>effect</b>: what happens to pods that don't tolerate it. There are exactly three.</li>
+  </ul>
+  <div class="compare">
+    <div style="--hue:var(--c3)"><h4>NoSchedule</h4><p>New pods without a matching toleration are <b>never</b> scheduled here. Pods already running stay. (Used in the video.)</p></div>
+    <div style="--hue:var(--c9)"><h4>PreferNoSchedule</h4><p>A soft version: the scheduler <b>tries</b> to avoid the node, but uses it if nothing else fits.</p></div>
+    <div style="--hue:var(--c1)"><h4>NoExecute</h4><p>New pods are kept out <b>and</b> running pods without a toleration are <b>evicted</b> (deleted) right away, or after <code>tolerationSeconds</code>.</p></div>
+  </div>
+
+  <h3><span class="dot"></span>You already have a tainted node</h3>
+  <p>Control-plane nodes created by kubeadm and kind carry the taint <code>node-role.kubernetes.io/control-plane:NoSchedule</code>. That is why your apps never land there: the brain of the cluster is kept free for its own components. The video discovers this in the demo's error message (next chapter). Older clusters (before v1.25) used <code>node-role.kubernetes.io/master</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Show the taints on every node in one table.</p>
+    <div class="code"><pre><code>kubectl get nodes -o custom-columns='NAME:.metadata.name,TAINTS:.spec.taints[*].key,EFFECT:.spec.taints[*].effect'
+
+kubectl describe node tws-cluster-control-plane | grep -A2 Taints</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-o custom-columns=</dt><dd>build your own table: <code>HEADER:json.path</code> pairs separated by commas</dd><dt>.spec.taints[*].key</dt><dd>taints live in the Node object under <code>spec.taints</code>; <code>[*]</code> lists all of them</dd><dt>describe node … | grep -A2 Taints</dt><dd>the human-readable view; <code>-A2</code> also prints the next two lines (a node can have several taints)</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>NAME                        TAINTS                                  EFFECT
+tws-cluster-control-plane   node-role.kubernetes.io/control-plane   NoSchedule
+tws-cluster-worker          &lt;none&gt;                                  &lt;none&gt;
+tws-cluster-worker2         &lt;none&gt;                                  &lt;none&gt;
+tws-cluster-worker3         &lt;none&gt;                                  &lt;none&gt;
+
+Taints:             node-role.kubernetes.io/control-plane:NoSchedule
+Unschedulable:      false</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="note tip"><span class="k">Single-node lab?</span><p>On a one-node kubeadm cluster nothing can run until you remove that taint: <code>kubectl taint nodes --all node-role.kubernetes.io/control-plane-</code>. minikube does not taint its single node, which is why it "just works".</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Hands-on</div><h2>The demo: taint every worker, watch a pod wait</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A four-node kind cluster like the one in the video</li><li>Tainting nodes with <code>kubectl taint</code> and removing a taint with a trailing minus</li><li>A pod stuck in <code>Pending</code>, and the exact message that explains it</li><li>Why re-tainting a node does not kick out a pod that is already running</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=17497">TrainWithShubham · 4:51:37</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=17602">TrainWithShubham · 4:53:22</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=17705">TrainWithShubham · 4:55:05</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=17757">TrainWithShubham · 4:55:57</a></div>
+
+  <p>The plan, as the speaker explains it: "I will create a pod. It will be scheduled on some node, maybe worker 1, maybe 2, maybe 3. But if I taint worker 1, the pod will not be scheduled on that node." He then goes further and taints <i>all three</i> workers to see what happens.</p>
+
+  <h3><span class="dot"></span>Step 0 · A cluster with three workers</h3>
+  <p>The video uses a <b>kind</b> cluster (Kubernetes running inside Docker containers) called <code>tws-cluster</code> with one control-plane node and three workers. If you don't have one yet, install Docker, <a href="https://kind.sigs.k8s.io/docs/user/quick-start/#installation">kind</a> and kubectl (see the <a href="../kubernetes/index.html">Kubernetes basics</a> topic), then:</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>kind-config.yml</code>: one control plane and three workers, named like the video's cluster.</p>
+    <div class="code"><pre><code>kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: tws-cluster
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker
+  - role: worker</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind / apiVersion</dt><dd>kind's own config format (not a Kubernetes object)</dd><dt>name: tws-cluster</dt><dd>cluster name; nodes become <code>tws-cluster-control-plane</code>, <code>tws-cluster-worker</code>, <code>tws-cluster-worker2</code>, <code>tws-cluster-worker3</code></dd><dt>role: control-plane / worker</dt><dd>one Docker container per node. Add <code>image: kindest/node:v1.36.x</code> under a node to pin a version listed in the kind release notes</dd></dl>
+    <p class="result"><b>Run:</b> <code>kind create cluster --config kind-config.yml</code>, then <code>kubectl get nodes</code> shows four <code>Ready</code> nodes. Delete it later with <code>kind delete cluster --name tws-cluster</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 1 · Clean up and look at the pod file</h3>
+  <p>He lists namespaces (<code>kubectl get ns</code>), goes into his <code>nginx</code> folder, and shows <code>pod.yml</code>, "a nice, good-looking nginx pod". Old objects are still running in the <code>nginx</code> namespace, so he deletes the whole namespace in one go: deleting a namespace deletes everything inside it.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Files</span><code>namespace.yml</code> and <code>pod.yml</code> as used in the demo (reconstructed).</p>
+    <div class="code"><pre><code># namespace.yml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nginx
+---
+# pod.yml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nginx-pod
+  namespace: nginx
+  labels:
+    app: nginx
+spec:
+  containers:
+    - name: nginx
+      image: nginx:latest
+      ports:
+        - containerPort: 80</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: Namespace</dt><dd>a folder-like space that groups objects; <code>name: nginx</code></dd><dt>---</dt><dd>separates two YAML documents (here shown together; keep them as two files like the video, or one file)</dd><dt>metadata.namespace: nginx</dt><dd>the pod is created inside that namespace, which must already exist</dd><dt>image: nginx:latest</dt><dd>as in the video; in real work pin a version such as <code>nginx:1.29</code></dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Remove the old objects by deleting their namespace, then confirm nothing runs.</p>
+    <div class="code"><pre><code>kubectl get ns
+kubectl get pods -n nginx
+kubectl delete namespace nginx
+kubectl get pods -n nginx</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get ns</dt><dd>short for <code>get namespaces</code></dd><dt>-n nginx</dt><dd>look inside the <code>nginx</code> namespace</dd><dt>delete namespace nginx</dt><dd>deletes the namespace and every object in it (pods, deployments, services…). Powerful; never run it on a shared namespace by mistake</dd></dl>
+    <p class="result"><b>You see:</b> <code>namespace "nginx" deleted</code>, then <code>No resources found in nginx namespace.</code></p>
+  </div>
+
+  <h3><span class="dot"></span>Step 2 · Taint all three workers</h3>
+  <p>He lists the nodes and taints the first worker. "You can put any key here. You can say this node is for production, <code>prod=true</code>, because it's a production node, so don't run pods on it." Then a colon and the effect <code>NoSchedule</code>: "don't schedule pods on this node". He repeats it for worker 2 and worker 3.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Put the taint <code>prod=true:NoSchedule</code> on every worker.</p>
+    <div class="code"><pre><code>kubectl get nodes
+kubectl taint node tws-cluster-worker  prod=true:NoSchedule
+kubectl taint node tws-cluster-worker2 prod=true:NoSchedule
+kubectl taint node tws-cluster-worker3 prod=true:NoSchedule
+
+# the same thing in one line, using a label selector:
+# kubectl taint nodes -l '!node-role.kubernetes.io/control-plane' prod=true:NoSchedule</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl taint node NAME</dt><dd>add (or change, with <code>--overwrite</code>) a taint on that node. <code>node</code> and <code>nodes</code> both work</dd><dt>prod</dt><dd>the key; your choice</dd><dt>=true</dt><dd>the value; optional</dd><dt>:NoSchedule</dt><dd>the effect, after a colon</dd><dt>-l '!node-role…'</dt><dd>apply to every node <i>without</i> the control-plane label (<code>!</code> means "does not have")</dd></dl>
+    <p class="result"><b>You see:</b> <code>node/tws-cluster-worker tainted</code> (and the same for worker2 and worker3).</p>
+  </div>
+
+  <h3><span class="dot"></span>Step 3 · Create the pod: it waits forever</h3>
+  <p>The namespace was deleted, so he creates it again, then applies the pod. "The pod gets created, but when I run get pods… this pod is <b>Pending</b>. Why is it pending? Because all three of the three nodes are tainted, and nothing can be scheduled on a tainted node."</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Create the namespace and the pod, see it stuck, and ask why.</p>
+    <div class="code"><pre><code>kubectl apply -f namespace.yml
+kubectl apply -f pod.yml
+kubectl get pods -n nginx
+kubectl describe pod nginx-pod -n nginx</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apply -f</dt><dd>create or update the objects in the file</dd><dt>get pods -n nginx</dt><dd>shows STATUS; <code>Pending</code> means "accepted, but no node assigned (or image not started yet)"</dd><dt>describe pod</dt><dd>full details plus the <b>Events</b> list at the bottom: the scheduler writes its reasons there</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>NAME        READY   STATUS    RESTARTS   AGE
+nginx-pod   0/1     Pending   0          15s
+
+Events:
+  Type     Reason            Age   From               Message
+  ----     ------            ----  ----               -------
+  Warning  FailedScheduling  20s   default-scheduler  0/4 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 node(s) had untolerated taint {prod: true}. preemption: 0/4 nodes are available: 4 Preemption is not helpful for scheduling.</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>Read the message like the speaker does: <b>0 out of 4 nodes are available</b>. One node had an untolerated taint, the <b>control plane</b> ("your control plane is also tainted, and that is why pods can never be scheduled on it"), and three nodes had the untolerated taint <code>prod: true</code>, the ones we just tainted. The last sentence says that kicking out lower-priority pods (preemption, chapter 10) would not help either.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 330" role="img" aria-label="Four nodes: the control plane has the taint control-plane NoSchedule and the three workers have prod=true NoSchedule. Pod A has no toleration and stays Pending. Pod B tolerates prod=true and can be placed on any worker, but never on the control plane.">
+      <defs><marker id="sc-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="110" y="24" width="210" height="50" rx="10" class="d-box"/><text x="215" y="46" text-anchor="middle" class="d-tb">Pod A</text><text x="215" y="64" text-anchor="middle" class="d-ts">no tolerations</text>
+      <rect x="400" y="24" width="240" height="50" rx="10" class="d-soft"/><text x="520" y="46" text-anchor="middle" class="d-tb">Pod B</text><text x="520" y="64" text-anchor="middle" class="d-ts">tolerates prod=true:NoSchedule</text>
+      <line x1="225" y1="74" x2="262" y2="166" class="d-bad d-dash"/><text x="20" y="122" class="d-ts">✗ Pod A stays Pending</text>
+      <line x1="500" y1="74" x2="440" y2="166" class="d-good" marker-end="url(#sc-ar2)"/><text x="492" y="122" class="d-ts">✓ fits any worker</text>
+      <rect x="20" y="170" width="150" height="100" rx="10" class="d-box"/><text x="95" y="196" text-anchor="middle" class="d-tb">control plane</text><text x="95" y="222" text-anchor="middle" class="d-tm">control-plane:</text><text x="95" y="240" text-anchor="middle" class="d-tm">NoSchedule</text>
+      <rect x="190" y="170" width="150" height="100" rx="10" class="d-box"/><text x="265" y="196" text-anchor="middle" class="d-tb">worker</text><text x="265" y="222" text-anchor="middle" class="d-tm">prod=true:</text><text x="265" y="240" text-anchor="middle" class="d-tm">NoSchedule</text>
+      <rect x="360" y="170" width="150" height="100" rx="10" class="d-soft"/><text x="435" y="196" text-anchor="middle" class="d-tb">worker2</text><text x="435" y="222" text-anchor="middle" class="d-tm">prod=true:</text><text x="435" y="240" text-anchor="middle" class="d-tm">NoSchedule</text>
+      <rect x="530" y="170" width="150" height="100" rx="10" class="d-box"/><text x="605" y="196" text-anchor="middle" class="d-tb">worker3</text><text x="605" y="222" text-anchor="middle" class="d-tm">prod=true:</text><text x="605" y="240" text-anchor="middle" class="d-tm">NoSchedule</text>
+      <text x="350" y="304" text-anchor="middle" class="d-tm">kubectl taint node tws-cluster-worker prod=true:NoSchedule</text>
+    </svg>
+    <figcaption>The state at 4:54. Every node carries a taint. A pod without tolerations has nowhere to go. A pod that tolerates <code>prod=true:NoSchedule</code> may use any worker, but still not the control plane, because it doesn't tolerate that taint.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Step 4 · Remove one taint: the pod runs</h3>
+  <p>"The poor thing is pending, let's give it a node." He takes worker 2, runs the same taint command, and adds a <b>minus</b> after <code>NoSchedule</code>: "minus means remove whatever taint is there".</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Remove the taint from worker2, then watch the waiting pod get scheduled there.</p>
+    <div class="code"><pre><code>kubectl taint node tws-cluster-worker2 prod=true:NoSchedule-
+kubectl get pods -n nginx -o wide
+kubectl describe pod nginx-pod -n nginx
+
+# other ways to remove taints:
+# kubectl taint node tws-cluster-worker2 prod:NoSchedule-   # by key + effect
+# kubectl taint node tws-cluster-worker2 prod-              # every effect for key "prod"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>prod=true:NoSchedule-</dt><dd>the trailing <code>-</code> removes the matching taint</dd><dt>prod-</dt><dd>removes all taints with key <code>prod</code>, whatever the value or effect</dd><dt>-o wide</dt><dd>adds the NODE and IP columns so you can see where the pod went</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>node/tws-cluster-worker2 untainted
+
+NAME        READY   STATUS    RESTARTS   AGE   IP           NODE                  ...
+nginx-pod   1/1     Running   0          3m    10.244.2.5   tws-cluster-worker2   ...
+
+Events:
+  Warning  FailedScheduling  3m    default-scheduler  0/4 nodes are available: ...
+  Normal   Scheduled         12s   default-scheduler  Successfully assigned nginx/nginx-pod to tws-cluster-worker2
+  Normal   Pulling           11s   kubelet            Pulling image "nginx:latest"
+  Normal   Pulled            6s    kubelet            Successfully pulled image "nginx:latest"
+  Normal   Created           6s    kubelet            Created container: nginx
+  Normal   Started           6s    kubelet            Started container nginx</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>You never re-created the pod. The scheduler keeps retrying Pending pods, and as soon as a node became feasible it bound the pod there. The describe output tells the story: first <code>FailedScheduling</code>, then <code>Scheduled … to tws-cluster-worker2</code> "because worker 2 was untainted", then the kubelet starts the container.</p>
+
+  <h3><span class="dot"></span>Step 5 · Taint it again: the pod stays</h3>
+  <p>He taints worker 2 once more. The pod <b>keeps running</b>. "Once you've opened the door and let it in, it keeps running." <code>NoSchedule</code> is checked only when a pod is being placed. Running pods are not affected; only pods created after this are kept out. (Chapter 6 shows the effect that does evict: <code>NoExecute</code>.) Then he deletes the pod with <code>kubectl delete -f pod.yml</code>, leaving all three workers tainted for the next step.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Re-taint worker2, confirm the pod still runs, then delete it.</p>
+    <div class="code"><pre><code>kubectl taint node tws-cluster-worker2 prod=true:NoSchedule
+kubectl get pods -n nginx
+kubectl delete -f pod.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>taint … NoSchedule</dt><dd>back to three tainted workers</dd><dt>get pods</dt><dd>still <code>1/1 Running</code></dd><dt>delete -f pod.yml</dt><dd>delete the objects described in the file</dd></dl>
+    <p class="result"><b>You see:</b> <code>node/tws-cluster-worker2 tainted</code>, the pod still <code>Running</code>, then <code>pod "nginx-pod" deleted</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Allow</div><h2>Tolerations in YAML, every field</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The toleration the video adds to <code>pod.yml</code>, line by line</li><li>Where tolerations go: the pod spec, not the container</li><li>The matching rules: <code>Equal</code> vs <code>Exists</code>, empty key, empty effect</li><li>A complete reference file with a toleration for each effect</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=17839">TrainWithShubham · 4:57:19</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=17920">TrainWithShubham · 4:58:40</a></div>
+
+  <p>All three workers are tainted again. "How do I run on a tainted node now?" He opens <code>pod.yml</code> in vim and adds a toleration. He first says "in the container's config", then corrects himself: tolerations go in the <b>pod's spec</b>. The toleration says: anything whose key is <code>prod</code>, operator <code>Equal</code>, value <code>true</code> and effect <code>NoSchedule</code>, tolerate it and run there.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>pod.yml</code> with the toleration from the video.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: nginx-pod
+  namespace: nginx
+  labels:
+    app: nginx
+spec:
+  tolerations:
+    - key: "prod"
+      operator: "Equal"
+      value: "true"
+      effect: "NoSchedule"
+  containers:
+    - name: nginx
+      image: nginx:latest
+      ports:
+        - containerPort: 80</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>spec.tolerations</dt><dd>a list at pod level, next to <code>containers</code> (not inside a container)</dd><dt>key: "prod"</dt><dd>must equal the taint's key</dd><dt>operator: "Equal"</dt><dd>the toleration matches only if the values are equal too. <code>Equal</code> is the default when you leave it out</dd><dt>value: "true"</dt><dd>must equal the taint's value. Quote it: a bare <code>true</code> is a YAML boolean, and Kubernetes wants a string here</dd><dt>effect: "NoSchedule"</dt><dd>must equal the taint's effect; leave it out to match all effects for this key</dd></dl>
+    <p class="result"><b>Run:</b> <code>kubectl apply -f pod.yml</code> → <code>pod/nginx-pod created</code>; <code>kubectl get pods -n nginx</code> → <code>Running</code>. "Before, it didn't run because of the taint. Now there's a toleration, so it runs." <code>-o wide</code> shows one of the three workers; never the control plane.</p>
+  </div>
+  <div class="note careful"><span class="k">Careful · vim</span><p>The speaker saves with <kbd>Esc</kbd> then <code>:wq</code> and <kbd>Enter</kbd>. If you're new to vim: press <kbd>i</kbd> to start typing, <kbd>Esc</kbd> to stop, <code>:wq</code> to write and quit, <code>:q!</code> to quit without saving. Use spaces, never tabs, in YAML.</p></div>
+
+  <h3><span class="dot"></span>The matching rules</h3>
+  <p>A toleration <b>matches</b> a taint when the keys and effects are the same and:</p>
+  <ul>
+    <li>the operator is <code>Exists</code> (then no value may be given; any value matches), or</li>
+    <li>the operator is <code>Equal</code> and the values are equal.</li>
+  </ul>
+  <p>Two special cases: an <b>empty key with operator <code>Exists</code></b> matches every taint (the pod tolerates everything), and an <b>empty effect</b> matches all effects for that key. A pod can be placed on a node only if every <code>NoSchedule</code> taint on it is tolerated; untolerated <code>PreferNoSchedule</code> taints only lower the node's score.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>tolerations-reference.yml</code>: one Deployment showing every toleration form you will meet.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: toleration-demo
+  namespace: nginx
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: toleration-demo
+  template:
+    metadata:
+      labels:
+        app: toleration-demo
+    spec:
+      tolerations:
+        # 1. exact match, NoSchedule (the video's toleration)
+        - key: "prod"
+          operator: "Equal"
+          value: "true"
+          effect: "NoSchedule"
+        # 2. any value of key "dedicated", NoSchedule
+        - key: "dedicated"
+          operator: "Exists"
+          effect: "NoSchedule"
+        # 3. soft taint: lets the scheduler ignore the penalty
+        - key: "spot"
+          operator: "Equal"
+          value: "true"
+          effect: "PreferNoSchedule"
+        # 4. NoExecute: stay up to 10 minutes after the taint appears
+        - key: "maintenance"
+          operator: "Exists"
+          effect: "NoExecute"
+          tolerationSeconds: 600
+        # 5. every effect for key "gpu" (effect left out)
+        - key: "nvidia.com/gpu"
+          operator: "Exists"
+      containers:
+        - name: nginx
+          image: nginx:1.29
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apiVersion: apps/v1 / kind: Deployment</dt><dd>a Deployment keeps <code>replicas</code> copies of the pod template running</dd><dt>selector.matchLabels</dt><dd>which pods this Deployment owns; must match the template labels</dd><dt>template.spec.tolerations</dt><dd>tolerations live in the <b>pod template</b>, so every replica gets them</dd><dt>operator: "Exists"</dt><dd>no <code>value</code> line allowed; matches any value of that key</dd><dt>effect: "PreferNoSchedule"</dt><dd>matches the soft taint, so the node is not scored lower for this pod</dd><dt>tolerationSeconds: 600</dt><dd>only valid with <code>NoExecute</code>: after the taint is added, the pod may keep running 600 s, then it is evicted</dd><dt>key with no effect</dt><dd>matches <code>NoSchedule</code>, <code>PreferNoSchedule</code> and <code>NoExecute</code> taints with that key</dd><dt>resources.requests</dt><dd>what the scheduler reserves for each pod on the chosen node (always set these; chapter 11)</dd></dl>
+    <p class="result"><b>Check:</b> <code>kubectl get pods -n nginx -l app=toleration-demo -o wide</code> shows three Running pods on the tainted workers. <code>kubectl get pod &lt;name&gt; -n nginx -o jsonpath='{.spec.tolerations}'</code> prints the list, including two extra ones Kubernetes added for you (chapter 6).</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The "tolerate everything" toleration, used by node agents such as log collectors and CNI DaemonSets that must run on every node.</p>
+    <div class="code"><pre><code>      tolerations:
+        - operator: "Exists"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>no key + Exists</dt><dd>matches every taint with every effect, including the control-plane and <code>NoExecute</code> taints</dd></dl>
+    <p class="result"><b>Use with care:</b> a pod with this toleration is never evicted by node-problem taints such as <code>not-ready</code> either. Fine for a per-node agent; wrong for an app.</p>
+  </div>
+  <div class="note key"><span class="k">Remember</span><p>Toleration = permission, not direction. With three tainted workers and one untainted worker, a tolerating pod may still land on the untainted one. If you want "only on these nodes", add a nodeSelector or node affinity (chapters 7 and 10).</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Evict</div><h2>NoExecute, built-in taints, cordon and drain</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>NoExecute</code> and <code>tolerationSeconds</code>, demonstrated</li><li>The taints Kubernetes adds on its own when nodes get sick</li><li>The two tolerations every pod receives automatically (and the 5-minute rule)</li><li><code>kubectl cordon</code>, <code>uncordon</code> and <code>drain</code>: the taints behind node maintenance</li><li>Setting taints when nodes are created (kind, EKS)</li></ul></div>
+
+  <p><code>NoSchedule</code> only guards the door. <code>NoExecute</code> also clears the room: when it is added, every running pod on the node that does not tolerate it is <b>evicted</b> (deleted, so its controller re-creates it elsewhere). A pod that tolerates it with <code>tolerationSeconds: N</code> may stay N more seconds; a pod that tolerates it without <code>tolerationSeconds</code> stays forever.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 260" role="img" aria-label="Timeline after a NoExecute taint is added at time zero. Pod X with no toleration is evicted at once. Pod Y with tolerationSeconds 300 keeps running for 300 seconds, then is evicted. Pod Z tolerates the taint with no time limit and keeps running.">
+      <line x1="260" y1="30" x2="260" y2="214" class="d-hue d-dash"/>
+      <text x="264" y="28" class="d-th">taint added: maintenance=true:NoExecute</text>
+      <text x="20" y="66" class="d-tb">Pod X</text><text x="20" y="84" class="d-ts">no toleration</text>
+      <rect x="180" y="58" width="80" height="22" rx="5" class="d-soft"/><text x="276" y="74" class="d-ts">✗ evicted at once</text>
+      <text x="20" y="122" class="d-tb">Pod Y</text><text x="20" y="140" class="d-ts">tolerationSeconds: 300</text>
+      <rect x="180" y="114" width="380" height="22" rx="5" class="d-soft"/><text x="570" y="130" class="d-ts">✗ evicted at 300 s</text>
+      <text x="20" y="178" class="d-tb">Pod Z</text><text x="20" y="196" class="d-ts">tolerates, no limit</text>
+      <rect x="180" y="170" width="500" height="22" rx="5" class="d-soft"/>
+      <text x="430" y="186" text-anchor="middle" class="d-ts">keeps running</text>
+      <line x1="180" y1="222" x2="680" y2="222" class="d-line"/>
+      <text x="180" y="244" class="d-tm">before</text><text x="260" y="244" text-anchor="middle" class="d-tm">0 s</text><text x="410" y="244" text-anchor="middle" class="d-tm">150 s</text><text x="560" y="244" text-anchor="middle" class="d-tm">300 s</text>
+    </svg>
+    <figcaption>What <code>NoExecute</code> does to pods that are already running. <code>NoSchedule</code> would leave all three alone and only block new pods.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Try it</span>Run a 3-replica Deployment, then put a <code>NoExecute</code> taint on one worker and watch its pods move.</p>
+    <div class="code"><pre><code># start clean: remove the prod taint from all workers
+kubectl taint nodes -l '!node-role.kubernetes.io/control-plane' prod-
+
+kubectl create deployment web --image=nginx:1.29 --replicas=3 -n nginx
+kubectl get pods -n nginx -l app=web -o wide
+
+kubectl taint node tws-cluster-worker maintenance=true:NoExecute
+kubectl get pods -n nginx -l app=web -o wide --watch
+kubectl get events -n nginx --field-selector reason=TaintManagerEviction
+
+kubectl taint node tws-cluster-worker maintenance-</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>prod-</dt><dd>remove every <code>prod</code> taint so the demo starts with schedulable workers</dd><dt>create deployment web … --replicas=3</dt><dd>a quick Deployment without a YAML file; its pods get the label <code>app=web</code></dd><dt>maintenance=true:NoExecute</dt><dd>the evicting effect</dd><dt>--watch</dt><dd>keep printing changes; stop with <kbd>Ctrl</kbd>+<kbd>C</kbd></dd><dt>--field-selector reason=…</dt><dd>show only eviction events</dd><dt>maintenance-</dt><dd>clean up</dd></dl>
+    <p class="result"><b>You see:</b> the pod on <code>tws-cluster-worker</code> goes <code>Terminating</code>, and a replacement starts on another worker within seconds. The event reads <code>Marking for deletion Pod nginx/web-6d8f…</code> from the <code>taint-eviction-controller</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Taints Kubernetes adds by itself</h3>
+  <p>The node lifecycle controller and the kubelet <b>taint nodes automatically</b> when something is wrong. You will see these in <code>describe node</code> and in Pending messages:</p>
+  <div class="tbl"><table>
+    <tr><th>Taint key</th><th>Effect</th><th>Added when</th></tr>
+    <tr><td><code>node.kubernetes.io/not-ready</code></td><td>NoSchedule + NoExecute</td><td>The node's Ready condition is False (kubelet unhealthy, network plugin down).</td></tr>
+    <tr><td><code>node.kubernetes.io/unreachable</code></td><td>NoSchedule + NoExecute</td><td>The control plane has not heard from the node (Ready is Unknown).</td></tr>
+    <tr><td><code>node.kubernetes.io/memory-pressure</code></td><td>NoSchedule</td><td>The node is low on memory.</td></tr>
+    <tr><td><code>node.kubernetes.io/disk-pressure</code></td><td>NoSchedule</td><td>The node is low on disk.</td></tr>
+    <tr><td><code>node.kubernetes.io/pid-pressure</code></td><td>NoSchedule</td><td>Too many processes.</td></tr>
+    <tr><td><code>node.kubernetes.io/network-unavailable</code></td><td>NoSchedule</td><td>Node networking is not configured yet.</td></tr>
+    <tr><td><code>node.kubernetes.io/unschedulable</code></td><td>NoSchedule</td><td>Someone ran <code>kubectl cordon</code>.</td></tr>
+    <tr><td><code>node.cloudprovider.kubernetes.io/uninitialized</code></td><td>NoSchedule</td><td>A cloud node is still being set up by the cloud controller.</td></tr>
+    <tr><td><code>node.kubernetes.io/out-of-service</code></td><td>NoExecute</td><td>You add it by hand to a node that is truly dead, so its pods and volumes are released.</td></tr>
+  </table></div>
+  <p>Every pod you create automatically gets two tolerations from the <b>DefaultTolerationSeconds</b> admission plugin, unless you set them yourself:</p>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The two tolerations added to every pod: stay 5 minutes on a node that went not-ready or unreachable, then get evicted.</p>
+    <div class="code"><pre><code>  tolerations:
+    - key: node.kubernetes.io/not-ready
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 300
+    - key: node.kubernetes.io/unreachable
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 300</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>not-ready / unreachable</dt><dd>the node-problem taints from the table</dd><dt>tolerationSeconds: 300</dt><dd>this is the famous "pods take 5 minutes to move off a dead node". Lower it (for example 30) in your own pod spec for faster failover; raise it for apps that hate restarts</dd></dl>
+    <p class="result"><b>See them:</b> <code>kubectl get pod nginx-pod -n nginx -o yaml | grep -A12 tolerations</code>. DaemonSet pods get even more automatic tolerations (memory-pressure, disk-pressure, unschedulable…) and no time limit, so node agents keep running on sick nodes.</p>
+  </div>
+
+  <h3><span class="dot"></span>Cordon and drain: taints for maintenance</h3>
+  <p>Before patching or rebooting a node, you empty it:</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Stop new pods landing on a node, move its pods away, then put it back.</p>
+    <div class="code"><pre><code>kubectl cordon tws-cluster-worker3
+kubectl get nodes
+kubectl drain tws-cluster-worker3 --ignore-daemonsets --delete-emptydir-data --timeout=5m
+# ... patch / reboot the machine ...
+kubectl uncordon tws-cluster-worker3</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>cordon</dt><dd>sets <code>spec.unschedulable: true</code>; the node gets the <code>node.kubernetes.io/unschedulable:NoSchedule</code> taint. Running pods stay</dd><dt>drain</dt><dd>cordons, then evicts every pod (respecting PodDisruptionBudgets) so controllers re-create them elsewhere</dd><dt>--ignore-daemonsets</dt><dd>DaemonSet pods can't move (one per node), so skip them instead of failing</dd><dt>--delete-emptydir-data</dt><dd>allow evicting pods that use <code>emptyDir</code> scratch volumes (their data is lost)</dd><dt>--timeout=5m</dt><dd>give up after 5 minutes instead of waiting forever on a blocked eviction</dd><dt>uncordon</dt><dd>removes the unschedulable flag and taint</dd></dl>
+    <p class="result"><b>You see:</b> <code>node/tws-cluster-worker3 cordoned</code>; <code>get nodes</code> shows <code>Ready,SchedulingDisabled</code>; drain prints <code>evicting pod …</code> lines and ends with <code>node/tws-cluster-worker3 drained</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Taints set at node creation</h3>
+  <p>Like labels, hand-added taints vanish when a node is replaced. Production clusters declare taints where nodes are created.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Files</span>Declaring taints up front: in a Node object, in kind (via kubeadm), and in an EKS managed node group (eksctl).</p>
+    <div class="code"><pre><code># 1) inside a Node object (what kubectl taint edits for you)
+spec:
+  taints:
+    - key: prod
+      value: "true"
+      effect: NoSchedule
+---
+# 2) kind-config.yml: register a worker with a taint and a label
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker
+    labels:
+      pool: gpu
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          taints:
+            - key: nvidia.com/gpu
+              value: "true"
+              effect: NoSchedule
+---
+# 3) eksctl ClusterConfig: a tainted, labelled managed node group
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+metadata:
+  name: demo
+  region: us-east-1
+managedNodeGroups:
+  - name: gpu-nodes
+    instanceType: g5.xlarge
+    desiredCapacity: 1
+    labels:
+      pool: gpu
+    taints:
+      - key: nvidia.com/gpu
+        value: "true"
+        effect: NoSchedule</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>spec.taints</dt><dd>the list stored on the Node; <code>kubectl edit node NAME</code> shows it</dd><dt>labels: (kind)</dt><dd>kind applies these node labels when the node joins</dd><dt>JoinConfiguration.nodeRegistration.taints</dt><dd>kubeadm registers the worker with these taints (the kubelet's <code>--register-with-taints</code> does the same)</dd><dt>managedNodeGroups[].taints / labels</dt><dd>EKS applies them to every instance in the group, including replacements</dd><dt>g5.xlarge</dt><dd>a GPU instance type. <b>Costs money</b>; this is an example, don't create it on a free-tier account</dd></dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Attract</div><h2>Node affinity: required and preferred</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The speaker's "thirsty person looking for water" story</li><li>Node affinity vs nodeSelector vs taints, in one table</li><li><code>required…</code> (a filter) and <code>preferred…</code> (a score with weights)</li><li>All six operators, and how terms combine (OR) and expressions combine (AND)</li><li>A hands-on with zone labels on the kind cluster</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=22150">TrainWithShubham · 6:09:10</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=22218">TrainWithShubham · 6:10:18</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=22271">TrainWithShubham · 6:11:11</a></div>
+
+  <p><b>Affinity</b> means attraction: being drawn towards something. <b>Node affinity</b> lets a pod describe the kind of node it is drawn to, using the node's labels, either as a must ("only nodes in zone a or b") or as a wish ("SSD nodes if possible").</p>
+  <div class="story"><p>The speaker's example: "If I'm very thirsty, this water becomes very precious to me, so I have more affinity towards it. But how do I find it? By its characteristic: I'm thirsty, so I look for something where <code>water = true</code>." So you give the scheduler a condition like <code>water=true</code>, and the node that has it is where you go. In Kubernetes terms: "tell the scheduler a little about the node: its name equals this, its type equals this, this key equals this value, this resource equals this. If a node matching your pod's configuration is found, the pod goes there."</p></div>
+  <p>He opens the official Kubernetes page "Assigning Pods to Nodes" (pointing out it was last updated in July 2024) and reads the node-affinity part: it is "conceptually similar to <code>nodeSelector</code>": in the pod spec you write <code>affinity.nodeAffinity</code> with an expression. For example, if the node is in a certain zone and the expression matches it, the pod is scheduled on that particular node. He adds that people call this nodeSelector or node affinity. Strictly they are two different fields: node affinity is the more powerful successor of nodeSelector, and you can use both at once (then both must match).</p>
+
+  <h3><span class="dot"></span>Taints vs affinity: opposite jobs</h3>
+  <p>The speaker closes the topic by comparing the two: "taints and tolerations and node affinity do kind of similar work, but the other way round. Taints: if you don't want pods scheduled on a node, you taint it. Node affinity says the opposite: I want to be scheduled on <i>this</i> one, I need this one."</p>
+  <div class="tbl"><table>
+    <tr><th></th><th>nodeSelector</th><th>Node affinity</th><th>Taint + toleration</th></tr>
+    <tr><td>Who writes it</td><td>the pod</td><td>the pod</td><td>taint on the node, toleration on the pod</td></tr>
+    <tr><td>Direction</td><td>pulls pod to nodes</td><td>pulls pod to nodes (or away with <code>NotIn</code>)</td><td>pushes pods away from nodes</td></tr>
+    <tr><td>Hard / soft</td><td>hard only</td><td>required (hard) and preferred (soft, weighted)</td><td>NoSchedule / NoExecute hard, PreferNoSchedule soft</td></tr>
+    <tr><td>Matching</td><td>exact <code>key: value</code>, all must match</td><td>In, NotIn, Exists, DoesNotExist, Gt, Lt</td><td>Equal or Exists</td></tr>
+    <tr><td>Protects the node from other pods?</td><td>no</td><td>no</td><td>yes</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>The two kinds of node affinity</h3>
+  <ul>
+    <li><code>requiredDuringSchedulingIgnoredDuringExecution</code>: a <b>filter</b>. The node must match or it is not considered. Same strength as nodeSelector, but with expressions.</li>
+    <li><code>preferredDuringSchedulingIgnoredDuringExecution</code>: a <b>score</b>. Each preference has a <b>weight</b> from 1 to 100. For every feasible node the scheduler adds up the weights of the preferences it matches; more points means more attractive. If no node matches, the pod still runs somewhere.</li>
+  </ul>
+  <p>The long names read left to right: "<i>required</i> during scheduling, <i>ignored</i> during execution". The rule is checked when the pod is placed. If a node's labels change later, running pods are <b>not</b> moved.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="A pod requires zone in zone-a or zone-b and prefers disktype ssd with weight 80. node-a1 in zone-a with ssd passes and scores 80. node-b1 in zone-b with hdd passes and scores 0. node-c1 in zone-c with ssd is filtered out by the required rule even though it has ssd. The pod lands on node-a1.">
+      <defs><marker id="sc-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="50" width="280" height="200" rx="12" class="d-soft"/>
+      <text x="36" y="76" class="d-th">POD'S NODE AFFINITY</text>
+      <text x="36" y="104" class="d-tb">required (filter)</text>
+      <text x="36" y="124" class="d-tm">zone In [zone-a, zone-b]</text>
+      <text x="36" y="156" class="d-tb">preferred, weight 80 (score)</text>
+      <text x="36" y="176" class="d-tm">disktype In [ssd]</text>
+      <text x="36" y="214" class="d-t">→ lands on node-a1</text>
+      <rect x="400" y="24" width="280" height="72" rx="10" class="d-soft"/>
+      <text x="414" y="46" class="d-tb">node-a1</text><text x="414" y="66" class="d-tm">zone=zone-a  disktype=ssd</text><text x="414" y="86" class="d-ts">✓ passes filter · score +80 (best)</text>
+      <rect x="400" y="114" width="280" height="72" rx="10" class="d-box"/>
+      <text x="414" y="136" class="d-tb">node-b1</text><text x="414" y="156" class="d-tm">zone=zone-b  disktype=hdd</text><text x="414" y="176" class="d-ts">✓ passes filter · score +0</text>
+      <rect x="400" y="204" width="280" height="72" rx="10" class="d-box"/>
+      <text x="414" y="226" class="d-tb">node-c1</text><text x="414" y="246" class="d-tm">zone=zone-c  disktype=ssd</text><text x="414" y="266" class="d-ts">✗ filtered out by the required rule</text>
+      <line x1="300" y1="110" x2="398" y2="60" class="d-good" marker-end="url(#sc-ar3)"/>
+      <line x1="300" y1="150" x2="398" y2="150" class="d-line d-dash" marker-end="url(#sc-ar3)"/>
+      <line x1="300" y1="190" x2="398" y2="240" class="d-bad d-dash"/>
+    </svg>
+    <figcaption>Required rules remove nodes; preferred rules rank what's left. node-c1 has the preferred SSD, but a preference can never rescue a node that fails a requirement.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Hands-on: zones on the kind cluster</h3>
+  <p>kind nodes have no zone labels, so add some (on a cloud cluster they already exist):</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Pretend each worker lives in its own zone and give two of them an SSD label.</p>
+    <div class="code"><pre><code>kubectl label node tws-cluster-worker  topology.kubernetes.io/zone=zone-a disktype=ssd
+kubectl label node tws-cluster-worker2 topology.kubernetes.io/zone=zone-b disktype=hdd
+kubectl label node tws-cluster-worker3 topology.kubernetes.io/zone=zone-c disktype=ssd
+kubectl get nodes -L topology.kubernetes.io/zone,disktype</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>topology.kubernetes.io/zone=…</dt><dd>the standard zone label; affinity and spreading rules use it</dd><dt>disktype=…</dt><dd>a custom label; several <code>key=value</code> pairs can be set in one command</dd><dt>-L a,b</dt><dd>show those labels as columns</dd></dl>
+    <p class="result"><b>You see:</b> a ZONE column with zone-a, zone-b, zone-c and a DISKTYPE column with ssd, hdd, ssd. (Remove any leftover <code>prod</code> taints first: <code>kubectl taint nodes -l '!node-role.kubernetes.io/control-plane' prod-</code>.)</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>node-affinity.yml</code>: must run in zone-a or zone-b, prefers SSD (weight 80), slightly prefers not to be on worker2 (weight 20).</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: affinity-demo
+  namespace: default
+spec:
+  replicas: 4
+  selector:
+    matchLabels:
+      app: affinity-demo
+  template:
+    metadata:
+      labels:
+        app: affinity-demo
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: topology.kubernetes.io/zone
+                    operator: In
+                    values: ["zone-a", "zone-b"]
+                  - key: kubernetes.io/os
+                    operator: In
+                    values: ["linux"]
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 80
+              preference:
+                matchExpressions:
+                  - key: disktype
+                    operator: In
+                    values: ["ssd"]
+            - weight: 20
+              preference:
+                matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: ["tws-cluster-worker2"]
+      containers:
+        - name: nginx
+          image: nginx:1.29
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>affinity.nodeAffinity</dt><dd>inside the pod template spec; <code>affinity</code> also holds <code>podAffinity</code> and <code>podAntiAffinity</code> (chapter 8)</dd><dt>required…/nodeSelectorTerms</dt><dd>a list of <b>terms</b>. Terms are <b>ORed</b>: a node that matches any one term passes</dd><dt>matchExpressions</dt><dd>a list of conditions inside one term. Expressions are <b>ANDed</b>: all must be true. Here: zone is a or b <b>and</b> os is linux</dd><dt>key / operator / values</dt><dd>the node label, the comparison, and the list to compare with (values are always strings)</dd><dt>preferred…</dt><dd>a list of weighted preferences</dd><dt>weight: 80</dt><dd>1–100; points added to a node's score when its <code>preference</code> matches</dd><dt>preference.matchExpressions</dt><dd>same syntax as above, one term per preference</dd><dt>operator: NotIn</dt><dd>"label value is not one of these"; also true when the label is missing. Using it in a required rule is node <b>anti-affinity</b></dd></dl>
+    <p class="result"><b>Check:</b> <code>kubectl apply -f node-affinity.yml</code> then <code>kubectl get pods -l app=affinity-demo -o wide</code>. No pod is ever on worker3 (zone-c is not allowed). Most land on <code>tws-cluster-worker</code> (zone-a, ssd, not worker2 = 100 points); some may still go to worker2, because affinity is only one of several scores (resource balance and default spreading count too). Change the required zones to <code>["zone-x"]</code> and the new pods stay Pending with <code>didn't match Pod's node affinity/selector</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>The six operators</h3>
+  <div class="tbl"><table>
+    <tr><th>Operator</th><th>True when</th><th>values</th></tr>
+    <tr><td><code>In</code></td><td>the label's value is in the list</td><td>one or more</td></tr>
+    <tr><td><code>NotIn</code></td><td>the value is not in the list, or the label is missing</td><td>one or more</td></tr>
+    <tr><td><code>Exists</code></td><td>the node has the label key (any value)</td><td>must be empty</td></tr>
+    <tr><td><code>DoesNotExist</code></td><td>the node lacks the label key</td><td>must be empty</td></tr>
+    <tr><td><code>Gt</code></td><td>the value, read as an integer, is greater</td><td>exactly one integer, e.g. <code>["8"]</code></td></tr>
+    <tr><td><code>Lt</code></td><td>the value, read as an integer, is less</td><td>exactly one integer</td></tr>
+  </table></div>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>Two more patterns: OR between terms, and <code>matchFields</code> to select a node by name.</p>
+    <div class="code"><pre><code>      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              # term 1: an arm64 node with at least 16 CPUs (custom label "cpu-count")
+              - matchExpressions:
+                  - key: kubernetes.io/arch
+                    operator: In
+                    values: ["arm64"]
+                  - key: cpu-count
+                    operator: Gt
+                    values: ["15"]
+              # OR term 2: exactly this node, chosen by its name field
+              - matchFields:
+                  - key: metadata.name
+                    operator: In
+                    values: ["tws-cluster-worker3"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>two list items under nodeSelectorTerms</dt><dd>OR: either term is enough</dd><dt>Gt ["15"]</dt><dd>label value parsed as an integer, must be &gt; 15. Only works if you put numeric labels on nodes yourself</dd><dt>matchFields</dt><dd>matches node <i>fields</i> instead of labels; <code>metadata.name</code> is the only supported field</dd></dl>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p>An empty <code>nodeSelectorTerms</code> list, or a term with no expressions, matches <b>no</b> nodes. And if you set both <code>nodeSelector</code> and required node affinity, a node must satisfy both.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Pod to pod</div><h2>Pod affinity and anti-affinity</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Placing pods relative to <i>other pods</i> instead of node labels</li><li><code>topologyKey</code>: what "near" means (same node, same zone)</li><li>Pod affinity: put a cache next to the web app</li><li>Pod anti-affinity: never two replicas on one node</li><li>Required vs preferred, namespaces, <code>matchLabelKeys</code>, and the cost at scale</li></ul></div>
+
+  <p>Node affinity looks at node labels. <b>Pod affinity</b> looks at the <b>pods already running</b>: "put me in the same place as pods labelled <code>app=web</code>". <b>Pod anti-affinity</b> is the reverse: "keep me away from pods labelled <code>app=web</code>", which is how you stop all replicas of an app from sitting on one node that can crash.</p>
+  <div class="story"><p>A wedding seating plan. Pod affinity: "seat the grandparents at the same table as the bride's family". Pod anti-affinity: "never seat these two cousins at the same table". The "table" can be a single table (a node), or a whole side of the room (a zone); that choice is the <code>topologyKey</code>.</p></div>
+
+  <h3><span class="dot"></span><code>topologyKey</code>: defining "the same place"</h3>
+  <p><code>topologyKey</code> names a <b>node label</b>. Nodes with the same value for that label count as the same <b>topology domain</b>. With <code>kubernetes.io/hostname</code> each node is its own domain ("same node"). With <code>topology.kubernetes.io/zone</code> all nodes in a zone are one domain ("same zone").</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 290" role="img" aria-label="Three worker nodes in zones a, b and c. Each runs one web replica because of required pod anti-affinity on hostname. A fourth web replica stays Pending because every node already has a web pod. Cache pods use pod affinity to sit on the same node as a web pod.">
+      <rect x="20" y="40" width="200" height="170" rx="12" class="d-box"/><text x="36" y="64" class="d-tb">worker · zone-a</text>
+      <rect x="250" y="40" width="200" height="170" rx="12" class="d-box"/><text x="266" y="64" class="d-tb">worker2 · zone-b</text>
+      <rect x="480" y="40" width="200" height="170" rx="12" class="d-box"/><text x="496" y="64" class="d-tb">worker3 · zone-c</text>
+      <rect x="36" y="80" width="168" height="44" rx="8" class="d-soft"/><text x="120" y="107" text-anchor="middle" class="d-tb">web-1</text>
+      <rect x="266" y="80" width="168" height="44" rx="8" class="d-soft"/><text x="350" y="107" text-anchor="middle" class="d-tb">web-2</text>
+      <rect x="496" y="80" width="168" height="44" rx="8" class="d-soft"/><text x="580" y="107" text-anchor="middle" class="d-tb">web-3</text>
+      <rect x="36" y="140" width="168" height="44" rx="8" class="d-box"/><text x="120" y="167" text-anchor="middle" class="d-t">cache-1</text>
+      <rect x="266" y="140" width="168" height="44" rx="8" class="d-box"/><text x="350" y="167" text-anchor="middle" class="d-t">cache-2</text>
+      <rect x="496" y="140" width="168" height="44" rx="8" class="d-box"/><text x="580" y="167" text-anchor="middle" class="d-t">cache-3</text>
+      <rect x="20" y="232" width="200" height="44" rx="8" class="d-box d-dash"/><text x="120" y="259" text-anchor="middle" class="d-t">web-4 · Pending</text>
+      <text x="250" y="250" class="d-ts">web: anti-affinity to app=web, topologyKey hostname</text>
+      <text x="250" y="270" class="d-ts">cache: affinity to app=web (same node) + anti-affinity to itself</text>
+    </svg>
+    <figcaption>Required anti-affinity with <code>topologyKey: kubernetes.io/hostname</code> allows at most one web pod per node. With three nodes, the fourth replica has nowhere to go. That is the classic trap of using the <i>required</i> form (use preferred, or topology spread, for most apps).</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>web-and-cache.yml</code>: web replicas spread one per node (hard), preferably across zones (soft); cache pods follow web pods onto the same node.</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: default
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: web
+              topologyKey: kubernetes.io/hostname
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: web
+                topologyKey: topology.kubernetes.io/zone
+      containers:
+        - name: nginx
+          image: nginx:1.29
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cache
+  namespace: default
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: cache
+  template:
+    metadata:
+      labels:
+        app: cache
+    spec:
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchExpressions:
+                  - key: app
+                    operator: In
+                    values: ["web"]
+              topologyKey: kubernetes.io/hostname
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: cache
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: redis
+          image: redis:8-alpine
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>podAntiAffinity.required…</dt><dd>a list of <b>pod affinity terms</b>; the node is rejected if its domain already holds a pod matching the term</dd><dt>labelSelector.matchLabels: app: web</dt><dd>which pods count. Here the Deployment's own pods, so replicas repel each other</dd><dt>topologyKey: kubernetes.io/hostname</dt><dd>"domain" = one node, so at most one <code>app=web</code> pod per node</dd><dt>preferred… weight: 100 + podAffinityTerm</dt><dd>soft version: the term is wrapped in <code>podAffinityTerm</code> with a weight 1–100</dd><dt>topologyKey: …/zone</dt><dd>try to put each replica in a different zone too</dd><dt>podAffinity.required… (cache)</dt><dd>only nodes that already run an <code>app=web</code> pod are allowed</dd><dt>matchExpressions In ["web"]</dt><dd>same as matchLabels, written as an expression (also allows NotIn, Exists, DoesNotExist)</dd><dt>cache podAntiAffinity (preferred)</dt><dd>spread caches so each web node gets one, without failing if impossible</dd><dt>requests: {cpu: 50m, …}</dt><dd>YAML "flow" style for a short map; same as two indented lines</dd></dl>
+    <p class="result"><b>Check:</b> <code>kubectl apply -f web-and-cache.yml</code>, then <code>kubectl get pods -o wide -l 'app in (web,cache)'</code>: each worker runs one <code>web</code> and one <code>cache</code>. Now <code>kubectl scale deployment web --replicas=4</code>: the new pod is <code>Pending</code> with <code>0/4 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 node(s) didn't match pod anti-affinity rules</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Extra fields of a pod affinity term</h3>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The full shape of one term: which namespaces to look in, and <code>matchLabelKeys</code> so a rolling update doesn't fight its own old pods.</p>
+    <div class="code"><pre><code>        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: web
+              namespaces: ["default", "shop"]
+              namespaceSelector:
+                matchLabels:
+                  team: frontend
+              matchLabelKeys:
+                - pod-template-hash
+              topologyKey: kubernetes.io/hostname</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>namespaces</dt><dd>look for matching pods in these namespaces. Leave both namespace fields out to mean "the pod's own namespace"</dd><dt>namespaceSelector</dt><dd>also look in every namespace with these labels. <code>{}</code> (empty) means all namespaces. Results of both fields are combined</dd><dt>matchLabelKeys: [pod-template-hash]</dt><dd>take the value of this label from the <i>incoming</i> pod and add it to the selector. Every ReplicaSet has its own <code>pod-template-hash</code>, so new pods only repel pods of the same rollout, not the old version being replaced (on by default since v1.31; <code>mismatchLabelKeys</code> is the opposite)</dd><dt>topologyKey</dt><dd>required; it must not be empty</dd></dl>
+  </div>
+  <div class="note careful"><span class="k">Performance</span><p>Inter-pod affinity makes the scheduler compare against existing pods in every domain. The Kubernetes docs warn against it in clusters larger than several hundred nodes. Required anti-affinity on hostname also caps replicas at the node count and can block rolling updates (a surge pod has nowhere to go). For "spread my replicas", prefer topology spread constraints (next chapter).</p></div>
+  <div class="note tip"><span class="k">Asymmetric rules</span><p>Affinity is checked for the <i>incoming</i> pod. Anti-affinity is <b>symmetric</b> for required rules: the scheduler also refuses to place a pod where an existing pod's required anti-affinity would be broken by its arrival.</p></div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Balance</div><h2>Topology spread constraints</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Spreading replicas evenly with <code>maxSkew</code>, not just "one per node"</li><li>Every field: <code>topologyKey</code>, <code>whenUnsatisfiable</code>, <code>labelSelector</code>, <code>minDomains</code>, <code>matchLabelKeys</code>, node policies</li><li>Spreading over zones and nodes at the same time</li><li>The cluster's built-in default spreading</li></ul></div>
+
+  <p>A <b>topology spread constraint</b> tells the scheduler to keep the number of matching pods roughly equal across domains (zones, nodes). The <b>skew</b> is the difference between the fullest and the emptiest domain. <code>maxSkew: 1</code> means "no domain may have more than one pod more than any other".</p>
+  <div class="story"><p>Dealing cards to three players: you go round the table so nobody ends up with two more cards than another. <code>maxSkew: 1</code> is that rule. Anti-affinity is a stricter, clumsier rule: "nobody may hold more than one card", which breaks the moment you have more cards than players.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 260" role="img" aria-label="Three zones. Zone a has 2 pods, zone b has 2 pods, zone c has 1 pod. With maxSkew 1 a new pod must go to zone c. Placing it in zone a would make the skew 3 minus 1 equals 2, which is not allowed.">
+      <rect x="20" y="30" width="200" height="160" rx="12" class="d-box"/><text x="36" y="54" class="d-tb">zone-a</text>
+      <rect x="250" y="30" width="200" height="160" rx="12" class="d-box"/><text x="266" y="54" class="d-tb">zone-b</text>
+      <rect x="480" y="30" width="200" height="160" rx="12" class="d-soft"/><text x="496" y="54" class="d-tb">zone-c</text>
+      <rect x="36" y="70" width="168" height="36" rx="8" class="d-soft"/><text x="120" y="93" text-anchor="middle" class="d-t">pod</text>
+      <rect x="36" y="114" width="168" height="36" rx="8" class="d-soft"/><text x="120" y="137" text-anchor="middle" class="d-t">pod</text>
+      <rect x="266" y="70" width="168" height="36" rx="8" class="d-soft"/><text x="350" y="93" text-anchor="middle" class="d-t">pod</text>
+      <rect x="266" y="114" width="168" height="36" rx="8" class="d-soft"/><text x="350" y="137" text-anchor="middle" class="d-t">pod</text>
+      <rect x="496" y="70" width="168" height="36" rx="8" class="d-soft"/><text x="580" y="93" text-anchor="middle" class="d-t">pod</text>
+      <rect x="496" y="114" width="168" height="36" rx="8" class="d-box d-dash"/><text x="580" y="137" text-anchor="middle" class="d-tb">new pod goes here</text>
+      <text x="120" y="176" text-anchor="middle" class="d-tm">count 2</text><text x="350" y="176" text-anchor="middle" class="d-tm">count 2</text><text x="580" y="176" text-anchor="middle" class="d-tm">count 1 → 2</text>
+      <text x="20" y="222" class="d-ts">In zone-a the counts would be 3, 2, 1: skew 3 − 1 = 2 &gt; maxSkew 1, so zone-a and zone-b are rejected.</text>
+      <text x="20" y="244" class="d-ts">In zone-c they become 2, 2, 2: skew 0. Only zone-c keeps the constraint.</text>
+    </svg>
+    <figcaption>How <code>maxSkew</code> is checked: for each candidate domain, the scheduler imagines the pod there and computes the global skew.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>spread.yml</code>: 6 replicas spread evenly over zones (hard) and over nodes (soft).</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spread-demo
+  namespace: default
+spec:
+  replicas: 6
+  selector:
+    matchLabels:
+      app: spread-demo
+  template:
+    metadata:
+      labels:
+        app: spread-demo
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: spread-demo
+          matchLabelKeys:
+            - pod-template-hash
+          minDomains: 3
+          nodeAffinityPolicy: Honor
+          nodeTaintsPolicy: Honor
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: spread-demo
+      containers:
+        - name: nginx
+          image: nginx:1.29
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>topologySpreadConstraints</dt><dd>a list in the pod spec; every constraint must hold (AND)</dd><dt>maxSkew: 1</dt><dd>the largest allowed difference in matching-pod count between two domains. Must be ≥ 1</dd><dt>topologyKey</dt><dd>the node label that defines domains (zone, hostname, or your own like <code>rack</code>). Nodes without the label are ignored</dd><dt>whenUnsatisfiable: DoNotSchedule</dt><dd>hard: a filter; if no placement keeps the skew, the pod stays Pending</dd><dt>whenUnsatisfiable: ScheduleAnyway</dt><dd>soft: a score; prefer nodes that reduce skew but never block</dd><dt>labelSelector</dt><dd>which pods are counted; normally the Deployment's own label</dd><dt>matchLabelKeys: [pod-template-hash]</dt><dd>count only pods of the same ReplicaSet, so a new rollout spreads itself instead of being skewed by old pods (beta since v1.27, on by default)</dd><dt>minDomains: 3</dt><dd>only with DoNotSchedule: treat the skew as if there were at least 3 domains. If only 2 zones have eligible nodes, the "missing" zone counts as 0 pods, which forces the cluster autoscaler to add a node in the third zone instead of piling up in two</dd><dt>nodeAffinityPolicy: Honor</dt><dd>default. Only nodes that match the pod's nodeSelector/node affinity count as domains. <code>Ignore</code> counts all nodes</dd><dt>nodeTaintsPolicy: Honor</dt><dd>skip nodes with taints the pod doesn't tolerate. The default is <code>Ignore</code> (count them), which can leave a pod Pending waiting for a domain it can never use</dd></dl>
+    <p class="result"><b>Check:</b> <code>kubectl apply -f spread.yml</code> and <code>kubectl get pods -l app=spread-demo -o wide</code>: with the zone labels from chapter 7, each worker (one per zone) gets exactly 2 pods. Scale to 7: the 7th goes anywhere (skew 1 allowed). Scale to 8: the 8th must go to a zone that has only 2.</p>
+  </div>
+
+  <h3><span class="dot"></span>Built-in default spreading</h3>
+  <p>If a pod has no <code>topologySpreadConstraints</code>, the scheduler still applies <b>default constraints</b> as soft scores: <code>maxSkew: 3</code> over <code>kubernetes.io/hostname</code> and <code>maxSkew: 5</code> over <code>topology.kubernetes.io/zone</code>, both <code>ScheduleAnyway</code>, counting pods of the same Service/ReplicaSet/StatefulSet. That is why replicas usually spread a bit without you asking. Administrators can change these defaults in the scheduler configuration (<code>PodTopologySpread</code> plugin args).</p>
+  <div class="compare">
+    <div style="--hue:var(--c8)"><h4>Pod anti-affinity</h4><p>"At most one per domain" (required) or "avoid sharing" (preferred). Caps replicas at the number of domains. Expensive in big clusters.</p></div>
+    <div style="--hue:var(--c9)"><h4>Topology spread</h4><p>"Keep counts within N of each other". Works for any number of replicas, can combine zone + node, cheaper to compute. The recommended way to spread replicas.</p></div>
+  </div>
+  <div class="note careful"><span class="k">Gotchas</span><ul><li>Spreading is only checked when pods are <b>created</b>. Scale-downs and node failures can leave things uneven; the Deployment controller does not rebalance. The <a href="https://github.com/kubernetes-sigs/descheduler">descheduler</a> project can evict pods to rebalance.</li><li>The <code>labelSelector</code> must match the pod's own labels, or the pod doesn't count itself and the maths goes wrong.</li><li>A hard zone constraint plus a zone outage blocks new pods (by design): you asked for even zones.</li></ul></div>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Production patterns</div><h2>Putting it together: dedicated pools, priority</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The dedicated-nodes pattern: taint + label + toleration + affinity</li><li>A complete TaskBoard API Deployment using every tool from this lesson</li><li>PriorityClass and preemption: who wins when the cluster is full</li><li>Scheduling gates, custom schedulers, and where Helm charts expose these fields</li></ul></div>
+
+  <p>Real clusters have <b>node pools</b>: groups of identical nodes for a purpose (general, GPU, high-memory, spot, a team's own nodes). To reserve a pool for one workload you need two things at once:</p>
+  <ul>
+    <li>A <b>taint</b> on the pool, so <i>other</i> pods stay out.</li>
+    <li>A <b>label</b> on the pool and a <b>required node affinity</b> (or nodeSelector) in your pods, so <i>your</i> pods go only there. Plus the <b>toleration</b> that lets them in.</li>
+  </ul>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 270" role="img" aria-label="Two pools: general nodes, and a taskboard pool tainted dedicated=taskboard NoSchedule and labelled pool=taskboard. A pod with no toleration can only use general nodes. A pod with only the toleration may land in either pool, so it can leak onto general nodes. A pod with the toleration and the required node affinity lands only in the taskboard pool.">
+      <defs><marker id="sc-ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="24" width="230" height="60" rx="10" class="d-box"/><text x="34" y="48" class="d-tb">other-app</text><text x="34" y="70" class="d-ts">no toleration → general only</text>
+      <rect x="20" y="104" width="230" height="60" rx="10" class="d-box"/><text x="34" y="128" class="d-tb">toleration only</text><text x="34" y="150" class="d-ts">allowed in either pool (leaks)</text>
+      <rect x="20" y="184" width="230" height="60" rx="10" class="d-soft"/><text x="34" y="208" class="d-tb">toleration + affinity</text><text x="34" y="230" class="d-ts">taskboard pool only ✓</text>
+      <rect x="400" y="20" width="280" height="96" rx="12" class="d-box"/><text x="414" y="44" class="d-th">GENERAL NODES</text><text x="414" y="68" class="d-ts">no taint</text><text x="414" y="88" class="d-ts">anyone may run here</text>
+      <rect x="400" y="150" width="280" height="100" rx="12" class="d-soft"/><text x="414" y="174" class="d-th">TASKBOARD POOL</text><text x="414" y="198" class="d-tm">dedicated=taskboard:NoSchedule</text><text x="414" y="220" class="d-tm">label pool=taskboard</text>
+      <line x1="250" y1="50" x2="398" y2="50" class="d-good" marker-end="url(#sc-ar6)"/>
+      <line x1="250" y1="62" x2="398" y2="168" class="d-bad d-dash"/>
+      <line x1="250" y1="128" x2="398" y2="96" class="d-line d-dash" marker-end="url(#sc-ar6)"/>
+      <line x1="250" y1="140" x2="398" y2="190" class="d-line d-dash" marker-end="url(#sc-ar6)"/>
+      <line x1="250" y1="214" x2="398" y2="224" class="d-good" marker-end="url(#sc-ar6)"/>
+    </svg>
+    <figcaption>A toleration alone opens the door but doesn't send you through it. Combine it with required node affinity to <i>pin</i> a workload to a pool, and the taint keeps everyone else out.</figcaption>
+  </figure>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Turn worker3 into a one-node "taskboard pool" (on a cloud cluster you'd set this in the node group, chapter 6).</p>
+    <div class="code"><pre><code>kubectl label node tws-cluster-worker3 pool=taskboard
+kubectl taint node tws-cluster-worker3 dedicated=taskboard:NoSchedule
+kubectl create namespace taskboard</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>pool=taskboard</dt><dd>the label your pods will require</dd><dt>dedicated=taskboard:NoSchedule</dt><dd>the conventional key name for "this pool belongs to someone"</dd><dt>create namespace taskboard</dt><dd>the namespace used by the TaskBoard project across these notes</dd></dl>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>taskboard-api.yml</code>: a PriorityClass and the TaskBoard API Deployment, pinned to its pool, spread across nodes, and important enough to preempt batch work.</p>
+    <div class="code"><pre><code>apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: taskboard-critical
+value: 100000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: "TaskBoard API pods. May preempt lower-priority batch pods."
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taskboard-api
+  namespace: taskboard
+  labels:
+    app: taskboard-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: taskboard-api
+  template:
+    metadata:
+      labels:
+        app: taskboard-api
+    spec:
+      priorityClassName: taskboard-critical
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: taskboard
+          effect: NoSchedule
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 60
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: pool
+                    operator: In
+                    values: ["taskboard"]
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: taskboard-api
+                topologyKey: kubernetes.io/hostname
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: taskboard-api
+          matchLabelKeys: ["pod-template-hash"]
+      containers:
+        - name: api
+          image: taskboard-api:1.0.0
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: PriorityClass</dt><dd>a cluster-wide object (no namespace) giving pods a priority number</dd><dt>value: 100000</dt><dd>higher number = more important. User classes may go up to 1,000,000,000; the built-in <code>system-cluster-critical</code> and <code>system-node-critical</code> are above that</dd><dt>globalDefault: false</dt><dd>don't apply this class to pods that name no class (at most one class may be the global default)</dd><dt>preemptionPolicy</dt><dd><code>PreemptLowerPriority</code> (default) lets a Pending pod of this class evict lower-priority pods to make room; <code>Never</code> only moves it ahead in the queue</dd><dt>priorityClassName</dt><dd>attach the class to the pod</dd><dt>toleration dedicated=taskboard</dt><dd>lets the pods onto the tainted pool</dd><dt>unreachable … tolerationSeconds: 60</dt><dd>overrides the default 300 s: leave a dead node after 1 minute</dd><dt>required node affinity pool In [taskboard]</dt><dd>pins the pods to the pool (the toleration alone wouldn't)</dd><dt>preferred podAntiAffinity on hostname</dt><dd>try to put the two replicas on different nodes, but run anyway if the pool has one node</dd><dt>topologySpreadConstraints … ScheduleAnyway</dt><dd>soft zone spreading; safe even on a single-zone lab</dd><dt>image: taskboard-api:1.0.0</dt><dd>the TaskBoard FastAPI image (port 8000, <code>/healthz</code>). On kind, load a local build with <code>kind load docker-image taskboard-api:1.0.0 --name tws-cluster</code></dd><dt>resources.requests</dt><dd>what the scheduler reserves; without them the scheduler can't do its filter job properly</dd></dl>
+    <p class="result"><b>Check:</b> <code>kubectl apply -f taskboard-api.yml</code>; <code>kubectl get pods -n taskboard -o wide</code> shows both pods on <code>tws-cluster-worker3</code> (the only pool node, so the soft anti-affinity gives way). <code>kubectl get pods -n taskboard -o custom-columns=NAME:.metadata.name,PRIO:.spec.priority</code> shows <code>100000</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Priority and preemption, in plain words</h3>
+  <p>When the cluster is full, Pending pods wait in a queue sorted by priority. If a high-priority pod can't fit anywhere, the scheduler looks for a node where evicting some <b>lower-priority</b> pods would make room, evicts them gracefully (respecting PodDisruptionBudgets where it can), and records the node in the pod's <code>status.nominatedNodeName</code>. That is <b>preemption</b>. The "Preemption is not helpful for scheduling" sentence in the demo's error meant: even evicting pods would not help, because the problem was taints, not space.</p>
+  <div class="note careful"><span class="k">Careful</span><p>A high priority on every app means nothing is high priority, and preemption can cause eviction cascades. Typical setup: platform agents (system classes), customer-facing APIs (high), everything else (default 0), batch jobs (low, maybe <code>preemptionPolicy: Never</code>).</p></div>
+
+  <h3><span class="dot"></span>Three more controls worth knowing</h3>
+  <ul>
+    <li><b>Scheduling gates</b> (<code>spec.schedulingGates</code>, stable since v1.30): a pod with a gate is created but not scheduled until a controller removes the gate. Used by batch and quota systems that need to "hold" pods.</li>
+    <li><b>Custom schedulers</b> (<code>spec.schedulerName</code>): a pod can name a second scheduler running in the cluster (for example a batch scheduler such as Volcano). Default: <code>default-scheduler</code>.</li>
+    <li><b>Helm charts</b>: almost every chart, including the one <code>helm create</code> generates, exposes <code>nodeSelector</code>, <code>tolerations</code> and <code>affinity</code> in <code>values.yaml</code> and copies them into the pod template. You set placement per environment without editing templates. See <a href="../helm/index.html">the Helm topic</a>.</li>
+  </ul>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>Placement through a Helm values file (the keys the default chart template reads).</p>
+    <div class="code"><pre><code># values-prod.yaml
+nodeSelector:
+  pool: taskboard
+tolerations:
+  - key: dedicated
+    operator: Equal
+    value: taskboard
+    effect: NoSchedule
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: taskboard
+          topologyKey: kubernetes.io/hostname</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>nodeSelector / tolerations / affinity</dt><dd>top-level values; the chart's <code>deployment.yaml</code> inserts them with <code>{{- with .Values.tolerations }} … toYaml …</code></dd><dt>app.kubernetes.io/name</dt><dd>the standard label Helm charts put on pods</dd></dl>
+    <p class="result"><b>Use:</b> <code>helm upgrade --install taskboard ./taskboard -n taskboard -f values-prod.yaml</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Operate</div><h2>Debugging Pending pods, pitfalls, interviews</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A step-by-step routine for any <code>Pending</code> pod</li><li>A decoder for the scheduler's messages</li><li>The mistakes that cause outages, and the habits that prevent them</li><li>Interview questions with model answers</li></ul></div>
+
+  <h3><span class="dot"></span>The Pending routine</h3>
+  <ol class="steps">
+    <li><b>Find them.</b> <code>kubectl get pods -A --field-selector=status.phase=Pending</code></li>
+    <li><b>Read the reason.</b> <code>kubectl describe pod NAME -n NS</code> and look at the last <code>FailedScheduling</code> event. If there's no such event and the pod has a node, it isn't a scheduling problem (look at image pulls and volumes instead).</li>
+    <li><b>Decode the message</b> with the table below. It lists one count per reason, and the counts add up to the node total.</li>
+    <li><b>Compare pod rules with node facts.</b> Pod: <code>kubectl get pod NAME -n NS -o jsonpath='{.spec.nodeSelector}{"\n"}{.spec.affinity}{"\n"}{.spec.tolerations}'</code>. Nodes: <code>kubectl get nodes -L pool,topology.kubernetes.io/zone</code> and the taints table from chapter 3.</li>
+    <li><b>Check capacity.</b> <code>kubectl describe node NAME</code> → "Allocated resources" shows requests vs allocatable. <code>kubectl top nodes</code> shows real usage (needs metrics-server), which is not what the scheduler uses.</li>
+    <li><b>Still stuck?</b> Events expire after about an hour: <code>kubectl get events -n NS --sort-by=.lastTimestamp</code>. On kind or kubeadm you can read the scheduler itself: <code>kubectl logs -n kube-system kube-scheduler-tws-cluster-control-plane</code>.</li>
+  </ol>
+
+  <div class="tbl"><table>
+    <tr><th>Message fragment</th><th>Meaning</th><th>Fix</th></tr>
+    <tr><td><code>had untolerated taint {prod: true}</code></td><td>node tainted, pod lacks a toleration</td><td>add the toleration, or remove the taint (<code>kubectl taint node N prod-</code>)</td></tr>
+    <tr><td><code>didn't match Pod's node affinity/selector</code></td><td>nodeSelector or required node affinity matches no node</td><td>fix the labels on nodes or the expression; check spelling and values</td></tr>
+    <tr><td><code>didn't match pod affinity rules</code></td><td>required pod affinity: no node runs the target pods</td><td>start the target pods first, or make it preferred</td></tr>
+    <tr><td><code>didn't match pod anti-affinity rules</code></td><td>every domain already has a conflicting pod</td><td>more nodes, fewer replicas, or preferred / topology spread</td></tr>
+    <tr><td><code>didn't match pod topology spread constraints</code></td><td>no placement keeps <code>maxSkew</code> with DoNotSchedule</td><td>ScheduleAnyway, higher maxSkew, or add capacity in the empty domain</td></tr>
+    <tr><td><code>Insufficient cpu</code> / <code>Insufficient memory</code></td><td>requests don't fit in any node's free allocatable</td><td>lower requests, add nodes (cluster autoscaler), or clean up</td></tr>
+    <tr><td><code>node(s) were unschedulable</code></td><td>nodes are cordoned</td><td><code>kubectl uncordon N</code> when maintenance is done</td></tr>
+    <tr><td><code>didn't have free ports for the requested pod ports</code></td><td><code>hostPort</code> already used on the node</td><td>avoid hostPort, or one pod per node</td></tr>
+    <tr><td><code>had volume node affinity conflict</code></td><td>the pod's PersistentVolume is bound to another zone</td><td>use <code>volumeBindingMode: WaitForFirstConsumer</code> storage classes</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Pitfalls that bite in production</h3>
+  <ul>
+    <li><b>Toleration without affinity.</b> The app "leaks" onto general nodes and the expensive pool sits idle (chapter 10).</li>
+    <li><b>Taint with no matching tolerations for system DaemonSets.</b> Tainting a pool with <code>NoExecute</code> can evict your log shipper or CNI agent unless they tolerate everything. Check <code>kubectl get ds -A</code> after tainting.</li>
+    <li><b>Required anti-affinity on hostname.</b> Replicas &gt; nodes means Pending pods and stuck rolling updates.</li>
+    <li><b>Hand-made labels and taints.</b> Lost when nodes are replaced. Declare them in node-group config.</li>
+    <li><b>No resource requests.</b> The scheduler thinks a pod needs nothing and overpacks nodes, which later causes evictions under memory pressure.</li>
+    <li><b>Assuming rules are re-checked.</b> "IgnoredDuringExecution" means label changes don't move pods; only <code>NoExecute</code> taints evict.</li>
+    <li><b>Forgetting the 300 s defaults.</b> Failover from a dead node takes 5 minutes plus node-monitor time unless you lower <code>tolerationSeconds</code>.</li>
+  </ul>
+  <div class="note tip"><span class="k">Best practice checklist</span><ul><li>Spread replicas with topology spread constraints (zone hard or soft, hostname soft) and protect them with a PodDisruptionBudget.</li><li>Reserve special hardware with taint + label + toleration + required affinity.</li><li>Use well-known labels (<code>topology.kubernetes.io/zone</code>, <code>kubernetes.io/arch</code>) before inventing your own.</li><li>Keep scheduling rules in Helm values or Kustomize overlays per environment, not hard-coded.</li><li>Set requests on every container.</li></ul></div>
+
+  <div class="note interview"><span class="k">Interview angle</span>
+    <p><b>"Difference between taints/tolerations and node affinity?"</b> Taints are on nodes and repel pods; tolerations on pods only permit them. Node affinity is on pods and attracts them to labelled nodes. To dedicate nodes to a workload, use both.</p>
+    <p><b>"What are the three taint effects?"</b> NoSchedule (block new pods), PreferNoSchedule (avoid if possible), NoExecute (block new and evict running pods, optionally after <code>tolerationSeconds</code>).</p>
+    <p><b>"Why does a pod take ~5 minutes to move off a failed node?"</b> Every pod gets default tolerations for <code>not-ready</code>/<code>unreachable</code> NoExecute with <code>tolerationSeconds: 300</code>.</p>
+    <p><b>"How do you make sure replicas don't all land in one zone?"</b> <code>topologySpreadConstraints</code> with <code>topologyKey: topology.kubernetes.io/zone</code>, <code>maxSkew: 1</code>; or pod anti-affinity on the zone key.</p>
+    <p><b>"required vs preferred?"</b> Required is a filter (Pending if unmet); preferred adds weighted points (1–100) to the score.</p>
+    <p><b>"Why can't my app pods run on the control plane?"</b> It carries <code>node-role.kubernetes.io/control-plane:NoSchedule</code>.</p>
+  </div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the two video ranges this lesson uses, in order, and where this page explains it. The video is in Hindi/Hinglish; everything here is translated. Tap a time to open the video there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>1 video · 2 ranges · ~13 min</span></div>
+  <div class="vids">
+
+  <details class="vdet" open style="--hue:var(--c3)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Kubernetes In One Shot · Taints/Tolerations</b><small>TrainWithShubham · 4:48:55 → 4:59:30 · Hindi/Hinglish</small></span></summary>
+    <div class="vbody">
+      <p>Starting from the architecture diagram, the speaker explains that the scheduler decides which worker node gets a pod, introduces taints with a "taunting relative" pun and tolerations as "putting up with it", then demonstrates on a four-node kind cluster: he taints all three workers with <code>prod=true:NoSchedule</code>, shows the pod stuck in Pending and reads the <code>FailedScheduling</code> message (including the control-plane taint), removes one taint with a trailing minus, re-taints to show running pods stay, and finally adds a toleration to the pod spec so it runs on tainted nodes.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>The scheduler chooses the node; taints tell it "not here".</li><li><code>kubectl taint node NAME key=value:NoSchedule</code> adds, the same with <code>-</code> at the end removes.</li><li>The control-plane node is tainted, which is why apps never run there.</li><li>NoSchedule doesn't touch running pods.</li><li>Tolerations go in the pod spec: key, operator Equal, value, effect.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17335">4:48:55</a></td><td>Probes and limits are done; on to taints and tolerations. Studying the (cluttered) architecture diagram (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17360">4:49:20</a></td><td><code>kubectl apply</code> → the API server asks the scheduler to schedule the pod (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17385">4:49:45</a></td><td>The scheduler picks worker node 1, 2 or 3; it is "the one who decides" (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17414">4:50:14</a></td><td>Taint ≈ taunt: you avoid a relative who taunts you; taint node 1 to keep pods off it (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17441">4:50:41</a></td><td>Definition: a taint tells the cluster not to schedule pods on that node (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17469">4:51:09</a></td><td>Some relatives we still visit and tolerate → tolerations let pods run on tainted nodes (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17497">4:51:37</a></td><td>Demo starts: <code>kubectl get ns</code>, <code>cd nginx</code> (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17522">4:52:02</a></td><td>The nginx <code>pod.yml</code>; <code>kubectl get pods -n nginx</code> (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17549">4:52:29</a></td><td><code>kubectl delete namespace nginx</code> to remove everything; the plan of the demo (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17575">4:52:55</a></td><td>A tainted worker won't receive the pod; no pods running now (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17602">4:53:22</a></td><td><code>kubectl get nodes</code>; <code>kubectl taint node tws-cluster-worker …</code>, any key you like (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17628">4:53:48</a></td><td><code>prod=true:NoSchedule</code> because it's a production node → "node/… tainted" (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17654">4:54:14</a></td><td>Taints worker2 and worker3; re-creates the namespace; applies the pod (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17679">4:54:39</a></td><td>Pod is <code>Pending</code>: all three workers are tainted (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17705">4:55:05</a></td><td><code>describe pod</code>: FailedScheduling 0/4; control plane has its own taint (<a href="#ch4">ch 4</a>, <a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17731">4:55:31</a></td><td>"Let's give it a node": taint command on worker2 again… (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17757">4:55:57</a></td><td>…with a trailing minus → "untainted"; the pod is now <code>Running</code> (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17785">4:56:25</a></td><td><code>describe</code> shows it was scheduled to worker2; re-tainting worker2 leaves the pod running (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17812">4:56:52</a></td><td>"The door was already opened"; only new pods are blocked; <code>kubectl delete -f pod.yml</code> (<a href="#ch4">ch 4</a>, <a href="#ch6">ch 6</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17839">4:57:19</a></td><td>All nodes tainted; open <code>pod.yml</code> and add <code>tolerations</code> in the pod spec (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17866">4:57:46</a></td><td><code>key: prod</code>, <code>operator: Equal</code>, <code>value: "true"</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17893">4:58:13</a></td><td><code>effect: NoSchedule</code>; save with <code>:wq</code> (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17920">4:58:40</a></td><td>The pod now carries a toleration; <code>kubectl apply -f pod.yml</code> → created (<a href="#ch5">ch 5</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=17948">4:59:08</a></td><td><code>Running</code>. Recap; next up: HPA and VPA, autoscaling being a core job of Kubernetes (<a href="autoscaling.html">next lesson</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="vdet" open style="--hue:var(--c7)">
+    <summary><span class="vnum">2</span><span class="vtitle"><b>Kubernetes In One Shot · Node Affinity</b><small>TrainWithShubham · 6:09:10 → 6:11:55 · Hindi/Hinglish</small></span></summary>
+    <div class="vbody">
+      <p>A short, theory-only segment. Affinity is explained as attraction, with a thirsty person looking for something labelled <code>water=true</code>. The speaker opens the official "Assigning Pods to Nodes" page, describes node affinity as similar to nodeSelector with an expression in the pod spec (for example matching a zone), contrasts it with taints (repel vs attract), and closes the scaling-and-scheduling unit.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>Node affinity = describe the node you want with label expressions.</li><li>Similar to nodeSelector, but more expressive.</li><li>Taints keep pods off; affinity pulls pods on.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22150">6:09:10</a></td><td>Affinity means attraction; when thirsty you're drawn to water, found by its characteristic <code>water=true</code> (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22192">6:09:52</a></td><td>Tell the scheduler about the node: name, type, key, resource equal to something; if it matches, the pod goes there (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22218">6:10:18</a></td><td>Opens the Kubernetes docs page on node affinity (last updated July 2024); "similar to nodeSelector" (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22244">6:10:44</a></td><td><code>affinity.nodeAffinity</code> in the pod spec with a matching expression, e.g. a zone (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22271">6:11:11</a></td><td>"Also called nodeSelector"; taints vs node affinity: same family, opposite direction (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=22296">6:11:36</a></td><td>Scaling and scheduling unit done (HPA, VPA, node affinity, taints, quotas, limits, probes); next unit: RBAC (<a href="security-rbac.html">Security &amp; RBAC</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Affinity</dt><dd>A pod rule that attracts it to nodes (node affinity) or to other pods (pod affinity).</dd>
+    <dt>Anti-affinity</dt><dd>A pod rule that keeps it away from other pods (or nodes, with NotIn).</dd>
+    <dt>Bind</dt><dd>The scheduler's final step: writing the chosen node into <code>spec.nodeName</code>.</dd>
+    <dt>Cordon</dt><dd>Mark a node unschedulable; running pods stay.</dd>
+    <dt>Domain (topology)</dt><dd>A group of nodes sharing one value of the <code>topologyKey</code> label, e.g. one zone.</dd>
+    <dt>Drain</dt><dd>Cordon a node and evict all its pods, for maintenance.</dd>
+    <dt>Effect</dt><dd>What a taint does: NoSchedule, PreferNoSchedule or NoExecute.</dd>
+    <dt>Eviction</dt><dd>Removing a running pod from a node so its controller re-creates it elsewhere.</dd>
+    <dt>Feasible node</dt><dd>A node that passed every filter for a pod.</dd>
+    <dt>Filter / Score</dt><dd>The scheduler's two phases: remove unfit nodes, then rank the rest.</dd>
+    <dt>kind</dt><dd>A tool that runs a Kubernetes cluster inside Docker containers.</dd>
+    <dt>kube-scheduler</dt><dd>The control-plane component that picks a node for each new pod.</dd>
+    <dt>kubelet</dt><dd>The agent on each node that starts and watches the pod's containers.</dd>
+    <dt>Label</dt><dd>A <code>key=value</code> tag on an object, used by selectors.</dd>
+    <dt>maxSkew</dt><dd>The largest allowed difference in pod count between topology domains.</dd>
+    <dt>nodeName</dt><dd>Pod field naming its node; set by the scheduler, or by you to bypass it.</dd>
+    <dt>nodeSelector</dt><dd>Pod field: only nodes with all these labels.</dd>
+    <dt>Node pool</dt><dd>A group of identical nodes created and scaled together.</dd>
+    <dt>Pending</dt><dd>Pod phase: accepted but not yet running (often: no node found).</dd>
+    <dt>Preemption</dt><dd>Evicting lower-priority pods so a higher-priority pod can fit.</dd>
+    <dt>PriorityClass</dt><dd>Cluster object assigning a priority number to pods that reference it.</dd>
+    <dt>Taint</dt><dd>A <code>key=value:effect</code> mark on a node that repels pods.</dd>
+    <dt>Toleration</dt><dd>A pod entry that allows it onto nodes with a matching taint.</dd>
+    <dt>tolerationSeconds</dt><dd>How long a pod may stay after a matching NoExecute taint appears.</dd>
+    <dt>topologyKey</dt><dd>The node label that defines "same place" for affinity and spreading.</dd>
+    <dt>Topology spread constraint</dt><dd>A pod rule that keeps replica counts even across domains.</dd>
+    <dt>Weight</dt><dd>1–100 points a preferred rule adds to a matching node's score.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>What command taints node <code>worker1</code> so that no new pods without a toleration land there, and what command removes it?</summary><div><p><code>kubectl taint node worker1 prod=true:NoSchedule</code>; remove with <code>kubectl taint node worker1 prod=true:NoSchedule-</code> (or <code>prod-</code> for every effect of that key).</p></div></details>
+  <details class="q"><summary>A pod says <code>0/4 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 node(s) had untolerated taint {prod: true}</code>. Explain each part.</summary><div><p>None of the 4 nodes passed the filter. The control-plane node has its standard taint; the three workers have <code>prod=true</code>, and the pod tolerates neither. Add a <code>prod</code> toleration or untaint a worker.</p></div></details>
+  <details class="q"><summary>You re-taint a node with <code>NoSchedule</code> while a pod runs on it. What happens to the pod? What effect would change that?</summary><div><p>Nothing; NoSchedule only affects placement. <code>NoExecute</code> would evict it (immediately, or after its <code>tolerationSeconds</code>).</p></div></details>
+  <details class="q"><summary>Write the toleration for the taint <code>dedicated=gpu:NoSchedule</code>, and a version that matches any value of <code>dedicated</code>.</summary><div><p><code>{key: dedicated, operator: Equal, value: gpu, effect: NoSchedule}</code>; any value: <code>{key: dedicated, operator: Exists, effect: NoSchedule}</code> (no <code>value</code> field).</p></div></details>
+  <details class="q"><summary>Your GPU nodes are tainted and your ML pods tolerate the taint, yet some ML pods run on cheap CPU nodes. Why, and how do you fix it?</summary><div><p>A toleration only permits; it doesn't attract. Add a label on GPU nodes and a required node affinity (or nodeSelector) for it in the ML pods.</p></div></details>
+  <details class="q"><summary>In <code>nodeSelectorTerms</code>, are two terms ANDed or ORed? And two <code>matchExpressions</code> inside one term?</summary><div><p>Terms are ORed; expressions within a term are ANDed.</p></div></details>
+  <details class="q"><summary>What's the difference between <code>required…</code> and <code>preferred…</code> node affinity, and what does <code>weight</code> do?</summary><div><p>Required is a hard filter (Pending if no node matches). Preferred adds its weight (1–100) to the score of each matching node; the pod runs even if none match.</p></div></details>
+  <details class="q"><summary>Which <code>topologyKey</code> do you use for "at most one replica per node", and for "per zone"?</summary><div><p><code>kubernetes.io/hostname</code> per node; <code>topology.kubernetes.io/zone</code> per zone.</p></div></details>
+  <details class="q"><summary>A Deployment with required pod anti-affinity on hostname has 5 replicas on a 3-worker cluster. What do you observe, and what's a better design?</summary><div><p>3 Running, 2 Pending with "didn't match pod anti-affinity rules". Use <code>topologySpreadConstraints</code> with <code>maxSkew: 1</code> on hostname (or preferred anti-affinity).</p></div></details>
+  <details class="q"><summary>Zones have 3, 2 and 2 matching pods, <code>maxSkew: 1</code>, DoNotSchedule. Where can the next pod go?</summary><div><p>Only to one of the zones with 2 (result 3,3,2: skew 1). Placing it in the zone with 3 would give skew 2.</p></div></details>
+  <details class="q"><summary>Which command shows every node's taints in a table, and which empties a node for maintenance?</summary><div><p><code>kubectl get nodes -o custom-columns='NAME:.metadata.name,TAINTS:.spec.taints[*].key'</code>; <code>kubectl drain NODE --ignore-daemonsets --delete-emptydir-data</code> (then <code>uncordon</code>).</p></div></details>
+  <details class="q"><summary>Pods take five minutes to leave a crashed node. Where does that number come from and how do you shorten it for one app?</summary><div><p>Default tolerations for <code>node.kubernetes.io/not-ready</code> and <code>unreachable</code> (NoExecute, <code>tolerationSeconds: 300</code>). Set your own with a smaller <code>tolerationSeconds</code> in the pod template.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/W04brGNgxN4">Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</a><small>TrainWithShubham · YouTube · source of this page (4:48:55–4:59:30, 6:09:10–6:11:55)</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/">Kubernetes Scheduler</a><small>kubernetes.io · filtering and scoring</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/scheduling-framework/">Scheduling Framework</a><small>kubernetes.io · plugins and extension points</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/">Assigning Pods to Nodes</a><small>kubernetes.io · nodeSelector, node affinity, pod affinity, nodeName (the page shown in the video)</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/assign-pods-nodes-using-node-affinity/">Assign Pods to Nodes using Node Affinity</a><small>kubernetes.io · task walkthrough</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/">Taints and Tolerations</a><small>kubernetes.io · effects, matching, taint-based evictions</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/">Pod Topology Spread Constraints</a><small>kubernetes.io · maxSkew, minDomains, defaults</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/">Pod Priority and Preemption</a><small>kubernetes.io</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/pod-scheduling-readiness/">Pod Scheduling Readiness</a><small>kubernetes.io · schedulingGates</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/labels-annotations-taints/">Well-Known Labels, Annotations and Taints</a><small>kubernetes.io</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_taint/">kubectl taint</a><small>kubernetes.io · command reference</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/">Safely Drain a Node</a><small>kubernetes.io · cordon, drain, PodDisruptionBudgets</small></li>
+    <li><a href="https://kind.sigs.k8s.io/docs/user/configuration/">kind · Configuration</a><small>kind.sigs.k8s.io · nodes, labels, kubeadmConfigPatches</small></li>
+    <li><a href="https://eksctl.io/usage/nodegroup-taints/">eksctl · Nodegroup taints</a><small>eksctl.io</small></li>
+    <li><a href="https://github.com/kubernetes-sigs/descheduler">descheduler</a><small>Kubernetes SIGs · rebalancing running pods</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="index.html"><small>← Previous</small><b>Topic 3 · Kubernetes Advanced &amp; Operations</b></a>
+  <a class="next" href="autoscaling.html"><small>Next →</small><b>Autoscaling: HPA, VPA &amp; Cluster Autoscaler</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the video listed under References, translated from Hindi/Hinglish and written for complete beginners. All credit for the original teaching goes to its author. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>

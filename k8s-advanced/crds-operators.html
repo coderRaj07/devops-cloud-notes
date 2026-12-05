@@ -1,0 +1,1850 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>CRDs, operators &amp; the Kubernetes API · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Teach Kubernetes new object types with CustomResourceDefinitions (full OpenAPI v3 schema, validation, defaults, CEL rules, printer columns, status), create custom resources, understand how operators reconcile and build a small one with kopf, talk to the Kubernetes API with api-resources, explain, kubectl proxy and curl, and follow the video's Helm walkthrough from helm create to rollback.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c5)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 3 · Kubernetes Advanced &amp; Operations</a><span>/</span>CRDs, operators &amp; the Kubernetes API</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span></div>
+  <div class="kicker">Topic 3 · Lesson 6</div>
+  <h1>Teach Kubernetes <em>new</em> words</h1>
+  <p class="lede">Kubernetes knows Pods, Deployments and Services out of the box. With a <b>CustomResourceDefinition</b> (CRD) you can teach it a brand-new kind of object, such as a <code>DevOpsBatch</code> or a <code>Database</code>, and store it like any built-in one. With an <b>operator</b> (a program that watches those objects) you can make Kubernetes <i>act</i> on them. Under both sits the <b>Kubernetes API</b>, the HTTP interface every tool uses. This lesson builds the video's <code>DevOpsBatch</code> CRD, grows it into a production-grade schema, explains the reconcile loop and builds a small operator in Python, shows you how to call the API with <code>curl</code>, and then follows the same video section into <b>Helm</b>: creating, packaging, installing, upgrading and rolling back charts.</p>
+  <div class="meta"><span class="prio rec">Recommended</span><span class="chip">12 chapters</span><span class="chip">~95 min read</span><span class="chip">no experience needed</span><span class="chip">6 diagrams</span><span class="chip">Kubernetes v1.36 · Helm v4.3 · kopf 1.45</span></div>
+  <div class="sources">
+    <a class="source" href="https://youtu.be/W04brGNgxN4?t=26035"><img src="https://i.ytimg.com/vi/W04brGNgxN4/hqdefault.jpg" alt="" loading="lazy"><span><b>Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</b><small>TrainWithShubham · 11:42:52 · Hindi/Hinglish · this lesson uses 7:13:55 → 8:13:20 (CRDs, operators, Helm, Kubernetes API)</small></span></a>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Resources, groups and versions</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>Talking to the Kubernetes API</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Your first CRD: DevOpsBatch</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Custom resources: create, list, describe</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>A production-grade CRD schema</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>CRD lifecycle: versions, deletion, RBAC</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Operators and the reconcile loop</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>Build a small operator with kopf</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>The video's checklist: interviews, scanning, secrets</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Helm 1: install, create, templates, values</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Helm 2: package, install, upgrade, rollback</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Helm 3: repositories, Artifact Hub, OCI charts</a></li>
+      <li style="--hue:var(--c0)"><a href="#timeline"><span class="n">A</span>Sources, part by part</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">B</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">C</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">D</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The big picture</div><h2>Resources, groups and versions</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a Kubernetes <b>resource</b> is, and how the cluster knows its shape</li><li>The parts of <code>apiVersion</code>: <b>group</b> and <b>version</b>; and <b>kind</b></li><li>Why the core group is "blank" (<code>v1</code>) and Deployments say <code>apps/v1</code></li><li>What a CRD adds, and the video's example: a DevOps batch</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=26035">TrainWithShubham · 7:13:55</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=26127">TrainWithShubham · 7:15:27</a></div>
+
+  <p>The speaker opens with the things you've used all along: "In Kubernetes there are pods, services, deployments. All these things you've been playing with are <b>resources</b>. A pod is a resource, a deployment is a resource, an ingress is a resource." Kubernetes already knows them. When you type <code>kubectl create namespace</code> or <code>kubectl run</code>, it knows what to build. "But how does it know what a namespace is, what its structure is?"</p>
+  <p>The answer: somebody wrote a definition for each one. For a Pod, someone decided that its <code>spec</code> holds <code>containers</code>, each with a <code>name</code> and an <code>image</code>, and coded it into Kubernetes. That definition is a <b>schema</b>. If you want a resource that Kubernetes doesn't have by default, you write the definition yourself. That's a <b>CustomResourceDefinition</b>.</p>
+  <div class="story"><p>Think of a government office with printed forms. It already has a "passport application" form and a "driving licence" form, and the clerks know every box on them. A CRD is like getting the office to print a <b>new form</b>, "DevOps batch registration", with boxes for name, duration, platform and mode. Once the form exists, anyone can fill one in and the office will file it. Filing it doesn't make anything happen, though. For that you need a clerk whose job is to read those forms and act on them: the operator.</p></div>
+
+  <h3><span class="dot"></span>apiVersion = group + version; kind = the type</h3>
+  <p>Every manifest starts with two lines that identify its type. "In a pod you write <code>apiVersion: v1</code>. In a Deployment you write <code>apps/v1</code>. So what is this <code>apps</code>, and why isn't it on the pod?"</p>
+  <ul>
+    <li>The <b>group</b> is a family of related resources. <code>apps</code> holds Deployment, StatefulSet, DaemonSet, ReplicaSet. The original resources (Pod, Service, ConfigMap, Namespace…) live in the <b>core group</b>, whose name is empty. That's why a Pod says only <code>v1</code>: "its group is blank, there's nothing there".</li>
+    <li>The <b>version</b> (<code>v1</code>, <code>v1beta1</code>, <code>v2</code>) is the version of that group's API. A group can serve several versions at once.</li>
+    <li>The <b>kind</b> is the object type, written in CamelCase: <code>Pod</code>, <code>Deployment</code>. The <b>resource</b> is the lower-case plural used in URLs and kubectl: <code>pods</code>, <code>deployments</code>.</li>
+  </ul>
+  <p>Group + version + kind is called a <b>GVK</b>. Group + version + resource (<b>GVR</b>) becomes the URL path on the API server.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="Three resources and their API paths. Pod: apiVersion v1, core group, URL /api/v1/namespaces/default/pods. Deployment: apiVersion apps/v1, URL /apis/apps/v1/namespaces/default/deployments. DevOpsBatch: apiVersion trainwithshubham.com/v1, a group added by a CRD, URL /apis/trainwithshubham.com/v1/namespaces/default/devopsbatches.">
+      <text x="20" y="30" class="d-th">KIND</text><text x="170" y="30" class="d-th">apiVersion (group/version)</text><text x="400" y="30" class="d-th">URL on the API server</text>
+      <rect x="20" y="44" width="660" height="64" rx="10" class="d-box"/>
+      <text x="36" y="72" class="d-tb">Pod</text><text x="36" y="94" class="d-ts">built in</text>
+      <text x="170" y="72" class="d-tm">v1</text><text x="170" y="94" class="d-ts">core group (empty name)</text>
+      <text x="400" y="72" class="d-tm">/api/v1/namespaces/default/</text><text x="400" y="94" class="d-tm">pods</text>
+      <rect x="20" y="120" width="660" height="64" rx="10" class="d-box"/>
+      <text x="36" y="148" class="d-tb">Deployment</text><text x="36" y="170" class="d-ts">built in</text>
+      <text x="170" y="148" class="d-tm">apps/v1</text><text x="170" y="170" class="d-ts">group "apps", version v1</text>
+      <text x="400" y="148" class="d-tm">/apis/apps/v1/namespaces/default/</text><text x="400" y="170" class="d-tm">deployments</text>
+      <rect x="20" y="196" width="660" height="64" rx="10" class="d-soft"/>
+      <text x="36" y="224" class="d-tb">DevOpsBatch</text><text x="36" y="246" class="d-ts">added by your CRD</text>
+      <text x="170" y="224" class="d-tm">trainwithshubham.com/v1</text><text x="170" y="246" class="d-ts">your group, version v1</text>
+      <text x="400" y="224" class="d-tm">/apis/trainwithshubham.com/v1/</text><text x="400" y="246" class="d-tm">namespaces/default/devopsbatches</text>
+      <text x="20" y="286" class="d-ts">Core group lives under /api; every named group (built-in or custom) lives under /apis/&lt;group&gt;/&lt;version&gt;.</text>
+    </svg>
+    <figcaption>The same pattern for built-in and custom types. Once your CRD is applied, the API server serves a new URL for it, and kubectl, RBAC, <code>kubectl explain</code> and every client library can use it.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The video's example: a DevOps batch</h3>
+  <p>The speaker wants a resource of his own, as if storing his course batches in Kubernetes: a <code>kind: DevOpsBatch</code>, "a resource Kubernetes doesn't even know about". Its <code>spec</code> will hold the batch's <b>name</b>, <b>duration</b>, <b>platform</b> it runs on, and <b>mode</b> (live or recorded). "I can't create this out of thin air. I have to define this specification, this resource." That definition is the CRD: "a structure with which you can create your own resources in Kubernetes".</p>
+  <div class="note key"><span class="k">Two words to keep apart</span><p><b>CRD</b> (CustomResourceDefinition) = the <i>form design</i>: name, group, versions, schema. You create it once. <b>CR</b> (custom resource) = one <i>filled-in form</i>, such as the batch <code>junoon-batch-9</code>. You create as many as you like. The video names its files <code>devops-crd.yml</code> and <code>devops-cr.yml</code> for exactly this reason.</p></div>
+  <p>Real-world CRDs you'll meet: the Prometheus Operator's <code>ServiceMonitor</code> and <code>PrometheusRule</code>, Thanos objects, the <code>VerticalPodAutoscaler</code> (the speaker names these three), Argo CD's <code>Application</code>, cert-manager's <code>Certificate</code>, and Istio's <code>VirtualService</code>. Run <code>kubectl get crd</code> on almost any production cluster and you'll see dozens.</p>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">Under the hood</div><h2>Talking to the Kubernetes API</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What happens to every request inside the API server</li><li>Discovering types: <code>kubectl api-resources</code>, <code>api-versions</code>, <code>explain</code></li><li>Seeing kubectl's own HTTP calls with <code>-v</code></li><li><code>kubectl proxy</code> + <code>curl</code>: list, create, patch, watch, delete</li><li>Calling the API with a token (and meeting RBAC), from a laptop and from inside a pod</li><li>The same calls from Python</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27159">TrainWithShubham · 7:32:39</a></div>
+
+  <p>The speaker notes that the <b>Kubernetes API</b> matters because "all these pods, deployments, ReplicaSets, services, ingresses can also be accessed via the API". He doesn't demo it; this chapter fills that gap, because understanding the API is what makes CRDs and operators click.</p>
+  <p>The <b>API server</b> (<code>kube-apiserver</code>) is a web server that speaks <b>REST</b> over HTTPS: you read and change objects with HTTP verbs (<code>GET</code>, <code>POST</code>, <code>PUT</code>, <code>PATCH</code>, <code>DELETE</code>) on URLs like the ones in the chapter 1 diagram. kubectl, Helm, Argo CD, the scheduler, the kubelet and every operator are just API clients.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 290" role="img" aria-label="A request from kubectl, curl or an operator travels to the API server. Inside, it passes authentication, authorization by RBAC, mutating admission, schema validation and validating admission, and is then stored in etcd. Clients that watch receive change events back.">
+      <defs><marker id="cr-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="40" width="120" height="44" rx="8" class="d-box"/><text x="80" y="67" text-anchor="middle" class="d-tb">kubectl</text>
+      <rect x="20" y="96" width="120" height="44" rx="8" class="d-box"/><text x="80" y="123" text-anchor="middle" class="d-tb">curl</text>
+      <rect x="20" y="152" width="120" height="44" rx="8" class="d-box"/><text x="80" y="179" text-anchor="middle" class="d-tb">operator</text>
+      <rect x="180" y="20" width="400" height="200" rx="12" class="d-soft"/>
+      <text x="196" y="44" class="d-th">KUBE-APISERVER (HTTPS :6443)</text>
+      <rect x="196" y="56" width="176" height="34" rx="6" class="d-box"/><text x="284" y="78" text-anchor="middle" class="d-t">1 Authentication</text>
+      <rect x="388" y="56" width="176" height="34" rx="6" class="d-box"/><text x="476" y="78" text-anchor="middle" class="d-t">2 Authorization (RBAC)</text>
+      <rect x="196" y="104" width="176" height="34" rx="6" class="d-box"/><text x="284" y="126" text-anchor="middle" class="d-t">3 Mutating admission</text>
+      <rect x="388" y="104" width="176" height="34" rx="6" class="d-box"/><text x="476" y="126" text-anchor="middle" class="d-t">4 Schema validation</text>
+      <rect x="196" y="152" width="176" height="34" rx="6" class="d-box"/><text x="284" y="174" text-anchor="middle" class="d-t">5 Validating admission</text>
+      <rect x="388" y="152" width="176" height="34" rx="6" class="d-box"/><text x="476" y="174" text-anchor="middle" class="d-t">6 Write</text>
+      <text x="196" y="208" class="d-ts">CRD schemas and CEL rules run at step 4</text>
+      <rect x="610" y="140" width="76" height="60" rx="8" class="d-box"/><text x="648" y="168" text-anchor="middle" class="d-tb">etcd</text><text x="648" y="186" text-anchor="middle" class="d-ts">storage</text>
+      <line x1="140" y1="62" x2="178" y2="62" class="d-line" marker-end="url(#cr-ar2)"/>
+      <line x1="140" y1="118" x2="178" y2="118" class="d-line" marker-end="url(#cr-ar2)"/>
+      <line x1="140" y1="174" x2="178" y2="174" class="d-line" marker-end="url(#cr-ar2)"/>
+      <line x1="564" y1="170" x2="608" y2="170" class="d-hue" marker-end="url(#cr-ar2)"/>
+      <path d="M380 220 C 380 262, 120 262, 90 200" class="d-hue d-dash" marker-end="url(#cr-ar2)"/>
+      <text x="250" y="274" class="d-ts">watch: change events stream back to clients</text>
+    </svg>
+    <figcaption>Every request, from any client, passes the same gates. A 401 means step 1 failed (who are you?), a 403 means step 2 failed (you may not), a 422 "is invalid" means step 4 or 5 failed (the object is wrong).</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Discover what the cluster knows</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>List every resource type the API server serves, filter by group, and list the group/versions.</p>
+    <div class="code"><pre><code>kubectl api-resources
+kubectl api-resources --api-group=apps
+kubectl api-resources --namespaced=false
+kubectl api-resources -o wide | grep -i devops
+kubectl api-versions</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>api-resources</dt><dd>one line per resource: name, short names, group/version, namespaced or not, kind</dd><dt>--api-group=apps</dt><dd>only that group; use <code>--api-group=""</code> for the core group</dd><dt>--namespaced=false</dt><dd>cluster-wide types (Nodes, Namespaces, CRDs, PriorityClasses…)</dd><dt>-o wide</dt><dd>adds VERBS (get, list, watch, create…) and CATEGORIES columns</dd><dt>api-versions</dt><dd>every <code>group/version</code> pair the server offers</dd></dl>
+    <p class="result"><b>You see</b> (shortened; the last line appears after chapter 3):</p>
+    <div class="code"><pre><code>NAME                        SHORTNAMES   APIVERSION                NAMESPACED   KIND
+configmaps                  cm           v1                        true         ConfigMap
+namespaces                  ns           v1                        false        Namespace
+pods                        po           v1                        true         Pod
+services                    svc          v1                        true         Service
+customresourcedefinitions   crd,crds     apiextensions.k8s.io/v1   false        CustomResourceDefinition
+deployments                 deploy       apps/v1                   true         Deployment
+devopsbatches               dob          trainwithshubham.com/v1   true         DevOpsBatch</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Read the built-in documentation of any field, straight from the API server's schema.</p>
+    <div class="code"><pre><code>kubectl explain pod.spec.tolerations
+kubectl explain deployment.spec.strategy --recursive
+kubectl explain devopsbatch.spec
+kubectl explain devopsbatches --api-version=trainwithshubham.com/v1</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>explain TYPE.field.subfield</dt><dd>prints the field's type and description; works for any resource the server knows</dd><dt>--recursive</dt><dd>prints the whole tree of sub-fields, without descriptions</dd><dt>devopsbatch.spec</dt><dd>works for your CRD too, because explain reads the OpenAPI schema you write (chapter 5 adds descriptions)</dd><dt>--api-version</dt><dd>choose a version when a type exists in several</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>GROUP:      trainwithshubham.com
+KIND:       DevOpsBatch
+VERSION:    v1
+
+FIELD: spec &lt;Object&gt;
+
+FIELDS:
+  duration	&lt;string&gt;
+    This is the duration of the DevOps batch
+
+  mode	&lt;string&gt;
+    This is the mode of the batch e.g. live or recorded
+
+  name	&lt;string&gt;
+    This is the name of the DevOps batch
+
+  platform	&lt;string&gt;
+    This is the platform of the batch</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Make kubectl print the HTTP requests it sends.</p>
+    <div class="code"><pre><code>kubectl get pods -v=6
+kubectl get devopsbatches -v=8 2&gt;&amp;1 | grep -E 'GET|Response Status'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-v=6</dt><dd>log level 6: each request's method, URL, status and time</dd><dt>-v=8</dt><dd>also request and response headers and (truncated) bodies; <code>-v=9</code> shows full bodies</dd><dt>2&gt;&amp;1</dt><dd>the logs go to stderr; merge them into stdout so <code>grep</code> sees them</dd></dl>
+    <p class="result"><b>You see:</b> <code>GET https://127.0.0.1:41235/api/v1/namespaces/default/pods?limit=500 200 OK in 9 milliseconds</code>. That's all kubectl is: an HTTPS client with a nice table printer.</p>
+  </div>
+
+  <h3><span class="dot"></span><code>kubectl proxy</code> + <code>curl</code></h3>
+  <p>Calling the API server directly needs TLS certificates and a credential. <code>kubectl proxy</code> handles both: it opens a plain-HTTP port on your laptop and forwards every request to the API server using your kubeconfig credentials.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Start a local proxy (leave it running), then explore the API with curl in a second terminal.</p>
+    <div class="code"><pre><code># terminal 1
+kubectl proxy --port=8001
+
+# terminal 2
+curl -s http://127.0.0.1:8001/version
+curl -s http://127.0.0.1:8001/apis/trainwithshubham.com/v1
+curl -s http://127.0.0.1:8001/api/v1/namespaces/default/pods | jq '.items[].metadata.name'
+curl -s http://127.0.0.1:8001/apis/apps/v1/namespaces/kube-system/deployments | jq -r '.items[].metadata.name'
+curl -s http://127.0.0.1:8001/apis/trainwithshubham.com/v1/namespaces/default/devopsbatches \
+  | jq -r '.items[] | "\(.metadata.name)\t\(.spec.mode)"'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubectl proxy --port=8001</dt><dd>listens on <code>127.0.0.1:8001</code> only (safe: not reachable from other machines). Stop with <kbd>Ctrl</kbd>+<kbd>C</kbd></dd><dt>/version</dt><dd>the server's Kubernetes version as JSON</dd><dt>/apis/trainwithshubham.com/v1</dt><dd>discovery document for your group: which resources and verbs it serves</dd><dt>/api/v1/namespaces/default/pods</dt><dd>a <code>PodList</code>; <code>jq '.items[].metadata.name'</code> pulls out the names (install jq with <code>brew install jq</code> or <code>sudo apt install jq</code>)</dd><dt>-r</dt><dd>jq's raw output: plain text without quotes</dd><dt>\(.spec.mode)</dt><dd>jq string interpolation, to print name and mode side by side</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>Starting to serve on 127.0.0.1:8001
+
+{
+  "major": "1",
+  "minor": "36",
+  "gitVersion": "v1.36.1",
+  ...
+}
+junoon-batch-9	live
+junoon-batch-10	live</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Create, patch, watch and delete a custom resource with plain HTTP (needs the CRD from chapter 3).</p>
+    <div class="code"><pre><code>BASE=http://127.0.0.1:8001/apis/trainwithshubham.com/v1/namespaces/default/devopsbatches
+
+# CREATE (POST to the collection)
+curl -s -X POST "$BASE" -H 'Content-Type: application/json' -d '{
+  "apiVersion": "trainwithshubham.com/v1",
+  "kind": "DevOpsBatch",
+  "metadata": {"name": "api-batch"},
+  "spec": {"name": "Created with curl", "duration": "6 weeks",
+           "platform": "trainwithshubham.com", "mode": "recorded"}
+}' | jq '.metadata.uid'
+
+# READ one object
+curl -s "$BASE/api-batch" | jq '.spec'
+
+# PATCH (merge patch: only the fields you send change)
+curl -s -X PATCH "$BASE/api-batch" -H 'Content-Type: application/merge-patch+json' \
+  -d '{"spec":{"mode":"live"}}' | jq '.spec.mode'
+
+# WATCH (stream of events; leave running, change something in another terminal)
+curl -sN "$BASE?watch=true"
+
+# DELETE
+curl -s -X DELETE "$BASE/api-batch" | jq '.status // .metadata.name'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-X POST "$BASE"</dt><dd>POST to the <b>collection</b> URL creates a new object; the name comes from <code>metadata.name</code></dd><dt>Content-Type: application/json</dt><dd>tells the server the body is JSON (YAML is also accepted with <code>application/yaml</code>)</dd><dt>"$BASE/api-batch"</dt><dd>the <b>object</b> URL: collection + name</dd><dt>application/merge-patch+json</dt><dd>JSON merge patch. Others: <code>application/json-patch+json</code> (a list of operations) and <code>application/apply-patch+yaml</code> (server-side apply)</dd><dt>?watch=true</dt><dd>keeps the connection open and streams one JSON line per change: <code>ADDED</code>, <code>MODIFIED</code>, <code>DELETED</code>. Operators are built on this</dd><dt>-N</dt><dd>curl: don't buffer, print each event as it arrives</dd><dt>-X DELETE</dt><dd>deletes the object</dd></dl>
+    <p class="result"><b>You see</b> (watch):</p>
+    <div class="code"><pre><code>{"type":"ADDED","object":{"apiVersion":"trainwithshubham.com/v1","kind":"DevOpsBatch","metadata":{"name":"junoon-batch-9",...},"spec":{...}}}
+{"type":"MODIFIED","object":{...,"spec":{"mode":"live",...}}}
+{"type":"DELETED","object":{...}}</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <h3><span class="dot"></span>Without the proxy: tokens, and your first 403</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Call the API server directly as the <code>default</code> ServiceAccount, and see RBAC refuse.</p>
+    <div class="code"><pre><code>APISERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+kubectl config view --raw --minify \
+  -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d &gt; ca.crt
+TOKEN=$(kubectl create token default -n default --duration=10m)
+
+curl -s --cacert ca.crt -H "Authorization: Bearer $TOKEN" \
+  "$APISERVER/api/v1/namespaces/default/pods"
+
+kubectl auth can-i list pods -n default --as=system:serviceaccount:default:default</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>config view --minify</dt><dd>show only the current context's cluster and user</dd><dt>jsonpath …server</dt><dd>the API server URL, e.g. <code>https://127.0.0.1:41235</code> on kind</dd><dt>certificate-authority-data | base64 -d</dt><dd>the cluster's CA certificate, so curl can verify the server's TLS</dd><dt>kubectl create token default</dt><dd>issue a short-lived (10-minute) token for the ServiceAccount <code>default</code></dd><dt>Authorization: Bearer $TOKEN</dt><dd>how API clients authenticate with a token</dd><dt>auth can-i … --as=…</dt><dd>ask the API server whether that identity may do that</dd></dl>
+    <p class="result"><b>You see:</b> authentication worked (no 401) but authorization didn't:</p>
+    <div class="code"><pre><code>{
+  "kind": "Status",
+  "apiVersion": "v1",
+  "status": "Failure",
+  "message": "pods is forbidden: User \"system:serviceaccount:default:default\" cannot list resource \"pods\" in API group \"\" in the namespace \"default\"",
+  "reason": "Forbidden",
+  "code": 403
+}
+no</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>Inside a pod, the same credentials are mounted automatically: the token at <code>/var/run/secrets/kubernetes.io/serviceaccount/token</code>, the CA at <code>…/ca.crt</code>, the namespace at <code>…/namespace</code>, and the API server is reachable at <code>https://kubernetes.default.svc</code>. That's how operators running in the cluster authenticate (chapter 8 gives one the RBAC permissions it needs; the <a href="security-rbac.html">Security &amp; RBAC</a> lesson explains Roles in depth).</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>From inside a throwaway pod: call the API with the mounted ServiceAccount token.</p>
+    <div class="code"><pre><code>kubectl run apitest --rm -it --image=curlimages/curl:8.17.0 --restart=Never -- sh
+# inside the pod:
+SA=/var/run/secrets/kubernetes.io/serviceaccount
+curl -s --cacert $SA/ca.crt -H "Authorization: Bearer $(cat $SA/token)" \
+  https://kubernetes.default.svc/api/v1/namespaces/$(cat $SA/namespace)/pods
+exit</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>run apitest --rm -it … -- sh</dt><dd>start a temporary pod with a shell; <code>--rm</code> deletes it when you exit</dd><dt>curlimages/curl</dt><dd>a tiny image that contains curl</dd><dt>$SA/token, ca.crt, namespace</dt><dd>files Kubernetes mounts into every pod (unless <code>automountServiceAccountToken: false</code>)</dd><dt>kubernetes.default.svc</dt><dd>the in-cluster DNS name of the API server's Service</dd></dl>
+    <p class="result"><b>You see:</b> the same 403 JSON as above, until a Role grants the ServiceAccount <code>list</code> on pods.</p>
+  </div>
+
+  <h3><span class="dot"></span>The same thing from Python</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>list_things.py</code>: list pods and DevOpsBatches with the official Python client (<code>pip install kubernetes==37.0.3</code>).</p>
+    <div class="code"><pre><code>from kubernetes import client, config
+
+config.load_kube_config()          # inside a pod: config.load_incluster_config()
+
+core = client.CoreV1Api()
+for pod in core.list_namespaced_pod("default").items:
+    print("pod:", pod.metadata.name, pod.status.phase)
+
+custom = client.CustomObjectsApi()
+batches = custom.list_namespaced_custom_object(
+    group="trainwithshubham.com", version="v1",
+    namespace="default", plural="devopsbatches")
+for b in batches["items"]:
+    print("batch:", b["metadata"]["name"], b["spec"].get("mode"))</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>load_kube_config()</dt><dd>read <code>~/.kube/config</code> like kubectl does</dd><dt>CoreV1Api()</dt><dd>typed client for the core group (pods, services, configmaps…)</dd><dt>CustomObjectsApi()</dt><dd>untyped client for any CRD; objects come back as Python dicts</dd><dt>group / version / plural</dt><dd>the GVR from chapter 1</dd></dl>
+    <p class="result"><b>You see:</b> <code>batch: junoon-batch-9 live</code> lines. Run it with <code>python3 list_things.py</code>.</p>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Hands-on</div><h2>Your first CRD: DevOpsBatch</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The video's <code>devops-crd.yml</code>, reconstructed and explained line by line</li><li>Names: plural, singular, kind, short names; scope; versions; <code>served</code> and <code>storage</code></li><li>The OpenAPI v3 schema: <code>type: object</code>, <code>properties</code>, descriptions</li><li>The "resource name may not be empty" error and its one-letter cause</li><li><code>kubectl get crd</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=26265">TrainWithShubham · 7:17:45</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=26342">TrainWithShubham · 7:19:02</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=26501">TrainWithShubham · 7:21:41</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=26742">TrainWithShubham · 7:25:42</a></div>
+
+  <p>"Let's build it." The speaker makes a folder and opens a new file: <code>mkdir crd</code>, <code>cd crd</code>, <code>vim devops-crd.yml</code>. "Whenever you create a custom resource definition, only from that definition can you create custom resources."</p>
+  <p>The CRD itself is an object like any other, so it needs a kind and an apiVersion: <code>kind: CustomResourceDefinition</code> and <code>apiVersion: apiextensions.k8s.io/v1</code>. "<code>apiextensions.k8s.io</code> is the group name of the custom resource definition", and just like that, "you also have to make a group name of your own" for your new type.</p>
+  <p>He then fills in the pieces one by one: the <b>metadata name</b>; the <b>group</b> <code>trainwithshubham.com</code>; the <b>names</b> ("when you create a pod you write <code>pod</code>, but when you look at pods you write <code>kubectl get pods</code>, with an s, the plural; so here you can write what the plural name of your resource is"), the <b>singular</b>, the <b>kind</b> with capital letters "like the P in Pod", and <b>short names</b> "like <code>svc</code> for services"; the <b>scope</b> (namespaced, so the resource can be used inside a namespace); and <b>versions</b>.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>devops-crd.yml</code>: the CRD built in the video (reconstructed from what is typed and said, valid for current Kubernetes).</p>
+    <div class="code"><pre><code>apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: devopsbatches.trainwithshubham.com
+spec:
+  group: trainwithshubham.com
+  names:
+    plural: devopsbatches
+    singular: devopsbatch
+    kind: DevOpsBatch
+    shortNames:
+      - dob
+  scope: Namespaced
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                name:
+                  type: string
+                  description: This is the name of the DevOps batch
+                duration:
+                  type: string
+                  description: This is the duration of the DevOps batch
+                mode:
+                  type: string
+                  description: This is the mode of the batch e.g. live or recorded
+                platform:
+                  type: string
+                  description: This is the platform of the batch</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>apiVersion: apiextensions.k8s.io/v1</dt><dd>the group and version of the CRD API itself (the old <code>v1beta1</code> was removed in Kubernetes 1.22)</dd>
+      <dt>kind: CustomResourceDefinition</dt><dd>"I am defining a new type"</dd>
+      <dt>metadata.name</dt><dd><b>must</b> be <code>&lt;plural&gt;.&lt;group&gt;</code>: "you have to write the group after your name"</dd>
+      <dt>spec.group</dt><dd>your API group. Use a DNS domain you control so it never clashes with someone else's CRD. Built-in groups end in <code>k8s.io</code>; don't use those</dd>
+      <dt>names.plural</dt><dd>lower-case plural; used in URLs and <code>kubectl get devopsbatches</code></dd>
+      <dt>names.singular</dt><dd>lower-case singular; <code>kubectl get devopsbatch</code> also works</dd>
+      <dt>names.kind</dt><dd>CamelCase type name used in manifests: <code>kind: DevOpsBatch</code></dd>
+      <dt>names.shortNames</dt><dd>optional abbreviations for kubectl, like <code>svc</code> or <code>deploy</code>. Lower case; pick something that doesn't clash with existing short names (check <code>kubectl api-resources</code>)</dd>
+      <dt>scope: Namespaced</dt><dd>objects live inside a namespace (like Pods). <code>Cluster</code> makes them cluster-wide (like Nodes)</dd>
+      <dt>versions[].name: v1</dt><dd>the version; together with the group it forms <code>apiVersion: trainwithshubham.com/v1</code>, "just like a Deployment's group <code>apps</code> and version <code>v1</code> give <code>apps/v1</code>"</dd>
+      <dt>served: true</dt><dd>the API server offers this version over REST ("I can run it operationally")</dd>
+      <dt>storage: true</dt><dd>objects are saved in etcd in this version's format. Exactly one version must be the storage version</dd>
+      <dt>schema.openAPIV3Schema</dt><dd>the shape of the object, written in <b>OpenAPI v3</b> schema language ("a standard definition: your type will be object, your properties will be these, and so on"). Required in <code>apiextensions.k8s.io/v1</code></dd>
+      <dt>type: object + properties</dt><dd>the whole object is a map; its known keys are listed under <code>properties</code></dd>
+      <dt>spec: type: object</dt><dd>"like a pod has a spec, and the spec has containers", our spec holds four fields</dd>
+      <dt>name / duration / mode / platform</dt><dd>each with <code>type: string</code> and a <code>description</code> (shown by <code>kubectl explain</code>). You don't define <code>apiVersion</code>, <code>kind</code> or <code>metadata</code>; Kubernetes adds those for every object</dd>
+    </dl>
+  </div>
+  <div class="note tip"><span class="k">Speaker's aside</span><p>"With <code>storage: true</code> I can store it too, so basically I can create anything: my own database units, my own data stored in Kubernetes, using custom resources." True, but remember that etcd is a small configuration store (a default request limit of about 1.5 MiB per object and a few GB in total). Store <i>configuration and desired state</i> in custom resources, not application data.</p></div>
+
+  <h3><span class="dot"></span>Apply it, and the error that wasted the speaker's time</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Register the new type with the API server.</p>
+    <div class="code"><pre><code>kubectl apply -f devops-crd.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apply -f</dt><dd>create or update the CRD from the file</dd></dl>
+    <p class="result"><b>The speaker first got:</b></p>
+    <div class="code"><pre><code>error: error when retrieving current configuration of:
+Resource: "apiextensions.k8s.io/v1, Resource=customresourcedefinitions", GroupVersionKind: "apiextensions.k8s.io/v1, Kind=CustomResourceDefinition"
+Name: "", Namespace: ""
+from server for: "devops-crd.yml": resource name may not be empty</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>He checks the kind and apiVersion against the official docs ("they're right"), checks group and names, runs it again, same error. Then he spots it: he had typed <code>metaData</code> with a capital D. YAML keys are case-sensitive, so Kubernetes saw no <code>metadata</code> at all, hence <code>Name: ""</code>. After fixing it:</p>
+  <div class="code"><pre><code>customresourcedefinition.apiextensions.k8s.io/devopsbatches.trainwithshubham.com created</code></pre><button class="copy" type="button">Copy</button></div>
+  <p>His lesson: "because of small mistakes you can lose a lot of time." Two habits prevent this: check the error's <code>Name: ""</code> hint (it means "I couldn't read your metadata"), and validate before applying with <code>kubectl apply --dry-run=server -f file.yml</code>, which runs the request through the API server's checks without saving anything.</p>
+
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>List CRDs, wait until the new one is ready, and look at what the API server made of it.</p>
+    <div class="code"><pre><code>kubectl get crd
+kubectl wait --for condition=established --timeout=30s crd/devopsbatches.trainwithshubham.com
+kubectl get crd devopsbatches.trainwithshubham.com -o jsonpath='{.status.acceptedNames}{"\n"}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get crd</dt><dd>short name for <code>customresourcedefinitions</code></dd><dt>wait --for condition=established</dt><dd>block until the API server is serving the new type. Scripts that apply a CRD and immediately a CR need this, or the CR fails with "no matches for kind"</dd><dt>status.acceptedNames</dt><dd>the names the server accepted; a <code>NamesAccepted=False</code> condition here means a name clash</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>NAME                                 CREATED AT
+devopsbatches.trainwithshubham.com   2026-12-05T09:12:40Z
+customresourcedefinition.apiextensions.k8s.io/devopsbatches.trainwithshubham.com condition met
+{"kind":"DevOpsBatch","listKind":"DevOpsBatchList","plural":"devopsbatches","shortNames":["dob"],"singular":"devopsbatch"}</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>"This is a custom resource definition I just created. Like Prometheus has its custom resources, Thanos has them, the Vertical Pod Autoscaler has one, you've now made your own."</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 280" role="img" aria-label="Applying the CRD makes the API server serve a new endpoint for devopsbatches. Custom resources such as junoon-batch-9 and junoon-batch-10 are then created through that endpoint and stored in etcd. Nothing else happens unless a controller watches them.">
+      <defs><marker id="cr-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="180" height="60" rx="10" class="d-soft"/><text x="110" y="56" text-anchor="middle" class="d-tb">devops-crd.yml</text><text x="110" y="76" text-anchor="middle" class="d-ts">the form design (once)</text>
+      <rect x="20" y="130" width="180" height="50" rx="10" class="d-box"/><text x="110" y="152" text-anchor="middle" class="d-tb">devops-cr.yml</text><text x="110" y="170" text-anchor="middle" class="d-ts">junoon-batch-9</text>
+      <rect x="20" y="196" width="180" height="50" rx="10" class="d-box"/><text x="110" y="218" text-anchor="middle" class="d-tb">devops-cr2.yml</text><text x="110" y="236" text-anchor="middle" class="d-ts">junoon-batch-10</text>
+      <rect x="250" y="30" width="250" height="216" rx="12" class="d-box"/>
+      <text x="266" y="54" class="d-th">API SERVER</text>
+      <rect x="266" y="66" width="218" height="44" rx="8" class="d-soft"/><text x="375" y="86" text-anchor="middle" class="d-t">new endpoint served:</text><text x="375" y="102" text-anchor="middle" class="d-tm">…/v1/…/devopsbatches</text>
+      <text x="266" y="140" class="d-t">validates against</text><text x="266" y="160" class="d-t">your schema, then</text><text x="266" y="180" class="d-t">stores the object</text>
+      <rect x="560" y="120" width="120" height="70" rx="10" class="d-box"/><text x="620" y="150" text-anchor="middle" class="d-tb">etcd</text><text x="620" y="170" text-anchor="middle" class="d-ts">2 DevOpsBatch</text>
+      <rect x="540" y="30" width="140" height="60" rx="10" class="d-box d-dash"/><text x="610" y="56" text-anchor="middle" class="d-t">controller?</text><text x="610" y="76" text-anchor="middle" class="d-ts">none yet (ch 7)</text>
+      <line x1="200" y1="60" x2="264" y2="88" class="d-hue" marker-end="url(#cr-ar3)"/>
+      <line x1="200" y1="155" x2="248" y2="155" class="d-line" marker-end="url(#cr-ar3)"/>
+      <line x1="200" y1="221" x2="248" y2="200" class="d-line" marker-end="url(#cr-ar3)"/>
+      <line x1="500" y1="155" x2="558" y2="155" class="d-line" marker-end="url(#cr-ar3)"/>
+      <line x1="500" y1="60" x2="538" y2="60" class="d-line d-dash"/>
+      <text x="250" y="270" class="d-ts">A CRD alone gives you storage + validation + API. Behaviour needs an operator.</text>
+    </svg>
+    <figcaption>What the video builds in chapters 3 and 4. The CRD teaches the API server a new type; the CRs are stored and listed like any object. No pods start, nothing is "run": that's what operators add.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Hands-on</div><h2>Custom resources: create, list, describe</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Writing a custom resource of kind <code>DevOpsBatch</code></li><li>Creating several, listing them with the plural, singular and short name</li><li><code>kubectl describe</code>, <code>-o yaml</code>, editing and deleting</li><li>What the schema does and doesn't stop (unknown fields, wrong types)</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=26875">TrainWithShubham · 7:27:55</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=26930">TrainWithShubham · 7:28:50</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27015">TrainWithShubham · 7:30:15</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27079">TrainWithShubham · 7:31:19</a></div>
+
+  <p>"What's the benefit? You can now use it to create a DevOps custom resource. Just like you create a Pod, a Deployment or an Ingress, you can create a DevOpsBatch." Its apiVersion is <code>trainwithshubham.com/v1</code>: "why? Because this is the group name, this is the version, and this is the kind".</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>devops-cr.yml</code>: one DevOps batch, as created in the video.</p>
+    <div class="code"><pre><code>apiVersion: trainwithshubham.com/v1
+kind: DevOpsBatch
+metadata:
+  name: junoon-batch-9
+spec:
+  name: DevOps Zero to Hero Junoon Batch 9
+  duration: 3 months from 25 January 2025
+  platform: trainwithshubham.com
+  mode: live</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apiVersion: trainwithshubham.com/v1</dt><dd>your group + the served version from the CRD</dd><dt>kind: DevOpsBatch</dt><dd>the <code>names.kind</code> from the CRD</dd><dt>metadata.name</dt><dd>the object's name, lower case with dashes (DNS-style). No <code>namespace</code>, so it goes into the current namespace (<code>default</code>); "you can put it in a namespace if you want"</dd><dt>spec.name / duration / platform / mode</dt><dd>the four fields the schema defined. Plain strings; YAML needs no quotes for these</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Create the batch and list it.</p>
+    <div class="code"><pre><code>kubectl apply -f devops-cr.yml
+kubectl get devopsbatches
+kubectl get devopsbatch junoon-batch-9
+kubectl get dob</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apply -f devops-cr.yml</dt><dd>"CR means custom resource; CRD means custom resource definition"</dd><dt>get devopsbatches / devopsbatch / dob</dt><dd>plural, singular and short name all work, as declared in the CRD</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>devopsbatch.trainwithshubham.com/junoon-batch-9 created
+
+NAME             AGE
+junoon-batch-9   8s</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>He copies the file to <code>devops-cr2.yml</code> and changes the name to <code>junoon-batch-10</code> (joking that batch 9 will be the last, so batch 10 won't really happen), applies it after fixing a typo in <code>-f</code>, and describes the first batch. (He also uses the moment to advertise his next batch; that part is a promotion and is left out here.)</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Create a second batch, then inspect the first one.</p>
+    <div class="code"><pre><code>cp devops-cr.yml devops-cr2.yml
+sed -i.bak 's/junoon-batch-9/junoon-batch-10/; s/Batch 9/Batch 10/' devops-cr2.yml
+kubectl apply -f devops-cr2.yml
+kubectl get devopsbatches
+kubectl describe devopsbatch junoon-batch-9
+kubectl get devopsbatch junoon-batch-9 -o yaml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>sed -i.bak 's/a/b/; s/c/d/'</dt><dd>replace text in the file in place (keeping a <code>.bak</code> copy; this form works on both macOS and Linux). The video edits it in vim instead</dd><dt>describe devopsbatch NAME</dt><dd>human-readable view: name, API version, creation time, spec fields, events</dd><dt>-o yaml</dt><dd>the stored object with server-added fields: <code>uid</code>, <code>resourceVersion</code>, <code>generation</code>, <code>creationTimestamp</code>, <code>managedFields</code></dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>NAME              AGE
+junoon-batch-10   4s
+junoon-batch-9    2m
+
+Name:         junoon-batch-9
+Namespace:    default
+Labels:       &lt;none&gt;
+Annotations:  &lt;none&gt;
+API Version:  trainwithshubham.com/v1
+Kind:         DevOpsBatch
+Metadata:
+  Creation Timestamp:  2026-12-05T09:14:02Z
+  Generation:          1
+  Resource Version:    41873
+  UID:                 6f1c2a0e-3c7b-4d0e-9a51-2b8f7d1e4c90
+Spec:
+  Duration:  3 months from 25 January 2025
+  Mode:      live
+  Name:      DevOps Zero to Hero Junoon Batch 9
+  Platform:  trainwithshubham.com
+Events:      &lt;none&gt;</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>"So you saw how to make your own custom resource." Everything kubectl does for built-in objects works here: <code>kubectl edit dob junoon-batch-9</code>, <code>kubectl label dob junoon-batch-9 year=2025</code>, <code>kubectl get dob -l year=2025</code>, <code>kubectl delete dob junoon-batch-10</code>, <code>kubectl get dob -A</code> (all namespaces), <code>kubectl get dob -w</code> (watch).</p>
+
+  <h3><span class="dot"></span>What this simple schema does and doesn't check</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Try it</span>Send a wrong type and an unknown field, and see what the API server says.</p>
+    <div class="code"><pre><code>cat &lt;&lt;'EOF' | kubectl apply -f -
+apiVersion: trainwithshubham.com/v1
+kind: DevOpsBatch
+metadata:
+  name: broken-batch
+spec:
+  name: 42
+  teacher: someone
+EOF</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>cat &lt;&lt;'EOF' | kubectl apply -f -</dt><dd>a "heredoc": type the YAML right in the terminal; <code>-f -</code> reads it from standard input</dd><dt>name: 42</dt><dd>a number where the schema says string</dd><dt>teacher</dt><dd>a field the schema doesn't know</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>Error from server (BadRequest): error when creating "STDIN": DevOpsBatch in version "v1" cannot be handled as a DevOpsBatch: strict decoding error: unknown field "spec.teacher"</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>kubectl asks the server for <b>strict field validation</b> by default, so unknown fields are rejected. Remove <code>teacher</code> and you'll get <code>spec.name: Invalid value: "integer": spec.name in body must be of type string: "integer"</code>. Without strict validation (<code>--validate=false</code>), unknown fields are silently <b>pruned</b> (dropped) instead of stored. But nothing stops an empty spec, a mode of "banana", or a missing duration. That's the next chapter's job.</p>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Go deeper</div><h2>A production-grade CRD schema</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Required fields, enums, defaults, lengths, ranges, patterns, formats, lists</li><li>Cross-field and immutability rules with <b>CEL</b> (<code>x-kubernetes-validations</code>)</li><li>Nice <code>kubectl get</code> columns (<code>additionalPrinterColumns</code>) and categories</li><li>The <code>status</code> and <code>scale</code> subresources</li><li>Seeing each rule reject a bad object</li></ul></div>
+
+  <p>The video's CRD accepts any strings. Real CRDs are strict: the API server should refuse a bad object at the door, so the operator never has to guess. Everything below is checked by the API server itself, with no code from you. Replace <code>devops-crd.yml</code> with this version (applying it updates the CRD in place; existing CRs aren't re-validated until they're next updated).</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>devops-crd-v1-full.yml</code>: the same <code>DevOpsBatch</code> type with full validation, defaults, CEL rules, printer columns and a status subresource.</p>
+    <div class="code"><pre><code>apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: devopsbatches.trainwithshubham.com
+spec:
+  group: trainwithshubham.com
+  scope: Namespaced
+  names:
+    plural: devopsbatches
+    singular: devopsbatch
+    kind: DevOpsBatch
+    listKind: DevOpsBatchList
+    shortNames: ["dob"]
+    categories: ["training"]
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - name: Batch
+          type: string
+          jsonPath: .spec.name
+        - name: Mode
+          type: string
+          jsonPath: .spec.mode
+        - name: Seats
+          type: integer
+          jsonPath: .spec.seats
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Platform
+          type: string
+          jsonPath: .spec.platform
+          priority: 1
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      subresources:
+        status: {}
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: A DevOps training batch.
+          required: ["spec"]
+          properties:
+            spec:
+              type: object
+              description: The desired state of the batch.
+              required: ["name", "duration", "platform"]
+              properties:
+                name:
+                  type: string
+                  description: This is the name of the DevOps batch.
+                  minLength: 3
+                  maxLength: 100
+                duration:
+                  type: string
+                  description: This is the duration of the DevOps batch, e.g. "3 months from 25 January 2025".
+                  maxLength: 100
+                startDate:
+                  type: string
+                  format: date
+                  description: First class, as YYYY-MM-DD.
+                platform:
+                  type: string
+                  description: This is the platform of the batch. Cannot be changed later.
+                  x-kubernetes-validations:
+                    - rule: "self == oldSelf"
+                      message: platform is immutable
+                mode:
+                  type: string
+                  description: This is the mode of the batch.
+                  enum: ["live", "recorded"]
+                  default: live
+                seats:
+                  type: integer
+                  description: Places available. 0 for recorded batches.
+                  minimum: 0
+                  maximum: 1000
+                  default: 100
+                topics:
+                  type: array
+                  description: Topics covered, each listed once.
+                  maxItems: 50
+                  x-kubernetes-list-type: set
+                  items:
+                    type: string
+                    maxLength: 40
+                contactEmail:
+                  type: string
+                  pattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+              x-kubernetes-validations:
+                - rule: "self.mode == 'recorded' || self.seats &gt;= 1"
+                  message: a live batch needs at least 1 seat
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+              properties:
+                phase:
+                  type: string
+                configMap:
+                  type: string
+                observedGeneration:
+                  type: integer
+                  format: int64</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>listKind</dt><dd>the kind of list responses (<code>DevOpsBatchList</code>); defaults to kind + "List"</dd>
+      <dt>categories: ["training"]</dt><dd><code>kubectl get training</code> lists every type in that category. CRDs that add <code>"all"</code> show up in <code>kubectl get all</code> (use sparingly)</dd>
+      <dt>additionalPrinterColumns</dt><dd>columns for <code>kubectl get</code>. Each has a <code>name</code>, a <code>type</code> (string, integer, number, boolean, date) and a <code>jsonPath</code> into the object</dd>
+      <dt>priority: 1</dt><dd>only shown with <code>-o wide</code></dd>
+      <dt>type: date + creationTimestamp</dt><dd>rendered as an age like <code>5m</code>. If you define columns, add Age yourself; the default Age column is replaced</dd>
+      <dt>subresources.status: {}</dt><dd>splits <code>status</code> into its own endpoint (<code>…/devopsbatches/NAME/status</code>). Users edit spec, the operator writes status, and changes to status don't bump <code>metadata.generation</code></dd>
+      <dt>required: ["spec"]</dt><dd>the object must have a spec</dd>
+      <dt>spec.required</dt><dd>these three keys must be present (mode and seats have defaults instead)</dd>
+      <dt>minLength / maxLength</dt><dd>string length limits. Also needed to keep CEL rule cost low</dd>
+      <dt>format: date</dt><dd>must look like <code>2025-01-25</code>. Other formats include <code>date-time</code>, <code>email</code>, <code>uri</code>, <code>int32</code></dd>
+      <dt>x-kubernetes-validations (on platform)</dt><dd>a <b>CEL</b> rule (Common Expression Language, a tiny safe expression language). <code>self</code> is this field's new value, <code>oldSelf</code> the previous value; a rule using <code>oldSelf</code> is a <b>transition rule</b>, checked only on updates. Here: platform can never change</dd>
+      <dt>message</dt><dd>the error text the user sees when the rule is false</dd>
+      <dt>enum</dt><dd>only these values are allowed</dd>
+      <dt>default: live / 100</dt><dd>filled in by the API server when the field is missing (on create, and when read from etcd)</dd>
+      <dt>minimum / maximum</dt><dd>number range</dd>
+      <dt>type: array + items</dt><dd>a list of strings; <code>maxItems</code> caps its length</dd>
+      <dt>x-kubernetes-list-type: set</dt><dd>items must be unique; also tells server-side apply how to merge the list</dd>
+      <dt>pattern</dt><dd>a regular expression (RE2 syntax) the string must match; single quotes keep YAML from touching the backslashes</dd>
+      <dt>x-kubernetes-validations (on spec)</dt><dd>a rule across several fields: recorded batches may have 0 seats, live ones need at least 1.. CEL uses <code>||</code> (or), <code>&amp;&amp;</code> (and), <code>has(self.x)</code> (field present)</dd>
+      <dt>status … x-kubernetes-preserve-unknown-fields: true</dt><dd>don't prune unknown keys under status. Operator frameworks (kopf, chapter 8) store extra bookkeeping there</dd>
+      <dt>format: int64</dt><dd>a 64-bit integer, the usual type for generation counters</dd>
+    </dl>
+    <p class="result"><b>Check:</b> <code>kubectl apply -f devops-crd-v1-full.yml</code> → <code>customresourcedefinition.apiextensions.k8s.io/devopsbatches.trainwithshubham.com configured</code>. Then <code>kubectl get dob</code>:</p>
+    <div class="code"><pre><code>NAME              BATCH                                 MODE   SEATS   PHASE   AGE
+junoon-batch-10   DevOps Zero to Hero Junoon Batch 10   live   100             9m
+junoon-batch-9    DevOps Zero to Hero Junoon Batch 9    live   100             11m</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>Notice <code>SEATS</code> shows 100 for the old objects: defaults are applied when objects are read, too. <code>PHASE</code> is empty because nobody writes status yet; the operator in chapter 8 will.</p>
+
+  <h3><span class="dot"></span>Watch the rules work</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Try it</span>Three bad batches: a wrong enum plus a missing field, a live batch with zero seats, and an attempt to change the platform.</p>
+    <div class="code"><pre><code>cat &lt;&lt;'EOF' | kubectl apply -f -
+apiVersion: trainwithshubham.com/v1
+kind: DevOpsBatch
+metadata:
+  name: bad-batch
+spec:
+  duration: 2 months
+  platform: youtube
+  mode: hybrid
+EOF
+
+cat &lt;&lt;'EOF' | kubectl apply -f -
+apiVersion: trainwithshubham.com/v1
+kind: DevOpsBatch
+metadata:
+  name: empty-live
+spec:
+  name: Empty live batch
+  duration: 1 month
+  platform: youtube
+  seats: 0
+EOF
+
+kubectl patch dob junoon-batch-9 --type=merge -p '{"spec":{"platform":"udemy"}}'</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>mode: hybrid, no name</dt><dd>breaks the enum and the required list</dd><dt>seats: 0 (mode defaults to live)</dt><dd>breaks the cross-field CEL rule</dd><dt>patch --type=merge</dt><dd>changes only the given fields, like the curl merge patch in chapter 2</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>The DevOpsBatch "bad-batch" is invalid:
+* spec.mode: Unsupported value: "hybrid": supported values: "live", "recorded"
+* spec.name: Required value
+
+The DevOpsBatch "empty-live" is invalid: spec: Invalid value: "object": a live batch needs at least 1 seat
+
+The DevOpsBatch "junoon-batch-9" is invalid: spec.platform: Invalid value: "string": platform is immutable</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <h3><span class="dot"></span>The <code>scale</code> subresource</h3>
+  <p>If your custom resource has a replica count, a <code>scale</code> subresource lets <code>kubectl scale</code> and the HorizontalPodAutoscaler work on it, exactly as on a Deployment.</p>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>Inside <code>versions[]</code> of a CRD whose objects have <code>spec.replicas</code>.</p>
+    <div class="code"><pre><code>      subresources:
+        status: {}
+        scale:
+          specReplicasPath: .spec.replicas
+          statusReplicasPath: .status.replicas
+          labelSelectorPath: .status.selector</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>specReplicasPath</dt><dd>the desired count; <code>kubectl scale --replicas=5</code> writes here</dd><dt>statusReplicasPath</dt><dd>the actual count your operator reports</dd><dt>labelSelectorPath</dt><dd>a label selector string in status that finds the pods; the HPA needs it</dd></dl>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p><b>"How do you validate a custom resource?"</b> Three layers: the OpenAPI v3 schema (types, required, enum, ranges, patterns, defaults), CEL rules in <code>x-kubernetes-validations</code> for cross-field and transition checks, and, only if those aren't enough, a validating admission webhook (or a <code>ValidatingAdmissionPolicy</code>, also CEL-based, cluster-wide). Schema and CEL run inside the API server, so they need no extra service to stay up.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Operate</div><h2>CRD lifecycle: versions, deletion, RBAC</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Adding a <code>v2</code>: served vs storage versions, deprecation, conversion</li><li>The most dangerous command in this lesson: deleting a CRD</li><li>Finalizers and owner references</li><li>Giving users and ServiceAccounts access to your new type</li><li>CRDs vs aggregated API servers</li></ul></div>
+
+  <h3><span class="dot"></span>Versions</h3>
+  <p>APIs change. You might rename <code>duration</code> to <code>durationWeeks</code> in <code>v2</code>. A CRD can list several versions; each can be <code>served</code> or not, and exactly one is the <code>storage</code> version. When a client asks for <code>v1</code> but the object is stored as <code>v2</code>, the API server <b>converts</b> it. With <code>conversion.strategy: None</code> (the default) only <code>apiVersion</code> changes, which works only when the schemas are identical. For real field changes you run a <b>conversion webhook</b>: a small HTTPS service that translates between versions.</p>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>Two versions in one CRD: v1 still served but deprecated, v2 stored, a webhook converting between them.</p>
+    <div class="code"><pre><code>spec:
+  group: trainwithshubham.com
+  conversion:
+    strategy: Webhook
+    webhook:
+      conversionReviewVersions: ["v1"]
+      clientConfig:
+        service:
+          namespace: devopsbatch-system
+          name: devopsbatch-webhook
+          path: /convert
+          port: 443
+  versions:
+    - name: v1
+      served: true
+      storage: false
+      deprecated: true
+      deprecationWarning: "trainwithshubham.com/v1 DevOpsBatch is deprecated; use v2"
+      schema:
+        openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}
+    - name: v2
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                name: {type: string}
+                durationWeeks: {type: integer, minimum: 1}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>conversion.strategy: Webhook</dt><dd>call a service to convert objects between versions</dd><dt>conversionReviewVersions</dt><dd>which <code>ConversionReview</code> API versions the webhook understands</dd><dt>clientConfig.service</dt><dd>where the webhook runs inside the cluster (needs TLS; a <code>caBundle</code> field or cert-manager injection supplies the CA)</dd><dt>storage: false / true</dt><dd>new writes are saved as v2</dd><dt>deprecated + deprecationWarning</dt><dd>kubectl prints this warning whenever someone uses v1</dd><dt>openAPIV3Schema: {…preserve-unknown-fields}</dt><dd>shortened here for space; give every version a real schema</dd></dl>
+    <p class="result"><b>Migrating stored objects:</b> objects already in etcd stay in v1 format until rewritten. Read and write each one again (for example with the <code>kube-storage-version-migrator</code>, or a loop of <code>kubectl get … -o yaml | kubectl replace -f -</code>), then remove v1 from <code>status.storedVersions</code> before dropping it.</p>
+  </div>
+
+  <h3><span class="dot"></span>Deleting a CRD deletes every CR</h3>
+  <div class="note careful"><span class="k">Careful · data loss</span><p><code>kubectl delete crd devopsbatches.trainwithshubham.com</code> removes the type <b>and every DevOpsBatch in every namespace</b>, with no confirmation and no undo. This is a classic production outage: someone uninstalls a Helm chart that shipped CRDs, and all the Prometheus rules or Argo CD Applications vanish. Back up CRs before touching CRDs (<code>kubectl get dob -A -o yaml &gt; dob-backup.yaml</code>), and note that Helm deliberately never deletes or upgrades CRDs placed in a chart's <code>crds/</code> folder.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Clean up the video's objects in the safe order.</p>
+    <div class="code"><pre><code>kubectl get dob -A -o yaml &gt; dob-backup.yaml
+kubectl delete -f devops-cr2.yml -f devops-cr.yml
+kubectl delete -f devops-crd.yml</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-o yaml &gt; file</dt><dd>save every batch first</dd><dt>delete CRs, then the CRD</dt><dd>gives operators a chance to run their clean-up for each object (finalizers) while they still can</dd></dl>
+    <p class="result"><b>You see:</b> <code>devopsbatch.trainwithshubham.com "junoon-batch-10" deleted</code>, … then <code>customresourcedefinition.apiextensions.k8s.io "devopsbatches.trainwithshubham.com" deleted</code>. (Keep them if you continue to chapter 8.)</p>
+  </div>
+
+  <h3><span class="dot"></span>Finalizers and owner references</h3>
+  <ul>
+    <li>A <b>finalizer</b> is a string in <code>metadata.finalizers</code>. While any finalizer is present, a delete only sets <code>deletionTimestamp</code>; the object stays (status <code>Terminating</code>) until the controller that owns the finalizer finishes its clean-up (say, deleting a cloud database) and removes it. If that controller is gone, the object hangs forever; removing the finalizer by hand (<code>kubectl patch dob NAME --type=merge -p '{"metadata":{"finalizers":null}}'</code>) is the last resort, and skips the clean-up.</li>
+    <li>An <b>owner reference</b> in <code>metadata.ownerReferences</code> says "this object belongs to that one". When the owner is deleted, the <b>garbage collector</b> deletes the children. Deployments own ReplicaSets, which own Pods; your operator's ConfigMaps can be owned by a DevOpsBatch (chapter 8).</li>
+  </ul>
+
+  <h3><span class="dot"></span>RBAC for your new type</h3>
+  <p>A new type has no permissions attached. Grant them like any resource, using your group and plural names. Aggregation labels add them to the built-in <code>view</code>/<code>edit</code>/<code>admin</code> roles automatically.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>devopsbatch-rbac.yml</code>: let everyone with the built-in <code>view</code> role read batches, and everyone with <code>edit</code> change them.</p>
+    <div class="code"><pre><code>apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: devopsbatch-viewer
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules:
+  - apiGroups: ["trainwithshubham.com"]
+    resources: ["devopsbatches"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: devopsbatch-editor
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+  - apiGroups: ["trainwithshubham.com"]
+    resources: ["devopsbatches"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kind: ClusterRole</dt><dd>a set of permissions not tied to one namespace (it can still be bound per namespace with a RoleBinding)</dd><dt>aggregate-to-view: "true"</dt><dd>Kubernetes merges these rules into the built-in <code>view</code> ClusterRole</dd><dt>apiGroups</dt><dd>your CRD's group (never <code>""</code>, that's the core group)</dd><dt>resources: ["devopsbatches"]</dt><dd>the plural name. <code>devopsbatches/status</code> is a separate resource if you want only operators to write status</dd><dt>verbs</dt><dd>which actions are allowed</dd></dl>
+    <p class="result"><b>Check:</b> <code>kubectl auth can-i list devopsbatches.trainwithshubham.com --as=system:serviceaccount:default:default</code> → <code>no</code>; after <code>kubectl create rolebinding sa-view --clusterrole=view --serviceaccount=default:default</code> → <code>yes</code>.</p>
+  </div>
+  <div class="compare">
+    <div style="--hue:var(--c6)"><h4>CRD</h4><p>YAML only, stored in etcd by the main API server. Validation by schema and CEL. Covers almost every need. Use this.</p></div>
+    <div style="--hue:var(--c9)"><h4>Aggregated API server</h4><p>You write and run your own API server and register it with an <code>APIService</code>; the main server forwards requests. Full control (custom storage, special verbs), much more work. Example: <code>metrics.k8s.io</code> from metrics-server.</p></div>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Make it act</div><h2>Operators and the reconcile loop</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What an operator is: a CRD plus a controller that encodes human know-how</li><li>The reconcile loop: observe, compare, act, report</li><li>Level-triggered, idempotent, and why that makes operators self-healing</li><li>Famous operators, the frameworks used to write them, and the maturity levels</li><li>When <i>not</i> to write one</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27132">TrainWithShubham · 7:32:12</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27187">TrainWithShubham · 7:33:07</a></div>
+
+  <p>"Our CRD is done; so what are operators?" The speaker explains them through programming: operators are written in languages such as Go or Python, and "now that we've made the <code>DevOpsBatch</code> custom resource definition, to program it, schedule it, add extensions to it, there are operators", for example "Argo CD operators and Prometheus operators", which let you "program the custom resources created from these CRDs".</p>
+  <p>Put plainly: a CRD gives Kubernetes a new <i>noun</i>. An <b>operator</b> gives it the <i>verbs</i>. It is a program, usually running as a pod in the cluster, that <b>watches</b> custom resources and does whatever a skilled human operator (the person) would do: create the pods, set up backups, run upgrades, fail over. The general name for such a program is a <b>controller</b>; Kubernetes itself is built from dozens of them (the Deployment controller, the ReplicaSet controller, the node controller…). An operator is a controller for <i>your</i> application, driven by your CRD.</p>
+  <div class="story"><p>A thermostat. You set the desired temperature (the spec: 21°C). The thermostat keeps measuring the actual temperature (observe), compares (19°C, too cold), turns the heating on (act), and shows the current reading on its display (status). It doesn't remember <i>how</i> the room got cold: open window, cold night, doesn't matter. It just keeps pushing reality towards the setting. That is a reconcile loop.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 300" role="img" aria-label="The reconcile loop. A user writes the desired state in a custom resource's spec. The operator watches the API server, reads the desired state, observes the actual state of the child objects, computes the difference, creates, updates or deletes children to close the gap, and writes the result to the custom resource's status. The loop repeats on every change and on a timer.">
+      <defs><marker id="cr-ar7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="170" height="70" rx="10" class="d-box"/><text x="105" y="58" text-anchor="middle" class="d-tb">you / GitOps</text><text x="105" y="80" text-anchor="middle" class="d-ts">edit spec (desired)</text>
+      <rect x="20" y="190" width="170" height="80" rx="10" class="d-soft"/><text x="105" y="218" text-anchor="middle" class="d-tb">DevOpsBatch</text><text x="105" y="238" text-anchor="middle" class="d-tm">spec: desired</text><text x="105" y="256" text-anchor="middle" class="d-tm">status: observed</text>
+      <circle cx="400" cy="150" r="96" class="d-soft"/>
+      <text x="400" y="100" text-anchor="middle" class="d-tb">1 Observe</text>
+      <text x="462" y="118" text-anchor="middle" class="d-tb">2 Diff</text>
+      <text x="400" y="214" text-anchor="middle" class="d-tb">3 Act</text>
+      <text x="345" y="196" text-anchor="middle" class="d-tb">4 Report</text>
+      <text x="400" y="146" text-anchor="middle" class="d-th">OPERATOR</text><text x="400" y="164" text-anchor="middle" class="d-ts">reconcile()</text>
+      <rect x="560" y="60" width="120" height="44" rx="8" class="d-box"/><text x="620" y="87" text-anchor="middle" class="d-t">ConfigMap</text>
+      <rect x="560" y="128" width="120" height="44" rx="8" class="d-box"/><text x="620" y="155" text-anchor="middle" class="d-t">Deployment</text>
+      <rect x="560" y="196" width="120" height="44" rx="8" class="d-box"/><text x="620" y="223" text-anchor="middle" class="d-t">Service…</text>
+      <line x1="105" y1="100" x2="105" y2="188" class="d-line" marker-end="url(#cr-ar7)"/>
+      <line x1="190" y1="210" x2="312" y2="118" class="d-hue" marker-end="url(#cr-ar7)"/><text x="206" y="150" class="d-ts">watch</text>
+      <line x1="330" y1="214" x2="192" y2="246" class="d-hue d-dash" marker-end="url(#cr-ar7)"/><text x="212" y="272" class="d-ts">write status</text>
+      <line x1="490" y1="128" x2="558" y2="86" class="d-line" marker-end="url(#cr-ar7)"/>
+      <line x1="496" y1="150" x2="558" y2="150" class="d-line" marker-end="url(#cr-ar7)"/>
+      <line x1="490" y1="174" x2="558" y2="216" class="d-line" marker-end="url(#cr-ar7)"/>
+      <text x="560" y="272" class="d-ts">children it owns</text>
+    </svg>
+    <figcaption>The loop never finishes; it waits. A change to the CR, a change to a child, or a periodic timer triggers another pass. Each pass looks at the <i>whole</i> current state, not at the event that woke it up.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Three properties of a good reconcile</h3>
+  <ul>
+    <li><b>Level-triggered, not edge-triggered.</b> It reacts to <i>what is</i>, not to <i>what happened</i>. If it misses an event (it crashed, the network dropped), the next pass still sees the difference and fixes it.</li>
+    <li><b>Idempotent.</b> Running it twice in a row changes nothing the second time. "Create if missing, update if different" instead of "create".</li>
+    <li><b>Reports status.</b> It writes what it observed (<code>phase</code>, <code>conditions</code>, <code>observedGeneration</code>) into the CR's status, so humans and tools can see whether the desired state was reached. <code>observedGeneration == metadata.generation</code> means "I've processed your latest spec".</li>
+  </ul>
+  <p>Under the hood, controllers use the API's <b>watch</b> (chapter 2) through a local cache called an <b>informer</b>, put the names of changed objects into a <b>work queue</b>, and call reconcile for one object at a time, re-queueing with back-off on errors.</p>
+
+  <h3><span class="dot"></span>Operators you will meet</h3>
+  <div class="tbl"><table>
+    <tr><th>Operator</th><th>Its custom resources</th><th>What it automates</th></tr>
+    <tr><td>Prometheus Operator</td><td><code>Prometheus</code>, <code>ServiceMonitor</code>, <code>PrometheusRule</code>, <code>Alertmanager</code></td><td>Runs Prometheus and builds its scrape and alert config from CRs (see the <a href="../observability/index.html">Observability topic</a>)</td></tr>
+    <tr><td>Argo CD</td><td><code>Application</code>, <code>AppProject</code></td><td>Keeps the cluster in sync with a Git repository (GitOps)</td></tr>
+    <tr><td>cert-manager</td><td><code>Certificate</code>, <code>Issuer</code></td><td>Obtains and renews TLS certificates</td></tr>
+    <tr><td>CloudNativePG</td><td><code>Cluster</code>, <code>Backup</code></td><td>PostgreSQL with replicas, failover and backups</td></tr>
+    <tr><td>Strimzi</td><td><code>Kafka</code>, <code>KafkaTopic</code></td><td>Apache Kafka clusters and topics</td></tr>
+    <tr><td>Vertical Pod Autoscaler</td><td><code>VerticalPodAutoscaler</code></td><td>Right-sizes pod requests (see <a href="autoscaling.html">Autoscaling</a>)</td></tr>
+  </table></div>
+  <p>Frameworks for writing operators: <b>Kubebuilder</b> and the <b>Operator SDK</b> (Go, built on controller-runtime; the SDK also offers Ansible and Helm-based operators), <b>kopf</b> (Python, which the speaker shows next), the Java Operator SDK, and <b>Metacontroller</b> (write the logic as a webhook in any language). Ready-made operators are listed on <a href="https://operatorhub.io/">OperatorHub.io</a>, which grades them on five <b>capability levels</b>: 1 basic install, 2 seamless upgrades, 3 full lifecycle (backup, failure recovery), 4 deep insights (metrics, alerts), 5 auto-pilot (auto-scaling, auto-tuning).</p>
+  <div class="note careful"><span class="k">Don't write an operator when…</span><p>…a Helm chart or plain manifests already do the job. An operator is software you must test, version, secure and keep running; a bug in it can break every app it manages. Write one when there is real ongoing operational logic (failover, backups, ordered upgrades), or when you're building a platform with its own API for other teams. Otherwise install an existing operator or use Helm.</p></div>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">Build</div><h2>Build a small operator with kopf</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>kopf, the Python operator framework the speaker points to</li><li>A complete operator: every DevOpsBatch gets a ConfigMap, kept in sync, with status</li><li>Running it on your laptop, then in the cluster with RBAC, a Dockerfile and a Deployment</li><li>Proving it self-heals</li><li>The same reconcile in Go with Kubebuilder, in outline</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27187">TrainWithShubham · 7:33:07</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27212">TrainWithShubham · 7:33:32</a></div>
+
+  <p>The speaker searches for "kopf python": <b>kopf</b> (Kubernetes Operator Pythonic Framework) is "a Python framework to write Kubernetes operators". He opens its examples and points out that you can build many things, for example <b>daemons</b> ("background tasks"): import kopf, decorate a function, and you have one. This chapter turns that pointer into a working operator for the <code>DevOpsBatch</code> CRD from chapter 5.</p>
+  <p><b>What it will do:</b> for every DevOpsBatch, keep a ConfigMap named <code>&lt;batch&gt;-info</code> holding the batch details (another app could mount it), write <code>status.phase: Ready</code>, recreate the ConfigMap if someone deletes or edits it, and let Kubernetes delete it when the batch is deleted.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 260" role="img" aria-label="The kopf operator pod watches DevOpsBatch objects through the API server. For junoon-batch-9 it creates the ConfigMap junoon-batch-9-info with an ownerReference pointing to the batch, and patches the batch's status to Ready. When the batch is deleted, the garbage collector deletes the ConfigMap.">
+      <defs><marker id="cr-ar8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="30" width="200" height="90" rx="10" class="d-soft"/><text x="120" y="56" text-anchor="middle" class="d-tb">DevOpsBatch</text><text x="120" y="76" text-anchor="middle" class="d-tm">junoon-batch-9</text><text x="120" y="98" text-anchor="middle" class="d-ts">status.phase: Ready</text>
+      <rect x="260" y="30" width="180" height="90" rx="10" class="d-box"/><text x="350" y="56" text-anchor="middle" class="d-tb">API server</text><text x="350" y="78" text-anchor="middle" class="d-ts">watch · create · patch</text>
+      <rect x="480" y="30" width="200" height="90" rx="10" class="d-box"/><text x="580" y="56" text-anchor="middle" class="d-tb">operator pod</text><text x="580" y="76" text-anchor="middle" class="d-tm">kopf run …</text><text x="580" y="98" text-anchor="middle" class="d-ts">ServiceAccount + RBAC</text>
+      <rect x="20" y="170" width="200" height="70" rx="10" class="d-box"/><text x="120" y="196" text-anchor="middle" class="d-tb">ConfigMap</text><text x="120" y="216" text-anchor="middle" class="d-tm">junoon-batch-9-info</text>
+      <rect x="260" y="170" width="180" height="70" rx="10" class="d-box d-dash"/><text x="350" y="198" text-anchor="middle" class="d-t">garbage collector</text><text x="350" y="218" text-anchor="middle" class="d-ts">deletes children</text>
+      <line x1="478" y1="62" x2="442" y2="62" class="d-hue" marker-end="url(#cr-ar8)"/>
+      <line x1="442" y1="90" x2="478" y2="90" class="d-hue" marker-end="url(#cr-ar8)"/>
+      <line x1="258" y1="75" x2="222" y2="75" class="d-line" marker-end="url(#cr-ar8)"/>
+      <line x1="300" y1="120" x2="200" y2="168" class="d-line" marker-end="url(#cr-ar8)"/>
+      <line x1="120" y1="168" x2="120" y2="122" class="d-good d-dash" marker-end="url(#cr-ar8)"/><text x="128" y="150" class="d-ts">ownerReference</text>
+      <line x1="258" y1="205" x2="222" y2="205" class="d-line d-dash" marker-end="url(#cr-ar8)"/>
+      <text x="460" y="166" class="d-ts">events: ADDED / MODIFIED / DELETED</text>
+      <text x="460" y="186" class="d-ts">→ reconcile() for one batch</text>
+      <text x="460" y="206" class="d-ts">→ timer every 300 s: drift_check()</text>
+    </svg>
+    <figcaption>Everything goes through the API server: the operator never touches etcd or nodes. The owner reference means the operator needs no delete logic for the ConfigMap.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The operator code</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>devopsbatch_operator.py</code>: the whole operator (Python 3.11+, <code>kopf==1.45.2</code>, <code>kubernetes==37.0.3</code>). Syntax-checked with <code>python3 -m py_compile</code>.</p>
+    <div class="code"><pre><code>"""devopsbatch-operator: keeps one ConfigMap in sync with every DevOpsBatch."""
+import kopf
+import kubernetes
+
+GROUP, VERSION, PLURAL = "trainwithshubham.com", "v1", "devopsbatches"
+
+
+@kopf.on.startup()
+def startup(logger, **_):
+    kubernetes.config.load_config()   # kubeconfig on a laptop, ServiceAccount in a pod
+    logger.info("devopsbatch-operator started")
+
+
+def desired_configmap(name, spec, body):
+    """The ConfigMap this batch should have (the desired state)."""
+    cm = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": f"{name}-info",
+            "labels": {
+                "app.kubernetes.io/managed-by": "devopsbatch-operator",
+                "trainwithshubham.com/batch": name,
+            },
+        },
+        "data": {
+            "name": spec.get("name", ""),
+            "duration": spec.get("duration", ""),
+            "platform": spec.get("platform", ""),
+            "mode": spec.get("mode", "live"),
+            "seats": str(spec.get("seats", 0)),
+        },
+    }
+    kopf.adopt(cm, owner=body)        # sets namespace + ownerReference to the batch
+    return cm
+
+
+def apply_configmap(cm, namespace, logger):
+    """Create the ConfigMap, or replace it if it exists. Safe to run again and again."""
+    api = kubernetes.client.CoreV1Api()
+    name = cm["metadata"]["name"]
+    try:
+        api.create_namespaced_config_map(namespace, cm)
+        logger.info(f"ConfigMap {name} created")
+    except kubernetes.client.ApiException as e:
+        if e.status != 409:           # 409 Conflict means "already exists"
+            raise kopf.TemporaryError(f"API error {e.status}: {e.reason}", delay=30)
+        api.replace_namespaced_config_map(name, namespace, cm)
+        logger.info(f"ConfigMap {name} replaced")
+
+
+@kopf.on.resume(GROUP, VERSION, PLURAL)
+@kopf.on.create(GROUP, VERSION, PLURAL)
+@kopf.on.update(GROUP, VERSION, PLURAL, field="spec")
+def reconcile(body, spec, name, namespace, meta, patch, logger, **_):
+    """Make the real world (a ConfigMap) match the desired state (the spec)."""
+    apply_configmap(desired_configmap(name, spec, body), namespace, logger)
+    patch.status["phase"] = "Ready"
+    patch.status["configMap"] = f"{name}-info"
+    patch.status["observedGeneration"] = meta.get("generation")
+
+
+@kopf.timer(GROUP, VERSION, PLURAL, interval=300, initial_delay=60)
+def drift_check(body, spec, name, namespace, logger, **_):
+    """Every 5 minutes: if someone deleted or edited the ConfigMap, put it back."""
+    want = desired_configmap(name, spec, body)
+    api = kubernetes.client.CoreV1Api()
+    try:
+        have = api.read_namespaced_config_map(want["metadata"]["name"], namespace)
+        if have.data == want["data"]:
+            return
+        logger.warning("drift detected: ConfigMap data was changed")
+    except kubernetes.client.ApiException as e:
+        if e.status != 404:
+            raise
+        logger.warning("drift detected: ConfigMap was deleted")
+    apply_configmap(want, namespace, logger)
+
+
+@kopf.on.delete(GROUP, VERSION, PLURAL, optional=True)
+def goodbye(name, logger, **_):
+    logger.info(f"batch {name} deleted; its ConfigMap is garbage-collected via ownerReferences")</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts">
+      <dt>import kopf, kubernetes</dt><dd>kopf runs the watch loop and calls your functions; the <code>kubernetes</code> client creates the ConfigMap</dd>
+      <dt>GROUP, VERSION, PLURAL</dt><dd>the GVR of the custom resource to watch (chapter 1)</dd>
+      <dt>@kopf.on.startup()</dt><dd>runs once when the operator starts. <code>load_config()</code> picks kubeconfig on a laptop or the pod's ServiceAccount in the cluster</dd>
+      <dt>desired_configmap()</dt><dd>builds the desired child object from the spec: pure data, no API calls. <code>seats</code> becomes a string because ConfigMap values are strings</dd>
+      <dt>kopf.adopt(cm, owner=body)</dt><dd>sets <code>metadata.namespace</code> and an <code>ownerReference</code> to the batch, so the garbage collector deletes the ConfigMap with the batch</dd>
+      <dt>apply_configmap()</dt><dd>idempotent "create, or replace if it exists": the HTTP 409 Conflict tells us it exists</dd>
+      <dt>kopf.TemporaryError(…, delay=30)</dt><dd>tell kopf "this failed, retry in 30 s" (a <code>kopf.PermanentError</code> would stop retrying)</dd>
+      <dt>@kopf.on.resume / create / update</dt><dd>three triggers, one function: when the operator (re)starts and finds existing batches, when a batch is created, and when its <code>spec</code> changes (<code>field="spec"</code> ignores label or status changes)</dd>
+      <dt>reconcile(body, spec, name, namespace, meta, patch, logger, **_)</dt><dd>kopf passes the parts of the object as keyword arguments; <code>**_</code> swallows the ones you don't use</dd>
+      <dt>patch.status[…]</dt><dd>changes kopf will send to the batch's status after the handler returns (through the status subresource)</dd>
+      <dt>observedGeneration</dt><dd>records which spec generation was handled</dd>
+      <dt>@kopf.timer(…, interval=300, initial_delay=60)</dt><dd>runs every 5 minutes per batch: the level-triggered safety net that catches manual edits or deletions of the ConfigMap</dd>
+      <dt>@kopf.on.delete(…, optional=True)</dt><dd>log the deletion. <code>optional=True</code> means kopf doesn't add a finalizer for it, so a dead operator can't block deletes</dd>
+    </dl>
+  </div>
+  <div class="note careful"><span class="k">Name your file carefully</span><p>Don't call it <code>operator.py</code>. Python has a built-in module named <code>operator</code>, and a file with that name in the current folder shadows it, so imports deep inside the standard library break with confusing errors. (This page's author hit exactly that while testing.)</p></div>
+
+  <h3><span class="dot"></span>Run it on your laptop first</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Install kopf in a virtual environment and run the operator against your current cluster (needs the CRD from chapter 5 and the two batches).</p>
+    <div class="code"><pre><code>python3 -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install kopf==1.45.2 kubernetes==37.0.3
+kubectl apply -f devops-crd-v1-full.yml -f devops-cr.yml -f devops-cr2.yml
+kopf run --standalone --all-namespaces devopsbatch_operator.py --verbose</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>python3 -m venv .venv</dt><dd>a private Python environment in the folder, so packages don't touch the system Python</dd><dt>pip install …==…</dt><dd>pinned versions for repeatable results</dd><dt>kopf run</dt><dd>start the operator from a Python file</dd><dt>--standalone</dt><dd>don't coordinate with other copies of the operator (kopf's "peering" needs extra CRDs)</dd><dt>--all-namespaces</dt><dd>watch batches in every namespace (<code>-n NAME</code> for one)</dd><dt>--verbose</dt><dd>more detailed logs</dd></dl>
+    <p class="result"><b>You see</b> (trimmed):</p>
+    <div class="code"><pre><code>[2026-12-05 10:15:01,204] kopf._core.engines.a [INFO    ] Initial authentication has finished.
+[2026-12-05 10:15:01,380] kopf.objects         [INFO    ] [default/junoon-batch-9] ConfigMap junoon-batch-9-info created
+[2026-12-05 10:15:01,392] kopf.objects         [INFO    ] [default/junoon-batch-9] Handler 'reconcile' succeeded.
+[2026-12-05 10:15:01,401] kopf.objects         [INFO    ] [default/junoon-batch-9] Resuming is processed: 1 succeeded; 0 failed.</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">Try it</span>In a second terminal: check the result, change the spec, delete the child, delete the batch.</p>
+    <div class="code"><pre><code>kubectl get dob
+kubectl get configmap junoon-batch-9-info -o yaml | grep -A6 '^data:'
+kubectl get configmap junoon-batch-9-info -o jsonpath='{.metadata.ownerReferences[0].kind}{"\n"}'
+
+kubectl patch dob junoon-batch-9 --type=merge -p '{"spec":{"seats":120}}'
+kubectl get configmap junoon-batch-9-info -o jsonpath='{.data.seats}{"\n"}'
+
+kubectl delete configmap junoon-batch-9-info      # wait up to 5 minutes for drift_check
+kubectl get configmap junoon-batch-9-info -w
+
+kubectl delete dob junoon-batch-10
+kubectl get configmap junoon-batch-10-info</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>get dob</dt><dd>the PHASE column from chapter 5 now shows <code>Ready</code></dd><dt>ownerReferences[0].kind</dt><dd>prints <code>DevOpsBatch</code>: the child points at its owner</dd><dt>patch … seats 120</dt><dd>a spec change → the update handler → ConfigMap shows <code>120</code> within a second</dd><dt>delete configmap</dt><dd>simulates someone breaking things; the timer restores it ("drift detected" in the operator log)</dd><dt>delete dob junoon-batch-10</dt><dd>the garbage collector removes its ConfigMap: <code>Error from server (NotFound)</code></dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>NAME              BATCH                                 MODE   SEATS   PHASE   AGE
+junoon-batch-10   DevOps Zero to Hero Junoon Batch 10   live   100     Ready   41m
+junoon-batch-9    DevOps Zero to Hero Junoon Batch 9    live   100     Ready   43m</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <h3><span class="dot"></span>Run it in the cluster</h3>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>Dockerfile</code> for the operator image.</p>
+    <div class="code"><pre><code>FROM python:3.13-slim
+RUN pip install --no-cache-dir kopf==1.45.2 kubernetes==37.0.3
+WORKDIR /app
+COPY devopsbatch_operator.py .
+USER 65534
+CMD ["kopf", "run", "--standalone", "--all-namespaces", "--liveness=http://0.0.0.0:8080/healthz", "/app/devopsbatch_operator.py"]</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>FROM python:3.13-slim</dt><dd>small official Python base image</dd><dt>RUN pip install --no-cache-dir</dt><dd>install the two libraries without keeping pip's download cache in the image</dd><dt>COPY</dt><dd>add the operator code</dd><dt>USER 65534</dt><dd>run as the unprivileged "nobody" user, not root</dd><dt>--liveness=…/healthz</dt><dd>kopf serves a health endpoint for the liveness probe</dd></dl>
+    <p class="result"><b>Build and load into kind:</b> <code>docker build -t devopsbatch-operator:0.1.0 .</code> then <code>kind load docker-image devopsbatch-operator:0.1.0 --name tws-cluster</code>.</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>operator-deploy.yml</code>: namespace, ServiceAccount, the permissions the operator needs, and its Deployment.</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Namespace
+metadata:
+  name: devopsbatch-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: devopsbatch-operator
+  namespace: devopsbatch-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: devopsbatch-operator
+rules:
+  # kopf discovers resources and namespaces
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["list", "watch"]
+  # the custom resources and their status
+  - apiGroups: ["trainwithshubham.com"]
+    resources: ["devopsbatches"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["trainwithshubham.com"]
+    resources: ["devopsbatches/status"]
+    verbs: ["get", "patch"]
+  # the children it manages
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  # kopf posts log lines as Kubernetes Events
+  - apiGroups: ["", "events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: devopsbatch-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: devopsbatch-operator
+subjects:
+  - kind: ServiceAccount
+    name: devopsbatch-operator
+    namespace: devopsbatch-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devopsbatch-operator
+  namespace: devopsbatch-system
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: devopsbatch-operator
+  template:
+    metadata:
+      labels:
+        app: devopsbatch-operator
+    spec:
+      serviceAccountName: devopsbatch-operator
+      containers:
+        - name: operator
+          image: devopsbatch-operator:0.1.0
+          imagePullPolicy: IfNotPresent
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 10
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {memory: 192Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>ServiceAccount</dt><dd>the identity the operator pod runs as (chapter 2's token)</dd><dt>ClusterRole rules</dt><dd>least privilege: exactly the verbs the code uses. No <code>delete</code> on ConfigMaps, because the garbage collector does that</dd><dt>devopsbatches/status</dt><dd>the status subresource is a separate permission</dd><dt>ClusterRoleBinding</dt><dd>grants the ClusterRole to the ServiceAccount in every namespace (it watches all namespaces)</dd><dt>replicas: 1 + Recreate</dt><dd>one active copy; without kopf peering, two copies would both act. Recreate stops the old pod before starting the new one</dd><dt>imagePullPolicy: IfNotPresent</dt><dd>use the image loaded into kind instead of pulling</dd><dt>livenessProbe :8080/healthz</dt><dd>restart the pod if kopf's loop hangs</dd><dt>securityContext</dt><dd>no privilege escalation, read-only filesystem: the operator only talks to the API</dd></dl>
+    <p class="result"><b>Run:</b> stop the laptop copy (<kbd>Ctrl</kbd>+<kbd>C</kbd>), then <code>kubectl apply -f operator-deploy.yml</code> and <code>kubectl logs -n devopsbatch-system deploy/devopsbatch-operator -f</code>: the same log lines, now from inside the cluster. If you see <code>403 Forbidden</code> in the logs, a rule is missing; <code>kubectl auth can-i patch devopsbatches/status --as=system:serviceaccount:devopsbatch-system:devopsbatch-operator</code> finds which.</p>
+  </div>
+
+  <h3><span class="dot"></span>The same reconcile in Go (Kubebuilder), in outline</h3>
+  <p>Most production operators are written in Go with <b>Kubebuilder</b>, which generates the CRD YAML from Go structs and the RBAC from comments. You won't need Go for this course; read this to recognise the shape.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Outline</span>Scaffolding commands and the heart of a Go controller.</p>
+    <div class="code"><pre><code># scaffold (Go and kubebuilder installed)
+kubebuilder init --domain trainwithshubham.com --repo example.com/devopsbatch-operator
+kubebuilder create api --group training --version v1 --kind DevOpsBatch
+make manifests install run      # generate CRD + RBAC, install CRD, run locally
+
+// internal/controller/devopsbatch_controller.go (the important part)
+// +kubebuilder:rbac:groups=training.trainwithshubham.com,resources=devopsbatches,verbs=get;list;watch
+// +kubebuilder:rbac:groups=training.trainwithshubham.com,resources=devopsbatches/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
+func (r *DevOpsBatchReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+    var batch trainingv1.DevOpsBatch
+    if err := r.Get(ctx, req.NamespacedName, &amp;batch); err != nil {
+        return ctrl.Result{}, client.IgnoreNotFound(err)   // deleted: nothing to do
+    }
+    cm := &amp;corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+        Name: batch.Name + "-info", Namespace: batch.Namespace}}
+    _, err := controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
+        cm.Data = map[string]string{"name": batch.Spec.Name, "mode": batch.Spec.Mode}
+        return controllerutil.SetControllerReference(&amp;batch, cm, r.Scheme)
+    })
+    if err != nil {
+        return ctrl.Result{}, err                          // re-queued with back-off
+    }
+    batch.Status.Phase = "Ready"
+    batch.Status.ObservedGeneration = batch.Generation
+    return ctrl.Result{RequeueAfter: 5 * time.Minute}, r.Status().Update(ctx, &amp;batch)
+}
+
+func (r *DevOpsBatchReconciler) SetupWithManager(mgr ctrl.Manager) error {
+    return ctrl.NewControllerManagedBy(mgr).
+        For(&amp;trainingv1.DevOpsBatch{}).      // watch the CR
+        Owns(&amp;corev1.ConfigMap{}).           // and the children it owns
+        Complete(r)
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>kubebuilder init / create api</dt><dd>generate a project and a CRD type. The API group becomes <code>training.trainwithshubham.com</code> (group + domain)</dd><dt>make manifests install run</dt><dd>generate YAML from code, install the CRD, run the controller against your kubeconfig</dd><dt>+kubebuilder:rbac comments</dt><dd>turned into ClusterRole rules by <code>make manifests</code></dd><dt>r.Get … IgnoreNotFound</dt><dd>read the CR from the cache; if it's gone, stop quietly</dd><dt>CreateOrUpdate</dt><dd>the idempotent "make it so" helper</dd><dt>SetControllerReference</dt><dd>the Go version of <code>kopf.adopt</code></dd><dt>return err</dt><dd>controller-runtime re-queues with exponential back-off</dd><dt>RequeueAfter</dt><dd>the Go version of the kopf timer</dd><dt>For(…).Owns(…)</dt><dd>reconcile when the CR changes <i>or</i> when one of its ConfigMaps changes, so a deleted child is noticed at once</dd></dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Side notes</div><h2>The video's checklist: interviews, scanning, secrets</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The speaker's view on what interviews ask (and a more complete view)</li><li>Scanning images for vulnerabilities with Docker Scout and Trivy</li><li>Why base64 is not encryption, and what actually protects Secrets</li><li><code>kubectl top</code>, and the topics the course covers elsewhere</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27212">TrainWithShubham · 7:33:32</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27239">TrainWithShubham · 7:33:59</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27318">TrainWithShubham · 7:35:18</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27345">TrainWithShubham · 7:35:45</a></div>
+
+  <p>Before moving on, the speaker walks through the remaining items of his syllabus and comments on each.</p>
+
+  <h3><span class="dot"></span>What interviews ask</h3>
+  <p>His advice: operators are "mostly open source and for contributing to Kubernetes"; in interviews "CRDs generally aren't asked, the API generally isn't asked, operators aren't asked. Helm will be asked, service mesh will be asked", and under security, <b>Pod Security Standards</b> and <b>image scanning</b>. That fits junior DevOps roles. For platform, SRE and senior roles, expect at least: "what is a CRD vs a CR", "how does a controller reconcile", "what happens when you delete a CRD", "how would you validate a custom resource", and "how does kubectl talk to the cluster". The interview notes in chapters 5 and 12 and the quiz cover these.</p>
+
+  <h3><span class="dot"></span>Image scanning</h3>
+  <p>An <b>image scanner</b> lists the known vulnerabilities (<b>CVEs</b>) in the software packed inside a container image. The speaker shows <b>Docker Scout</b> in Docker Desktop: open the container (his kind node), switch to Docker Scout, and you get an analysis of the image. For the <code>kindest/node</code> image his kind cluster runs on, it showed 6 critical, 15 medium and 29 low-severity vulnerabilities, plus some with unspecified severity. The image has to be available locally. On a plain Linux server Scout isn't built in; it's a Docker CLI plugin. He also names <b>Trivy</b> as the alternative.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Scan an image from the command line with Docker Scout or Trivy.</p>
+    <div class="code"><pre><code>docker scout quickview nginx:1.29
+docker scout cves nginx:1.29 --only-severity critical,high
+
+trivy image --severity CRITICAL,HIGH nginx:1.29
+trivy image --exit-code 1 --severity CRITICAL taskboard-api:1.0.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>docker scout quickview</dt><dd>one-screen summary: counts per severity and base-image advice (included in Docker Desktop; on Linux install the plugin from Docker's docs; needs a Docker login)</dd><dt>docker scout cves</dt><dd>the full list of CVEs; <code>--only-severity</code> filters</dd><dt>trivy image</dt><dd>Aqua Security's open-source scanner (install with <code>brew install trivy</code> or the apt repo from its docs)</dd><dt>--exit-code 1</dt><dd>make the command fail when it finds matching CVEs, so a CI pipeline stops</dd></dl>
+    <p class="result"><b>You see:</b> a table per package with the CVE ID, severity, installed version and the fixed version. Fix by rebuilding on a newer or smaller base image (for example <code>-slim</code>, <code>-alpine</code> or distroless) and updating packages.</p>
+  </div>
+
+  <h3><span class="dot"></span>Secrets: base64 is encoding, not encryption</h3>
+  <p>The speaker reminds us that Secrets used "base64 encode and base64 decode" and calls these two types of encryption. That's a common mix-up worth correcting: <b>base64 is an encoding</b>, a reversible way to write bytes as text. Anyone who can read the Secret can decode it in one command. It provides no secrecy.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Encode and decode, and read a Secret's value: no key needed.</p>
+    <div class="code"><pre><code>echo -n 'admin' | base64
+echo 'YWRtaW4=' | base64 -d
+kubectl get secret my-secret -o jsonpath='{.data.password}' | base64 -d</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>echo -n</dt><dd>no trailing newline (otherwise the newline gets encoded too)</dd><dt>base64 / base64 -d</dt><dd>encode / decode</dd><dt>jsonpath='{.data.password}'</dt><dd>the stored (base64) value of one key</dd></dl>
+    <p class="result"><b>You see:</b> <code>YWRtaW4=</code>, then <code>admin</code>, then the secret's real password.</p>
+  </div>
+  <p>What actually protects Secrets: <b>RBAC</b> that limits who can <code>get</code> them (see <a href="security-rbac.html">Security &amp; RBAC</a>), <b>encryption at rest</b> in etcd, and external secret stores such as <a href="../vault/index.html">HashiCorp Vault</a>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">File</span>An API server <code>EncryptionConfiguration</code> (self-managed clusters; passed with <code>--encryption-provider-config</code>). Managed services such as EKS offer KMS envelope encryption instead.</p>
+    <div class="code"><pre><code>apiVersion: apiserver.config.k8s.io/v1
+kind: EncryptionConfiguration
+resources:
+  - resources: ["secrets"]
+    providers:
+      - aescbc:
+          keys:
+            - name: key1
+              secret: REPLACE_WITH_32_BYTE_BASE64_KEY   # make one: head -c 32 /dev/urandom | base64
+      - identity: {}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>resources: ["secrets"]</dt><dd>which resource types to encrypt in etcd</dd><dt>aescbc.keys</dt><dd>the encryption key; the first provider is used to write</dd><dt>identity: {}</dt><dd>"no encryption"; kept last so existing unencrypted data can still be read</dd></dl>
+    <p class="result"><b>After enabling:</b> rewrite existing Secrets so they get encrypted: <code>kubectl get secrets -A -o json | kubectl replace -f -</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>The rest of the checklist</h3>
+  <ul>
+    <li><b>Network policies</b>: shown later in the course's CI/CD + GitOps project (see <a href="cicd-gitops.html">CI/CD &amp; GitOps</a>).</li>
+    <li><b>Cloud-managed Kubernetes</b>: EKS is covered in the mega project (<a href="index.html">Topic 3 index</a>); AKS and GKE are left for another session, because covering them "would push the video past 16 to 20 hours".</li>
+    <li><b>Monitoring</b> and <b>debugging</b> were covered earlier: <code>kubectl describe</code>, <code>kubectl logs</code>.</li>
+    <li><b>Resource usage analysis</b> with <code>kubectl top</code>: which node and which pod use the most (needs metrics-server).</li>
+  </ul>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Show the heaviest nodes and pods, as the speaker does.</p>
+    <div class="code"><pre><code>kubectl top node
+kubectl top pod -n apache --sort-by=cpu
+kubectl top pod -A --sort-by=memory | head</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>top node</dt><dd>CPU (millicores and %) and memory per node; in his cluster the control plane was the busiest</dd><dt>top pod -n apache</dt><dd>usage per pod in a namespace (he looks at his <code>apache</code> namespace)</dd><dt>--sort-by=cpu|memory</dt><dd>biggest first</dd></dl>
+    <p class="result"><b>You see:</b> <code>NAME CPU(cores) CPU(%) MEMORY(bytes) MEMORY(%)</code> rows. "error: Metrics API not available" means metrics-server isn't installed (see <a href="autoscaling.html">Autoscaling</a>).</p>
+  </div>
+  <p>He summarises the ground covered: metrics server, logging and monitoring, an overview of operators, Helm, service mesh, the Kubernetes API and CRDs. What's left: projects and some advanced tools, starting with Helm.</p>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Package manager</div><h2>Helm 1: install, create, templates, values</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why Helm exists: the same YAML written again and again</li><li>Helm as "apt for Kubernetes", charts, releases</li><li>Installing Helm with the official script (as in the video) or a package manager</li><li><code>helm create</code> and every file it generates</li><li>Templates, <code>{{ .Values… }}</code>, and the video's <code>values.yaml</code> and <code>targetPort</code> edits</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27398">TrainWithShubham · 7:36:38</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27579">TrainWithShubham · 7:39:39</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27766">TrainWithShubham · 7:42:46</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=27984">TrainWithShubham · 7:46:24</a></div>
+
+  <p>"By now you've written so many manifest files: writing the kind, making templates… overwhelming. What if a tool freed you from all that, so you don't need separate manifests for every environment and every tool, and everything stays packaged?" That tool is <b>Helm</b>, "the package manager for Kubernetes". This video section gives a fast tour; the <a href="../helm/index.html">Helm topic</a> goes much deeper.</p>
+  <div class="story"><p>The speaker's comparison: on Ubuntu you type <code>sudo apt-get install unzip</code> or <code>apt-get install docker</code>, and the package manager fetches and installs everything. Helm does the same for Kubernetes apps: <code>helm install</code> and the Deployment, Service, Ingress, HPA, Secret and ServiceAccount all appear.</p></div>
+  <p>Why it works: "for nginx, for MySQL, for your own notes app, you write a Deployment, a Service, an Ingress, an HPA, a Secret… and look at the templates: every one has the same things: kind, apiVersion, metadata, namespace. When it's all the same, why not package it?" A <b>chart</b> is that package: a folder of <b>templates</b> (Kubernetes YAML with blanks) plus a <b>values</b> file that fills the blanks. Installing a chart creates a <b>release</b>, a named, versioned instance of it. One chart can be installed many times (dev, staging, prod) with different values.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 700 280" role="img" aria-label="A chart contains templates and default values. helm install combines them with your overrides, renders plain Kubernetes YAML and sends it to the API server, creating release revision 1. helm upgrade creates revision 2. helm rollback to 1 creates revision 3 with revision 1's content.">
+      <defs><marker id="cr-ar10" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker></defs>
+      <rect x="20" y="24" width="200" height="140" rx="12" class="d-soft"/><text x="36" y="48" class="d-th">CHART apache-helm/</text>
+      <text x="36" y="74" class="d-tm">Chart.yaml</text><text x="36" y="96" class="d-tm">values.yaml</text><text x="36" y="118" class="d-tm">templates/*.yaml</text><text x="36" y="140" class="d-ts">YAML with {{ blanks }}</text>
+      <rect x="20" y="184" width="200" height="70" rx="10" class="d-box"/><text x="36" y="208" class="d-tb">your overrides</text><text x="36" y="230" class="d-tm">-f values-prod.yaml</text><text x="36" y="246" class="d-tm">--set replicaCount=3</text>
+      <rect x="270" y="80" width="150" height="80" rx="10" class="d-box"/><text x="345" y="112" text-anchor="middle" class="d-tb">render</text><text x="345" y="132" text-anchor="middle" class="d-ts">template engine</text>
+      <rect x="470" y="24" width="210" height="60" rx="10" class="d-box"/><text x="575" y="50" text-anchor="middle" class="d-tb">API server</text><text x="575" y="70" text-anchor="middle" class="d-ts">plain Deployment, Service…</text>
+      <text x="470" y="118" class="d-th">RELEASE prod-apache</text>
+      <rect x="470" y="128" width="210" height="34" rx="6" class="d-box"/><text x="482" y="150" class="d-t">rev 1 · install · 2 pods</text>
+      <rect x="470" y="168" width="210" height="34" rx="6" class="d-box"/><text x="482" y="190" class="d-t">rev 2 · upgrade · 3 pods</text>
+      <rect x="470" y="208" width="210" height="34" rx="6" class="d-soft"/><text x="482" y="230" class="d-t">rev 3 · rollback → 2 pods</text>
+      <line x1="220" y1="110" x2="268" y2="116" class="d-line" marker-end="url(#cr-ar10)"/>
+      <line x1="220" y1="214" x2="268" y2="146" class="d-line" marker-end="url(#cr-ar10)"/>
+      <line x1="420" y1="104" x2="468" y2="62" class="d-hue" marker-end="url(#cr-ar10)"/>
+      <text x="270" y="190" class="d-ts">history stored as Secrets</text><text x="270" y="208" class="d-ts">in the release's namespace</text>
+    </svg>
+    <figcaption>Helm is a client-side tool: it renders templates on your machine and sends ordinary objects to the API server. Each install, upgrade or rollback adds a numbered revision, so you can always go back.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>Install Helm</h3>
+  <p>On his server the speaker makes a folder (<code>mkdir helm</code>, <code>cd helm</code>), goes to the official site (helm.sh: "the best way to find, share and use software built for Kubernetes"), and uses the install script.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Download the official install script, read it, make it executable, run it, and check the version.</p>
+    <div class="code"><pre><code>mkdir helm &amp;&amp; cd helm
+curl -fsSL -o get_helm.sh https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3
+ls
+cat get_helm.sh
+chmod 700 get_helm.sh
+ls -l
+./get_helm.sh
+helm version
+
+# Helm 4 (current major version): same steps with the get-helm-4 script, or
+# brew install helm            # macOS
+# sudo snap install helm --classic   # Ubuntu</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>curl -fsSL -o get_helm.sh URL</dt><dd>download quietly (<code>-s</code>), fail on HTTP errors (<code>-f</code>), follow redirects (<code>-L</code>), save as <code>get_helm.sh</code> (<code>-o</code>)</dd><dt>cat get_helm.sh</dt><dd>read the shell script before running it: "all the functions and shell script to install Helm are written there, so you don't have to do it yourself"</dd><dt>chmod 700</dt><dd>make it executable for you only; <code>ls -l</code> then shows <code>-rwx------</code> (and many terminals colour it green)</dd><dt>./get_helm.sh</dt><dd>detects your OS/CPU, downloads the matching Helm binary, verifies its checksum, installs it to <code>/usr/local/bin</code></dd><dt>helm version</dt><dd>prints Helm's version and the Go version it was built with ("Helm is written in Go")</dd></dl>
+    <p class="result"><b>You see:</b> in the video, <code>helm v3.16… is already latest</code>. Today (Helm 4):</p>
+    <div class="code"><pre><code>version.BuildInfo{Version:"v4.3.0", GitCommit:"bec5b06ed841fe5269972d864d5177944fd5970f", GitTreeState:"clean", GoVersion:"go1.27.1", KubeClientVersion:"v1.37"}</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>Running plain <code>helm</code> lists every command: "you can create a new chart, see the environment, <code>lint</code> (if you made a mistake in a template it shows you), list, push, pull, search…". All the commands on this page work the same in Helm 3 and Helm 4.</p>
+
+  <h3><span class="dot"></span><code>helm create</code>: a chart skeleton</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Generate a chart called <code>apache-helm</code> and look at its files as a tree.</p>
+    <div class="code"><pre><code>helm create apache-helm
+ls
+cd apache-helm
+ls
+sudo apt install -y tree     # macOS: brew install tree
+tree</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm create NAME</dt><dd>writes a complete, working example chart (it deploys nginx by default) into a new folder</dd><dt>tree</dt><dd>prints a folder as a tree; "a small command, it shows very nicely what Helm made for you"</dd></dl>
+    <p class="result"><b>You see</b> (Helm v4.3; Helm 3.16 in the video had the same files minus <code>httproute.yaml</code>):</p>
+    <div class="code"><pre><code>Creating apache-helm
+apache-helm/
+├── Chart.yaml
+├── charts/
+├── templates/
+│   ├── NOTES.txt
+│   ├── _helpers.tpl
+│   ├── deployment.yaml
+│   ├── hpa.yaml
+│   ├── httproute.yaml
+│   ├── ingress.yaml
+│   ├── service.yaml
+│   ├── serviceaccount.yaml
+│   └── tests/
+│       └── test-connection.yaml
+├── values.yaml
+└── .helmignore</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <div class="tbl"><table>
+    <tr><th>File</th><th>What it is</th></tr>
+    <tr><td><code>Chart.yaml</code></td><td>the chart's ID card: name, description, type, <code>version</code> (of the chart), <code>appVersion</code> (of the app inside)</td></tr>
+    <tr><td><code>values.yaml</code></td><td>default values for every blank in the templates</td></tr>
+    <tr><td><code>charts/</code></td><td>dependency charts (sub-charts), empty for now</td></tr>
+    <tr><td><code>templates/deployment.yaml</code>, <code>service.yaml</code>, <code>hpa.yaml</code>, <code>ingress.yaml</code>, <code>serviceaccount.yaml</code>, <code>httproute.yaml</code></td><td>Kubernetes manifests with template placeholders. "You were thinking: for nginx I'd have to write a Deployment, an HPA, everything. It's already made."</td></tr>
+    <tr><td><code>templates/_helpers.tpl</code></td><td>reusable snippets (names, labels); files starting with <code>_</code> aren't rendered as objects</td></tr>
+    <tr><td><code>templates/NOTES.txt</code></td><td>text printed after install (how to reach the app)</td></tr>
+    <tr><td><code>templates/tests/</code></td><td>a test pod run by <code>helm test</code></td></tr>
+    <tr><td><code>.helmignore</code></td><td>files to leave out of the package (like <code>.gitignore</code>)</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Templates and values</h3>
+  <p>He opens <code>templates/deployment.yaml</code>: "you don't have to write the whole Deployment. The apiVersion and <code>kind: Deployment</code> are written automatically, and its values sit inside curly brackets: <code>include "apache-helm.fullname"</code>, labels, <code>.Values.replicaCount</code>, selector labels. This is a <b>templating engine</b>: you only provide values and they get injected here."</p>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The top of the generated <code>templates/deployment.yaml</code> (unchanged).</p>
+    <div class="code"><pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "apache-helm.fullname" . }}
+  labels:
+    {{- include "apache-helm.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "apache-helm.selectorLabels" . | nindent 6 }}
+  template:
+    spec:
+      containers:
+        - name: {{ .Chart.Name }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>{{ … }}</dt><dd>a template action (Go templates). Everything else is copied as is</dd><dt>include "apache-helm.fullname" .</dt><dd>call a helper from <code>_helpers.tpl</code>: release name + chart name, e.g. <code>dev-apache-apache-helm</code></dd><dt>{{- … }}</dt><dd>the dash trims the whitespace before the action</dd><dt>| nindent 4</dt><dd>pipe the result into a function that adds a newline and indents 4 spaces</dd><dt>if not .Values.autoscaling.enabled</dt><dd>only set <code>replicas</code> when the HPA is off</dd><dt>.Values.replicaCount</dt><dd>read a value from <code>values.yaml</code> (or your overrides)</dd><dt>.Values.image.tag | default .Chart.AppVersion</dt><dd>use the tag value, or the chart's <code>appVersion</code> if empty</dd><dt>containerPort: {{ .Values.service.port }}</dt><dd>the container port reuses the Service port value and is named <code>http</code></dd></dl>
+  </div>
+  <p>In <code>templates/service.yaml</code> the port comes from values, but <code>targetPort</code> is the fixed text <code>http</code> (the container port's name). The speaker isn't sure why it was done that way and makes target port a value too: "just like service dot port, write service dot targetPort".</p>
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span><code>templates/service.yaml</code> after the video's edit (only the <code>targetPort</code> line changed).</p>
+    <div class="code"><pre><code>apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "apache-helm.fullname" . }}
+  labels:
+    {{- include "apache-helm.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: {{ .Values.service.targetPort }}
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "apache-helm.selectorLabels" . | nindent 4 }}</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>port</dt><dd>the port the Service listens on ("the outside port")</dd><dt>targetPort</dt><dd>the container's port ("the container port"); now set from values</dd><dt>selector</dt><dd>sends traffic to the chart's pods via the selector labels</dd></dl>
+    <p class="result"><b>Why the default was <code>http</code>:</b> the Deployment names its container port <code>http</code> and gives it the Service port's number, so <code>targetPort: http</code> always matches. If you want a Service on 80 in front of a container on 8000, also change the Deployment's <code>containerPort</code> to <code>{{ .Values.service.targetPort }}</code>, otherwise the probes (which use port <code>http</code>) and the Service disagree. This page tested both edits with <code>helm lint</code> and <code>helm template</code>.</p>
+  </div>
+
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>values.yaml</code>: the values the video sets for an Apache (httpd) server (other generated keys left as they are).</p>
+    <div class="code"><pre><code># Default values for apache-helm.
+# This is a YAML-formatted file.
+# Declare variables to be passed into your templates.
+replicaCount: 2
+
+image:
+  repository: httpd
+  pullPolicy: IfNotPresent
+  tag: "2.4"
+
+serviceAccount:
+  create: true
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 80
+
+ingress:
+  enabled: false
+  className: ""
+
+resources:
+  requests:
+    cpu: 100m
+  limits:
+    cpu: 200m
+
+autoscaling:
+  enabled: false</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>replicaCount: 2</dt><dd>"I want two replicas"</dd><dt>image.repository: httpd</dt><dd>instead of the default <code>nginx</code>: "the image my Apache server needs comes from httpd"</dd><dt>pullPolicy: IfNotPresent</dt><dd>"pull only if the image isn't already present"</dd><dt>tag: "2.4"</dt><dd>a specific httpd version; quoted so YAML keeps it as text, not the number 2.4</dd><dt>serviceAccount.create: true</dt><dd>also create a ServiceAccount for the pods</dd><dt>service.type</dt><dd><code>ClusterIP</code> (internal) or <code>NodePort</code> (exposed on every node)</dd><dt>service.targetPort: 80</dt><dd>the new key the edited template reads: "whatever you add to the template, add to values"</dd><dt>ingress.enabled / className</dt><dd>set <code>true</code> and a class name to also create an Ingress</dd><dt>resources</dt><dd>"run on 100m CPU, go up to 200m"</dd><dt>autoscaling.enabled</dt><dd>turn on to create an HPA; probes and security contexts are also configurable here</dd></dl>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">File</span><code>Chart.yaml</code>: the chart's metadata.</p>
+    <div class="code"><pre><code>apiVersion: v2
+name: apache-helm
+description: A Helm chart for Kubernetes
+type: application
+version: 0.1.0
+appVersion: "2.4"</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>apiVersion: v2</dt><dd>chart format for Helm 3 and 4</dd><dt>name / description</dt><dd>identify the chart</dd><dt>type: application</dt><dd>deployable. A <code>library</code> chart only provides helpers to other charts</dd><dt>version</dt><dd>the chart's own version (SemVer). Bump it whenever the chart changes</dd><dt>appVersion</dt><dd>the version of the app inside, informational (and the default image tag)</dd></dl>
+  </div>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Release lifecycle</div><h2>Helm 2: package, install, upgrade, rollback</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li><code>helm package</code>, and the "packaged in the wrong place" slip</li><li><code>helm install</code> into the default namespace vs <code>-n … --create-namespace</code></li><li>Dev and prod from one chart; <code>helm upgrade</code> and the "has no deployed releases" error explained</li><li><code>helm rollback</code> and <code>helm history</code></li><li>A second chart for a Node.js app, reached with <code>kubectl port-forward</code></li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=28145">TrainWithShubham · 7:49:05</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=28332">TrainWithShubham · 7:52:12</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=28468">TrainWithShubham · 7:54:28</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=28652">TrainWithShubham · 7:57:32</a></div>
+
+  <h3><span class="dot"></span>Package the chart</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Turn the chart folder into a versioned <code>.tgz</code> archive, from the right folder.</p>
+    <div class="code"><pre><code># what the video did first, from inside the chart folder:
+helm package .               # works, but saves the .tgz inside the chart itself
+rm apache-helm-0.1.0.tgz
+
+# the right way: from the parent folder
+cd ..
+helm package apache-helm</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm package .</dt><dd>package the chart in the current folder; "the command was right, but the package landed inside the chart, which isn't right"</dd><dt>rm …tgz</dt><dd>remove the misplaced archive (otherwise it would be packaged into the next package)</dd><dt>helm package apache-helm</dt><dd>package from outside the chart; the file is named <code>&lt;name&gt;-&lt;version&gt;.tgz</code> from Chart.yaml</dd></dl>
+    <p class="result"><b>You see:</b> <code>Successfully packaged chart and saved it to: /home/ubuntu/…/helm/apache-helm-0.1.0.tgz</code>. A package can be shared, pushed to a chart repository or an OCI registry (<code>helm push</code>), or installed directly.</p>
+  </div>
+
+  <h3><span class="dot"></span>Install: first into <code>default</code>, then properly</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Install the chart as a release called <code>dev-apache</code>, look at what it made, then remove it.</p>
+    <div class="code"><pre><code>helm install dev-apache apache-helm
+kubectl get pods
+kubectl get svc
+kubectl get deployment
+helm uninstall dev-apache
+kubectl get pods</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm install RELEASE CHART</dt><dd>render the chart and create the objects. <code>CHART</code> can be a folder, a <code>.tgz</code>, <code>repo/name</code> or an <code>oci://</code> URL</dd><dt>get pods / svc / deployment</dt><dd>"I barely typed two or three commands and Apache is running"</dd><dt>helm uninstall RELEASE</dt><dd>delete every object the release created (and its history)</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>NAME: dev-apache
+LAST DEPLOYED: Sat Dec  5 10:40:12 2026
+NAMESPACE: default
+STATUS: deployed
+REVISION: 1
+NOTES:
+1. Get the application URL by running these commands: ...
+
+NAME                                     READY   STATUS    RESTARTS   AGE
+dev-apache-apache-helm-5c9d8f7b6-k2x9q   1/1     Running   0          20s
+dev-apache-apache-helm-5c9d8f7b6-w7mlp   1/1     Running   0          20s
+
+release "dev-apache" uninstalled</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+  <p>Why delete something that worked? Because it went into the <code>default</code> namespace, "which is messy". Each environment should get its own namespace, created by Helm in the same command with <code>-n</code> and <code>--create-namespace</code>, "a very important flag". He then installs a dev and a production copy from the same chart folder, changing only the release and namespace names.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Two releases of one chart: dev and prod, each in its own new namespace.</p>
+    <div class="code"><pre><code>helm install dev-apache apache-helm -n dev-apache --create-namespace
+helm install prod-apache apache-helm -n prod-apache --create-namespace
+kubectl get pods -n dev-apache
+kubectl get pods -n prod-apache
+helm list -A</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-n dev-apache</dt><dd>install the release into that namespace (Helm also stores the release record there)</dd><dt>--create-namespace</dt><dd>create the namespace if it doesn't exist</dd><dt>helm list -A</dt><dd>releases in all namespaces, with revision, status, chart and app version</dd></dl>
+    <p class="result"><b>You see:</b></p>
+    <div class="code"><pre><code>NAME          NAMESPACE     REVISION   UPDATED                    STATUS     CHART               APP VERSION
+dev-apache    dev-apache    1          2026-12-05 10:42:01 +0000  deployed   apache-helm-0.1.0   2.4
+prod-apache   prod-apache   1          2026-12-05 10:42:20 +0000  deployed   apache-helm-0.1.0   2.4</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <h3><span class="dot"></span>Upgrade prod only, and the error on the way</h3>
+  <p>"I want three pods in production instead of two." He sets <code>replicaCount: 3</code> in <code>values.yaml</code> and runs <code>helm upgrade prod-apache apache-helm</code>. Helm answers <code>Error: UPGRADE FAILED: "prod-apache" has no deployed releases</code>. He concludes the chart must be repackaged, bumps <code>version</code> in Chart.yaml (0.1.0 → 0.1.1), packages again, and runs the upgrade with the new <code>.tgz</code> <b>and</b> <code>-n prod-apache</code>. It works: "prod-apache has been upgraded. Happy Helming!", revision 2, three pods in prod, still two in dev. "See how easy managing multiple environments has become."</p>
+  <div class="note key"><span class="k">What really fixed it</span><p>The missing piece was <b><code>-n prod-apache</code></b>. Without it, Helm looked for a release called <code>prod-apache</code> in your current namespace (<code>default</code>), found none, and said so. Repackaging isn't needed: <code>helm upgrade</code> accepts the chart folder directly. Bumping the chart version when you change templates is still good practice, because it shows up in <code>helm list</code> and <code>helm history</code>.</p></div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Upgrade prod to 3 replicas (the video's way and the short way), then check.</p>
+    <div class="code"><pre><code># the video's way: bump version: 0.1.1 in Chart.yaml, set replicaCount: 3, then
+helm package apache-helm
+helm upgrade prod-apache apache-helm-0.1.1.tgz -n prod-apache
+
+# the short way: no package, override one value on the command line
+helm upgrade prod-apache ./apache-helm -n prod-apache --set replicaCount=3
+
+kubectl get pods -n prod-apache
+kubectl get pods -n dev-apache</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm upgrade RELEASE CHART -n NS</dt><dd>render again with the new chart/values and apply the differences; creates a new revision</dd><dt>--set replicaCount=3</dt><dd>override a value for this command only (overrides beat <code>values.yaml</code>). For many values use <code>-f values-prod.yaml</code></dd><dt>helm upgrade --install</dt><dd>(not in the video) install if missing, upgrade if present: the usual form in CI pipelines</dd></dl>
+    <p class="result"><b>You see:</b> <code>Release "prod-apache" has been upgraded. Happy Helming!</code> … <code>REVISION: 2</code>; three pods in <code>prod-apache</code>, two in <code>dev-apache</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Roll back</h3>
+  <p>"Now the question: I want to go back to revision 1, where there were two pods instead of three. I didn't like the three."</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>See the release history and return prod to revision 1.</p>
+    <div class="code"><pre><code>helm history prod-apache -n prod-apache
+helm rollback prod-apache 1 -n prod-apache
+kubectl get pods -n prod-apache
+helm history prod-apache -n prod-apache</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm history</dt><dd>every revision with status, chart version and description</dd><dt>helm rollback RELEASE 1</dt><dd>re-apply revision 1's rendered manifests. Leave the number out to go back one revision</dd></dl>
+    <p class="result"><b>You see:</b> <code>Rollback was a success! Happy Helming!</code>, two pods again, and the history now has a third revision:</p>
+    <div class="code"><pre><code>REVISION   UPDATED                    STATUS       CHART               APP VERSION   DESCRIPTION
+1          Sat Dec  5 10:42:20 2026   superseded   apache-helm-0.1.0   2.4           Install complete
+2          Sat Dec  5 10:47:03 2026   superseded   apache-helm-0.1.1   2.4           Upgrade complete
+3          Sat Dec  5 10:49:30 2026   deployed     apache-helm-0.1.0   2.4           Rollback to 1</code></pre><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <h3><span class="dot"></span>A second chart: a Node.js app</h3>
+  <p>"Just as I made an Apache chart, I can do the same for anything, say a Node.js app I want to run." He creates <code>node-js-app</code>, names it in Chart.yaml (type application, a version), makes the same small <code>targetPort</code> change in <code>templates/service.yaml</code> ("a manual thing: the upper port is the outside port, target port is the container's port"), then edits <code>values.yaml</code>. On Docker Hub he picks his own image <code>trainwithshubham/node-app</code> ("this app runs on port 8000"), replaces the <code>nginx</code> placeholder with it, keeps <code>IfNotPresent</code>, takes the <code>latest</code> tag, and sets both ports to 8000. "I didn't write a single YAML manifest. I only put the image into values."</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Create, configure, package and install the Node.js chart into a <code>dev-node</code> namespace, then open it in a browser.</p>
+    <div class="code"><pre><code>helm create node-js-app
+cd node-js-app
+vim Chart.yaml                 # name, type: application, version
+vim templates/service.yaml     # targetPort: {{ .Values.service.targetPort }}
+vim values.yaml                # see the values below
+cd ..
+helm package node-js-app
+helm install dev-node-js-app node-js-app -n dev-node --create-namespace
+kubectl get pods -n dev-node
+kubectl get svc -n dev-node
+kubectl port-forward svc/dev-node-js-app 8000:8000 -n dev-node --address 0.0.0.0</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>values.yaml changes</dt><dd><code>image.repository: trainwithshubham/node-app</code>, <code>image.tag: "latest"</code>, <code>service.port: 8000</code>, <code>service.targetPort: 8000</code></dd><dt>helm install dev-node-js-app node-js-app</dt><dd>release name first ("my release's name"), chart second ("the chart it will use")</dd><dt>get svc</dt><dd>shows the Service <code>dev-node-js-app</code> on port 8000 (when the release name contains the chart name, Helm doesn't repeat it)</dd><dt>port-forward svc/NAME 8000:8000</dt><dd>forward local port 8000 to the Service's port 8000</dd><dt>--address 0.0.0.0</dt><dd>listen on all interfaces, so the forward is reachable from outside the server (on a cloud VM, open port 8000 in its security group, and close it afterwards)</dd></dl>
+    <p class="result"><b>You see:</b> <code>Forwarding from 0.0.0.0:8000 -&gt; 8000</code>. Browsing to the EC2 instance's public IP on port 8000 shows his to-do app ("Hello batch, write your plan on learning Jenkins"). "Built in what, ten minutes? Two?"</p>
+  </div>
+  <div class="note careful"><span class="k">Careful</span><p><code>kubectl port-forward --address 0.0.0.0</code> exposes the app to anyone who can reach that port, with no TLS or login. Fine for a two-minute demo; for real access use a Service of type LoadBalancer or an Ingress. And prefer a fixed image tag over <code>latest</code>, so an upgrade is a deliberate change you can roll back.</p></div>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Reuse</div><h2>Helm 3: repositories, Artifact Hub, OCI charts</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Chart repositories: <code>helm repo add</code>, <code>update</code>, <code>search repo</code></li><li>Finding charts on Artifact Hub, and installing straight from an OCI registry</li><li>nginx and MongoDB in two commands each, plus <code>kubectl exec</code> into MongoDB</li><li><code>helm list</code>, <code>helm uninstall</code>, and the Helm lifecycle</li><li>Production habits and interview questions</li></ul></div>
+  <div class="watchrow"><a class="watch" href="https://youtu.be/W04brGNgxN4?t=29036">TrainWithShubham · 8:03:56</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=29199">TrainWithShubham · 8:06:39</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=29277">TrainWithShubham · 8:07:57</a><a class="watch" href="https://youtu.be/W04brGNgxN4?t=29382">TrainWithShubham · 8:09:42</a></div>
+
+  <p>Charts written by others can be installed the same way: "Argo CD can be installed with Helm too". The speaker will teach Argo CD end to end later; here he shows the general idea: you <b>add a repository</b> (a web server or registry that hosts charts) and install from it. Along the way he mixes up the command order (<code>helm repo search</code> vs <code>helm search repo</code>) and finds <code>helm search repo</code> is right, and that it only searches repositories you've already added, which is why <code>argo-cd</code> gave "no results".</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Add chart repositories, refresh them, and search them.</p>
+    <div class="code"><pre><code>helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo add argo https://argoproj.github.io/argo-helm
+helm repo update
+helm repo list
+helm search repo nginx
+helm search repo argo-cd
+helm search hub mongodb            # searches Artifact Hub instead of your repos
+
+# the old "stable" repo from the video (archived since 2020: for reference only)
+# helm repo add stable https://charts.helm.sh/stable</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm repo add NAME URL</dt><dd>remember a chart repository under a short name, on your machine only</dd><dt>helm repo update</dt><dd>download the latest list of charts from every added repository (like <code>apt update</code>)</dd><dt>helm repo list</dt><dd>show added repositories</dd><dt>helm search repo WORD</dt><dd>search the charts in your added repositories; in the video it found nginx-related charts such as Prometheus exporters</dd><dt>helm search hub WORD</dt><dd>search the public Artifact Hub catalogue</dd><dt>stable</dt><dd>the original central repository the speaker adds "just to check things out, for quick starts". It was deprecated and archived in November 2020; its charts are unmaintained</dd></dl>
+    <p class="result"><b>You see:</b> <code>"argo" has been added to your repositories</code>, <code>Update Complete. ⎈Happy Helming!⎈</code>, then a table <code>NAME  CHART VERSION  APP VERSION  DESCRIPTION</code> with entries like <code>argo/argo-cd</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>Artifact Hub and OCI charts</h3>
+  <p><a href="https://artifacthub.io/">Artifact Hub</a> is the public catalogue of charts. The speaker searches for nginx, opens the Bitnami chart, and uses its <b>TL;DR</b> ("too long, didn't read: you don't have to read all of this") install line. Newer charts are often published to <b>OCI registries</b> (the same kind of registry that stores container images), so you install straight from an <code>oci://</code> URL without <code>helm repo add</code>.</p>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Install nginx from an OCI registry, check it, remove it, and remove the Apache releases too.</p>
+    <div class="code"><pre><code>helm install nginx-helm oci://registry-1.docker.io/bitnamicharts/nginx
+kubectl get pods
+helm uninstall nginx-helm
+helm uninstall prod-apache -n prod-apache
+helm uninstall dev-apache -n dev-apache</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>oci://registry-1.docker.io/bitnamicharts/nginx</dt><dd>a chart stored in Docker Hub's registry under <code>bitnamicharts</code>; Helm pulls it like an image</dd><dt>nginx-helm</dt><dd>the release name he chooses</dd><dt>helm uninstall … -n NS</dt><dd>releases in other namespaces need their namespace, just like upgrade</dd></dl>
+    <p class="result"><b>You see:</b> <code>Pulled: registry-1.docker.io/bitnamicharts/nginx:…</code>, then the release notes; the nginx pod becomes Running in <code>default</code>.</p>
+  </div>
+  <div class="note careful"><span class="k">Current versions · Bitnami images</span><p>In 2025 Bitnami moved most of its free container images to a legacy repository and limited the free catalogue. Bitnami charts can therefore fail with <code>ImagePullBackOff</code> unless you override the image. Before using any chart, check its Artifact Hub page for recent releases and the images it pulls. For nginx and MongoDB, also consider the projects' own charts or operators (for example the ingress-nginx chart, or the MongoDB community operator).</p></div>
+
+  <h3><span class="dot"></span>MongoDB in two minutes</h3>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>Install MongoDB into its own namespace, open a shell in its pod, and connect with <code>mongosh</code>.</p>
+    <div class="code"><pre><code>helm install mongodb-helm oci://registry-1.docker.io/bitnamicharts/mongodb -n mongo --create-namespace
+kubectl get pods -n mongo -w
+kubectl exec -it -n mongo &lt;mongodb-pod-name&gt; -- bash
+# inside the pod:
+ls
+mongosh
+exit</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>-n mongo --create-namespace</dt><dd>"so that no orphan pod gets created in default"</dd><dt>get pods -w</dt><dd>first an init container runs ("it finishes after a while"), then the pod goes <code>0/1</code> → <code>1/1 Running</code></dd><dt>exec -it POD -- bash</dt><dd>open an interactive shell inside the container</dd><dt>mongosh</dt><dd>the MongoDB shell; it connects to the local server (the Bitnami chart enables authentication; pass the root password from the chart's notes if a command is refused)</dd></dl>
+    <p class="result"><b>You see:</b> <code>Connecting to: mongodb://127.0.0.1:27017/?directConnection=true…</code> and a <code>test&gt;</code> prompt. "Helm is getting next level: whatever you ask, it downloads in two minutes, makes all the Kubernetes manifests itself and manages them."</p>
+  </div>
+  <div class="term">
+    <p class="does"><span class="tag">Command</span>See what you've installed where, and remove it.</p>
+    <div class="code"><pre><code>helm list -n mongo
+helm list -n nginx
+helm list
+helm uninstall mongodb-helm -n mongo</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>helm list -n NS</dt><dd>releases in one namespace; plain <code>helm list</code> = current namespace; <code>-A</code> = all</dd><dt>uninstall</dt><dd>deletes the release's objects. PersistentVolumeClaims created by a StatefulSet usually stay behind (delete them yourself if you want the data gone)</dd></dl>
+    <p class="result"><b>You see:</b> <code>mongodb-helm</code> in <code>mongo</code>, nothing in <code>nginx</code> or <code>default</code>, then <code>release "mongodb-helm" uninstalled</code>.</p>
+  </div>
+
+  <h3><span class="dot"></span>The Helm lifecycle</h3>
+  <div class="lstack">
+    <div class="layer" style="--hue:var(--c2)"><span class="ln">1</span><span class="lt"><b>create</b><span><code>helm create NAME</code>: scaffold a chart</span></span><em>ch 10</em></div>
+    <div class="layer" style="--hue:var(--c3)"><span class="ln">2</span><span class="lt"><b>install</b><span><code>helm install REL CHART -n NS --create-namespace</code></span></span><em>revision 1</em></div>
+    <div class="layer" style="--hue:var(--c4)"><span class="ln">3</span><span class="lt"><b>upgrade</b><span><code>helm upgrade REL CHART -n NS</code> with new values or chart version</span></span><em>revision n+1</em></div>
+    <div class="layer" style="--hue:var(--c8)"><span class="ln">4</span><span class="lt"><b>rollback</b><span><code>helm rollback REL N -n NS</code></span></span><em>revision n+1</em></div>
+    <div class="layer" style="--hue:var(--c1)"><span class="ln">5</span><span class="lt"><b>uninstall</b><span><code>helm uninstall REL -n NS</code>: delete it</span></span><em>gone</em></div>
+  </div>
+  <p>"Helm has a lifecycle: you create, install, upgrade, roll back, and then delete." That's the video's closing summary of the section.</p>
+
+  <div class="note tip"><span class="k">Production habits</span><ul><li>Always pass <code>-n</code>; consider setting the namespace in your kube context so you can't forget.</li><li>Keep per-environment values files in Git (<code>values-dev.yaml</code>, <code>values-prod.yaml</code>) instead of editing <code>values.yaml</code> between commands.</li><li>Preview before changing: <code>helm template</code> renders locally; <code>helm diff upgrade</code> (a plugin) shows what will change.</li><li>Pin chart versions: <code>--version 1.2.3</code>.</li><li>Use <code>helm upgrade --install … --wait</code> in pipelines so the job fails when pods don't become ready.</li><li>Helm installs CRDs from a chart's <code>crds/</code> folder but never upgrades or deletes them (chapter 6 explains why).</li></ul></div>
+  <div class="note interview"><span class="k">Interview angle</span>
+    <p><b>"What is a Helm chart, a release and a revision?"</b> A chart is the package (templates + default values). A release is one installation of a chart with a name in a namespace. A revision is a numbered version of a release, created by every install, upgrade and rollback.</p>
+    <p><b>"How do you deploy the same app to dev and prod?"</b> One chart, separate releases and namespaces, environment-specific values files.</p>
+    <p><b>"An upgrade broke prod. What do you do?"</b> <code>helm history REL -n NS</code>, then <code>helm rollback REL &lt;good-revision&gt; -n NS</code>; then fix forward in Git.</p>
+    <p><b>"Helm vs operators?"</b> Helm templates and installs manifests once per command; it doesn't watch or react afterwards. An operator runs continuously and reconciles. Many operators are themselves installed with a Helm chart.</p>
+    <p><b>"CRD vs CR?"</b> The CRD defines a new type (schema, names, versions); a CR is one object of that type.</p>
+  </div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="timeline" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Sources, part by part</h2></div>
+  <div class="ch-bar"></div>
+  <p>Every part of the video range this lesson uses, in order, and where this page explains it. The video is in Hindi/Hinglish; everything here is translated. Tap a time to open the video there.</p>
+  <div class="vtools"><button type="button" class="vtoggle" id="vtoggle">Collapse all</button><span>1 video · 1 range · ~59 min</span></div>
+  <div class="vids">
+
+  <details class="vdet" open style="--hue:var(--c5)">
+    <summary><span class="vnum">1</span><span class="vtitle"><b>Kubernetes In One Shot · CRDs; Operators, Helm, Kubernetes API</b><small>TrainWithShubham · 7:13:55 → 8:13:20 · Hindi/Hinglish</small></span></summary>
+    <div class="vbody">
+      <p>The speaker explains resources, API groups and versions, then builds a <code>DevOpsBatch</code> CRD (group <code>trainwithshubham.com</code>, plural/singular/kind/short names, Namespaced, v1 served and stored, an OpenAPI v3 schema with four string fields), hits and fixes a <code>metaData</code> typo, and creates two custom resources. He introduces operators (Argo CD, Prometheus, the Python kopf framework) and the Kubernetes API, gives interview advice, shows Docker Scout image scanning and <code>kubectl top</code>, then spends the second half on Helm: installing it, <code>helm create</code>, templates and values for an Apache chart, packaging, dev/prod releases with <code>--create-namespace</code>, upgrade and rollback, a Node.js chart with port-forwarding, repositories, Artifact Hub, OCI charts for nginx and MongoDB, and the Helm lifecycle.</p>
+      <p class="vk">Key takeaways</p>
+      <ul><li>apiVersion = group/version; the core group is empty.</li><li>A CRD's <code>metadata.name</code> is <code>plural.group</code>; schema is OpenAPI v3.</li><li>A CR is one object of the new kind; kubectl works on it like any resource.</li><li>Operators program custom resources; kopf is a Python way to write them.</li><li>Helm = package manager: chart (templates + values) → release with revisions.</li><li>Always <code>-n NS --create-namespace</code>; upgrades and rollbacks need <code>-n</code> too.</li></ul>
+      <div class="tbl"><table><tr><th>Time</th><th>What's covered</th></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26035">7:13:55</a></td><td>Pods, Services, Deployments, Ingress are <b>resources</b> Kubernetes already knows; how does it know their structure? (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26067">7:14:27</a></td><td>Resources Kubernetes lacks by default → custom resources; example: a resource to store all his batches (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26127">7:15:27</a></td><td>Pod <code>apiVersion: v1</code> vs Deployment <code>apps/v1</code>: <code>apps</code> is the group; the core group is blank (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26183">7:16:23</a></td><td>spec → containers → name, image: a structure someone defined; <code>kind: Pod</code> (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26212">7:16:52</a></td><td>His own kind <code>DevOpsBatch</code> with name, duration, platform, mode; a CRD is the structure for your own resources (<a href="#ch1">ch 1</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26265">7:17:45</a></td><td><code>mkdir crd</code>, <code>vim devops-crd.yml</code>; kind CustomResourceDefinition, apiVersion <code>apiextensions.k8s.io/v1</code> (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26316">7:18:36</a></td><td>metadata name; spec; the group <code>trainwithshubham.com</code> (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26368">7:19:28</a></td><td>names: plural (like <code>get pods</code>), singular, kind with capitals (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26419">7:20:19</a></td><td>shortNames (like <code>svc</code>); scope Namespaced (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26446">7:20:46</a></td><td>versions: name v1 → apiVersion <code>trainwithshubham.com/v1</code> (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26501">7:21:41</a></td><td>served: true, storage: true; "store your own data in Kubernetes"; the OpenAPI v3 schema (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26554">7:22:34</a></td><td>type object → properties → spec (type object) → properties (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26609">7:23:29</a></td><td>Fields name, duration, mode ("live or recorded"), platform: type string + description (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26714">7:25:14</a></td><td>Summary of the structure; metadata name needs the group after it; save (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26742">7:25:42</a></td><td><code>kubectl apply</code> → "resource name may not be empty"; checks the docs (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26849">7:27:29</a></td><td>Cause: <code>metaData</code> with a capital D; fixed → CRD created; "small mistakes cost time" (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26875">7:27:55</a></td><td><code>kubectl get crd</code>; like Prometheus, Thanos, VPA CRDs (<a href="#ch3">ch 3</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26903">7:28:23</a></td><td>The CR: apiVersion <code>trainwithshubham.com/v1</code>, kind DevOpsBatch (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26930">7:28:50</a></td><td>metadata name <code>junoon-batch-9</code>; optional namespace; spec fields (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=26984">7:29:44</a></td><td>duration "3 months from 25 January 2025", platform, mode live; apply <code>devops-cr.yml</code> (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27015">7:30:15</a></td><td>CR vs CRD; <code>kubectl get devopsbatches</code> (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27048">7:30:48</a></td><td>A second CR, <code>junoon-batch-10</code>; apply (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27079">7:31:19</a></td><td><code>kubectl describe devopsbatch junoon-batch-9</code>; (batch promotion skipped) (<a href="#ch4">ch 4</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27132">7:32:12</a></td><td>Operators: written in Go/Python to program, schedule, extend custom resources; Argo CD and Prometheus operators (<a href="#ch7">ch 7</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27159">7:32:39</a></td><td>The Kubernetes API: every resource is reachable through it (<a href="#ch2">ch 2</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27187">7:33:07</a></td><td>kopf: a Python framework for Kubernetes operators; its examples (<a href="#ch8">ch 8</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27212">7:33:32</a></td><td>Daemons (background tasks); interview advice: CRDs/API/operators rarely asked, Helm and service mesh are (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27239">7:33:59</a></td><td>Security: Pod Security Standards, image scanning with Trivy or Docker Scout (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27265">7:34:25</a></td><td>Docker Scout in Docker Desktop on the kind node image: critical/medium/low counts (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27318">7:35:18</a></td><td>Scout needs a plugin on the CLI; network policies; base64 "encryption" (corrected here) (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27345">7:35:45</a></td><td>EKS in the CI/CD project; AKS/GKE later; debugging; <code>kubectl top node</code> (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27372">7:36:12</a></td><td><code>kubectl top pod -n apache</code>; recap of what's covered (<a href="#ch9">ch 9</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27423">7:37:03</a></td><td>Helm: freedom from writing manifests per environment (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27450">7:37:30</a></td><td>Package manager like <code>apt-get install unzip</code> (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27501">7:38:21</a></td><td>Manifests for nginx, MySQL, your own app share the same structure → package them (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27579">7:39:39</a></td><td><code>mkdir helm</code>; charts; installing Helm (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27634">7:40:34</a></td><td>helm.sh; the install script (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27660">7:41:00</a></td><td><code>curl -fsSL -o get_helm.sh …</code>; <code>cat</code>; <code>chmod 700</code> (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27714">7:41:54</a></td><td><code>./get_helm.sh</code> → v3.16 already latest; <code>helm version</code> (written in Go) (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27741">7:42:21</a></td><td><code>helm</code> help: create, env, lint, list, push, pull, search (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27766">7:42:46</a></td><td><code>helm create apache-helm</code>; Chart.yaml, charts, templates, values (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27820">7:43:40</a></td><td><code>sudo apt install tree</code>; <code>tree</code>: deployment, hpa, ingress, service, serviceaccount (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27875">7:44:35</a></td><td>deployment.yaml: placeholders in curly braces; a templating engine (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27901">7:45:01</a></td><td>service.yaml: port from values; adds <code>.Values.service.targetPort</code> (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=27984">7:46:24</a></td><td>values.yaml: replicaCount 2, image httpd, pullPolicy IfNotPresent (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28038">7:47:18</a></td><td>tag 2.4, serviceAccount, service type/ports, targetPort 80 (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28064">7:47:44</a></td><td>ingress, resources (100m → 200m CPU), probes, autoscaling (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28092">7:48:12</a></td><td>Chart.yaml: name, description, type, version, appVersion (<a href="#ch10">ch 10</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28145">7:49:05</a></td><td><code>helm package .</code> → package saved inside the chart (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28173">7:49:33</a></td><td>Removed; <code>helm package apache-helm</code> from outside (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28227">7:50:27</a></td><td><code>helm install dev-apache apache-helm</code> → lands in default (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28280">7:51:20</a></td><td>Pods, service, deployment running; <code>helm uninstall dev-apache</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28332">7:52:12</a></td><td><code>-n dev-apache --create-namespace</code>, "very important" (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28413">7:53:33</a></td><td><code>prod-apache</code> in its own namespace; both running (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28468">7:54:28</a></td><td>replicaCount 3; <code>helm upgrade</code> → "has no deployed releases" (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28521">7:55:21</a></td><td>Bumps the chart version, repackages, upgrades with <code>-n prod-apache</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28573">7:56:13</a></td><td>"Happy Helming!", revision 2: prod 3 pods, dev 2 (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28599">7:56:39</a></td><td><code>helm rollback prod-apache 1 -n prod-apache</code> → back to 2 pods (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28652">7:57:32</a></td><td><code>helm create node-js-app</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28707">7:58:27</a></td><td>Chart.yaml; service targetPort (outside port vs container port) (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28759">7:59:19</a></td><td>Docker Hub image <code>trainwithshubham/node-app</code> on port 8000 (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28836">8:00:36</a></td><td>Ports 8000/8000; no YAML written; <code>helm package</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28863">8:01:03</a></td><td><code>helm install dev-node-js-app node-js-app -n dev-node --create-namespace</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28918">8:01:58</a></td><td><code>kubectl port-forward svc/… 8000:8000 --address 0.0.0.0</code> (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=28971">8:02:51</a></td><td>Opens the EC2 public IP:8000: the to-do app works (<a href="#ch11">ch 11</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29036">8:03:56</a></td><td>Argo CD via Helm; adding repositories (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29119">8:05:19</a></td><td><code>helm repo add</code>; <code>helm search repo</code> after some fumbling (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29171">8:06:11</a></td><td>Search finds only added repos; the stable repo (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29226">8:07:06</a></td><td>Artifact Hub: nginx, Argo CD, Prometheus charts; <code>helm repo update</code> (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29277">8:07:57</a></td><td>TL;DR install line with an OCI registry (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29303">8:08:23</a></td><td><code>helm install nginx-helm oci://…/nginx</code> → running in default (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29355">8:09:15</a></td><td>Uninstall nginx, prod-apache, dev-apache (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29382">8:09:42</a></td><td>MongoDB from Artifact Hub; <code>-n mongo --create-namespace</code> (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29439">8:10:39</a></td><td>Init container, then Running (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29465">8:11:05</a></td><td><code>kubectl exec -it … -- bash</code>, <code>mongosh</code> connects (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29524">8:12:04</a></td><td><code>helm list -n mongo</code>; uninstall (<a href="#ch12">ch 12</a>)</td></tr>
+        <tr><td><a href="https://youtu.be/W04brGNgxN4?t=29551">8:12:31</a></td><td>Lifecycle: create, install, upgrade, rollback, delete (<a href="#ch12">ch 12</a>)</td></tr>
+      </table></div>
+    </div>
+  </details>
+  </div>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Admission</dt><dd>API-server step that can change (mutating) or reject (validating) a request before it's stored.</dd>
+    <dt>API group</dt><dd>A family of resources, e.g. <code>apps</code>; the core group has an empty name.</dd>
+    <dt>API server</dt><dd>The REST front door of the cluster; every client talks only to it.</dd>
+    <dt>Artifact Hub</dt><dd>Public catalogue of Helm charts and other packages.</dd>
+    <dt>CEL</dt><dd>Common Expression Language; used for validation rules inside CRD schemas.</dd>
+    <dt>Chart</dt><dd>A Helm package: templates, default values and metadata.</dd>
+    <dt>Controller</dt><dd>A program that watches objects and drives reality towards their spec.</dd>
+    <dt>CR (custom resource)</dt><dd>One object of a type defined by a CRD.</dd>
+    <dt>CRD</dt><dd>CustomResourceDefinition: registers a new resource type with the API server.</dd>
+    <dt>Finalizer</dt><dd>A marker that delays deletion until a controller finishes clean-up.</dd>
+    <dt>Garbage collector</dt><dd>Deletes objects whose owner (ownerReference) is gone.</dd>
+    <dt>Generation</dt><dd>Counter bumped on every spec change; compared with <code>status.observedGeneration</code>.</dd>
+    <dt>GVK / GVR</dt><dd>Group-Version-Kind (type identity) / Group-Version-Resource (URL identity).</dd>
+    <dt>Helm</dt><dd>The package manager for Kubernetes.</dd>
+    <dt>Idempotent</dt><dd>Gives the same result whether run once or many times.</dd>
+    <dt>Informer</dt><dd>A watch-backed local cache used by controllers.</dd>
+    <dt>kopf</dt><dd>Kubernetes Operator Pythonic Framework.</dd>
+    <dt>Kubebuilder</dt><dd>Go framework and scaffolding tool for operators.</dd>
+    <dt>kubectl proxy</dt><dd>Local HTTP proxy to the API server using your kubeconfig credentials.</dd>
+    <dt>OCI registry</dt><dd>A container registry; can also store Helm charts.</dd>
+    <dt>OpenAPI v3 schema</dt><dd>The standard language CRDs use to describe object structure.</dd>
+    <dt>Operator</dt><dd>A controller plus CRDs that encodes how to run a specific application.</dd>
+    <dt>ownerReference</dt><dd>Metadata linking a child object to its owner.</dd>
+    <dt>Printer columns</dt><dd>Extra <code>kubectl get</code> columns declared in a CRD.</dd>
+    <dt>Pruning</dt><dd>Dropping fields that aren't in a CRD's schema.</dd>
+    <dt>Reconcile</dt><dd>One pass of observe → compare → act → report.</dd>
+    <dt>Release / revision</dt><dd>A named installation of a chart / one numbered version of it.</dd>
+    <dt>Served / storage version</dt><dd>Versions offered over the API / the one format saved in etcd.</dd>
+    <dt>Subresource</dt><dd>A separate endpoint of an object, such as <code>/status</code> or <code>/scale</code>.</dd>
+    <dt>Watch</dt><dd>A long-lived API request that streams changes.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <details class="q"><summary>Why does a Pod say <code>apiVersion: v1</code> but a Deployment <code>apps/v1</code>?</summary><div><p>apiVersion is group/version. Pods are in the core group, whose name is empty, so only the version remains. Deployments are in the <code>apps</code> group.</p></div></details>
+  <details class="q"><summary>Your CRD has group <code>example.com</code> and plural <code>widgets</code>. What must <code>metadata.name</code> be, and what's the apiVersion of a Widget?</summary><div><p><code>widgets.example.com</code>; the CR uses <code>apiVersion: example.com/&lt;version&gt;</code>, e.g. <code>example.com/v1</code>.</p></div></details>
+  <details class="q"><summary><code>kubectl apply</code> on a CRD says "resource name may not be empty" and <code>Name: ""</code>. What do you check first?</summary><div><p>The <code>metadata</code> block: spelling and case (<code>metadata</code>, not <code>metaData</code>), indentation, and that <code>name</code> is under it. Validate with <code>kubectl apply --dry-run=server -f file</code>.</p></div></details>
+  <details class="q"><summary>What command lists every resource type the cluster serves, with short names and API groups?</summary><div><p><code>kubectl api-resources</code> (add <code>--api-group=…</code> or <code>-o wide</code>); <code>kubectl api-versions</code> lists group/versions.</p></div></details>
+  <details class="q"><summary>How do you list DevOpsBatches in <code>default</code> with only <code>curl</code>?</summary><div><p>Run <code>kubectl proxy --port=8001</code>, then <code>curl http://127.0.0.1:8001/apis/trainwithshubham.com/v1/namespaces/default/devopsbatches</code>.</p></div></details>
+  <details class="q"><summary>A call with a ServiceAccount token returns 403 Forbidden. Which API-server stage failed, and how do you check permissions?</summary><div><p>Authorization (RBAC); authentication succeeded, or it would be 401. Check with <code>kubectl auth can-i VERB RESOURCE --as=system:serviceaccount:NS:NAME</code> and add a Role/RoleBinding.</p></div></details>
+  <details class="q"><summary>How do you make <code>mode</code> accept only "live" or "recorded", default to "live", and reject a live batch with 0 seats?</summary><div><p><code>enum: ["live","recorded"]</code> and <code>default: live</code> on <code>mode</code>; on <code>spec</code> an <code>x-kubernetes-validations</code> rule <code>self.mode == 'recorded' || self.seats &gt;= 1</code> with a message.</p></div></details>
+  <details class="q"><summary>What happens to all DevOpsBatch objects if someone runs <code>kubectl delete crd devopsbatches.trainwithshubham.com</code>?</summary><div><p>They are all deleted, in every namespace, without confirmation. Back up with <code>kubectl get dob -A -o yaml</code> first.</p></div></details>
+  <details class="q"><summary>What does "level-triggered and idempotent" mean for a reconcile function, and why does it matter?</summary><div><p>It acts on the current full state rather than on the event that woke it, and running it again changes nothing if reality already matches. So missed events, restarts and retries are harmless; the next pass fixes any drift.</p></div></details>
+  <details class="q"><summary>Your operator creates a ConfigMap per CR. How do you make the ConfigMap disappear when the CR is deleted, without writing delete code?</summary><div><p>Set an <code>ownerReference</code> to the CR on the ConfigMap (<code>kopf.adopt</code> in kopf, <code>SetControllerReference</code> in Go); the garbage collector deletes it.</p></div></details>
+  <details class="q"><summary><code>helm upgrade prod-apache apache-helm</code> says <code>"prod-apache" has no deployed releases</code>. The release exists in namespace <code>prod-apache</code>. Fix?</summary><div><p>Add <code>-n prod-apache</code>. Helm looked in the current namespace.</p></div></details>
+  <details class="q"><summary>What command installs a chart into a new namespace <code>dev-node</code>, and which returns prod to revision 1?</summary><div><p><code>helm install dev-node-js-app node-js-app -n dev-node --create-namespace</code>; <code>helm rollback prod-apache 1 -n prod-apache</code>.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX D ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">D</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://youtu.be/W04brGNgxN4">Kubernetes In One Shot | 3 Live DevOps Projects | Beginners to Advanced</a><small>TrainWithShubham · YouTube · source of this page (7:13:55–8:13:20)</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/">Custom Resources</a><small>kubernetes.io · CRDs vs aggregated APIs</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/">Extend the Kubernetes API with CustomResourceDefinitions</a><small>kubernetes.io · schema, pruning, defaulting, CEL, printer columns, subresources</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/">Versions in CustomResourceDefinitions</a><small>kubernetes.io · served/storage, conversion webhooks</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/using-api/cel/">Common Expression Language in Kubernetes</a><small>kubernetes.io</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/extend-kubernetes/operator/">Operator pattern</a><small>kubernetes.io</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/architecture/controller/">Controllers</a><small>kubernetes.io · control loops</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/overview/kubernetes-api/">The Kubernetes API</a><small>kubernetes.io</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/using-api/api-concepts/">Kubernetes API Concepts</a><small>kubernetes.io · verbs, watch, patch types, field validation</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/access-application-cluster/access-cluster/">Accessing Clusters</a><small>kubernetes.io · kubectl proxy, curl, tokens</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/">Accessing the Kubernetes API from a Pod</a><small>kubernetes.io</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/">Owners and Dependents</a><small>kubernetes.io · ownerReferences, garbage collection</small></li>
+    <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/">Finalizers</a><small>kubernetes.io</small></li>
+    <li><a href="https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/">Encrypting Confidential Data at Rest</a><small>kubernetes.io</small></li>
+    <li><a href="https://kopf.readthedocs.io/en/stable/">Kopf documentation</a><small>kopf.readthedocs.io · handlers, timers, daemons, adoption, deployment</small></li>
+    <li><a href="https://github.com/kubernetes-client/python">Kubernetes Python client</a><small>GitHub · kubernetes-client/python</small></li>
+    <li><a href="https://book.kubebuilder.io/">The Kubebuilder Book</a><small>kubebuilder.io</small></li>
+    <li><a href="https://operatorhub.io/">OperatorHub.io</a><small>catalogue and capability levels</small></li>
+    <li><a href="https://helm.sh/docs/intro/install/">Installing Helm</a><small>helm.sh</small></li>
+    <li><a href="https://helm.sh/docs/chart_template_guide/">Chart Template Guide</a><small>helm.sh · templates, values, helpers</small></li>
+    <li><a href="https://helm.sh/docs/helm/helm/">Helm commands</a><small>helm.sh · install, upgrade, rollback, history, repo, search</small></li>
+    <li><a href="https://helm.sh/docs/topics/registries/">Use OCI-based registries</a><small>helm.sh</small></li>
+    <li><a href="https://artifacthub.io/">Artifact Hub</a><small>public chart catalogue</small></li>
+    <li><a href="https://docs.docker.com/scout/">Docker Scout</a><small>docs.docker.com</small></li>
+    <li><a href="https://trivy.dev/">Trivy</a><small>Aqua Security · open-source scanner</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="security-rbac.html"><small>← Previous</small><b>Security &amp; RBAC</b></a>
+  <a class="next" href="sidecars-service-mesh.html"><small>Next →</small><b>Sidecars, init containers &amp; Istio</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Notes made from the video listed under References, translated from Hindi/Hinglish and written for complete beginners. All credit for the original teaching goes to its author. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>
