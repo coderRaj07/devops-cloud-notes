@@ -10,7 +10,7 @@ Open `index.html`, or visit the GitHub Pages site.
 
 ## How it's organised
 
-- **9 topics, 92 lessons, 9 labs.** Each topic has an index page; the home page has the full learning path.
+- **9 topics, 94 lessons, 9 labs.** Each topic has an index page; the home page has the full learning path.
 - **Priority on every lesson:** *Core* (don't skip), *Recommended* (after the core), *Optional* (with a "skip if…"
   reason). The home page has a "What you can skip" section.
 - **Labs** build one small app, TaskBoard (FastAPI + PostgreSQL + nginx), across Docker, Kubernetes, Helm,
@@ -33,6 +33,6 @@ No build step: plain HTML, CSS and a little JavaScript. Fonts load from Google F
 ## Sources
 
 Built from YouTube courses and talks by Rahul Wagh, TrainWithShubham, Alta3 Research, Cloud With Raj, Tech Tutorials
-with Piyush, Abhishek Veeramalla, Pavan Elthepu, Cloud X Berry, CodeSnippet by Chetan, Anton Putra, Cloud Champ and
-Infra with Serge, and from the jhooq.com Kubernetes and Terraform guides. Every page lists its exact references with
+with Piyush, Abhishek Veeramalla, Pavan Elthepu, Cloud X Berry, CodeSnippet by Chetan, Anton Putra, Cloud Champ,
+Infra with Serge and Vishakha Sadhwani, and from the jhooq.com Kubernetes and Terraform guides. Every page lists its exact references with
 timestamps; the home page has the full list. All credit for the original teaching goes to these creators.
