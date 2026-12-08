@@ -10,7 +10,7 @@ Open `index.html`, or visit the GitHub Pages site.
 
 ## How it's organised
 
-- **9 topics, 95 lessons, 9 labs.** Each topic has an index page; the home page has the full learning path.
+- **9 topics, 98 lessons, 9 labs.** Each topic has an index page; the home page has the full learning path.
 - **Priority on every lesson:** *Core* (don't skip), *Recommended* (after the core), *Optional* (with a "skip if…"
   reason). The home page has a "What you can skip" section.
 - **Labs** build one small app, TaskBoard (FastAPI + PostgreSQL + nginx), across Docker, Kubernetes, Helm,
