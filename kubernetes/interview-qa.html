@@ -471,8 +471,78 @@ kubectl get events -n &lt;ns&gt; --sort-by=.lastTimestamp</code></pre><button cl
     </ol>
   </div></details>
 
-  <details class="q"><summary>S6. Pods can&rsquo;t resolve service names (DNS fails). How do you debug it?</summary><div>
-    <ul><li>From a test pod: <code>nslookup kubernetes.default</code>. If that fails, DNS itself is broken.</li><li>Check CoreDNS: <code>kubectl get pods -n kube-system -l k8s-app=kube-dns</code> and its logs.</li><li>A <b>default-deny egress NetworkPolicy</b> that forgot to allow UDP/TCP <b>53</b> to kube-dns is a classic cause.</li><li>Wrong name: across namespaces you need <code>svc.namespace</code>, not just <code>svc</code>.</li><li>Slow lookups to external names: <code>ndots:5</code> makes each lookup try several cluster suffixes first. Use fully qualified names ending in a dot, or lower <code>ndots</code>.</li></ul>
+  <details class="q" id="s6"><summary>S6. Pods can&rsquo;t resolve service names (DNS fails). How do you debug it?</summary><div>
+    <ul><li>From a test pod: <code>nslookup kubernetes.default</code>. That Service always exists, so if the lookup fails, DNS itself is broken.</li><li>Check CoreDNS: <code>kubectl get pods -n kube-system -l k8s-app=kube-dns</code> and its logs (below).</li><li>A <b>default-deny egress NetworkPolicy</b> that forgot to allow UDP/TCP <b>53</b> to kube-dns is a classic cause (broken and fixed YAML below).</li><li>Wrong name: across namespaces you need <code>svc.namespace</code>, not just <code>svc</code>.</li><li>Slow lookups to external names: <code>ndots:5</code> makes each lookup try several cluster suffixes first. Use fully qualified names ending in a dot, or lower <code>ndots</code>.</li></ul>
+
+    <p><b>Check that CoreDNS is alive.</b> CoreDNS is the cluster&rsquo;s DNS server. It runs as ordinary pods in <code>kube-system</code> with the label <code>k8s-app=kube-dns</code>, behind a Service also called <code>kube-dns</code>.</p>
+    <div class="term">
+      <p class="does"><span class="tag">kubectl</span>Are the CoreDNS pods running, what do they log, and does the kube-dns Service have endpoints?</p>
+      <div class="code"><pre><code>kubectl get pods -n kube-system -l k8s-app=kube-dns
+kubectl logs -n kube-system -l k8s-app=kube-dns
+kubectl get endpointslices -n kube-system -l kubernetes.io/service-name=kube-dns</code></pre><button class="copy" type="button">Copy</button></div>
+      <p class="result"><b>Look for:</b> pods in <code>CrashLoopBackOff</code> or <code>Pending</code>; logs with errors reaching upstream DNS (that breaks external names only), <code>i/o timeout</code>, or a &ldquo;loop detected&rdquo; crash; or an empty EndpointSlice for <code>kube-dns</code>. If CoreDNS is down, nobody in the cluster can resolve names.</p>
+    </div>
+
+    <p><b>The NetworkPolicy trap.</b> A name lookup is itself outgoing traffic: before the pod can call <code>http://myapp</code>, it asks CoreDNS (port 53) for the IP. Block all egress and that question never gets out. Office analogy: outgoing calls are blocked, so you can&rsquo;t even ring reception to ask for a colleague&rsquo;s number.</p>
+    <div class="term">
+      <p class="does"><span class="tag">YAML</span><b>Broken:</b> default-deny egress, plus a rule for the app&rsquo;s real destination. DNS was forgotten.</p>
+      <div class="code"><pre><code># 1. block every outgoing connection from pods in "shop"
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: shop
+spec:
+  podSelector: {}            # {} = every pod in this namespace
+  policyTypes: [Egress]      # no egress rules listed, so all egress is denied
+---
+# 2. allow traffic to the myapp pods... but nothing allows DNS
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-myapp
+  namespace: shop
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: myapp
+      ports:
+        - protocol: TCP
+          port: 8000</code></pre><button class="copy" type="button">Copy</button></div>
+      <p class="result"><b>You see:</b> <code>wget http://myapp</code> fails with <code>bad address 'myapp'</code> (Python: <code>Temporary failure in name resolution</code>). The connection to myapp is allowed, but the pod never learns its IP. <code>nslookup kubernetes.default</code> from this namespace times out, while it works from a namespace without the policy.</p>
+    </div>
+    <div class="term">
+      <p class="does"><span class="tag">YAML</span><b>Fixed:</b> keep both policies above and add one that lets pods reach CoreDNS on port 53.</p>
+      <div class="code"><pre><code># 3. allow DNS: outgoing traffic to the CoreDNS pods, port 53 only
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: shop
+spec:
+  podSelector: {}                        # all pods in this namespace
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:             # in the kube-system namespace...
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:                   # ...only the CoreDNS pods
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP                  # normal DNS queries
+          port: 53
+        - protocol: TCP                  # large answers fall back to TCP
+          port: 53</code></pre><button class="copy" type="button">Copy</button></div>
+      <dl class="parts"><dt>policies add up</dt><dd>every policy that selects a pod is combined, so the default-deny stays and this one opens DNS only</dd><dt>UDP and TCP</dt><dd>DNS uses UDP; when an answer is too big for one packet the server marks it truncated and the client retries over TCP. UDP alone means most lookups work and the occasional large one fails, which is harder to debug</dd><dt>still need rule 2</dt><dd>DNS only returns the IP; the request to myapp still needs its own allow rule</dd></dl>
+      <p class="result"><b>Check:</b> <code>kubectl run t -n shop --rm -it --image=busybox -- nslookup myapp</code> now returns the Service IP, and <code>wget -qO- http://myapp</code> gets a response.</p>
+    </div>
+    <div class="note careful"><span class="k">One dash changes everything</span><p><code>namespaceSelector</code> and <code>podSelector</code> in the <b>same</b> <code>to</code> item mean AND: &ldquo;pods labelled <code>k8s-app: kube-dns</code> inside <code>kube-system</code>&rdquo;. Put a dash before <code>podSelector</code> and they become two items, which means OR: &ldquo;anything in kube-system, or any pod anywhere with that label&rdquo;. That is far wider than you meant.</p></div>
   </div></details>
 
   <details class="q"><summary>S7. Every rolling update causes a burst of 502s. Why, and how do you get zero downtime?</summary><div>
