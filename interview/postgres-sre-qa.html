@@ -1,0 +1,1299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Postgres platform &amp; SRE interview prep · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="Interview preparation for SRE and platform roles at database and developer-platform companies such as Supabase: PostgreSQL internals, roles and Row Level Security, connection pooling, replication, upgrades and PITR, multi-tenant database platform design, Supabase's architecture as a case study, SRE practice (SLOs, error budgets, burn-rate alerts, operational readiness reviews, incident command, postmortems, toil, DORA), OpenTelemetry and VictoriaMetrics, Pulumi, Go tooling and async written communication, with scenarios, behavioural questions and a rapid-fire round.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c11)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 10 · Interview Prep</a><span>/</span>Postgres platform &amp; SRE Q&amp;A</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span><span style="background:var(--c8)"></span><span style="background:var(--c9)"></span><span style="background:var(--c10)"></span><span style="background:var(--c11)"></span><span style="background:var(--c12)"></span></div>
+  <div class="kicker">Topic 10 · Lesson 2 · Interview Q&amp;A</div>
+  <h1>Postgres platform &amp; SRE interview prep: the <em>database company</em> round</h1>
+  <p class="lede">Some SRE and platform jobs are at companies whose product <i>is</i> a database: managed Postgres, backend-as-a-service, developer platforms. Supabase is the example used throughout. Those interviews go far deeper into PostgreSQL than a general infrastructure round, they test whether you can run an SRE <i>practice</i> (SLOs, readiness reviews, incident programmes) rather than only carry a pager, and they often prefer Pulumi and expect you to write Go. This page covers exactly that, then scenarios, behavioural questions and a rapid-fire round. Lesson <a href="infra-engineer-qa.html">10.1</a> covers the general infrastructure and Terraform round; do it first.</p>
+  <div class="meta"><span class="prio rec">Recommended</span><span class="chip">90 concept questions</span><span class="chip">20 scenarios</span><span class="chip">behavioural + rapid-fire</span><span class="chip">do lesson 10.1 first</span></div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>Study plan &amp; what these roles test</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>PostgreSQL internals for operators</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Roles, privileges &amp; Row Level Security</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Connections &amp; pooling</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>Replication, upgrades, backups &amp; PITR</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Multi-tenant database platform design</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>Case study: Supabase&rsquo;s architecture</a></li>
+      <li style="--hue:var(--c8)"><a href="#ch8"><span class="n">08</span>SRE practice: SLOs, ORRs, incidents, toil</a></li>
+      <li style="--hue:var(--c9)"><a href="#ch9"><span class="n">09</span>Observability at scale</a></li>
+      <li style="--hue:var(--c10)"><a href="#ch10"><span class="n">10</span>Pulumi hands-on</a></li>
+      <li style="--hue:var(--c11)"><a href="#ch11"><span class="n">11</span>Go for SRE tooling</a></li>
+      <li style="--hue:var(--c12)"><a href="#ch12"><span class="n">12</span>Written &amp; async communication</a></li>
+      <li style="--hue:var(--c1)"><a href="#ch13"><span class="n">13</span>Scenarios: Postgres in production</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch14"><span class="n">14</span>Scenarios: SRE practice &amp; design</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch15"><span class="n">15</span>Behavioural for SRE practice roles</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch16"><span class="n">16</span>Rapid-fire round</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">A</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">Start here</div><h2>Study plan &amp; what these roles test</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a Supabase-style SRE posting is really asking for</li><li>A two-week study plan</li><li>Hands-on projects that give you stories to tell</li></ul></div>
+
+  <h3><span class="dot"></span>Read the posting like an interviewer</h3>
+  <p>A senior SRE posting at a database platform (Supabase&rsquo;s, as seen on job boards in late 2026, is a good example) typically asks for: defining SLIs, SLOs and error budgets <i>with</i> service teams; owning an operational readiness review (ORR) process; leading incidents and facilitating postmortems; reducing toil with code; AWS; infrastructure as code with <b>Pulumi preferred</b> (Terraform or CDK accepted); large multi-tenant systems, ideally managed Postgres; working async across time zones. Nice-to-haves: Kubernetes, OpenTelemetry, VictoriaMetrics, Grafana. Older platform postings at the same company also asked for Go and TypeScript. Each line maps to a chapter below.</p>
+  <div class="tbl"><table>
+    <tr><th>Posting says</th><th>They will ask you to</th><th>Chapter</th></tr>
+    <tr><td>Managed Postgres, multi-tenant systems</td><td>Explain internals, pooling, replication, upgrades; design a platform that runs thousands of databases</td><td>2–7</td></tr>
+    <tr><td>SLIs, SLOs, error budgets, ORR, incidents, toil</td><td>Write an SLO, design burn-rate alerts, run a readiness review, facilitate a postmortem, measure toil</td><td>8</td></tr>
+    <tr><td>OpenTelemetry, VictoriaMetrics, Grafana</td><td>Explain tracing, sampling, storage choices and cardinality at scale</td><td>9</td></tr>
+    <tr><td>Pulumi preferred</td><td>Compare with Terraform, read or write a Pulumi program</td><td>10 (and 10.1 ch. 13)</td></tr>
+    <tr><td>&ldquo;Write code and build tools&rdquo;, Go/TypeScript</td><td>A coding screen or take-home: a small, correct, concurrent tool</td><td>11</td></tr>
+    <tr><td>Async, globally distributed</td><td>Write clearly: design docs, take-home write-ups, incident updates</td><td>12</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>A two-week plan</h3>
+  <div class="tbl"><table>
+    <tr><th>Days</th><th>Focus</th><th>Output you should have at the end</th></tr>
+    <tr><td>1–3</td><td>Chapters 2–5: Postgres internals, RLS, pooling, replication</td><td>A local primary + replica, a PgBouncer in front, one PITR restore done by hand</td></tr>
+    <tr><td>4–5</td><td>Chapters 6–7: multi-tenant design, Supabase&rsquo;s architecture</td><td>A self-hosted Supabase running in Docker, a tiny app using RLS, notes on what was painful to operate</td></tr>
+    <tr><td>6–7</td><td>Chapter 8: SRE practice</td><td>One SLO document, one burn-rate alert rule set, one ORR checklist, one sample postmortem</td></tr>
+    <tr><td>8–9</td><td>Chapter 10: Pulumi</td><td>One slice of an existing Terraform project ported to Pulumi, with a short comparison write-up</td></tr>
+    <tr><td>10–11</td><td>Chapter 11: Go</td><td>A small Go tool (concurrent health checker with metrics) in a public repo</td></tr>
+    <tr><td>12–13</td><td>Chapters 9, 12: observability, writing</td><td>A one-page design doc; OpenTelemetry traces flowing from a sample app</td></tr>
+    <tr><td>14</td><td>Chapters 13–16 out loud</td><td>Your 4–5 stories rehearsed in STAR form, two minutes each</td></tr>
+  </table></div>
+
+  <div class="note key"><span class="k">The strongest signal you can create</span><p>Use the product before the interview. Run the self-hosted stack, build something small with Row Level Security, and if you can, land a small merged pull request in one of the company&rsquo;s open-source repositories (CLI, docs, Terraform provider). &ldquo;When I self-hosted it, the hardest part to operate was X&rdquo; is worth more than any memorised answer.</p></div>
+  <div class="note tip"><span class="k">How to practise</span><p>Answer each question out loud before opening it. For the Postgres chapters, keep <code>psql</code> open and run the queries: seeing <code>pg_stat_activity</code> and <code>pg_locks</code> on a real database makes the answers stick.</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">How it works inside</div><h2>PostgreSQL internals for operators</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Processes, memory, WAL and checkpoints</li><li>MVCC, VACUUM and transaction ID wraparound</li><li>Locks, query plans and the statistics views you&rsquo;ll use daily</li></ul></div>
+  <p>Lesson 10.1 has the basics (<a href="infra-engineer-qa.html#ch5">chapter 5</a>). This chapter goes to the depth a database company expects.</p>
+
+  <details class="q"><summary>1. What processes does a running PostgreSQL server have?</summary><div>
+    <p>The <b>postmaster</b> listens for connections and forks one <b>backend process per client connection</b>. Background processes: the <b>checkpointer</b> (writes dirty pages at checkpoints), the <b>background writer</b> (trickles dirty pages out between checkpoints), the <b>WAL writer</b>, the <b>autovacuum launcher</b> and its workers, the <b>stats</b> machinery, <b>WAL senders</b> (one per replica or logical subscriber) and, on a standby, the <b>startup</b> process that replays WAL and a <b>WAL receiver</b>. Process-per-connection is why connection count matters so much (chapter 4). <code>ps -ef | grep postgres</code> or <code>pg_stat_activity.backend_type</code> shows them.</p>
+  </div></details>
+
+  <details class="q"><summary>2. Explain <code>shared_buffers</code>, <code>work_mem</code>, <code>maintenance_work_mem</code> and <code>effective_cache_size</code>.</summary><div>
+    <ul>
+      <li><b><code>shared_buffers</code></b>: Postgres&rsquo;s own page cache, shared by all backends. Common starting point about 25% of RAM; the OS page cache does much of the rest.</li>
+      <li><b><code>work_mem</code></b>: memory per sort or hash operation, <i>per plan node, per backend</i>. A complex query can use it several times, and 500 connections × several nodes × 64 MB can exhaust RAM. Keep it modest globally and raise it per session for heavy reports.</li>
+      <li><b><code>maintenance_work_mem</code></b>: for VACUUM, <code>CREATE INDEX</code> and similar; larger makes them faster.</li>
+      <li><b><code>effective_cache_size</code></b>: not an allocation, just a hint to the planner about how much data is probably cached (shared buffers + OS cache), which makes index scans look cheaper. Often 50–75% of RAM.</li>
+    </ul>
+  </div></details>
+
+  <details class="q"><summary>3. What is the WAL, and what happens at a checkpoint?</summary><div>
+    <p>Every change is first written to the <b>write-ahead log</b>; data pages are changed in memory and written to disk later. On a crash, Postgres replays WAL from the last <b>checkpoint</b> to recover. At a checkpoint the checkpointer flushes all dirty pages, so older WAL is no longer needed for crash recovery. Checkpoints happen every <code>checkpoint_timeout</code> (default 5 min) or when WAL reaches <code>max_wal_size</code> (default 1 GB). Too-frequent checkpoints hurt twice: I/O bursts, and more <b>full-page writes</b> (the first change to each page after a checkpoint logs the whole 8 KB page), which inflates WAL volume and replication traffic. Busy systems raise <code>max_wal_size</code> and spread writes with <code>checkpoint_completion_target</code> (0.9). The log line &ldquo;checkpoints are occurring too frequently&rdquo; is the hint.</p>
+  </div></details>
+
+  <details class="q"><summary>4. How does MVCC work in PostgreSQL?</summary><div>
+    <p>Multi-version concurrency control: readers never block writers and writers never block readers. Each row version (<b>tuple</b>) records the transaction that created it (<code>xmin</code>) and the one that deleted or replaced it (<code>xmax</code>). An <code>UPDATE</code> writes a <b>new</b> tuple and marks the old one dead; a <code>DELETE</code> only marks it. Each transaction sees the versions that were committed according to its <b>snapshot</b>. The cost: dead tuples accumulate until VACUUM removes them, which is why update-heavy tables need vacuum attention. <b>HOT</b> (heap-only tuple) updates avoid touching indexes when no indexed column changes and the page has free space, which is why a lower <code>fillfactor</code> helps hot, frequently updated tables.</p>
+  </div></details>
+
+  <details class="q"><summary>5. What does VACUUM do, and how does autovacuum decide when to run?</summary><div>
+    <p>VACUUM marks space from dead tuples reusable, updates the <b>visibility map</b> (which enables index-only scans and lets later vacuums skip pages), and <b>freezes</b> old transaction IDs (question 6). It doesn&rsquo;t usually shrink files. Autovacuum vacuums a table when dead tuples exceed <code>autovacuum_vacuum_threshold + autovacuum_vacuum_scale_factor × rows</code> (defaults 50 + 20%). On a billion-row table, 20% means waiting for 200 million dead rows, far too late, so large tables get per-table settings (<code>ALTER TABLE big SET (autovacuum_vacuum_scale_factor = 0.01)</code>). Autovacuum is also throttled by cost limits; on fast disks, raise <code>autovacuum_vacuum_cost_limit</code> and the number of workers. Check <code>pg_stat_user_tables</code> (<code>n_dead_tup</code>, <code>last_autovacuum</code>) and <code>pg_stat_progress_vacuum</code>.</p>
+  </div></details>
+
+  <details class="q"><summary>6. What is transaction ID wraparound, and why is it an emergency?</summary><div>
+    <p>Transaction IDs are 32-bit, so they wrap around after about 2 billion. Postgres compares them in a circle, so an unfrozen old row could suddenly look like it&rsquo;s in the future and vanish. VACUUM prevents that by <b>freezing</b> old tuples. When a table&rsquo;s oldest unfrozen XID passes <code>autovacuum_freeze_max_age</code> (default 200 million), Postgres forces an aggressive anti-wraparound vacuum, even if autovacuum is off. If that can&rsquo;t finish (blocked by a long transaction or an abandoned replication slot or prepared transaction), Postgres warns loudly and eventually <b>refuses to assign new transaction IDs</b>, which means no writes until you vacuum. Monitor it:</p>
+    <div class="term">
+      <p class="does"><span class="tag">sql</span>How close each database and table is to the limit.</p>
+      <div class="code"><pre><code>SELECT datname, age(datfrozenxid) AS xid_age FROM pg_database ORDER BY 2 DESC;
+SELECT relname, age(relfrozenxid) AS xid_age
+FROM pg_class WHERE relkind = 'r' ORDER BY 2 DESC LIMIT 10;
+-- alert well before ~1.5 billion; investigate anything far above autovacuum_freeze_max_age</code></pre><button class="copy" type="button">Copy</button></div>
+    </div>
+  </div></details>
+
+  <details class="q"><summary>7. What blocks VACUUM from cleaning up?</summary><div>
+    <p>VACUUM can only remove tuples that <b>no</b> transaction could still need. So anything holding an old snapshot holds back cleanup for the whole database: a <b>long-running query or transaction</b>, a session sitting <b>idle in transaction</b>, an <b>abandoned replication slot</b> (its <code>xmin</code>/<code>catalog_xmin</code>), a forgotten <b>prepared transaction</b> (<code>pg_prepared_xacts</code>), or a standby with <code>hot_standby_feedback = on</code> running long queries. Find the culprit with <code>backend_xmin</code> in <code>pg_stat_activity</code>, <code>pg_replication_slots</code> and <code>pg_prepared_xacts</code>. Guardrails: <code>idle_in_transaction_session_timeout</code>, <code>statement_timeout</code> for app roles, and <code>max_slot_wal_keep_size</code>.</p>
+  </div></details>
+
+  <details class="q"><summary>8. What is bloat, and how do you fix it without downtime?</summary><div>
+    <p>Bloat is space inside tables and indexes held by dead or reusable tuples: the table is much larger than its live data, so scans read more pages and caches hold less useful data. Estimate with the <code>pgstattuple</code> extension or well-known bloat queries. Plain VACUUM makes space reusable but rarely returns it to the OS. <code>VACUUM FULL</code> rewrites the table but takes an <code>ACCESS EXCLUSIVE</code> lock for the duration. Online options: <b><code>pg_repack</code></b> (rebuilds a table or index in the background with a brief lock at the end) and <b><code>REINDEX CONCURRENTLY</code></b> (PostgreSQL 12+) for indexes. Then fix the cause: autovacuum settings, long transactions, fillfactor.</p>
+  </div></details>
+
+  <details class="q"><summary>9. Why did my <code>ALTER TABLE</code> take the whole application down when the table is tiny?</summary><div>
+    <p>Most <code>ALTER TABLE</code> forms need an <b><code>ACCESS EXCLUSIVE</code></b> lock, even briefly. If a long-running query holds a weaker lock on that table, the <code>ALTER</code> waits, and Postgres queues every later query on that table <b>behind</b> the waiting <code>ALTER</code>, so traffic piles up and connections run out. The fix is to never wait long for that lock:</p>
+    <div class="term">
+      <p class="does"><span class="tag">sql</span>Safe pattern for DDL on busy tables: fail fast and retry.</p>
+      <div class="code"><pre><code>SET lock_timeout = '2s';          -- give up quickly instead of blocking everyone
+ALTER TABLE orders ADD COLUMN note text;   -- retry in a loop until it succeeds
+CREATE INDEX CONCURRENTLY idx_orders_user ON orders (user_id);   -- no write lock (can't run in a transaction)</code></pre><button class="copy" type="button">Copy</button></div>
+    </div>
+    <p>See who blocks whom with <code>pg_blocking_pids(pid)</code>. Also know which changes rewrite the table (changing a column type usually does; adding a nullable column or one with a constant default doesn&rsquo;t, since PostgreSQL 11).</p>
+  </div></details>
+
+  <details class="q"><summary>10. How do you find the queries that cost the most?</summary><div>
+    <p><b><code>pg_stat_statements</code></b> (load it in <code>shared_preload_libraries</code>, then <code>CREATE EXTENSION</code>) groups queries by normalised shape and tracks calls, total and mean time, rows, and buffer hits and reads. Sort by <b>total</b> time to find what costs the system most (a 2 ms query called 10 million times beats a 3 s query called twice), and by mean time for user-facing latency. Pair with <code>auto_explain</code> to log plans of slow queries, and <code>pg_stat_activity</code> for what&rsquo;s running right now (<code>state</code>, <code>wait_event_type</code>, <code>wait_event</code>, <code>query_start</code>).</p>
+    <div class="term">
+      <p class="does"><span class="tag">sql</span>Top queries by total time.</p>
+      <div class="code"><pre><code>SELECT calls, round(total_exec_time) AS total_ms, round(mean_exec_time, 1) AS mean_ms,
+       rows, left(query, 80) AS query
+FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 10;</code></pre><button class="copy" type="button">Copy</button></div>
+    </div>
+  </div></details>
+
+  <details class="q"><summary>11. How do you read <code>EXPLAIN (ANALYZE, BUFFERS)</code>?</summary><div>
+    <p><code>EXPLAIN</code> shows the planner&rsquo;s chosen plan with <b>estimated</b> costs and rows; <code>ANALYZE</code> runs the query and adds <b>actual</b> time and rows per node; <code>BUFFERS</code> adds pages read from cache (<i>shared hit</i>) vs disk (<i>read</i>). What to look for: a big gap between estimated and actual rows (stale or missing statistics: run <code>ANALYZE</code>, raise the statistics target, or add extended statistics for correlated columns); sequential scans on large tables where you expected an index; nested loops over many rows; sorts or hashes spilling to disk (&ldquo;external merge&rdquo;, raise <code>work_mem</code> for that query); and lots of buffer reads. Read from the innermost node outwards. Tools like explain.dalibo.com visualise plans.</p>
+  </div></details>
+
+  <details class="q"><summary>12. Which extensions should an operator know?</summary><div>
+    <ul>
+      <li><b><code>pg_stat_statements</code></b>: query statistics (question 10).</li>
+      <li><b><code>pgvector</code></b>: vector columns and similarity indexes (HNSW, IVFFlat) for AI embeddings; index builds are memory-hungry and slow, so plan <code>maintenance_work_mem</code> and build concurrently.</li>
+      <li><b><code>pg_cron</code></b>: scheduled jobs inside the database.</li>
+      <li><b><code>pgaudit</code></b>: detailed audit logging.</li>
+      <li><b><code>pg_repack</code></b>, <b><code>pgstattuple</code></b>: bloat repair and measurement.</li>
+      <li><b>PostGIS</b>: geospatial types and indexes.</li>
+      <li><b><code>pg_partman</code></b>: automated time-based partitioning.</li>
+    </ul>
+    <p>Operational angle: extensions must be available in the same version on both sides of a major upgrade, some need <code>shared_preload_libraries</code> (a restart), and on a multi-tenant platform you decide which ones tenants may install, because a C extension runs inside the database server process.</p>
+  </div></details>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Who can see what</div><h2>Roles, privileges &amp; Row Level Security</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Roles, grants and default privileges</li><li>How Row Level Security works, and how it fails</li><li>How an API can rely on RLS for authorisation</li></ul></div>
+
+  <details class="q"><summary>13. How do roles and privileges work in PostgreSQL?</summary><div>
+    <p>Users and groups are both <b>roles</b>; a role with <code>LOGIN</code> can connect, and roles can be members of other roles and inherit their privileges. Privileges are granted on objects (<code>GRANT SELECT ON orders TO reporting</code>), and you need <code>USAGE</code> on the schema too. The <b>owner</b> of an object can do anything with it. <code>ALTER DEFAULT PRIVILEGES</code> sets grants for objects created in the future, which people forget, so a new table is suddenly invisible to the app. Superusers bypass all checks; on a managed platform, customers never get real superuser, only a powerful but restricted admin role.</p>
+  </div></details>
+
+  <details class="q"><summary>14. What is Row Level Security?</summary><div>
+    <p>RLS filters which <b>rows</b> a role can see or change, on top of table privileges. Enable it per table, then write <b>policies</b>: <code>USING</code> filters rows for reads (and which rows updates and deletes can touch); <code>WITH CHECK</code> validates new or changed rows on insert and update.</p>
+    <div class="term">
+      <p class="does"><span class="tag">sql</span>Each user sees and writes only their own rows.</p>
+      <div class="code"><pre><code>ALTER TABLE todos ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY own_rows ON todos
+  FOR ALL TO authenticated
+  USING      (user_id = current_setting('app.user_id')::uuid)
+  WITH CHECK (user_id = current_setting('app.user_id')::uuid);</code></pre><button class="copy" type="button">Copy</button></div>
+    </div>
+    <p>Once RLS is enabled with no policies, ordinary roles see <b>no rows</b> (default deny). Several permissive policies are combined with OR; <code>AS RESTRICTIVE</code> policies are ANDed on top.</p>
+  </div></details>
+
+  <details class="q"><summary>15. Who bypasses RLS? What are the classic RLS security mistakes?</summary><div>
+    <ul>
+      <li><b>Superusers</b> and roles with <b><code>BYPASSRLS</code></b> always bypass it.</li>
+      <li>The <b>table owner</b> bypasses it unless you <code>ALTER TABLE … FORCE ROW LEVEL SECURITY</code>. Apps that connect as the owner silently see everything.</li>
+      <li><b>Forgetting to enable RLS</b> on a new table that&rsquo;s exposed through an API.</li>
+      <li><b><code>SECURITY DEFINER</code> functions and views</b> run with their owner&rsquo;s rights, so they can leak rows; views bypass RLS of the underlying table unless created with <code>security_invoker = true</code> (PostgreSQL 15+).</li>
+      <li><b>Missing <code>WITH CHECK</code></b>: a user can insert or update a row so that it belongs to someone else.</li>
+      <li>Policies that trust a value the <b>client controls</b> (a column the user can set, a request parameter) instead of a verified identity.</li>
+    </ul>
+  </div></details>
+
+  <details class="q"><summary>16. How can a REST API rely on Postgres for authorisation (the PostgREST model)?</summary><div>
+    <p>The API server verifies the client&rsquo;s <b>JWT</b>, then for each request opens a transaction, switches to the database role named in the token (<code>SET LOCAL ROLE authenticated</code>) and puts the token&rsquo;s claims into a transaction-local setting (<code>request.jwt.claims</code>). Table grants decide which tables that role can touch, and RLS policies read the claims (for example the user&rsquo;s ID) to decide which rows. So authorisation lives next to the data, and every client (REST, GraphQL, realtime) gets the same rules. Supabase&rsquo;s API layer works this way, with roles such as <code>anon</code>, <code>authenticated</code> and a privileged <code>service_role</code> that bypasses RLS and must never reach a browser.</p>
+  </div></details>
+
+  <details class="q"><summary>17. Why can RLS make queries slow, and how do you fix it?</summary><div>
+    <p>A policy&rsquo;s expression is added to every query on that table. Two common problems: the policy calls a function <b>per row</b> (for example a function that reads the user ID from settings), and the filtered column has <b>no index</b>. Fixes: index the column the policy filters on (<code>user_id</code>, <code>tenant_id</code>); wrap stable function calls in a sub-select, <code>(SELECT auth.uid())</code>, so the planner evaluates it once per query instead of once per row (Supabase&rsquo;s docs recommend exactly this); avoid joins inside policies, or move the lookup into an indexed, <code>STABLE</code>, security-definer helper; and still add explicit filters in application queries so the planner can use indexes. Check with <code>EXPLAIN ANALYZE</code> while running as the restricted role.</p>
+  </div></details>
+
+  <details class="q"><summary>18. How do you test RLS policies?</summary><div>
+    <p>Write tests that switch identity and assert what each role can and can&rsquo;t do: <code>SET ROLE authenticated; SELECT set_config('request.jwt.claims', '{"sub":"user-a"}', true);</code>, then check user A sees only A&rsquo;s rows, can&rsquo;t update B&rsquo;s rows, can&rsquo;t insert a row owned by B, and that <code>anon</code> sees nothing private. <b>pgTAP</b> makes these proper unit tests that run in CI against every migration. Also add a CI check that fails if any table in an exposed schema has RLS disabled.</p>
+  </div></details>
+
+  <details class="q"><summary>19. How do you give an application least privilege in Postgres?</summary><div>
+    <p>Separate roles: an <b>owner</b> role that runs migrations (owns the schema, never used by the app at runtime), an <b>app</b> role with only <code>SELECT/INSERT/UPDATE/DELETE</code> on the tables it needs and <code>USAGE</code> on sequences, a <b>read-only</b> role for analytics, and dedicated roles for replication, backups and monitoring (<code>pg_monitor</code> covers most exporter needs). <code>REVOKE CREATE ON SCHEMA public FROM PUBLIC</code> (the default since PostgreSQL 15). Set <code>statement_timeout</code> and <code>idle_in_transaction_session_timeout</code> per role (<code>ALTER ROLE app SET …</code>). Authenticate with <b>SCRAM-SHA-256</b> and TLS, and restrict sources in <code>pg_hba.conf</code>.</p>
+  </div></details>
+
+  <details class="q"><summary>20. What is <code>pg_hba.conf</code>?</summary><div>
+    <p>The host-based authentication file: an ordered list of rules saying which connection type (<code>local</code>, <code>host</code>, <code>hostssl</code>), database, user and source address may connect, and with which method (<code>scram-sha-256</code>, <code>cert</code>, <code>peer</code>, <code>reject</code>). The <b>first matching line wins</b>, so order matters. Reload with <code>SELECT pg_reload_conf()</code>; check the effective rules in <code>pg_hba_file_rules</code>. Avoid <code>trust</code> anywhere but a local test box, and prefer <code>hostssl</code> so non-TLS connections are rejected.</p>
+  </div></details>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Too many clients</div><h2>Connections &amp; pooling</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Why Postgres connections are expensive</li><li>PgBouncer modes and their traps</li><li>Serverless clients and multi-tenant poolers</li></ul></div>
+
+  <details class="q"><summary>21. Why are PostgreSQL connections expensive?</summary><div>
+    <p>Each connection is a separate OS <b>process</b> with its own memory (several MB at least, more as it caches catalog data and runs queries), and every snapshot has to consider all active backends, so very high connection counts slow down even simple queries. A few hundred active connections is a lot for one server. The usual rule: keep <b>active</b> connections near a small multiple of CPU cores and put a pooler in front for everything else. <code>max_connections</code> needs a restart to change, and some slots are reserved for superusers (<code>superuser_reserved_connections</code>), which is what lets an admin still log in when the app has used the rest.</p>
+  </div></details>
+
+  <details class="q"><summary>22. PgBouncer&rsquo;s session, transaction and statement modes: what breaks in each?</summary><div>
+    <div class="tbl"><table>
+      <tr><th>Mode</th><th>Server connection given back</th><th>What breaks</th></tr>
+      <tr><td><b>Session</b></td><td>When the client disconnects</td><td>Nothing, but no multiplexing gain while clients stay connected</td></tr>
+      <tr><td><b>Transaction</b></td><td>After each transaction</td><td>Session state: <code>SET</code> (use <code>SET LOCAL</code>), session advisory locks, <code>LISTEN</code>, temp tables across transactions, <code>WITH HOLD</code> cursors. Protocol-level prepared statements work since PgBouncer 1.21 with <code>max_prepared_statements</code></td></tr>
+      <tr><td><b>Statement</b></td><td>After each statement</td><td>Multi-statement transactions are refused</td></tr>
+    </table></div>
+    <p>Transaction mode is what makes 5,000 app connections share 50 server connections. The classic incident: an ORM that relies on session state works in development (direct connection) and breaks subtly in production behind transaction pooling.</p>
+  </div></details>
+
+  <details class="q"><summary>23. How do you size a connection pool?</summary><div>
+    <p>Start from what the database can run in parallel, not from what clients want: roughly a small multiple of CPU cores for active queries (queries waiting on I/O let you go a bit higher). Then the arithmetic: pool size per app instance × number of instances must stay below the server&rsquo;s budget, which is why scaling app pods out can suddenly cause &ldquo;too many connections&rdquo;. A central pooler (PgBouncer, Supavisor, RDS Proxy) caps the server side no matter how many clients there are. Measure: if queries wait for a pooled connection while the database CPU is idle, the pool is too small; if the database is saturated, a bigger pool makes latency worse.</p>
+  </div></details>
+
+  <details class="q"><summary>24. Why are serverless functions hard on Postgres?</summary><div>
+    <p>Each function instance opens its own connection, instances scale out to hundreds in seconds, and they don&rsquo;t share pools, so a traffic spike becomes a <b>connection storm</b> that exhausts <code>max_connections</code>. Connections also may not be closed cleanly when instances freeze. Fixes: always go through a transaction-mode pooler; keep one connection per instance with small timeouts; or use an HTTP-based data API instead of raw connections. Platforms that serve serverless users publish a pooled connection string for exactly this reason.</p>
+  </div></details>
+
+  <details class="q"><summary>25. What is a multi-tenant connection pooler, and why build one?</summary><div>
+    <p>A pooler that serves <b>many databases</b> from one fleet: it reads the tenant from the connection (often the username or the server name in TLS), looks up that tenant&rsquo;s database and pool settings, and keeps separate pools per tenant. A platform with thousands of databases can&rsquo;t run and manage one PgBouncer per database, and wants central limits, metrics and zero-downtime config changes. Supabase built <b>Supavisor</b> (in Elixir) for this; it offers session and transaction modes. Design concerns: fair limits so one tenant can&rsquo;t take all pooler capacity, low added latency, horizontal scaling, and graceful handling when a tenant&rsquo;s database restarts or fails over.</p>
+  </div></details>
+
+  <details class="q"><summary>26. What should you monitor on a pooler?</summary><div>
+    <p>Client connections (active and <b>waiting</b>), server connections in use vs pool size, wait time for a server connection (the key latency signal), transaction and query rates, errors (authentication failures, pool timeouts), and per-tenant breakdowns on a multi-tenant pooler. For PgBouncer: <code>SHOW POOLS;</code>, <code>SHOW STATS;</code> on its admin console, or <code>pgbouncer_exporter</code>. A rising <code>cl_waiting</code> with an idle database means the pool is too small; with a busy database it means the database is the bottleneck.</p>
+  </div></details>
+
+  <details class="q"><summary>27. What are <code>statement_timeout</code>, <code>lock_timeout</code> and <code>idle_in_transaction_session_timeout</code> for?</summary><div>
+    <p>Guardrails that stop one bad client from hurting everyone. <code>statement_timeout</code> cancels any statement running longer than a limit (set per app role, e.g. 30 s, looser for reporting). <code>lock_timeout</code> stops a statement waiting too long for a lock, essential for migrations (question 9). <code>idle_in_transaction_session_timeout</code> kills sessions that opened a transaction and went quiet, which otherwise hold locks and block vacuum. On a platform, sensible defaults per role protect tenants from their own bugs.</p>
+  </div></details>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Copies &amp; recovery</div><h2>Replication, upgrades, backups &amp; PITR</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Synchronous vs asynchronous replication, slots and standby conflicts</li><li>Logical replication and failover</li><li>Major-version upgrades, backups and point-in-time recovery</li></ul></div>
+
+  <details class="q"><summary>28. Synchronous vs asynchronous streaming replication: what does <code>synchronous_commit</code> control?</summary><div>
+    <p>By default replication is asynchronous: the primary commits without waiting for standbys, so failover can lose the last moments of writes. With <code>synchronous_standby_names</code> set, <code>synchronous_commit</code> decides how long a commit waits:</p>
+    <ul>
+      <li><code>off</code>: doesn&rsquo;t even wait for the local WAL flush (fast, may lose recent commits on a crash, never corrupts).</li>
+      <li><code>local</code>: local flush only.</li>
+      <li><code>remote_write</code>: the standby has received the WAL and handed it to its OS.</li>
+      <li><code>on</code>: the standby has flushed it to disk.</li>
+      <li><code>remote_apply</code>: the standby has replayed it, so reads there see the change.</li>
+    </ul>
+    <p>Each step adds latency. Use <code>ANY 1 (s1, s2)</code> so one slow standby doesn&rsquo;t stall writes; if every synchronous standby is down, commits <b>hang</b>, so you need enough standbys or automation that relaxes the setting.</p>
+  </div></details>
+
+  <details class="q"><summary>29. What does a replication slot guarantee, and how can it take down the primary?</summary><div>
+    <p>A slot makes the primary <b>keep WAL</b> until the consumer (a standby or logical subscriber) has received it, so a consumer that falls behind can catch up instead of needing a rebuild. The danger: if the consumer disappears, WAL accumulates without limit until the primary&rsquo;s disk fills and it stops. Logical slots also hold back catalog cleanup (<code>catalog_xmin</code>). Monitor <code>pg_replication_slots</code> (<code>active</code>, <code>wal_status</code>, retained bytes via <code>pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)</code>), drop abandoned slots, and set <b><code>max_slot_wal_keep_size</code></b> (PostgreSQL 13+) so a dead slot is invalidated instead of filling the disk.</p>
+  </div></details>
+
+  <details class="q"><summary>30. Why do queries on a standby get cancelled with &ldquo;conflict with recovery&rdquo;?</summary><div>
+    <p>The standby replays the primary&rsquo;s WAL, including VACUUM removing rows that a long query on the standby still needs. The standby can either delay replay (and fall behind) or cancel the query. <code>max_standby_streaming_delay</code> sets how long it waits before cancelling. <code>hot_standby_feedback = on</code> tells the primary what the standby still needs, which stops the cancellations but makes the primary keep dead rows longer (bloat on the primary). Choose per standby: reporting replicas tolerate lag; replicas meant for failover should stay close to the primary.</p>
+  </div></details>
+
+  <details class="q"><summary>31. What is logical replication used for, and what doesn&rsquo;t it replicate?</summary><div>
+    <p>Logical replication sends row changes for chosen tables (a <b>publication</b> on the source, a <b>subscription</b> on the target), decoded from WAL. Uses: <b>major-version upgrades</b> with little downtime, moving databases between hosts or providers, replicating a subset of tables, and feeding change data capture (Debezium, realtime systems). Limits to know: <b>DDL isn&rsquo;t replicated</b> (apply schema changes to both sides), <b>sequences</b> aren&rsquo;t synced (set them before cutover), tables need a primary key or replica identity for updates and deletes, large objects aren&rsquo;t replicated, and the initial copy of a large table takes time and WAL.</p>
+  </div></details>
+
+  <details class="q"><summary>32. How does failover work, and how does the old primary rejoin?</summary><div>
+    <p>A standby is promoted (<code>pg_ctl promote</code> or <code>SELECT pg_promote()</code>), starts accepting writes, and moves to a new <b>timeline</b>, a fork in WAL history. The old primary may have written a little WAL that never reached the standby, so it can&rsquo;t simply follow the new primary. <b><code>pg_rewind</code></b> rewinds it to the fork point (needs <code>wal_log_hints</code> or data checksums), then it starts as a standby; otherwise rebuild it from a base backup. Automation (Patroni, or a platform&rsquo;s own orchestrator) handles detection, fencing so the old primary can&rsquo;t accept writes, promotion, and repointing clients. Logical replication slots historically didn&rsquo;t survive failover; PostgreSQL 17 can sync them to standbys (failover slots).</p>
+  </div></details>
+
+  <details class="q"><summary>33. How do you do a major-version upgrade (say 15 &rarr; 17)?</summary><div>
+    <div class="tbl"><table>
+      <tr><th>Method</th><th>Downtime</th><th>Notes</th></tr>
+      <tr><td><b><code>pg_upgrade --link</code></b></td><td>Minutes, mostly independent of size</td><td>Rewrites system catalogs and hard-links data files. Test with <code>--check</code>. Extensions must exist for the new version. Before PostgreSQL 18 it doesn&rsquo;t carry planner statistics, so run <code>vacuumdb --analyze-in-stages</code> right after or queries are slow at first. Replicas must be rebuilt or upgraded too</td></tr>
+      <tr><td><b>Logical replication</b></td><td>Seconds at cutover</td><td>Build a new-version server, replicate, sync sequences, switch clients. More moving parts; DDL frozen during the migration</td></tr>
+      <tr><td><b>Dump and restore</b></td><td>Proportional to size</td><td>Simple; only for small databases</td></tr>
+    </table></div>
+    <p>Whatever the method: read the release notes for incompatibilities, run the application&rsquo;s tests against the new version, take a backup, have a rollback plan (keep the old cluster until you&rsquo;re sure; after <code>--link</code> and starting the new server, the old one can&rsquo;t be used safely), and on a fleet, upgrade in waves.</p>
+  </div></details>
+
+  <details class="q"><summary>34. Design backups for PostgreSQL with point-in-time recovery.</summary><div>
+    <ul>
+      <li><b>Base backups</b> (full, plus incrementals or differentials) with <b>pgBackRest</b> or <b>WAL-G</b> to object storage in another region or account; PostgreSQL 17 also has native incremental backups (<code>pg_basebackup --incremental</code> plus <code>pg_combinebackup</code>).</li>
+      <li><b>Continuous WAL archiving</b> (<code>archive_mode = on</code> with the tool&rsquo;s archive command), which sets the RPO: usually seconds to a minute.</li>
+      <li><b>Retention</b> by policy (e.g. 7–30 days of PITR); encryption and checksums; object lock or separate credentials so an attacker who owns the database can&rsquo;t delete backups.</li>
+      <li><b>Restore</b>: fetch a base backup, set <code>recovery_target_time</code> (or an LSN or named restore point), replay archived WAL, promote.</li>
+      <li><b>Verify</b>: automated restores to a scratch instance, with a query that checks recent data, alerting on failure; and monitor archive lag (<code>pg_stat_archiver</code> failures mean the RPO is silently growing).</li>
+    </ul>
+  </div></details>
+
+  <details class="q"><summary>35. How do you monitor replication health?</summary><div>
+    <div class="term">
+      <p class="does"><span class="tag">sql</span>On the primary: how far behind each standby is, in bytes and time.</p>
+      <div class="code"><pre><code>SELECT application_name, state, sync_state,
+       pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)) AS replay_gap,
+       write_lag, flush_lag, replay_lag
+FROM pg_stat_replication;</code></pre><button class="copy" type="button">Copy</button></div>
+    </div>
+    <p>Alert on a missing standby, on lag in <b>bytes</b> (time-based lag reads as zero when the primary is idle), on slot retention, and on archive failures. On the standby, <code>now() - pg_last_xact_replay_timestamp()</code> is a rough time lag, misleading when the primary is idle; a heartbeat table written every few seconds gives a true one.</p>
+  </div></details>
+
+  <details class="q"><summary>36. A team wants read replicas for scale. What do you warn them about?</summary><div>
+    <p><b>Replication lag</b> means reads can be stale, so &ldquo;write then read your own write&rdquo; flows must go to the primary (or wait for the replica to reach the write&rsquo;s LSN). Long reporting queries on a replica either lag it or get cancelled (question 30). Replicas multiply cost and don&rsquo;t help write throughput. Routing needs care (a pooler or application logic per query type). And replicas are not backups: a destructive statement replicates instantly.</p>
+  </div></details>
+
+  <details class="q"><summary>37. RPO and RTO for different managed-database tiers?</summary><div>
+    <div class="tbl"><table>
+      <tr><th>Setup</th><th>Typical RPO</th><th>Typical RTO</th></tr>
+      <tr><td>Daily backups only</td><td>Up to 24 h</td><td>Hours (restore time grows with size)</td></tr>
+      <tr><td>Backups + WAL archiving (PITR)</td><td>Seconds to a minute</td><td>Restore time plus WAL replay: minutes to hours</td></tr>
+      <tr><td>Async standby + automated failover</td><td>Seconds of writes</td><td>Under a minute or two</td></tr>
+      <tr><td>Sync standby (quorum)</td><td>Zero committed writes lost</td><td>Under a minute, at a write-latency cost</td></tr>
+      <tr><td>Cross-region replica</td><td>Seconds to minutes</td><td>Minutes, plus DNS and app changes</td></tr>
+    </table></div>
+    <p>A platform turns these into product tiers and must say which failures each one covers: losing an instance, an availability zone, a region, or human error (only PITR covers that).</p>
+  </div></details>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Thousands of databases</div><h2>Multi-tenant database platform design</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Tenant isolation models and their trade-offs</li><li>Control plane vs data plane, and provisioning fast</li><li>Noisy neighbours, fleet upgrades, storage growth, backups and failover per tenant</li></ul></div>
+
+  <details class="q"><summary>38. What are the ways to isolate tenants in Postgres, and when do you use each?</summary><div>
+    <div class="tbl"><table>
+      <tr><th>Model</th><th>Isolation</th><th>Cost per tenant</th><th>Good for</th></tr>
+      <tr><td>Shared tables + <code>tenant_id</code> + RLS</td><td>Logical only; one bad query affects all</td><td>Lowest</td><td>A SaaS app with many small customers</td></tr>
+      <tr><td>Schema per tenant</td><td>Logical; easier per-tenant export</td><td>Low; catalog grows with tenants, migrations run N times</td><td>Hundreds of tenants with similar size</td></tr>
+      <tr><td>Database per tenant on a shared server</td><td>Separate permissions and extensions; shared CPU, memory, disk</td><td>Medium</td><td>Tenants needing their own extensions or roles</td></tr>
+      <tr><td>Instance (VM/container) per tenant</td><td>Strong: own resources, own config, own failures</td><td>Highest; needs heavy automation</td><td>A database-as-a-service, where the tenant <i>is</i> the database owner</td></tr>
+    </table></div>
+    <p>A platform whose customers get a full Postgres (own extensions, roles, schemas, direct connections) usually needs an instance per tenant, sized by plan; a SaaS application usually wants shared tables with RLS. Say which you&rsquo;d pick for the stated product and why.</p>
+  </div></details>
+
+  <details class="q"><summary>39. How do you detect and contain noisy neighbours?</summary><div>
+    <p><b>Detect</b> with per-tenant metrics: CPU, memory, IOPS and throughput, connections, query rate, and storage growth, plus host-level saturation. <b>Contain</b> with hard limits that don&rsquo;t depend on tenant behaviour: cgroups or VM sizes for CPU and memory, provisioned IOPS or I/O throttling per volume, connection limits at the pooler, per-role statement timeouts, and rate limits at the API layer. Where tenants share hosts, place them by measured load and move hot tenants. Make limits visible to customers (dashboards, clear errors) so they know why they&rsquo;re throttled and can upgrade.</p>
+  </div></details>
+
+  <details class="q"><summary>40. What are the control plane and the data plane?</summary><div>
+    <p>The <b>data plane</b> is what serves customer traffic: the databases, poolers and API servers. The <b>control plane</b> manages them: the dashboard and management API, provisioning, configuration, upgrades, backups orchestration, billing and metering. Design rule: the data plane must <b>keep serving</b> when the control plane is down (you can&rsquo;t create projects or change settings, but existing apps work). That means no hard runtime dependency from data-plane request paths to control-plane services, cached configuration, and separate deployment and on-call priorities. It also sets SLOs: data-plane availability is the headline; control-plane operations get their own, looser targets.</p>
+  </div></details>
+
+  <details class="q"><summary>41. How do you make creating a new tenant database take seconds?</summary><div>
+    <ul>
+      <li><b>Pre-built images</b> with Postgres, extensions and agents baked in, so nothing installs at creation time.</li>
+      <li><b>Warm pools</b> of pre-started, unassigned instances per region and size, claimed on request and refilled in the background.</li>
+      <li><b>An asynchronous workflow</b>: the API records the request and returns; a workflow engine runs each step idempotently (claim compute, attach storage, set credentials, configure DNS and pooler routes, health-check), with retries and compensation if a step fails.</li>
+      <li><b>Metrics on every step</b> (p50/p95 provisioning time, failure rate by step) and an SLO on provisioning.</li>
+    </ul>
+  </div></details>
+
+  <details class="q"><summary>42. How do you roll out a Postgres minor version or OS patch to 10,000 tenant instances?</summary><div>
+    <ol class="steps">
+      <li><b>Build and test</b> the new image: automated tests plus a soak on internal and staging databases.</li>
+      <li><b>Canary</b>: a small percentage of low-risk tenants (free tier, internal), watched against error, latency and restart metrics.</li>
+      <li><b>Waves</b> that grow (1%, 5%, 25%, 100%) with automatic pause if health checks or SLO burn cross thresholds.</li>
+      <li><b>Respect customer constraints</b>: maintenance windows, advance notice for restarts, and an opt-out or delay for critical customers.</li>
+      <li><b>Minimise impact per tenant</b>: on HA tiers, upgrade the standby, fail over, then upgrade the old primary; on single instances, the restart is the downtime, so keep it short and scheduled.</li>
+      <li><b>Track fleet state</b>: a version inventory so you know what runs where, and alerts for stragglers.</li>
+    </ol>
+  </div></details>
+
+  <details class="q"><summary>43. Tenants&rsquo; disks fill up. How do you handle storage growth across a fleet?</summary><div>
+    <p>Alert per tenant on usage and on growth rate. Automate expansion: grow the cloud volume and filesystem online before it&rsquo;s full (note that an EBS volume can only be modified once every six hours, so expand in generous steps and early). Protect the database when expansion can&rsquo;t happen fast enough: switch the tenant to <b>read-only</b> before the disk is full rather than letting Postgres crash with a full WAL directory. Watch the usual hidden growth: WAL kept by abandoned replication slots, bloat, temp files from big sorts, and logs. Bill or cap per plan, and tell customers before you act.</p>
+  </div></details>
+
+  <details class="q"><summary>44. How do backups and restores work per tenant on a platform?</summary><div>
+    <p>Each tenant&rsquo;s base backups and WAL go to object storage under a tenant-specific prefix, encrypted, with retention by plan. Customer-triggered restores (to a point in time, often into a <b>new</b> instance so they can inspect before switching) run as a control-plane workflow. Fleet concerns: thousands of WAL archive streams (monitor archive lag per tenant), cost of storage and requests, cross-region copies for paid tiers, deletion when a tenant leaves (and legal holds), and continuous <b>sampled restore testing</b> across the fleet so you know restores actually work.</p>
+  </div></details>
+
+  <details class="q"><summary>45. A single-instance tenant&rsquo;s host dies. What happens, and what do you promise?</summary><div>
+    <p>Without a standby, recovery means starting a new instance and reattaching the data volume (if it survived; network block storage usually does) or restoring from backup plus WAL (some data loss up to the last archived WAL, and longer downtime). That&rsquo;s why plans differ: a single instance promises a recovery <i>process</i>, not a seconds-level failover, while an HA tier adds a standby in another availability zone with automated failover. State the RPO and RTO each tier really gives (question 37), automate the recovery path, and measure how long it actually takes in drills.</p>
+  </div></details>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Know the product</div><h2>Case study: Supabase&rsquo;s architecture</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The components around one Postgres database</li><li>How a request, a realtime change and a file upload flow</li><li>What&rsquo;s hard to operate, and why database-per-project</li></ul></div>
+  <div class="note careful"><span class="k">Keep it current</span><p>This chapter is based on Supabase&rsquo;s public architecture docs and open-source repositories. Products change; re-read the architecture page before an interview, and say &ldquo;as I understand it from the docs&rdquo; for anything internal.</p></div>
+
+  <details class="q"><summary>46. What are Supabase&rsquo;s main components?</summary><div>
+    <div class="tbl"><table>
+      <tr><th>Component</th><th>What it does</th><th>Built with</th></tr>
+      <tr><td><b>Postgres</b></td><td>The centre: every other service stores its data here</td><td>PostgreSQL with extensions</td></tr>
+      <tr><td><b>API gateway</b></td><td>Routes requests to the services and checks API keys</td><td>Kong in the self-hosted stack; the current docs show Envoy</td></tr>
+      <tr><td><b>PostgREST</b></td><td>Turns the database schema into a REST API</td><td>Haskell</td></tr>
+      <tr><td><b>Auth</b> (GoTrue)</td><td>Sign-up, login, OAuth; issues JWTs that RLS policies read</td><td>Go</td></tr>
+      <tr><td><b>Realtime</b></td><td>WebSockets: broadcast, presence, and streaming database changes</td><td>Elixir</td></tr>
+      <tr><td><b>Storage</b></td><td>S3-compatible file storage; file metadata and access policies in Postgres</td><td>TypeScript</td></tr>
+      <tr><td><b>Edge Functions</b></td><td>Server-side TypeScript functions</td><td>Deno-based runtime</td></tr>
+      <tr><td><b>pg_graphql</b></td><td>GraphQL API, as a Postgres extension</td><td>Rust extension</td></tr>
+      <tr><td><b>Supavisor</b></td><td>Multi-tenant connection pooler</td><td>Elixir</td></tr>
+      <tr><td><b>postgres-meta</b></td><td>REST API for managing the database (used by the dashboard)</td><td>TypeScript</td></tr>
+    </table></div>
+  </div></details>
+
+  <details class="q"><summary>47. Walk a request from a browser to the database and back.</summary><div>
+    <ol class="steps">
+      <li>The browser calls the project&rsquo;s API URL with the public (<code>anon</code>) key and, if the user is logged in, the user&rsquo;s <b>JWT</b> from Auth.</li>
+      <li>The <b>gateway</b> checks the API key and routes <code>/rest/v1/…</code> to PostgREST.</li>
+      <li><b>PostgREST</b> verifies the JWT, starts a transaction, switches to the role in the token (<code>anon</code> or <code>authenticated</code>), sets the claims as transaction settings, and translates the HTTP request into SQL.</li>
+      <li><b>Postgres</b> applies table grants and <b>RLS policies</b> (for example <code>auth.uid() = user_id</code>), runs the query and returns rows.</li>
+      <li>PostgREST returns JSON. No custom backend code was needed; authorisation lived in the database.</li>
+    </ol>
+    <p>Operational consequences: the database is on the hot path of every request, RLS performance matters (question 17), and the privileged <code>service_role</code> key must stay server-side.</p>
+  </div></details>
+
+  <details class="q"><summary>48. How does Realtime get database changes, and what limits its scale?</summary><div>
+    <p>For &ldquo;Postgres changes&rdquo;, the Realtime service reads the database&rsquo;s <b>logical replication</b> stream (a replication slot), turns changes into JSON and pushes them over WebSockets to subscribed clients, checking that each subscriber is allowed to see each change. That authorisation check per change per subscriber is the scaling cost, which is why Broadcast (messages sent between clients, not read from the WAL) scales further. Operator concerns: the replication slot must be consumed or WAL piles up (question 29), tables need the right replica identity for old values, and very high write rates make the change stream itself a bottleneck.</p>
+  </div></details>
+
+  <details class="q"><summary>49. How does Storage work?</summary><div>
+    <p>Files go to an S3-compatible object store; each object&rsquo;s metadata (bucket, path, owner, size) is a row in a <code>storage</code> schema in the project&rsquo;s Postgres. Access control reuses <b>RLS policies on the metadata table</b>, so the same JWT and policy model as the REST API decides who can upload or download. Operational points: object store and database must stay consistent (a crash between upload and metadata write), large uploads use resumable protocols, image transformation is compute-heavy, and egress cost and CDN caching matter.</p>
+  </div></details>
+
+  <details class="q"><summary>50. Direct connection vs pooled connection: which should a customer use?</summary><div>
+    <p>Supabase exposes both. A <b>direct</b> connection goes straight to Postgres: best for long-running servers, migrations and tools that need session features (at the time of writing it&rsquo;s IPv6 by default, with an IPv4 add-on). The <b>pooler</b> offers <b>session mode</b> (a dedicated server connection per client, useful for IPv4-only environments) and <b>transaction mode</b> (server connections shared per transaction, best for serverless and many short-lived clients, but without session-level features such as some prepared-statement uses, so ORMs may need a flag). The interview point is knowing the trade-offs in question 22 and which client fits which mode.</p>
+  </div></details>
+
+  <details class="q"><summary>51. If you self-hosted the whole stack, what would be hardest to operate?</summary><div>
+    <p>A good opinionated answer, ideally from having done it:</p>
+    <ul>
+      <li><b>Postgres itself</b>: backups with PITR, major upgrades, HA and failover. The rest is mostly stateless.</li>
+      <li><b>Many services with matching versions</b>: gateway, PostgREST, Auth, Realtime, Storage, functions runtime, dashboard; upgrades have to move together.</li>
+      <li><b>Secrets</b>: the JWT secret and the API keys derived from it, SMTP for auth emails, storage credentials; rotating the JWT secret invalidates every issued key and token.</li>
+      <li><b>Realtime at scale</b> and the replication slot it depends on.</li>
+      <li><b>Observability</b> across all services, and correlating a user&rsquo;s request through gateway, API and database.</li>
+    </ul>
+  </div></details>
+
+  <details class="q"><summary>52. Why would a product like this give each project its own Postgres instead of one big shared cluster?</summary><div>
+    <p>Because customers expect a <b>real</b> Postgres: their own extensions, roles, schemas, RLS policies, direct connections and tuning, which a shared multi-tenant schema can&rsquo;t offer safely. A separate instance also gives performance isolation (no noisy neighbour inside the same Postgres), clean per-tenant backups and restores, independent upgrades and failure isolation. The costs are a big fleet to operate, idle capacity for small tenants, and slower provisioning, which is why platforms invest in automation, warm pools, multi-tenant poolers and right-sized instance tiers (questions 39–44).</p>
+  </div></details>
+
+  <details class="q"><summary>53. How would you build database branching (a database per Git branch or preview environment)?</summary><div>
+    <p>Two broad approaches. <b>Schema plus seed</b>: create a fresh database, run the migrations from the branch and load seed data. Cheap and safe (no production data in previews), but no realistic data. <b>Copy-on-write clones</b>: snapshot the parent&rsquo;s storage and create a clone that shares unchanged pages (storage-level snapshots, or a storage engine designed for it). Fast and realistic, but needs data masking for personal data and a storage layer that supports it. Either way you need automatic creation on pull request, migrations applied in order, teardown on merge or close, cost limits, and a clear story for merging schema changes back into production (migrations, not data).</p>
+  </div></details>
+</section>
+
+<!-- ============ CHAPTER 8 ============ -->
+<section class="chapter" id="ch8" style="--hue:var(--c8)">
+  <div class="ch-head"><div class="ch-num">08</div><div class="ch-label">The job itself</div><h2>SRE practice: SLOs, ORRs, incidents, toil</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Choosing SLIs, writing SLOs, error budget policies</li><li>Multi-window burn-rate alerts you can write from memory</li><li>Operational readiness reviews, incident command, postmortems</li><li>Toil, DORA metrics, on-call design, and driving change across teams</li></ul></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>An &ldquo;SRE practice&rdquo; role is judged on whether you can make <i>other</i> teams more reliable. Expect &ldquo;walk me through how you&rsquo;d introduce SLOs to a team that has none&rdquo; more than &ldquo;define SLO&rdquo;. Bring artefacts: an SLO document, an alert rule set, an ORR checklist, a postmortem you wrote.</p></div>
+
+  <details class="q"><summary>54. SLI vs SLO vs SLA, and how do you choose SLIs for different kinds of service?</summary><div>
+    <p>An <b>SLI</b> is a measured ratio of good events to total events; an <b>SLO</b> is the target for it over a window (99.9% over 28 days); an <b>SLA</b> is a contract with penalties, always looser than the internal SLO. Pick SLIs that reflect what users experience, measured as close to the user as practical:</p>
+    <div class="tbl"><table>
+      <tr><th>Service type</th><th>Typical SLIs</th></tr>
+      <tr><td>Request/response (APIs, databases)</td><td><b>Availability</b> (share of non-5xx or successful queries), <b>latency</b> (share faster than a threshold, e.g. 95% &lt; 200 ms and 99% &lt; 1 s)</td></tr>
+      <tr><td>Pipelines and batch jobs</td><td><b>Freshness</b> (data updated within N minutes), <b>correctness</b>, <b>coverage</b> (share of items processed)</td></tr>
+      <tr><td>Storage</td><td><b>Durability</b>, plus availability and latency of reads and writes</td></tr>
+      <tr><td>Control-plane operations</td><td>Success rate and duration of operations (provisioning, restores, upgrades)</td></tr>
+    </table></div>
+  </div></details>
+
+  <details class="q"><summary>55. Write an SLO document for a REST API.</summary><div>
+    <div class="tbl"><table>
+      <tr><th>Section</th><th>Example content</th></tr>
+      <tr><td>Service and owner</td><td>Public REST API · team: API platform · on-call rotation link</td></tr>
+      <tr><td>Users and what they care about</td><td>Apps calling the API; they care that requests succeed and are fast</td></tr>
+      <tr><td>SLI: availability</td><td>Good = responses not 5xx and not timed out, measured at the load balancer; excludes 4xx and health checks</td></tr>
+      <tr><td>SLI: latency</td><td>Good = responses faster than 300 ms (excludes long-poll and bulk-export endpoints)</td></tr>
+      <tr><td>SLO</td><td>99.9% availability and 95% of requests under 300 ms, over a rolling 28 days</td></tr>
+      <tr><td>Error budget</td><td>0.1% of requests ≈ 40 minutes of full outage per 28 days</td></tr>
+      <tr><td>Alerting</td><td>Multi-window burn-rate alerts (question 57); links to runbooks</td></tr>
+      <tr><td>Error budget policy</td><td>What happens when the budget is spent (question 56)</td></tr>
+      <tr><td>Rationale and review date</td><td>Why these numbers (current performance, user expectations); reviewed every quarter</td></tr>
+    </table></div>
+    <p>Start the target near what the service already achieves, not at a wish; tighten later. An SLO nobody can meet is ignored, and one that&rsquo;s always met with huge margin drives no decisions.</p>
+  </div></details>
+
+  <details class="q"><summary>56. What is an error budget policy, and what does it look like?</summary><div>
+    <p>An agreement, signed by product and engineering leadership in advance, about what happens as the budget is used. Example: while budget remains, the team ships at normal speed; when more than 50% is used, risky launches need extra review; when it&rsquo;s exhausted, feature releases pause (except fixes and security) until the service is back within SLO, and the next sprint prioritises reliability work from recent postmortems; a single incident using more than 20% of the budget gets a postmortem with tracked actions. The point is that the decision is made calmly beforehand, so it isn&rsquo;t argued during an outage, and that reliability and speed are traded with data instead of opinion.</p>
+  </div></details>
+
+  <details class="q"><summary>57. Explain multi-window, multi-burn-rate alerts and write them.</summary><div>
+    <p><b>Burn rate</b> is how fast you&rsquo;re using the budget relative to plan: burn rate 1 spends exactly the budget over the window; 14.4 spends a 30-day budget in about 2 days. Paging on a fixed error ratio is either too noisy or too slow. The pattern from Google&rsquo;s SRE workbook pages when a <b>meaningful share</b> of budget burns quickly, and requires a <b>short window</b> too so the alert resets soon after recovery:</p>
+    <div class="tbl"><table>
+      <tr><th>Severity</th><th>Long window</th><th>Short window</th><th>Burn rate</th><th>Budget used (30-day SLO)</th></tr>
+      <tr><td>Page</td><td>1 h</td><td>5 min</td><td>14.4</td><td>2%</td></tr>
+      <tr><td>Page</td><td>6 h</td><td>30 min</td><td>6</td><td>5%</td></tr>
+      <tr><td>Ticket</td><td>3 days</td><td>6 h</td><td>1</td><td>10%</td></tr>
+    </table></div>
+    <div class="term">
+      <p class="does"><span class="tag">yaml</span>Prometheus rules for a 99.9% availability SLO (budget = 0.001).</p>
+      <div class="code"><pre><code>groups:
+- name: api-slo
+  rules:
+  - record: api:error_ratio:rate5m
+    expr: sum(rate(http_requests_total{job="api",code=~"5.."}[5m])) / sum(rate(http_requests_total{job="api"}[5m]))
+  - record: api:error_ratio:rate30m
+    expr: sum(rate(http_requests_total{job="api",code=~"5.."}[30m])) / sum(rate(http_requests_total{job="api"}[30m]))
+  - record: api:error_ratio:rate1h
+    expr: sum(rate(http_requests_total{job="api",code=~"5.."}[1h])) / sum(rate(http_requests_total{job="api"}[1h]))
+  - record: api:error_ratio:rate6h
+    expr: sum(rate(http_requests_total{job="api",code=~"5.."}[6h])) / sum(rate(http_requests_total{job="api"}[6h]))
+
+  - alert: ApiErrorBudgetBurnFast
+    expr: api:error_ratio:rate1h &gt; (14.4 * 0.001) and api:error_ratio:rate5m &gt; (14.4 * 0.001)
+    labels: { severity: page }
+    annotations: { summary: "API burning error budget fast (2% in 1h)", runbook_url: "https://wiki.example.com/runbooks/api-slo" }
+  - alert: ApiErrorBudgetBurnSlow
+    expr: api:error_ratio:rate6h &gt; (6 * 0.001) and api:error_ratio:rate30m &gt; (6 * 0.001)
+    labels: { severity: page }</code></pre><button class="copy" type="button">Copy</button></div>
+    </div>
+    <p>Tools like Sloth or Pyrra generate these rules from a short SLO spec, which keeps dozens of services consistent.</p>
+  </div></details>
+
+  <details class="q"><summary>58. What SLOs would you set for a managed database platform?</summary><div>
+    <ul>
+      <li><b>Data plane, per database</b>: connection success rate, and success and latency of a <b>synthetic canary query</b> run every few seconds from outside each database (catches what customers would see, including pooler and network problems).</li>
+      <li><b>API layer</b>: availability and latency of the REST/auth/storage endpoints, measured at the gateway.</li>
+      <li><b>Control plane</b>: success rate and p95 duration of operations: create project, resize, restore, upgrade.</li>
+      <li><b>Durability and recovery</b>: backup success rate, WAL archive lag, and sampled restore tests passing.</li>
+    </ul>
+    <p>Aggregate per region and per tier, and watch the <b>worst</b> tenants too: a fleet-wide 99.99% can hide a few customers having a terrible day.</p>
+  </div></details>
+
+  <details class="q"><summary>59. What is synthetic monitoring, and which flows would you probe?</summary><div>
+    <p>Scripted checks that act like a user, continuously, from outside your infrastructure: they catch failures before users report them and give an SLI even when traffic is low. Probe the <b>critical user journeys</b> end to end: sign up and log in, create a project and connect to its database, read and write through the API, upload and download a file, receive a realtime event, deploy and invoke a function. Run them from several regions, keep them cheap and idempotent (clean up after themselves), alert on consecutive failures, and treat a probe failure as a symptom with its own runbook. Tools: Prometheus <code>blackbox_exporter</code>, Grafana synthetic monitoring, Checkly, or a small Go service (chapter 11).</p>
+  </div></details>
+
+  <details class="q"><summary>60. What is an operational readiness review (ORR), and what&rsquo;s on the checklist?</summary><div>
+    <p>A structured review a service passes before launch (and periodically after), so reliability is designed in rather than discovered in incidents. It should be a conversation and a checklist, not a gate run by a separate team. Typical sections:</p>
+    <div class="tbl"><table>
+      <tr><th>Area</th><th>Questions</th></tr>
+      <tr><td>Ownership</td><td>Owning team, on-call rotation, escalation path, service catalogue entry</td></tr>
+      <tr><td>SLOs and alerting</td><td>SLIs defined, SLO set, burn-rate alerts, every alert has a runbook</td></tr>
+      <tr><td>Observability</td><td>RED dashboard, structured logs, traces, dependency health visible</td></tr>
+      <tr><td>Failure modes</td><td>What happens if each dependency is slow or down? Timeouts, retries with backoff, circuit breakers, graceful degradation</td></tr>
+      <tr><td>Capacity</td><td>Load tested to N× expected peak; autoscaling limits; quotas</td></tr>
+      <tr><td>Deploy and rollback</td><td>Progressive rollout, automatic rollback, feature flags, backwards-compatible migrations</td></tr>
+      <tr><td>Data</td><td>Backups, restore tested, retention, PII handling</td></tr>
+      <tr><td>Security</td><td>Least-privilege IAM, secrets in a manager, dependency scanning</td></tr>
+      <tr><td>Disaster recovery</td><td>RPO/RTO stated; region or AZ failure tested</td></tr>
+    </table></div>
+    <p>Run it with the team, record gaps as tracked actions with owners, and scale effort to risk: a tier-1 service gets the full review, an internal tool a light one.</p>
+  </div></details>
+
+  <details class="q"><summary>61. Teams don&rsquo;t want SLOs or ORRs; they see them as overhead. How do you introduce them?</summary><div>
+    <ul>
+      <li><b>Start where it helps them</b>: a team suffering noisy pages gets fewer, better alerts from SLO-based alerting. Lead with the benefit.</li>
+      <li><b>Do the first one with them</b>: pair on the SLO doc and the alert rules; make the template and tooling so easy that the second team copies it.</li>
+      <li><b>Use real data</b>: show their current availability and incident history; propose targets they already meet.</li>
+      <li><b>Get leadership to agree the error budget policy</b>, so SLOs actually influence decisions.</li>
+      <li><b>Make it visible</b>: SLO dashboards and a monthly reliability review across teams.</li>
+      <li><b>Iterate</b>: a lightweight ORR first, more depth for critical services; collect feedback and cut steps that don&rsquo;t pay off.</li>
+    </ul>
+  </div></details>
+
+  <details class="q"><summary>62. What roles and severity levels does a good incident process have?</summary><div>
+    <p><b>Roles</b>: an <b>incident commander</b> (coordinates, decides, doesn&rsquo;t debug), an <b>operations or technical lead</b> (does or directs the hands-on work), a <b>communications lead</b> (status page, customer and internal updates on a fixed cadence), and a <b>scribe</b> (timeline). On small incidents one person holds several roles; the commander hands off explicitly when needed. <b>Severity</b> defines response: SEV1 = major customer impact (page immediately, all hands, public status page), SEV2 = partial or degraded (page, status page if customer-visible), SEV3 = minor or internal (business hours). Declare early and downgrade later rather than the reverse. Tools such as incident.io or PagerDuty automate channels, roles, timelines and updates.</p>
+  </div></details>
+
+  <details class="q"><summary>63. How do you facilitate a blameless postmortem?</summary><div>
+    <ol class="steps">
+      <li><b>Prepare</b> a draft timeline from logs, chat and alerts before the meeting.</li>
+      <li><b>Set the tone</b>: the goal is to understand how the system made the failure possible; people acted reasonably with the information they had.</li>
+      <li><b>Walk the timeline</b>: what did people see, what did they think, what did they do? Ask &ldquo;what made this hard to notice?&rdquo; rather than &ldquo;why did you do that?&rdquo;.</li>
+      <li><b>Find contributing factors</b>, usually several (a latent bug, a missing alert, a risky deploy step, unclear ownership), instead of one &ldquo;root cause&rdquo;.</li>
+      <li><b>Agree a small number of actions</b> with owners and dates: prevention, faster detection, faster mitigation. Prefer ones that change systems over &ldquo;be more careful&rdquo;.</li>
+      <li><b>Publish</b> widely and <b>track actions to done</b>.</li>
+    </ol>
+  </div></details>
+
+  <details class="q"><summary>64. How do you make sure incidents actually lead to improvements?</summary><div>
+    <p>Track postmortem action items in the normal backlog with owners, due dates and a visible burn-down; review overdue ones in a weekly or monthly reliability meeting with engineering leadership. Look across incidents for <b>themes</b> (the same dependency, the same missing alert, deploys causing half the incidents) and fund fixes for the theme, not only the instance. Measure: repeat incidents, time to detect, time to mitigate, action completion rate. Close the loop by checking the fix in a game day or the next ORR.</p>
+  </div></details>
+
+  <details class="q"><summary>65. What is toil, and how do you measure and reduce it?</summary><div>
+    <p>Google&rsquo;s SRE book defines toil as work that is <b>manual, repetitive, automatable, tactical, without enduring value, and that grows linearly with the service</b>: restarting stuck jobs, resizing disks by hand, creating accounts on request, approving routine changes. Not all operational work is toil (incident response and design aren&rsquo;t). <b>Measure</b> it: tag tickets and pages by type, have on-call log interrupts, and survey teams each quarter on time spent. <b>Reduce</b> it by ranking by hours saved × frequency, then automate (self-service tools, auto-remediation for well-understood alerts, removing the cause), and keep a cap (Google aims for under 50% of an SRE&rsquo;s time). Report hours saved; it&rsquo;s the clearest proof the practice works.</p>
+  </div></details>
+
+  <details class="q"><summary>66. What are the DORA metrics, and how do you use them without gaming?</summary><div>
+    <p>Four delivery measures from the DORA research: <b>deployment frequency</b>, <b>lead time for changes</b> (commit to production), <b>change failure rate</b> (share of deployments causing a failure needing remediation), and <b>failed deployment recovery time</b> (formerly time to restore). Reliability against SLOs is often added as a fifth. Measure them automatically from CI/CD and incident tools, per team and over time. Use them to find bottlenecks (slow reviews, flaky tests, risky big-bang releases), not to rank teams or individuals; once they become targets, people game them (splitting deploys, not declaring incidents).</p>
+  </div></details>
+
+  <details class="q"><summary>67. How do you design a healthy on-call?</summary><div>
+    <ul>
+      <li><b>Rotation size</b> large enough that each person is on call rarely (Google&rsquo;s guidance is around eight people for a single-site rotation); <b>follow-the-sun</b> across time zones avoids night pages for global teams.</li>
+      <li><b>Page budget</b>: few pages per shift, each actionable and urgent; review every page weekly and delete or fix noisy alerts.</li>
+      <li><b>Runbooks</b> linked from every alert; clear escalation paths; a secondary on call.</li>
+      <li><b>Handoffs</b> with written notes on open issues.</li>
+      <li><b>Support</b>: time off after bad nights, compensation, training and shadowing before joining.</li>
+      <li><b>Ownership</b>: teams that build a service are on call for it (or share it), so the incentive to make it reliable sits with them.</li>
+    </ul>
+  </div></details>
+</section>
+
+<!-- ============ CHAPTER 9 ============ -->
+<section class="chapter" id="ch9" style="--hue:var(--c9)">
+  <div class="ch-head"><div class="ch-num">09</div><div class="ch-label">Seeing a big fleet</div><h2>Observability at scale</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Metrics, logs and traces, and OpenTelemetry</li><li>Sampling, VictoriaMetrics, and cardinality across thousands of tenants</li><li>Monitoring a Postgres fleet, and logging pipelines</li></ul></div>
+
+  <details class="q"><summary>68. Metrics, logs and traces: what is each best at, and how do they connect?</summary><div>
+    <p><b>Metrics</b> are cheap numeric time series: dashboards, alerting and trends. <b>Logs</b> are detailed events: the specifics of one failure. <b>Traces</b> follow one request across services as a tree of timed <b>spans</b>: where the time went and which hop failed. Connect them: put the <b>trace ID</b> in every log line, use <b>exemplars</b> so a latency spike on a metric graph links to an example trace, and use the same labels (service, region, tenant tier) everywhere. The workflow in an incident is metrics (what and when) &rarr; traces (where) &rarr; logs (why).</p>
+  </div></details>
+
+  <details class="q"><summary>69. What are OpenTelemetry&rsquo;s parts?</summary><div>
+    <ul>
+      <li><b>API and SDKs</b> per language for creating spans, metrics and logs, plus <b>auto-instrumentation</b> for common libraries (HTTP servers and clients, database drivers).</li>
+      <li><b>Context propagation</b>: the W3C <code>traceparent</code> header carries trace and span IDs between services.</li>
+      <li><b>OTLP</b>: the standard wire protocol for sending telemetry.</li>
+      <li><b>The Collector</b>: an agent or gateway with pipelines of <b>receivers</b> (OTLP, Prometheus, logs), <b>processors</b> (batching, filtering, adding attributes, sampling) and <b>exporters</b> (to Tempo, Jaeger, a vendor, VictoriaMetrics, Loki).</li>
+      <li><b>Semantic conventions</b>: standard attribute names (<code>http.response.status_code</code>, <code>db.system</code>), so dashboards work across services.</li>
+    </ul>
+    <p>The value: instrument once, send anywhere, and change backends without touching application code.</p>
+  </div></details>
+
+  <details class="q"><summary>70. Head-based vs tail-based sampling?</summary><div>
+    <p>Tracing every request is expensive at scale. <b>Head sampling</b> decides at the start of a trace (for example keep 1%), in the SDK: cheap and simple, but it throws away most errors and slow requests at random. <b>Tail sampling</b> decides after the trace completes, in a Collector that sees all its spans: keep 100% of errors and slow traces plus a small percentage of normal ones. Better data, but the Collector must buffer complete traces (memory) and all spans of a trace must reach the same Collector instance (load-balance by trace ID). A common setup: light head sampling or none, tail sampling at a Collector gateway tier.</p>
+  </div></details>
+
+  <details class="q"><summary>71. Why would a team run VictoriaMetrics instead of plain Prometheus?</summary><div>
+    <p>Prometheus is a single server with local storage, built for one team&rsquo;s scale. VictoriaMetrics accepts Prometheus remote-write and PromQL (its MetricsQL is a superset), but uses noticeably less memory and disk per series, keeps long retention cheaply, and has a <b>cluster</b> version that scales by component: <code>vminsert</code> (ingest), <code>vmstorage</code> (data), <code>vmselect</code> (queries). <code>vmagent</code> replaces Prometheus for scraping and forwarding, and <code>vmalert</code> evaluates alerting and recording rules. For a platform with millions of active series across many clusters, that means one central, long-retention metrics store instead of many small Prometheus servers. Alternatives with similar goals: Grafana Mimir and Thanos.</p>
+  </div></details>
+
+  <details class="q"><summary>72. You run 10,000 tenant databases. How do you avoid a cardinality explosion?</summary><div>
+    <p>A <code>tenant_id</code> label on every metric multiplies series by 10,000; with dozens of metrics per database and per-query or per-table labels, that&rsquo;s tens of millions of series. Strategies: keep a <b>small set of per-tenant metrics</b> (up, connections, CPU, storage, canary query latency) and aggregate everything else by region, tier or host; never put unbounded values (query text, table names chosen by customers, user IDs) in labels; use <b>recording rules</b> to pre-aggregate fleet views; keep detailed per-tenant data in cheaper stores (logs, a columnar store such as ClickHouse) and query it on demand; and use exemplars to jump from an aggregate to a specific tenant. Watch series count as its own SLO for the monitoring system.</p>
+  </div></details>
+
+  <details class="q"><summary>73. What would you monitor and alert on for a fleet of Postgres instances?</summary><div>
+    <div class="tbl"><table>
+      <tr><th>Signal</th><th>Why</th></tr>
+      <tr><td>Up and canary query latency</td><td>The customer-facing SLI</td></tr>
+      <tr><td>Connections used vs <code>max_connections</code>; pooler waiting clients</td><td>Exhaustion is a top cause of outages</td></tr>
+      <tr><td>Replication lag (bytes and time), slot retained WAL, archive failures</td><td>Failover safety, disk exhaustion, RPO</td></tr>
+      <tr><td>Disk usage and growth rate; WAL directory size</td><td>Full disks stop Postgres</td></tr>
+      <tr><td>Transaction ID age (<code>age(datfrozenxid)</code>)</td><td>Wraparound protection (question 6)</td></tr>
+      <tr><td>Longest running transaction and idle-in-transaction sessions</td><td>Block vacuum and hold locks</td></tr>
+      <tr><td>Lock waits and deadlocks</td><td>Application stalls</td></tr>
+      <tr><td>Cache hit ratio, temp file bytes, checkpoint frequency</td><td>Memory and I/O tuning</td></tr>
+      <tr><td>Dead tuples and autovacuum activity per large table</td><td>Bloat and query slowdowns</td></tr>
+    </table></div>
+    <p>Collected with <code>postgres_exporter</code> (custom queries for the rest), node metrics for the host, and a canary prober.</p>
+  </div></details>
+
+  <details class="q"><summary>74. Design a logging pipeline for many services and databases.</summary><div>
+    <p>Applications write <b>structured</b> JSON logs (timestamp, level, service, trace ID, tenant where relevant) to stdout; an agent per node (Vector, Fluent Bit or the OpenTelemetry Collector) parses, redacts personal data and secrets, adds metadata, and ships to storage: Loki for cheap label-indexed logs, Elasticsearch or OpenSearch for full-text search, or a columnar store (ClickHouse) for high-volume analytics. Put a buffer (disk queue or Kafka) between agents and storage so a storage outage doesn&rsquo;t lose logs or back up applications. Set retention by value (debug logs days, audit logs years), sample very chatty sources, and alert on pipeline lag and drop rates. Postgres logs need care: <code>log_min_duration_statement</code> can log parameters containing personal data.</p>
+  </div></details>
+</section>
+
+<!-- ============ CHAPTER 10 ============ -->
+<section class="chapter" id="ch10" style="--hue:var(--c10)">
+  <div class="ch-head"><div class="ch-num">10</div><div class="ch-label">Their preferred IaC</div><h2>Pulumi hands-on</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A Pulumi program, stacks, config and secrets</li><li>Component resources, testing and policy packs</li><li>The Automation API, and porting a Terraform project</li></ul></div>
+  <p>The Terraform-vs-Pulumi comparison is in lesson 10.1 (<a href="infra-engineer-qa.html#ch13">questions 105 and 130</a>). This chapter is hands-on.</p>
+
+  <details class="q"><summary>75. Walk me through a minimal Pulumi program.</summary><div>
+    <div class="term">
+      <p class="does"><span class="tag">typescript</span><code>index.ts</code> in a project created with <code>pulumi new aws-typescript</code>.</p>
+      <div class="code"><pre><code>import * as pulumi from "@pulumi/pulumi";
+import * as aws from "@pulumi/aws";
+
+const config = new pulumi.Config();
+const env = pulumi.getStack();                        // "dev", "prod"…
+const days = config.getNumber("noncurrentDays") ?? 30;
+
+const bucket = new aws.s3.Bucket("logs", {
+  tags: { env, owner: "platform" },
+});
+
+new aws.s3.BucketPublicAccessBlock("logs", {
+  bucket: bucket.id,
+  blockPublicAcls: true,
+  blockPublicPolicy: true,
+  ignorePublicAcls: true,
+  restrictPublicBuckets: true,
+});
+
+export const bucketName = bucket.id;                  // stack output</code></pre><button class="copy" type="button">Copy</button></div>
+    </div>
+    <p>Run <code>pulumi preview</code> (the plan), then <code>pulumi up</code> (apply). Each <code>new</code> registers a resource with the engine; the program builds a graph, and the engine diffs it against the stack&rsquo;s state. <code>bucket.id</code> is an <code>Output&lt;string&gt;</code>, a value known only after creation, which is why it&rsquo;s passed directly rather than read as a string.</p>
+  </div></details>
+
+  <details class="q"><summary>76. How do stacks, config, secrets and stack references work?</summary><div>
+    <ul>
+      <li>A <b>stack</b> is one deployment of the project (<code>pulumi stack init prod</code>), with its own state and a <code>Pulumi.prod.yaml</code> config file.</li>
+      <li><b>Config</b>: <code>pulumi config set noncurrentDays 90</code>; read with <code>new pulumi.Config()</code>.</li>
+      <li><b>Secrets</b>: <code>pulumi config set --secret dbPassword …</code> stores the value encrypted (with the Pulumi Cloud key, or a KMS/Vault/passphrase provider you choose) and keeps it encrypted in state; outputs derived from secrets stay marked secret.</li>
+      <li><b>State</b> lives in Pulumi Cloud or a self-managed backend (<code>pulumi login s3://bucket</code>).</li>
+      <li><b>Stack references</b> read another stack&rsquo;s outputs, Pulumi&rsquo;s equivalent of remote state (example below).</li>
+    </ul>
+    <div class="term">
+      <p class="does"><span class="tag">typescript</span>Read the network stack&rsquo;s VPC ID from an app stack.</p>
+      <div class="code"><pre><code>const network = new pulumi.StackReference("acme/network/prod");
+const vpcId = network.getOutput("vpcId");</code></pre><button class="copy" type="button">Copy</button></div>
+    </div>
+  </div></details>
+
+  <details class="q"><summary>77. What is a ComponentResource? Write one.</summary><div>
+    <p>Pulumi&rsquo;s equivalent of a module: a class that groups child resources under one logical resource, with typed inputs and outputs.</p>
+    <div class="term">
+      <p class="does"><span class="tag">typescript</span>A reusable private bucket component.</p>
+      <div class="code"><pre><code>import * as pulumi from "@pulumi/pulumi";
+import * as aws from "@pulumi/aws";
+
+export interface PrivateBucketArgs {
+  tags?: Record&lt;string, string&gt;;
+}
+
+export class PrivateBucket extends pulumi.ComponentResource {
+  public readonly arn: pulumi.Output&lt;string&gt;;
+
+  constructor(name: string, args: PrivateBucketArgs, opts?: pulumi.ComponentResourceOptions) {
+    super("acme:storage:PrivateBucket", name, {}, opts);
+
+    const bucket = new aws.s3.Bucket(name, { tags: args.tags }, { parent: this });
+    new aws.s3.BucketPublicAccessBlock(name, {
+      bucket: bucket.id,
+      blockPublicAcls: true, blockPublicPolicy: true,
+      ignorePublicAcls: true, restrictPublicBuckets: true,
+    }, { parent: this });
+
+    this.arn = bucket.arn;
+    this.registerOutputs({ arn: this.arn });
+  }
+}
+
+// usage: const logs = new PrivateBucket("logs", { tags: { env: "prod" } });</code></pre><button class="copy" type="button">Copy</button></div>
+    </div>
+    <p><code>parent: this</code> nests children under the component in the resource tree and previews. Components can be packaged and shared across languages as Pulumi packages.</p>
+  </div></details>
+
+  <details class="q"><summary>78. How do you test and govern Pulumi code?</summary><div>
+    <ul>
+      <li><b>Unit tests</b> in the language&rsquo;s normal test framework with Pulumi&rsquo;s <b>mocks</b> (<code>pulumi.runtime.setMocks</code>): no cloud calls; assert that a bucket has public access blocked or that tags are set.</li>
+      <li><b>Policy as code</b> with <b>CrossGuard</b> policy packs: rules written in TypeScript or Python (or OPA Rego) that run during <code>preview</code>/<code>up</code> and can warn or block (for example &ldquo;no public buckets&rdquo;, &ldquo;only approved instance types&rdquo;).</li>
+      <li><b>Integration tests</b>: deploy a real ephemeral stack, check it, destroy it (Pulumi&rsquo;s Go integration test framework, or the Automation API).</li>
+      <li><b>CI</b>: <code>pulumi preview</code> on pull requests with the diff posted as a comment; <code>pulumi up</code> on merge with short-lived cloud credentials via OIDC.</li>
+    </ul>
+  </div></details>
+
+  <details class="q"><summary>79. What is the Automation API, and when would you use it?</summary><div>
+    <p>A library that runs the Pulumi engine <b>from inside your own program</b>: create or select stacks, set config, run preview, up and destroy, and read outputs, all as function calls, without the CLI. Uses: self-service internal platforms (&ldquo;click to get an environment&rdquo;), ephemeral test environments created by tests, and orchestrating many stacks in a custom workflow. It&rsquo;s a reason some platform teams pick Pulumi. The same judgment as 10.1&rsquo;s question 122 applies: for high-volume, per-customer product provisioning, a purpose-built control plane is usually still better than running an IaC engine per request.</p>
+  </div></details>
+
+  <details class="q"><summary>80. You ported part of a Terraform project to Pulumi. Walk me through how.</summary><div>
+    <ol class="steps">
+      <li>Pick a <b>self-contained slice</b> (one module, e.g. storage or networking) with clear inputs and outputs.</li>
+      <li>Translate it: <code>pulumi convert --from terraform</code> gives a starting point; then refactor into idiomatic code (a ComponentResource, typed config).</li>
+      <li><b>Adopt the existing resources</b> rather than recreating them: <code>pulumi import</code>, or the <code>import</code> resource option, with the real cloud IDs.</li>
+      <li>Success test: <code>pulumi preview</code> shows <b>no changes</b>. Then remove those resources from Terraform state (a <code>removed</code> block with <code>destroy = false</code>) so only one tool owns them.</li>
+      <li>Add tests (mocks) and a policy, wire up CI, and write down the comparison: what was easier (loops, types, tests), what was harder (async outputs, more freedom to write unclear code).</li>
+    </ol>
+    <p>That write-up is exactly the story to tell in an interview for a Pulumi-preferred role.</p>
+  </div></details>
+</section>
+
+<!-- ============ CHAPTER 11 ============ -->
+<section class="chapter" id="ch11" style="--hue:var(--c11)">
+  <div class="ch-head"><div class="ch-num">11</div><div class="ch-label">Building tools</div><h2>Go for SRE tooling</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Goroutines, channels and <code>context</code></li><li>A complete concurrent health checker with Prometheus metrics</li><li>Errors, retries, testing and graceful shutdown</li></ul></div>
+
+  <details class="q"><summary>81. Goroutines, channels and mutexes: when do you use which?</summary><div>
+    <p>A <b>goroutine</b> is a lightweight function running concurrently, scheduled by the Go runtime onto OS threads; thousands are cheap. <b>Channels</b> pass values between goroutines and signal completion; use them for pipelines, fan-out and fan-in, and handing off work. A <b><code>sync.Mutex</code></b> protects shared state that many goroutines read and write (a cache, a counter); simpler than channels when you just need exclusive access. <code>sync.WaitGroup</code> or <code>errgroup</code> waits for a set of goroutines. Classic bugs: a goroutine leak (blocked forever on a channel nobody reads), and data races, which <code>go test -race</code> catches.</p>
+  </div></details>
+
+  <details class="q"><summary>82. What is <code>context.Context</code> for, and what are the common mistakes?</summary><div>
+    <p>It carries a <b>deadline</b>, a <b>cancellation signal</b> and request-scoped values down a call chain, so when a request is cancelled or times out, all the work it started stops too. Pass it as the first argument (<code>ctx context.Context</code>) to anything that does I/O, create child contexts with <code>context.WithTimeout</code>, and always <code>defer cancel()</code>. Mistakes: ignoring <code>ctx</code> in long loops or HTTP calls (use <code>http.NewRequestWithContext</code>), storing contexts in structs, using context values for ordinary parameters, and forgetting <code>cancel</code> (leaks timers).</p>
+  </div></details>
+
+  <details class="q"><summary>83. Write a concurrent HTTP health checker that exposes Prometheus metrics.</summary><div>
+    <div class="term">
+      <p class="does"><span class="tag">go</span><code>main.go</code>: bounded concurrency, per-check timeouts, metrics, graceful shutdown (Go 1.22+).</p>
+      <div class="code"><pre><code>package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"golang.org/x/sync/errgroup"
+)
+
+var (
+	up = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "probe_up", Help: "1 if the last check succeeded.",
+	}, []string{"target"})
+	duration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name: "probe_duration_seconds", Help: "Check latency.", Buckets: prometheus.DefBuckets,
+	}, []string{"target"})
+)
+
+func check(ctx context.Context, client *http.Client, url string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	resp, err := client.Do(req)
+	duration.WithLabelValues(url).Observe(time.Since(start).Seconds())
+	if err != nil {
+		return fmt.Errorf("get %s: %w", url, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode &gt;= 500 {
+		return fmt.Errorf("get %s: status %d", url, resp.StatusCode)
+	}
+	return nil
+}
+
+func runRound(ctx context.Context, client *http.Client, targets []string) {
+	var g errgroup.Group
+	g.SetLimit(10) // at most 10 checks in flight
+	for _, t := range targets {
+		g.Go(func() error {
+			if err := check(ctx, client, t); err != nil {
+				log.Printf("DOWN %v", err)
+				up.WithLabelValues(t).Set(0)
+			} else {
+				up.WithLabelValues(t).Set(1)
+			}
+			return nil // one failing target must not stop the others
+		})
+	}
+	_ = g.Wait()
+}
+
+func main() {
+	interval := flag.Duration("interval", 30*time.Second, "time between rounds")
+	addr := flag.String("listen", ":9101", "metrics listen address")
+	flag.Parse()
+	targets := flag.Args()
+	if len(targets) == 0 {
+		log.Fatal("usage: healthcheck [flags] URL...")
+	}
+	prometheus.MustRegister(up, duration)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	srv := &amp;http.Server{Addr: *addr, Handler: promhttp.Handler()}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil &amp;&amp; !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
+		}
+	}()
+
+	client := &amp;http.Client{}
+	ticker := time.NewTicker(*interval)
+	defer ticker.Stop()
+	for {
+		runRound(ctx, client, targets)
+		select {
+		case &lt;-ctx.Done(): // SIGTERM or Ctrl+C
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(shutdownCtx)
+			return
+		case &lt;-ticker.C:
+		}
+	}
+}</code></pre><button class="copy" type="button">Copy</button></div>
+    </div>
+    <p>Talking points: <code>SetLimit</code> bounds concurrency so 5,000 targets don&rsquo;t open 5,000 sockets at once; every request has a timeout through <code>ctx</code>; a failing target never cancels the round; the response body is closed (or connections leak); Go 1.22+ gives each loop iteration its own <code>t</code>, so the closure is safe; SIGTERM shuts down cleanly, which matters in Kubernetes. Improvements to mention: retries with backoff, per-target labels from a config file, and tests with <code>httptest</code>.</p>
+  </div></details>
+
+  <details class="q"><summary>84. How do you handle errors well in Go?</summary><div>
+    <p>Return errors as values and handle them where you can add meaning. Wrap with context using <code>fmt.Errorf("load config %s: %w", path, err)</code> so the final message reads like a trail; check for specific errors with <code>errors.Is(err, os.ErrNotExist)</code> and for types with <code>errors.As</code>. Define sentinel errors (<code>var ErrNotFound = errors.New("not found")</code>) for conditions callers branch on. Don&rsquo;t log <i>and</i> return the same error (it gets logged many times), don&rsquo;t ignore errors silently, and keep <code>panic</code> for programmer bugs, not for expected failures like a down dependency.</p>
+  </div></details>
+
+  <details class="q"><summary>85. Implement retries correctly. What are backoff and jitter?</summary><div>
+    <p>Retry only errors that may succeed later (timeouts, connection resets, 429 and 503), never validation errors, and only for operations that are <b>idempotent</b> (or carry an idempotency key). Wait longer each time (<b>exponential backoff</b>: 100 ms, 200 ms, 400 ms… up to a cap) and add <b>random jitter</b> so thousands of clients don&rsquo;t retry in lockstep and hammer a recovering service. Cap total attempts and respect the caller&rsquo;s context deadline. At system level, add <b>retry budgets</b> or circuit breakers: retries multiply load exactly when a dependency is struggling, which can turn a small blip into an outage.</p>
+  </div></details>
+
+  <details class="q"><summary>86. How do you test a Go tool like the health checker?</summary><div>
+    <p><b>Table-driven tests</b> for logic (a slice of cases, each with input and expected output, run in a loop with <code>t.Run</code>). <b><code>httptest.NewServer</code></b> to fake targets that return 200, 503 or hang (to test timeouts). Inject dependencies (the HTTP client, a clock) instead of using globals, so tests are fast and deterministic. Run <code>go test -race ./...</code> in CI to catch data races, <code>go vet</code> and <code>staticcheck</code> for common bugs, and check that goroutines exit (no leaks) when the context is cancelled.</p>
+  </div></details>
+
+  <details class="q"><summary>87. How should a Go service shut down gracefully in Kubernetes?</summary><div>
+    <p>Kubernetes sends <b>SIGTERM</b>, waits <code>terminationGracePeriodSeconds</code> (default 30 s), then SIGKILL. Meanwhile, removal from Service endpoints happens in parallel, so a few requests may still arrive. The service should: catch SIGTERM (<code>signal.NotifyContext</code>); fail its <b>readiness</b> probe so it stops receiving new traffic; optionally wait a few seconds for endpoints to update (a <code>preStop</code> sleep is common); call <code>http.Server.Shutdown(ctx)</code>, which stops accepting connections and waits for in-flight requests; finish or hand back in-flight background work; close database pools; and exit before the grace period ends.</p>
+  </div></details>
+</section>
+
+<!-- ============ CHAPTER 12 ============ -->
+<section class="chapter" id="ch12" style="--hue:var(--c12)">
+  <div class="ch-head"><div class="ch-num">12</div><div class="ch-label">Async by default</div><h2>Written &amp; async communication</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A design doc structure that reviewers like</li><li>What a take-home write-up should contain</li><li>Incident and status updates that people can act on</li></ul></div>
+  <p>Fully remote companies hire for writing. Third-party guides on Supabase&rsquo;s process say senior candidates often get a take-home where the write-up is judged alongside the code; whatever the company, assume your written answers are part of the interview.</p>
+
+  <details class="q"><summary>88. What goes into a good design doc?</summary><div>
+    <div class="tbl"><table>
+      <tr><th>Section</th><th>Purpose</th></tr>
+      <tr><td><b>Summary</b> (3–5 sentences)</td><td>The problem and the proposal, readable by someone who stops here</td></tr>
+      <tr><td><b>Context and problem</b></td><td>Why now; data showing the pain (incident counts, latency, cost)</td></tr>
+      <tr><td><b>Goals and non-goals</b></td><td>What success means, measurably; what you&rsquo;re deliberately not solving</td></tr>
+      <tr><td><b>Proposal</b></td><td>The design with a diagram; how it fails and recovers; how it&rsquo;s operated</td></tr>
+      <tr><td><b>Alternatives considered</b></td><td>Two or three real options and why they lost</td></tr>
+      <tr><td><b>Risks and open questions</b></td><td>What could go wrong; what you need decided</td></tr>
+      <tr><td><b>Rollout and rollback</b></td><td>Phases, how you&rsquo;ll know it works, how to undo it</td></tr>
+      <tr><td><b>Measured vs assumed</b></td><td>Label every number as measured or assumed; reviewers trust you more</td></tr>
+    </table></div>
+  </div></details>
+
+  <details class="q"><summary>89. What should a take-home submission&rsquo;s README contain?</summary><div>
+    <ol class="steps">
+      <li><b>How to run it</b> in one or two commands, and how to run the tests.</li>
+      <li><b>What you built</b> and the key design decisions, with the trade-offs you considered.</li>
+      <li><b>Assumptions</b> you made where the brief was ambiguous.</li>
+      <li><b>What you&rsquo;d do with more time</b> (production hardening, scale, security), so reviewers see you know the gaps.</li>
+      <li><b>How you&rsquo;d operate it</b>: metrics, alerts, failure modes. For an SRE role this section often matters most.</li>
+      <li>Time spent, honestly.</li>
+    </ol>
+    <p>Keep commits small with clear messages; reviewers read the history.</p>
+  </div></details>
+
+  <details class="q"><summary>90. Write an incident status update.</summary><div>
+    <div class="term">
+      <p class="does"><span class="tag">text</span>A good internal update: impact first, then what&rsquo;s known, what&rsquo;s being done, and when the next update comes.</p>
+      <div class="code"><pre><code>[SEV2] Elevated errors creating new projects in ap-southeast-1 · update 3 · 14:20 UTC
+
+Impact: ~30% of new project creations in ap-southeast-1 fail since 13:42 UTC.
+Existing projects and all other regions are unaffected.
+
+Known: failures are in the storage-attach step; volume API calls are being throttled.
+Doing: shifted new creations to a second availability zone (13:58); errors falling, now ~8%.
+Raising the throttling limit with the provider.
+
+Next update: 14:50 UTC or sooner if status changes. IC: @name · channel #inc-1234</code></pre><button class="copy" type="button">Copy</button></div>
+    </div>
+    <p>Rules: lead with customer impact and scope (what is <i>not</i> affected matters too), use exact times with a time zone, separate facts from hypotheses, say what&rsquo;s being done, and always give the next update time. Public status page updates say less about internals but follow the same shape.</p>
+  </div></details>
+</section>
+
+<!-- ============ CHAPTER 13 ============ -->
+<section class="chapter" id="ch13" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">13</div><div class="ch-label">Database on fire</div><h2>Scenarios: Postgres in production</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Connection storms, full disks, wraparound and bloat</li><li>Lock queues, slow RLS, noisy neighbours</li><li>Failover, upgrade and restore incidents</li></ul></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>Say what you&rsquo;d check first and the exact view or command: <code>pg_stat_activity</code>, <code>pg_locks</code> with <code>pg_blocking_pids()</code>, <code>pg_replication_slots</code>, <code>pg_stat_user_tables</code>, <code>pg_stat_statements</code>. Restore service first, then root cause, then prevention.</p></div>
+
+  <details class="q"><summary>S1. After a launch, the app logs &ldquo;remaining connection slots are reserved for non-replication superuser connections&rdquo;.</summary><div>
+    <ol class="steps">
+      <li>Confirm who holds connections: <code>SELECT usename, application_name, client_addr, state, count(*) FROM pg_stat_activity GROUP BY 1,2,3,4 ORDER BY 5 DESC;</code></li>
+      <li>Typical finding: hundreds of short-lived serverless or app instances each opening direct connections, many <code>idle</code>.</li>
+      <li>Restore service: terminate idle connections from the offending app (<code>pg_terminate_backend</code>), and point that app at the transaction-mode pooler.</li>
+      <li>Prevent: pooled connection string as the documented default for serverless, per-role connection limits (<code>ALTER ROLE app CONNECTION LIMIT 100</code>), small app-side pools, and an alert at 80% of <code>max_connections</code>.</li>
+    </ol>
+  </div></details>
+
+  <details class="q"><summary>S2. The primary&rsquo;s disk is 95% full and <code>pg_wal</code> is 400 GB.</summary><div>
+    <p>WAL is being retained. Check, in order: <code>pg_replication_slots</code> for an <b>inactive slot</b> with a very old <code>restart_lsn</code> (a deleted replica, a crashed CDC consumer, a stopped realtime service); <code>pg_stat_archiver</code> for <b>failing archiving</b> (WAL can&rsquo;t be removed until archived); and a very high <code>wal_keep_size</code>. Fix the cause: drop the abandoned slot (<code>SELECT pg_drop_replication_slot('name')</code>, after confirming nothing needs it; its consumer will need a resync) or repair archiving. Never delete files from <code>pg_wal</code> by hand. Prevent with <code>max_slot_wal_keep_size</code>, alerts on slot retention and archive failures, and disk growth alerts.</p>
+  </div></details>
+
+  <details class="q"><summary>S3. The logs say &ldquo;WARNING: database &ldquo;app&rdquo; must be vacuumed within 30000000 transactions&rdquo;.</summary><div>
+    <ol class="steps">
+      <li>Find what blocks freezing: long transactions (<code>backend_xmin</code> in <code>pg_stat_activity</code>), abandoned replication slots, prepared transactions (<code>pg_prepared_xacts</code>). Remove them.</li>
+      <li>Find the oldest tables (<code>age(relfrozenxid)</code>) and run <code>VACUUM (FREEZE, VERBOSE)</code> on them, biggest-age first, with generous <code>maintenance_work_mem</code>; on a huge table this can take hours, so start now.</li>
+      <li>Make sure autovacuum isn&rsquo;t throttled or disabled for those tables.</li>
+      <li>Prevent: alert on XID age far earlier (e.g. at 500 million), tune autovacuum for large tables, and set timeouts that stop transactions running for days.</li>
+    </ol>
+  </div></details>
+
+  <details class="q"><summary>S4. A table&rsquo;s queries got slower every week; the table is 10× its live data size.</summary><div>
+    <p>Bloat, and something is stopping vacuum. Look for a session <code>idle in transaction</code> for hours or days (a BI tool or a forgotten console), or a long-running replica query with <code>hot_standby_feedback</code>. Kill it, set <code>idle_in_transaction_session_timeout</code>, then check autovacuum keeps up (per-table scale factor, cost limits). Reclaim space online with <code>pg_repack</code> and <code>REINDEX CONCURRENTLY</code>, during low traffic and with disk headroom (repack needs space for a full copy).</p>
+  </div></details>
+
+  <details class="q"><summary>S5. A migration adding a column took the application down for 4 minutes.</summary><div>
+    <p>The lock queue (question 9): the <code>ALTER TABLE</code> waited for an <code>ACCESS EXCLUSIVE</code> lock behind a long analytics query, and every application query on that table queued behind the <code>ALTER</code>. Evidence: <code>pg_locks</code> and <code>pg_blocking_pids()</code> during the event, or lock-wait logs (<code>log_lock_waits = on</code>). Fix the process: migrations run with <code>SET lock_timeout = '2s'</code> and retry, indexes built <code>CONCURRENTLY</code>, long reporting queries moved to a replica, and a migration linter in CI (for example squawk) that flags dangerous statements.</p>
+  </div></details>
+
+  <details class="q"><summary>S6. A customer says their API got slow right after they added an RLS policy.</summary><div>
+    <p>Reproduce as the restricted role with <code>EXPLAIN (ANALYZE, BUFFERS)</code>. Usual causes: the policy calls a function per row (wrap it as <code>(SELECT auth.uid())</code> so it&rsquo;s evaluated once), the filtered column isn&rsquo;t indexed, or the policy joins to another table for each row (membership checks). Fixes: add the index, rewrite the policy to use a sub-select or an indexed security-definer helper, and add explicit filters in the query. Then turn the fix into documentation or a lint rule, since many customers will hit the same thing.</p>
+  </div></details>
+
+  <details class="q"><summary>S7. One tenant&rsquo;s batch job slows down other tenants on the same host.</summary><div>
+    <ol class="steps">
+      <li>Confirm with per-tenant metrics: CPU, IOPS, network on the host; which tenant&rsquo;s usage rose when others&rsquo; latency rose.</li>
+      <li>Contain now: apply that tenant&rsquo;s limits (CPU or I/O throttling, connection cap), or live-migrate them to a less loaded or dedicated host.</li>
+      <li>Communicate with the tenant: what happened, what limit applies, the upgrade path.</li>
+      <li>Prevent: enforce limits by default (cgroups, per-volume IOPS, pooler caps), place tenants by measured load, alert on host saturation and on per-tenant spikes.</li>
+    </ol>
+  </div></details>
+
+  <details class="q"><summary>S8. After a failover, the app gets &ldquo;cannot execute INSERT in a read-only transaction&rdquo;.</summary><div>
+    <p>The app is still talking to a server that is now (or still) a standby: DNS cached by the client or the language runtime, a pooler still pointing at the old address, or connections opened before the switch that were never reset. Restore: repoint or restart the pooler, force clients to reconnect. Prevent: clients connect through something that follows the primary (a pooler or proxy updated by the failover automation, a short-TTL DNS name, or libpq&rsquo;s <code>target_session_attrs=read-write</code> with multiple hosts), drop connections on role change, and include &ldquo;app writes after failover&rdquo; in failover drills.</p>
+  </div></details>
+
+  <details class="q"><summary>S9. After a major-version upgrade with <code>pg_upgrade</code>, queries are 50× slower.</summary><div>
+    <p>Before PostgreSQL 18, <code>pg_upgrade</code> doesn&rsquo;t carry optimizer statistics, so the planner has no idea about data distribution and picks terrible plans. Run <code>vacuumdb --all --analyze-in-stages</code> immediately (it produces rough stats fast, then better ones). Also check extensions were updated (<code>ALTER EXTENSION … UPDATE</code>) and that changed defaults in the new version aren&rsquo;t the cause. Prevent by making the analyze step part of the automated upgrade runbook, before the database is reopened to traffic.</p>
+  </div></details>
+
+  <details class="q"><summary>S10. A customer deleted important rows three hours ago and asks you to get them back.</summary><div>
+    <ol class="steps">
+      <li>Get the time as precisely as possible (their logs, <code>pg_stat_statements</code> won&rsquo;t show deletes, but API logs may).</li>
+      <li>Restore to a <b>new instance</b> at a point just before the deletion using base backup + WAL (PITR). Never restore over the live database: three hours of other changes would be lost.</li>
+      <li>Let the customer verify, then copy back only the missing rows (<code>pg_dump</code> of those tables, or a query that inserts rows not present), or switch over entirely if they prefer.</li>
+      <li>Afterwards: suggest soft-delete patterns or audit tables for critical data, and make self-service PITR to a new project easy, so the next one doesn&rsquo;t need a ticket.</li>
+    </ol>
+  </div></details>
+</section>
+
+<!-- ============ CHAPTER 14 ============ -->
+<section class="chapter" id="ch14" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">14</div><div class="ch-label">Running the practice</div><h2>Scenarios: SRE practice &amp; design</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Burning budgets, launches and noisy on-call</li><li>Rolling out SLOs and ORRs across an organisation</li><li>Designing a multi-tenant Postgres platform, release safety, DR and toil reduction</li></ul></div>
+  <div class="note tip"><span class="k">How to answer</span><p>For practice questions, describe how you&rsquo;d work with people, not only systems: who you&rsquo;d talk to, what data you&rsquo;d bring, what you&rsquo;d pilot, how you&rsquo;d measure success. For design questions, start with requirements and tiers, then control plane, data plane, failure modes and operations.</p></div>
+
+  <details class="q"><summary>S11. At 03:10 the fast-burn alert fires for the API SLO. What do you do?</summary><div>
+    <ol class="steps">
+      <li>Acknowledge, open an incident channel, take the commander role (or hand off), and post a first update within minutes.</li>
+      <li>Scope it: which endpoints, regions, tenants? Dashboards and traces for where errors originate.</li>
+      <li>Ask &ldquo;what changed?&rdquo;: deploys, config, feature flags, infrastructure changes, a dependency&rsquo;s status page.</li>
+      <li>Mitigate first: roll back the recent deploy, turn off the flag, shift traffic away from a bad zone, scale up.</li>
+      <li>Confirm recovery on the SLI (the short window falls first), keep updating, then stand down and schedule the postmortem. The budget burned feeds the error budget policy.</li>
+    </ol>
+  </div></details>
+
+  <details class="q"><summary>S12. The error budget is exhausted, and product wants to launch a big feature on Friday.</summary><div>
+    <p>Point to the agreed error budget policy (question 56); that&rsquo;s why it exists. Then be practical: what&rsquo;s burning the budget, and can the launch be made safe? Options to offer: delay until the top reliability fix ships; launch behind a feature flag to a small percentage with automatic rollback; launch on a weekday morning, not Friday; or an explicit, documented exception signed off by the leaders who own the policy. Your job is to make the trade-off visible with data, not to block by decree.</p>
+  </div></details>
+
+  <details class="q"><summary>S13. You join a 40-engineer organisation with no SLOs. Plan the first quarter.</summary><div>
+    <ol class="steps">
+      <li><b>Weeks 1–3</b>: learn the services and recent incidents; pick two or three critical, willing services; agree an SLO template and tooling (e.g. Sloth/Pyrra rules into Prometheus or VictoriaMetrics, Grafana dashboards).</li>
+      <li><b>Weeks 4–8</b>: write SLOs with those teams using current data; replace their noisiest alerts with burn-rate alerts; show the reduction in pages.</li>
+      <li><b>Weeks 6–10</b>: draft the error budget policy with engineering and product leadership; start a monthly reliability review.</li>
+      <li><b>Weeks 9–13</b>: publish a self-service guide and examples; onboard the next services; measure adoption, page volume and time to detect.</li>
+    </ol>
+    <p>Success at the end of the quarter: critical user journeys covered, fewer and better pages, and at least one decision made because of an error budget.</p>
+  </div></details>
+
+  <details class="q"><summary>S14. Design an operational readiness review programme from scratch.</summary><div>
+    <ul>
+      <li><b>Tiers</b>: classify services by impact; tier 1 gets a full review before launch and yearly, tier 3 a self-assessment.</li>
+      <li><b>Checklist</b> (question 60), versioned and owned by the SRE team, with links to how-to guides for every item.</li>
+      <li><b>Process</b>: the service team fills it in, a short review session with an SRE, gaps become tracked actions; launch can proceed with accepted risks recorded.</li>
+      <li><b>Automation</b>: check what you can automatically (SLO exists, alerts have runbooks, backups configured, owner in the catalogue) so the human review focuses on design and failure modes.</li>
+      <li><b>Feedback loop</b>: when an incident reveals a gap the checklist missed, add it; remove items nobody finds useful.</li>
+    </ul>
+  </div></details>
+
+  <details class="q"><summary>S15. The on-call team gets 60 pages a week and people are burning out.</summary><div>
+    <ol class="steps">
+      <li>Export a month of pages and classify each: actionable or not, urgent or not, duplicate, known flapping, and which service.</li>
+      <li>Delete or downgrade non-actionable and non-urgent alerts to tickets; group duplicates; add <code>for:</code> durations; fix flapping checks.</li>
+      <li>Replace cause-based alerts with SLO burn-rate alerts where possible.</li>
+      <li>Fix the top recurring causes (often a few account for most pages) or automate their remediation.</li>
+      <li>Set a page budget, review pages weekly, and track the trend. Report the before and after to leadership.</li>
+    </ol>
+  </div></details>
+
+  <details class="q"><summary>S16. Design monitoring and alerting for launching the database platform in a new region.</summary><div>
+    <ul>
+      <li>Synthetic probes from inside and outside the region for each critical journey (create project, connect, query, API, auth, storage, realtime).</li>
+      <li>Per-region SLO dashboards and burn-rate alerts for the data plane and control-plane operations.</li>
+      <li>Fleet signals for the new region: provisioning success and time, warm-pool depth, host saturation, storage growth, backup and WAL-archive success to in-region storage.</li>
+      <li>Telemetry pipeline sized for the region, with data-residency rules (logs and metrics containing customer data stay in-region if required).</li>
+      <li>Launch runbook, on-call briefing and a canary period with internal tenants before opening to customers.</li>
+    </ul>
+  </div></details>
+
+  <details class="q"><summary>S17. Whiteboard: design a managed Postgres platform for thousands of customers.</summary><div>
+    <ol class="steps">
+      <li><b>Requirements</b>: tiers (free single-instance, paid with PITR, HA with a standby), regions, target provisioning time, SLOs per tier.</li>
+      <li><b>Control plane</b>: management API and dashboard; a workflow engine running idempotent steps for create, resize, restore, upgrade, delete; a metadata database of tenants, versions and placements; metering for billing.</li>
+      <li><b>Data plane</b>: an instance per tenant (VM or container) from pre-built images, network block storage, an agent on each instance for health, config and backups; a multi-tenant pooler fleet; an API layer.</li>
+      <li><b>Provisioning</b>: warm pools per region and size; DNS and pooler routes created per tenant.</li>
+      <li><b>Durability</b>: continuous WAL archiving and scheduled base backups per tenant to object storage; sampled restore tests; HA tier with a standby in another zone and automated failover with fencing.</li>
+      <li><b>Isolation</b>: resource limits per instance, network isolation, encryption, per-tenant credentials.</li>
+      <li><b>Operations</b>: fleet upgrades in waves (question 42), storage autoscaling, noisy-neighbour handling, per-tenant and fleet observability with bounded cardinality.</li>
+      <li><b>Failure modes</b>: control plane down (data plane keeps serving), zone loss, a bad image rollout, a pooler outage.</li>
+    </ol>
+  </div></details>
+
+  <details class="q"><summary>S18. Deploys caused three incidents this month. Improve release safety.</summary><div>
+    <ul>
+      <li><b>Measure</b>: change failure rate and recovery time per service (DORA); look at what the three had in common.</li>
+      <li><b>Better pre-production signal</b>: a staging environment that resembles production, integration and synthetic tests that must pass before promotion.</li>
+      <li><b>Progressive delivery</b>: canary to a small percentage or region, automatic analysis against SLIs, automatic rollback.</li>
+      <li><b>Smaller changes</b>: feature flags separate deploy from release; backwards-compatible migrations (expand, migrate, contract).</li>
+      <li><b>Observability of deploys</b>: deploy markers on dashboards, who deployed what and when (auditability), quick rollback documented and practised.</li>
+      <li>Then track whether change failure rate actually falls.</li>
+    </ul>
+  </div></details>
+
+  <details class="q"><summary>S19. Prove that you could rebuild the control plane from scratch in another region.</summary><div>
+    <p>Design a <b>game day</b>: from an empty account and region, using only code (Pulumi or Terraform), pipelines and documented runbooks, deploy the control plane and its dependencies, restore its metadata database from backup, and run synthetic tests. Time each step against the RTO and record every manual step, missing secret, hard-coded region and undocumented dependency as an action item. Prerequisites to check first: state and artifacts replicated outside the primary region, backups restorable cross-region, break-glass access that doesn&rsquo;t depend on the failed region. Repeat until a run needs no improvisation, then schedule it regularly.</p>
+  </div></details>
+
+  <details class="q"><summary>S20. Engineers spend about 30% of their time on manual disk resizes and restore requests.</summary><div>
+    <ol class="steps">
+      <li><b>Quantify</b>: tickets per week, minutes each, who does them; that&rsquo;s the business case.</li>
+      <li><b>Disk resizes</b>: automate expansion based on usage and growth rate (respecting provider limits like the six-hour EBS modification cooldown), with read-only protection as a last resort and notifications to the customer.</li>
+      <li><b>Restores</b>: a self-service PITR-to-new-instance in the dashboard and API, backed by the same workflow engine, with guardrails and audit logs.</li>
+      <li><b>Roll out</b> carefully (internal tenants first), keep a manual fallback, measure ticket volume afterwards, and report hours saved.</li>
+    </ol>
+  </div></details>
+</section>
+
+<!-- ============ CHAPTER 15 ============ -->
+<section class="chapter" id="ch15" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">15</div><div class="ch-label">Your stories</div><h2>Behavioural for SRE practice roles</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>A template that maps each line of the posting to one of your stories</li><li>The six behavioural questions these roles favour</li></ul></div>
+  <div class="note key"><span class="k">Build your story map privately</span><p>For each requirement in the posting, write which real story proves it and what evidence you have (numbers, a document, a PR). Keep company names and internal details in private notes, not in a public repo. Lesson 10.1&rsquo;s <a href="infra-engineer-qa.html#ch16">behavioural chapter</a> has the STAR structure.</p></div>
+  <div class="tbl"><table>
+    <tr><th>Posting requirement</th><th>Your story (one line)</th><th>Evidence to mention</th></tr>
+    <tr><td>Incident response and postmortems</td><td>An outage you detected, led or fixed</td><td>Detection time, mitigation, the alert or fix you added</td></tr>
+    <tr><td>Incident-to-improvement</td><td>A gap an incident revealed, and what you changed</td><td>The new alert, test or process; whether it recurred</td></tr>
+    <tr><td>Readiness and resilience</td><td>A risk you found before it broke (single point of failure, expiring certificates, untested backups)</td><td>How you found it, the proposal, the outcome</td></tr>
+    <tr><td>Measurement and capacity</td><td>A time you measured before deciding</td><td>The numbers, measured vs assumed</td></tr>
+    <tr><td>Toil reduction</td><td>Something you automated</td><td>Hours saved, error rate before and after</td></tr>
+    <tr><td>IaC and AWS</td><td>Infrastructure you built or migrated as code</td><td>Repo, scale, what got safer</td></tr>
+    <tr><td>Async, distributed work</td><td>A decision driven through a written doc</td><td>The doc, who reviewed, the decision</td></tr>
+  </table></div>
+
+  <details class="q"><summary>B1. Tell me about a time you improved reliability for a team you weren&rsquo;t on.</summary><div>
+    <p>This tests influence without authority. Describe how you earned trust (helped with their pain first), the data you brought, what you built or changed with them, and the measured result. Avoid stories where you &ldquo;told them what to do&rdquo;.</p>
+  </div></details>
+
+  <details class="q"><summary>B2. Tell me about an incident you led as incident commander.</summary><div>
+    <p>Cover how you organised people (roles, channel, update cadence), the decisions you made under uncertainty (especially choosing to mitigate before understanding), how you communicated with stakeholders, and what changed afterwards. Mention what you&rsquo;d do differently.</p>
+  </div></details>
+
+  <details class="q"><summary>B3. Tell me about introducing a process that people resisted.</summary><div>
+    <p>Show you listened to objections, piloted with a willing team, cut the parts that didn&rsquo;t pay off, and measured adoption and outcomes. The best answers include changing your own plan because of feedback.</p>
+  </div></details>
+
+  <details class="q"><summary>B4. Tell me about reducing toil.</summary><div>
+    <p>Quantify before and after (hours per week, ticket counts, error rates), explain how you chose what to automate first, and how you made the automation safe (dry runs, audit logs, rollback).</p>
+  </div></details>
+
+  <details class="q"><summary>B5. Tell me about a disagreement over reliability versus shipping features.</summary><div>
+    <p>Show that you framed it with data (error budget, incident cost, customer impact), offered options rather than a veto, reached a decision with the right people, and committed to it, including if it went the other way.</p>
+  </div></details>
+
+  <details class="q"><summary>B6. How do you work effectively in a fully remote, async team across time zones?</summary><div>
+    <p>Concrete habits: write decisions down (design docs, decision records), make updates self-contained so nobody has to wait for your morning, use clear owners and deadlines, overlap hours used for discussion rather than status, hand off incidents and on-call with written notes, and default to public channels so context is searchable.</p>
+  </div></details>
+</section>
+
+<!-- ============ CHAPTER 16 ============ -->
+<section class="chapter" id="ch16" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">16</div><div class="ch-label">Warm-up</div><h2>Rapid-fire round</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>One-line answers to quick-fire questions</li></ul></div>
+  <p>Cover the right column and answer each in one breath.</p>
+  <div class="tbl"><table>
+    <tr><th>Question</th><th>One-line answer</th></tr>
+    <tr><td>Postgres: process or thread per connection?</td><td>Process</td></tr>
+    <tr><td>Starting <code>shared_buffers</code>?</td><td>About 25% of RAM</td></tr>
+    <tr><td><code>work_mem</code> is per…?</td><td>Sort/hash operation, per plan node, per backend</td></tr>
+    <tr><td>What does a checkpoint do?</td><td>Flushes dirty pages so older WAL isn&rsquo;t needed for crash recovery</td></tr>
+    <tr><td>An UPDATE in Postgres physically…?</td><td>Writes a new row version; the old one becomes dead</td></tr>
+    <tr><td>What removes dead tuples?</td><td>VACUUM (autovacuum)</td></tr>
+    <tr><td>Wraparound limit?</td><td>~2 billion XIDs; freezing prevents it</td></tr>
+    <tr><td>Check XID age?</td><td><code>age(datfrozenxid)</code> in <code>pg_database</code></td></tr>
+    <tr><td>What blocks vacuum?</td><td>Long/idle-in-transaction sessions, old slots, prepared transactions</td></tr>
+    <tr><td>Online bloat fix?</td><td><code>pg_repack</code>, <code>REINDEX CONCURRENTLY</code></td></tr>
+    <tr><td>DDL safety setting?</td><td><code>lock_timeout</code></td></tr>
+    <tr><td>Index without blocking writes?</td><td><code>CREATE INDEX CONCURRENTLY</code></td></tr>
+    <tr><td>Top queries view?</td><td><code>pg_stat_statements</code></td></tr>
+    <tr><td>Who bypasses RLS?</td><td>Superusers, <code>BYPASSRLS</code> roles, table owners (unless FORCE)</td></tr>
+    <tr><td>RLS clause for new rows?</td><td><code>WITH CHECK</code></td></tr>
+    <tr><td>Make <code>auth.uid()</code> evaluate once in a policy?</td><td>Wrap it: <code>(SELECT auth.uid())</code></td></tr>
+    <tr><td>PgBouncer mode for serverless?</td><td>Transaction</td></tr>
+    <tr><td>What breaks in transaction pooling?</td><td>Session state: <code>SET</code>, session advisory locks, <code>LISTEN</code></td></tr>
+    <tr><td>Supabase&rsquo;s pooler?</td><td>Supavisor (Elixir, multi-tenant)</td></tr>
+    <tr><td>Cap WAL kept by slots?</td><td><code>max_slot_wal_keep_size</code></td></tr>
+    <tr><td>Rejoin an old primary after failover?</td><td><code>pg_rewind</code></td></tr>
+    <tr><td>Logical replication doesn&rsquo;t copy…?</td><td>DDL and sequences</td></tr>
+    <tr><td>Must-do after <code>pg_upgrade</code> (before PG 18)?</td><td><code>vacuumdb --analyze-in-stages</code></td></tr>
+    <tr><td>PITR needs?</td><td>Base backup + continuous WAL archive</td></tr>
+    <tr><td>Supabase REST layer?</td><td>PostgREST</td></tr>
+    <tr><td>Supabase Realtime is written in?</td><td>Elixir</td></tr>
+    <tr><td>Supabase Auth is written in?</td><td>Go (GoTrue)</td></tr>
+    <tr><td>Burn rate 14.4 over 1 h means?</td><td>2% of a 30-day budget gone in an hour</td></tr>
+    <tr><td>Why a short window in burn alerts?</td><td>So the alert clears soon after recovery</td></tr>
+    <tr><td>Error budget for 99.9% over 28 days?</td><td>About 40 minutes</td></tr>
+    <tr><td>ORR stands for?</td><td>Operational readiness review</td></tr>
+    <tr><td>Incident commander&rsquo;s job?</td><td>Coordinate and decide, not debug</td></tr>
+    <tr><td>Toil, in six words?</td><td>Manual, repetitive, automatable, tactical, no lasting value</td></tr>
+    <tr><td>Four DORA metrics?</td><td>Deploy frequency, lead time, change failure rate, recovery time</td></tr>
+    <tr><td>OTel wire protocol?</td><td>OTLP</td></tr>
+    <tr><td>Keep all error traces?</td><td>Tail sampling in the Collector</td></tr>
+    <tr><td>VictoriaMetrics cluster parts?</td><td><code>vminsert</code>, <code>vmstorage</code>, <code>vmselect</code></td></tr>
+    <tr><td>Pulumi&rsquo;s module?</td><td>ComponentResource</td></tr>
+    <tr><td>Pulumi policy as code?</td><td>CrossGuard policy packs</td></tr>
+    <tr><td>Run Pulumi from your own code?</td><td>Automation API</td></tr>
+    <tr><td>Go: bound concurrency simply?</td><td><code>errgroup.Group.SetLimit</code></td></tr>
+    <tr><td>Go: request with a timeout?</td><td><code>http.NewRequestWithContext</code> + <code>context.WithTimeout</code></td></tr>
+    <tr><td>Go: wrap an error?</td><td><code>fmt.Errorf("…: %w", err)</code></td></tr>
+    <tr><td>Kubernetes stop signal?</td><td>SIGTERM, then SIGKILL after the grace period</td></tr>
+  </table></div>
+</section>
+
+<!-- ============ REFERENCES ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="infra-engineer-qa.html">Infrastructure engineer interview prep</a><small>Lesson 10.1 on this site</small></li>
+    <li><a href="https://www.postgresql.org/docs/current/routine-vacuuming.html">Routine vacuuming</a><small>PostgreSQL docs · VACUUM, freezing, wraparound</small></li>
+    <li><a href="https://www.postgresql.org/docs/current/wal-configuration.html">WAL configuration</a><small>PostgreSQL docs · checkpoints</small></li>
+    <li><a href="https://www.postgresql.org/docs/current/explicit-locking.html">Explicit locking</a><small>PostgreSQL docs · lock modes</small></li>
+    <li><a href="https://www.postgresql.org/docs/current/ddl-rowsecurity.html">Row security policies</a><small>PostgreSQL docs</small></li>
+    <li><a href="https://www.postgresql.org/docs/current/warm-standby.html">Log-shipping standby servers</a><small>PostgreSQL docs · streaming replication and slots</small></li>
+    <li><a href="https://www.postgresql.org/docs/current/logical-replication.html">Logical replication</a><small>PostgreSQL docs</small></li>
+    <li><a href="https://www.postgresql.org/docs/current/pgupgrade.html">pg_upgrade</a><small>PostgreSQL docs</small></li>
+    <li><a href="https://www.postgresql.org/docs/current/continuous-archiving.html">Continuous archiving and PITR</a><small>PostgreSQL docs</small></li>
+    <li><a href="https://www.pgbouncer.org/features.html">PgBouncer features</a><small>PgBouncer docs · pooling modes</small></li>
+    <li><a href="https://pgbackrest.org/user-guide.html">pgBackRest user guide</a><small>pgBackRest</small></li>
+    <li><a href="https://supabase.com/docs/guides/getting-started/architecture">Architecture</a><small>Supabase docs</small></li>
+    <li><a href="https://supabase.com/docs/guides/database/postgres/row-level-security">Row Level Security</a><small>Supabase docs · including RLS performance advice</small></li>
+    <li><a href="https://supabase.com/docs/guides/database/connecting-to-postgres">Connecting to your database</a><small>Supabase docs · direct vs pooled</small></li>
+    <li><a href="https://supabase.com/docs/guides/self-hosting/docker">Self-hosting with Docker</a><small>Supabase docs</small></li>
+    <li><a href="https://github.com/supabase/supavisor">Supavisor</a><small>Supabase on GitHub</small></li>
+    <li><a href="https://supabase.com/blog/who-we-hire">Who we hire</a><small>Supabase blog</small></li>
+    <li><a href="https://sre.google/workbook/alerting-on-slos/">Alerting on SLOs</a><small>Google SRE workbook · burn-rate alerts</small></li>
+    <li><a href="https://sre.google/workbook/implementing-slos/">Implementing SLOs</a><small>Google SRE workbook</small></li>
+    <li><a href="https://sre.google/sre-book/eliminating-toil/">Eliminating toil</a><small>Google SRE book</small></li>
+    <li><a href="https://sre.google/sre-book/being-on-call/">Being on-call</a><small>Google SRE book</small></li>
+    <li><a href="https://dora.dev/guides/dora-metrics-four-keys/">DORA&rsquo;s software delivery metrics</a><small>dora.dev</small></li>
+    <li><a href="https://opentelemetry.io/docs/concepts/">OpenTelemetry concepts</a><small>OpenTelemetry docs</small></li>
+    <li><a href="https://opentelemetry.io/docs/concepts/sampling/">Sampling</a><small>OpenTelemetry docs</small></li>
+    <li><a href="https://docs.victoriametrics.com/">VictoriaMetrics documentation</a><small>VictoriaMetrics</small></li>
+    <li><a href="https://www.pulumi.com/docs/iac/concepts/">Pulumi concepts</a><small>Pulumi docs</small></li>
+    <li><a href="https://www.pulumi.com/docs/iac/using-pulumi/automation-api/">Automation API</a><small>Pulumi docs</small></li>
+    <li><a href="https://www.pulumi.com/docs/iac/using-pulumi/crossguard/">CrossGuard policy as code</a><small>Pulumi docs</small></li>
+    <li><a href="https://go.dev/doc/effective_go">Effective Go</a><small>go.dev</small></li>
+    <li><a href="https://pkg.go.dev/golang.org/x/sync/errgroup">errgroup</a><small>Go package docs</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="infra-engineer-qa.html"><small>← Previous</small><b>Infrastructure engineer interview prep</b></a>
+  <a class="next" href="../index.html"><small>Next →</small><b>All topics</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Interview questions and model answers built on the official documentation listed under References and on lessons across this site. Company details come from public docs and job postings and may change. <a href="../index.html">Back to all topics</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>
