@@ -56,4 +56,20 @@
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code.innerText).then(done, function () {});
     });
   });
+  // Interview pages: show only questions tagged IMP.
+  document.querySelectorAll('.impbar button').forEach(function (btn) {
+    var key = 'nn-only-imp', body = document.body;
+    var paint = function () {
+      var on = body.classList.contains('only-imp');
+      btn.textContent = on ? 'Show all questions' : 'Show IMP questions only';
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    };
+    try { if (localStorage.getItem(key) === '1') body.classList.add('only-imp'); } catch (e) {}
+    paint();
+    btn.addEventListener('click', function () {
+      body.classList.toggle('only-imp');
+      try { localStorage.setItem(key, body.classList.contains('only-imp') ? '1' : '0'); } catch (e) {}
+      paint();
+    });
+  });
 })();
