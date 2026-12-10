@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>AWS crash course: VPC, IAM &amp; RBAC in pictures · DevOps &amp; Cloud Notes</title>
+<meta name="description" content="A one-sitting AWS crash course in pictures: VPC, public and private subnets, route tables, internet and NAT gateways, NACLs and security groups; a packet traced through route tables; IAM policies, users, groups and roles; Kubernetes RBAC with Roles, ClusterRoles and bindings; and IAM compared with RBAC, including how EKS connects them.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body style="--hue:var(--c9)">
+
+<div class="topbar">
+  <a class="home" href="../index.html">DevOps &amp; Cloud Notes</a>
+  <div class="crumbs"><a href="index.html">Topic 8 · AWS Core Services</a><span>/</span>AWS crash course</div>
+  <button class="theme" type="button">☾ Dark</button>
+</div>
+
+<header class="cover">
+  <div class="spines" aria-hidden="true"><span style="background:var(--c1)"></span><span style="background:var(--c2)"></span><span style="background:var(--c3)"></span><span style="background:var(--c4)"></span><span style="background:var(--c5)"></span><span style="background:var(--c6)"></span><span style="background:var(--c7)"></span></div>
+  <div class="kicker">Topic 8 · Lesson 0 · Crash course</div>
+  <h1>AWS in pictures: <em>VPC, IAM &amp; RBAC</em></h1>
+  <p class="lede">Before the long lessons, see the shape of the two things every AWS system is built on: the <b>network</b> (who can reach what) and <b>identity</b> (who may do what). This crash course draws both. First the VPC: public and private subnets, route tables, the internet and NAT gateways, and the two firewalls, NACLs and security groups, with one packet traced hop by hop. Then IAM: policies, users, groups and roles, and the role mistake almost everyone makes at first. Last, Kubernetes RBAC, drawn the same way so you can compare it with IAM side by side, and how EKS joins the two.</p>
+  <div class="meta"><span class="prio rec">Recommended</span><span class="chip">7 chapters</span><span class="chip">~35 min read</span><span class="chip">no experience needed</span><span class="chip">3 diagrams</span><span class="chip">updated for 2026</span></div>
+</header>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li style="--hue:var(--c1)"><a href="#ch1"><span class="n">01</span>The VPC parts, one line each</a></li>
+      <li style="--hue:var(--c2)"><a href="#ch2"><span class="n">02</span>The picture: a two-tier VPC</a></li>
+      <li style="--hue:var(--c3)"><a href="#ch3"><span class="n">03</span>Route tables: the signpost</a></li>
+      <li style="--hue:var(--c4)"><a href="#ch4"><span class="n">04</span>Following a packet</a></li>
+      <li style="--hue:var(--c5)"><a href="#ch5"><span class="n">05</span>IAM: policies, users, groups, roles</a></li>
+      <li style="--hue:var(--c6)"><a href="#ch6"><span class="n">06</span>Kubernetes RBAC</a></li>
+      <li style="--hue:var(--c7)"><a href="#ch7"><span class="n">07</span>IAM vs RBAC, and how EKS joins them</a></li>
+      <li style="--hue:var(--c0)"><a href="#words"><span class="n">A</span>Word list</a></li>
+      <li style="--hue:var(--c0)"><a href="#quiz"><span class="n">B</span>Check yourself</a></li>
+      <li style="--hue:var(--c0)"><a href="#refs"><span class="n">C</span>References</a></li>
+    </ol>
+  </details>
+</nav>
+
+<main>
+
+<div class="note tip"><span class="k">How this page was made</span><p>This lesson has no video source. It was written in December 2026 from the official AWS and Kubernetes documentation listed under References, and grew out of a series of beginner questions: &ldquo;how do VPCs, subnets, route tables, gateways, NACLs and security groups fit together?&rdquo;, &ldquo;doesn&rsquo;t traffic have to go through the route table?&rdquo; and &ldquo;can I attach a role to a user?&rdquo;. Each chapter links to the full lesson that goes deeper.</p></div>
+
+<!-- ============ CHAPTER 1 ============ -->
+<section class="chapter" id="ch1" style="--hue:var(--c1)">
+  <div class="ch-head"><div class="ch-num">01</div><div class="ch-label">The parts</div><h2>The VPC parts, one line each</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The eight networking parts you meet in every AWS design</li><li>What each one is, why it exists, and what it holds</li><li>The one-number difference between a NACL and a security group</li></ul></div>
+
+  <p>An AWS network is built from eight parts. Learn them as a set: each one only makes sense next to the others. The next chapter puts them all in one picture.</p>
+  <div class="tbl"><table>
+    <tr><th>Part</th><th>What it is</th><th>Why it&rsquo;s there</th><th>What it holds</th></tr>
+    <tr><td><b>VPC</b></td><td>your own private, isolated network in AWS</td><td>so your resources aren&rsquo;t exposed to everyone by default</td><td>subnets, route tables, the IGW, NACLs, security groups, and a CIDR range (e.g. <code>10.0.0.0/16</code>)</td></tr>
+    <tr><td><b>Public subnet</b></td><td>a slice of the VPC whose route table points to the IGW</td><td>for things the internet must reach directly</td><td>load balancers (ALB/NLB), web servers, bastion hosts, NAT gateways</td></tr>
+    <tr><td><b>Private subnet</b></td><td>a slice of the VPC with no direct internet route</td><td>keeps sensitive resources unreachable from outside</td><td>app servers, databases (RDS), caches, internal services, EKS worker nodes</td></tr>
+    <tr><td><b>Route table</b></td><td>the subnet&rsquo;s signpost: &ldquo;for this destination, go here&rdquo;</td><td>it decides whether a subnet is public or private</td><td>routes (destination CIDR &rarr; target) and the subnets attached to it</td></tr>
+    <tr><td><b>Internet gateway (IGW)</b></td><td>the VPC&rsquo;s two-way door to the internet</td><td>without it nothing in the VPC can reach, or be reached from, outside</td><td>no resources; it is attached to one VPC (one IGW per VPC)</td></tr>
+    <tr><td><b>NAT gateway</b></td><td>a one-way exit for private subnets</td><td>private servers can fetch updates and call APIs, but no one outside can start a connection to them</td><td>one Elastic IP (its public address) and the connections it is translating; it lives in one public subnet</td></tr>
+    <tr><td><b>NACL</b></td><td>a stateless firewall at the subnet edge</td><td>a coarse first line of defence, e.g. block a bad IP range for a whole subnet</td><td>numbered inbound and outbound rules, allow <i>and</i> deny; each subnet has exactly one NACL</td></tr>
+    <tr><td><b>Security group</b></td><td>a stateful firewall on each resource</td><td>the main, fine-grained control over who can talk to each server</td><td>inbound and outbound allow rules (port, protocol, source CIDR or another SG); attached to network interfaces, up to 5 per interface by default</td></tr>
+  </table></div>
+  <div class="note key"><span class="k">Remember this</span><p>A subnet has <b>exactly one</b> NACL; a resource can have <b>several</b> security groups. NACLs are stateless (you allow the reply traffic yourself), security groups are stateful (replies are allowed automatically).</p></div>
+</section>
+
+<!-- ============ CHAPTER 2 ============ -->
+<section class="chapter" id="ch2" style="--hue:var(--c2)">
+  <div class="ch-head"><div class="ch-num">02</div><div class="ch-label">The picture</div><h2>The picture: a two-tier VPC</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The standard layout: one public subnet, one private subnet</li><li>Where each of the eight parts sits</li><li>Why the NAT gateway lives in the <i>public</i> subnet</li></ul></div>
+
+  <p>This is the layout almost every AWS design starts from. The public subnet holds the NAT gateway and anything that must face the internet. The private subnet holds app servers and databases. Each subnet&rsquo;s route table sits between it and the gateways, and every subnet is wrapped in a NACL while every resource sits inside a security group.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 680 650" role="img" aria-label="A VPC, 10.0.0.0/16, with a public subnet 10.0.1.0/24 and a private subnet 10.0.2.0/24. Each subnet has a route table above it and is wrapped in a NACL; resources sit inside security groups. Public traffic flows both ways: Internet, internet gateway, public route table, web server. Private outbound traffic: app server, private route table, NAT gateway in the public subnet, public route table, internet gateway, Internet.">
+      <defs>
+        <marker id="ac1-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker>
+        <marker id="ac1-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c2)"/></marker>
+        <marker id="ac1-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c0)"/></marker>
+      </defs>
+
+      <rect x="260" y="20" width="160" height="40" rx="8" class="d-box"/>
+      <text x="340" y="40" text-anchor="middle" dominant-baseline="central" class="d-tb">Internet</text>
+      <line x1="340" y1="62" x2="340" y2="86" class="d-line" marker-start="url(#ac1-g)" marker-end="url(#ac1-g)"/>
+      <rect x="260" y="88" width="160" height="44" rx="8" class="d-soft" style="--hue:var(--c3)"/>
+      <text x="340" y="110" text-anchor="middle" dominant-baseline="central" class="d-tb">Internet gateway</text>
+
+      <rect x="30" y="150" width="620" height="435" rx="20" class="d-box"/>
+      <text x="630" y="176" text-anchor="end" class="d-tb">VPC · 10.0.0.0/16</text>
+      <text x="630" y="194" text-anchor="end" class="d-ts">your private network</text>
+
+      <rect x="50" y="210" width="280" height="70" rx="8" class="d-soft" style="--hue:var(--c2)"/>
+      <text x="190" y="230" text-anchor="middle" dominant-baseline="central" class="d-tb">Public route table</text>
+      <text x="190" y="250" text-anchor="middle" dominant-baseline="central" class="d-tm">10.0.0.0/16 → local</text>
+      <text x="190" y="266" text-anchor="middle" dominant-baseline="central" class="d-tm">0.0.0.0/0 → IGW</text>
+      <rect x="350" y="210" width="280" height="70" rx="8" class="d-soft" style="--hue:var(--c0)"/>
+      <text x="490" y="230" text-anchor="middle" dominant-baseline="central" class="d-tb">Private route table</text>
+      <text x="490" y="250" text-anchor="middle" dominant-baseline="central" class="d-tm">10.0.0.0/16 → local</text>
+      <text x="490" y="266" text-anchor="middle" dominant-baseline="central" class="d-tm">0.0.0.0/0 → NAT gateway</text>
+
+      <rect x="50" y="310" width="280" height="255" rx="12" class="d-soft" style="--hue:var(--c2)"/>
+      <text x="190" y="332" text-anchor="middle" dominant-baseline="central" class="d-tb">Public subnet</text>
+      <text x="190" y="350" text-anchor="middle" dominant-baseline="central" class="d-tm">10.0.1.0/24</text>
+      <rect x="350" y="310" width="280" height="255" rx="12" class="d-soft" style="--hue:var(--c0)"/>
+      <text x="490" y="332" text-anchor="middle" dominant-baseline="central" class="d-tb">Private subnet</text>
+      <text x="490" y="350" text-anchor="middle" dominant-baseline="central" class="d-tm">10.0.2.0/24</text>
+
+      <path d="M128 372 L68 372 Q62 372 62 378 L62 547 Q62 553 68 553 L312 553 Q318 553 318 547 L318 378 Q318 372 312 372 L252 372" class="d-line" style="stroke-width:1.2;stroke-dasharray:6 4"/>
+      <text x="190" y="372" text-anchor="middle" dominant-baseline="central" class="d-ts">NACL (stateless)</text>
+      <path d="M428 372 L368 372 Q362 372 362 378 L362 547 Q362 553 368 553 L612 553 Q618 553 618 547 L618 378 Q618 372 612 372 L552 372" class="d-line" style="stroke-width:1.2;stroke-dasharray:6 4"/>
+      <text x="490" y="372" text-anchor="middle" dominant-baseline="central" class="d-ts">NACL (stateless)</text>
+
+      <path d="M100 398 L86 398 Q80 398 80 404 L80 464 Q80 470 86 470 L294 470 Q300 470 300 464 L300 404 Q300 398 294 398 L280 398" class="d-line" style="stroke-width:1;stroke-dasharray:3 3"/>
+      <text x="190" y="398" text-anchor="middle" dominant-baseline="central" class="d-ts">Security group (stateful)</text>
+      <path d="M400 398 L386 398 Q380 398 380 404 L380 535 Q380 541 386 541 L594 541 Q600 541 600 535 L600 404 Q600 398 594 398 L580 398" class="d-line" style="stroke-width:1;stroke-dasharray:3 3"/>
+      <text x="490" y="398" text-anchor="middle" dominant-baseline="central" class="d-ts">Security group (stateful)</text>
+
+      <rect x="110" y="418" width="160" height="40" rx="6" class="d-box"/>
+      <text x="190" y="438" text-anchor="middle" dominant-baseline="central" class="d-tb">Web server / ALB</text>
+      <rect x="410" y="418" width="160" height="40" rx="6" class="d-box"/>
+      <text x="490" y="438" text-anchor="middle" dominant-baseline="central" class="d-tb">App server</text>
+      <rect x="410" y="490" width="160" height="40" rx="6" class="d-box"/>
+      <text x="490" y="510" text-anchor="middle" dominant-baseline="central" class="d-tb">Database</text>
+      <rect x="110" y="490" width="160" height="44" rx="8" class="d-soft" style="--hue:var(--c3)"/>
+      <text x="190" y="512" text-anchor="middle" dominant-baseline="central" class="d-tb">NAT gateway</text>
+
+      <line x1="290" y1="134" x2="290" y2="208" class="d-hue" style="--hue:var(--c2)" marker-start="url(#ac1-t)" marker-end="url(#ac1-t)"/>
+      <path d="M290 282 L290 438 L272 438" class="d-hue" style="--hue:var(--c2)" marker-start="url(#ac1-t)" marker-end="url(#ac1-t)"/>
+      <path d="M572 438 L590 438 L590 284" class="d-hue" style="--hue:var(--c0)" marker-end="url(#ac1-p)"/>
+      <path d="M350 245 L340 245 L340 512 L274 512" class="d-hue" style="--hue:var(--c0)" marker-end="url(#ac1-p)"/>
+      <path d="M110 512 L72 512 L72 284" class="d-hue" style="--hue:var(--c0)" marker-end="url(#ac1-p)"/>
+      <path d="M72 210 L72 110 L258 110" class="d-hue" style="--hue:var(--c0)" marker-end="url(#ac1-p)"/>
+
+      <line x1="40" y1="615" x2="70" y2="615" class="d-hue" style="--hue:var(--c2)"/>
+      <text x="78" y="619" class="d-ts">public traffic, both ways</text>
+      <line x1="250" y1="615" x2="280" y2="615" class="d-hue" style="--hue:var(--c0)"/>
+      <text x="288" y="619" class="d-ts">private, outbound only</text>
+      <rect x="460" y="607" width="24" height="16" rx="3" class="d-line" style="stroke-width:1.2;stroke-dasharray:4 3"/>
+      <text x="492" y="619" class="d-ts">firewall layer</text>
+    </svg>
+    <figcaption>The two-tier VPC. Teal: a user on the internet reaches the web server and gets a reply. Purple: the app server in the private subnet calls out to the internet through the NAT gateway, which is why the purple path crosses both route tables. Dashed outlines are the two firewalls: NACLs at the subnet edge, security groups around resources.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>What each piece does in the picture</h3>
+  <dl class="parts">
+    <dt>VPC</dt><dd>the isolated network, defined by a CIDR block. Nothing gets in or out until you add a gateway.</dd>
+    <dt>Subnet</dt><dd>a slice of the VPC&rsquo;s range that lives in <b>one Availability Zone</b>. There is no &ldquo;public&rdquo; checkbox: the route table decides.</dd>
+    <dt>Route table</dt><dd>public: <code>0.0.0.0/0 → IGW</code>, a direct path to the internet. Private: <code>0.0.0.0/0 → NAT</code>, so it can only reach out. Every table also has a <code>local</code> route, so all subnets in the VPC reach each other.</dd>
+    <dt>Internet gateway</dt><dd>the door, both directions. One per VPC, no charge for the gateway itself. An instance also needs a public IP or Elastic IP to use it.</dd>
+    <dt>NAT gateway</dt><dd>outbound only. It sits in a public subnet because it needs that subnet&rsquo;s route to the IGW. It is <b>zonal</b> and billed per hour plus per GB, so production puts one in each AZ.</dd>
+    <dt>NACL</dt><dd>stateless, allow and deny rules checked in number order, first match wins. Return traffic must be allowed explicitly, including ephemeral ports 1024&ndash;65535.</dd>
+    <dt>Security group</dt><dd>stateful, allow rules only. It can reference another security group as the source: &ldquo;the database accepts 5432 only from the app-server SG&rdquo;.</dd>
+  </dl>
+  <div class="note tip"><span class="k">Rule of thumb</span><p>Security groups are your main firewall; most teams only ever edit SGs. NACLs are a coarse backup layer that many setups leave at the default &ldquo;allow all&rdquo;. Go deeper in <a href="../aws-networking/firewalls-flowlogs.html">lesson 9.2</a> (SGs, NACLs, flow logs) and <a href="../aws-networking/vpc-internet-nat.html">lesson 9.3</a> (building this exact VPC).</p></div>
+</section>
+
+<!-- ============ CHAPTER 3 ============ -->
+<section class="chapter" id="ch3" style="--hue:var(--c3)">
+  <div class="ch-head"><div class="ch-num">03</div><div class="ch-label">Routing</div><h2>Route tables: the signpost</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>What a route is: destination CIDR &rarr; target</li><li>Longest prefix match, worked through</li><li>Every target a route can point to</li><li>Routing decides <i>where</i>; firewalls decide <i>whether</i></li></ul></div>
+
+  <p>A route table is the GPS for a subnet. When a packet leaves a resource, the VPC&rsquo;s built-in router reads the subnet&rsquo;s route table to decide where the packet goes next. It never blocks traffic; it only directs it.</p>
+  <div class="term">
+    <p class="does"><span class="tag">ROUTES</span>The public route table from the diagram. Each line is <b>destination CIDR &rarr; target</b>.</p>
+    <div class="code"><pre><code>Destination        Target
+10.0.0.0/16        local          # anything inside the VPC: deliver directly
+0.0.0.0/0          igw-abc123     # everything else: send to the internet gateway</code></pre><button class="copy" type="button">Copy</button></div>
+    <p class="result"><b>Lookup rule:</b> AWS picks the <b>most specific</b> route that matches the destination (longest prefix match). To <code>10.0.2.15</code>: both routes match, but <code>/16</code> beats <code>/0</code>, so it stays in the VPC. To <code>142.250.1.1</code>: only <code>0.0.0.0/0</code> matches, so it goes to the IGW.</p>
+  </div>
+
+  <h3><span class="dot"></span>What a route can point to</h3>
+  <div class="tbl"><table>
+    <tr><th>Target</th><th>Used for</th></tr>
+    <tr><td><code>local</code></td><td>traffic within the VPC; always present and can&rsquo;t be removed</td></tr>
+    <tr><td>Internet gateway</td><td>direct internet access (this is what makes a subnet public)</td></tr>
+    <tr><td>NAT gateway</td><td>outbound-only internet for private subnets</td></tr>
+    <tr><td>VPC peering / Transit Gateway</td><td>reach other VPCs, or on-prem through a hub (<a href="../aws-networking/connecting-vpcs.html">lesson 9.5</a>)</td></tr>
+    <tr><td>Gateway VPC endpoint</td><td>reach S3 or DynamoDB privately, without the internet (<a href="../aws-networking/endpoints-privatelink.html">lesson 9.6</a>)</td></tr>
+    <tr><td>Virtual private gateway</td><td>a site-to-site VPN or Direct Connect to your office or data centre (<a href="../aws-networking/site-to-site-vpn.html">lesson 9.10</a>)</td></tr>
+  </table></div>
+
+  <h3><span class="dot"></span>Three rules</h3>
+  <ol class="steps">
+    <li><b>One table per subnet.</b> Each subnet is associated with exactly one route table; one table can serve many subnets.</li>
+    <li><b>The main route table is the fallback.</b> A subnet you never associate explicitly uses the VPC&rsquo;s main route table. Keep the main table private, so a forgotten subnet is never accidentally public.</li>
+    <li><b>Public vs private is one line.</b> <code>0.0.0.0/0 → IGW</code> makes a subnet public; <code>0.0.0.0/0 → NAT</code> (or no default route at all) keeps it private.</li>
+  </ol>
+  <div class="note key"><span class="k">Remember this</span><p>Route tables decide <b>where</b> traffic goes. NACLs and security groups decide <b>whether</b> it is allowed. A packet needs both a route and a permit. <a href="../aws-networking/networking-foundations.html">Lesson 9.1</a> covers routing and longest prefix match from first principles.</p></div>
+</section>
+
+<!-- ============ CHAPTER 4 ============ -->
+<section class="chapter" id="ch4" style="--hue:var(--c4)">
+  <div class="ch-head"><div class="ch-num">04</div><div class="ch-label">Trace it</div><h2>Following a packet through the VPC</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>An inbound request from the internet, hop by hop</li><li>An outbound call from a private server, hop by hop</li><li>Why the private path crosses <i>both</i> route tables</li></ul></div>
+
+  <p>Follow the arrows in the chapter 2 diagram. A route table is not a box a packet physically passes through, but it is consulted at every subnet exit, so it belongs on the path.</p>
+
+  <h3><span class="dot"></span>Teal: a user on the internet opens the website</h3>
+  <ol class="steps">
+    <li><b>Internet &rarr; IGW.</b> The request arrives for the web server&rsquo;s public IP. The IGW swaps it for the instance&rsquo;s private IP (one-to-one NAT).</li>
+    <li><b>IGW &rarr; public subnet.</b> The <code>local</code> route delivers it inside the VPC.</li>
+    <li><b>NACL inbound</b> at the subnet edge, then <b>security group inbound</b> on the server. Both must allow port 443.</li>
+    <li><b>The reply goes back out.</b> The SG allows it automatically (stateful). The NACL needs an <b>outbound</b> rule for ephemeral ports 1024&ndash;65535 (stateless). The public route table sends it to the IGW via <code>0.0.0.0/0 → IGW</code>.</li>
+  </ol>
+
+  <h3><span class="dot"></span>Purple: the app server calls an external API</h3>
+  <ol class="steps">
+    <li><b>App server &rarr; SG outbound &rarr; private NACL.</b> Both allow it out.</li>
+    <li><b>Private route table:</b> <code>0.0.0.0/0 → NAT gateway</code>. The packet crosses into the public subnet.</li>
+    <li><b>NAT gateway</b> replaces the private source IP with its own Elastic IP and remembers the connection.</li>
+    <li><b>Public route table:</b> the NAT gateway lives in the public subnet, so <i>that</i> subnet&rsquo;s table decides next: <code>0.0.0.0/0 → IGW</code>.</li>
+    <li><b>IGW &rarr; Internet.</b> The API sees only the NAT gateway&rsquo;s address. The reply comes back to the NAT gateway, which forwards it to the app server. A connection started from the internet has no entry in the NAT table and is dropped.</li>
+  </ol>
+  <div class="note careful"><span class="k">The classic mistake</span><p>Put the NAT gateway in a <b>private</b> subnet and its own traffic follows <code>0.0.0.0/0 → NAT</code>: back to a NAT gateway instead of out to the internet. Nothing works, and nothing errors loudly. The NAT gateway must sit in a subnet whose route table points to the IGW.</p></div>
+  <div class="note interview"><span class="k">Interview angle</span><p>&ldquo;An EC2 instance in a private subnet can&rsquo;t reach the internet. Walk me through it.&rdquo; Check in path order: SG outbound, NACL outbound <i>and</i> inbound ephemeral ports, private route table has <code>0.0.0.0/0 → nat-…</code>, the NAT gateway is in a public subnet and <code>Available</code>, that subnet&rsquo;s table has <code>0.0.0.0/0 → igw-…</code>, and the IGW is attached. VPC Flow Logs show where packets stop.</p></div>
+</section>
+
+<!-- ============ CHAPTER 5 ============ -->
+<section class="chapter" id="ch5" style="--hue:var(--c5)">
+  <div class="ch-head"><div class="ch-num">05</div><div class="ch-label">Identity</div><h2>IAM: policies, users, groups and roles</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Policies say <i>what</i>; attaching them says <i>who</i></li><li>Groups: users inherit the group&rsquo;s policies</li><li>Roles are assumed, never attached to users or groups</li><li>Who can assume a role: the trust policy</li></ul></div>
+
+  <div class="note careful"><span class="k">A common mix-up</span><p>&ldquo;Roles can be attached to users and groups&rdquo; is <b>not</b> how IAM works. Only <b>policies</b> are attached. A user (or a service, or another account) <b>assumes</b> a role for a while and gets temporary credentials. The role&rsquo;s <b>trust policy</b> lists who may assume it. Groups contain only users: never roles, never other groups.</p></div>
+
+  <figure class="figure">
+    <svg viewBox="0 0 680 400" role="img" aria-label="An IAM policy is attached to a group, a user and a role. A user belongs to a group and inherits its policies. A user assumes the role and gets temporary credentials. EC2 and Lambda, SSO or OIDC users, and another AWS account can also assume the role, if its trust policy allows.">
+      <defs>
+        <marker id="ac2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker>
+        <marker id="ac2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c3)"/></marker>
+      </defs>
+      <rect x="251" y="30" width="170" height="56" rx="8" class="d-soft" style="--hue:var(--c3)"/>
+      <text x="336" y="48" text-anchor="middle" dominant-baseline="central" class="d-tb">IAM policy</text>
+      <text x="336" y="68" text-anchor="middle" dominant-baseline="central" class="d-ts">JSON allow/deny rules</text>
+
+      <line x1="306" y1="88" x2="130" y2="147" class="d-hue" style="--hue:var(--c3)" marker-end="url(#ac2-a)"/>
+      <line x1="336" y1="88" x2="336" y2="147" class="d-hue" style="--hue:var(--c3)" marker-end="url(#ac2-a)"/>
+      <line x1="366" y1="88" x2="540" y2="147" class="d-hue" style="--hue:var(--c3)" marker-end="url(#ac2-a)"/>
+      <text x="222" y="110" text-anchor="end" class="d-ts">attached to group</text>
+      <text x="344" y="124" class="d-ts">attached to user</text>
+      <text x="444" y="106" class="d-ts">attached to role</text>
+
+      <rect x="40" y="150" width="146" height="56" rx="8" class="d-soft" style="--hue:var(--c2)"/>
+      <text x="113" y="168" text-anchor="middle" dominant-baseline="central" class="d-tb">IAM group</text>
+      <text x="113" y="188" text-anchor="middle" dominant-baseline="central" class="d-ts">bundle of users</text>
+      <rect x="256" y="150" width="160" height="56" rx="8" class="d-soft" style="--hue:var(--c2)"/>
+      <text x="336" y="168" text-anchor="middle" dominant-baseline="central" class="d-tb">IAM user</text>
+      <text x="336" y="188" text-anchor="middle" dominant-baseline="central" class="d-ts">long-term credentials</text>
+      <rect x="486" y="150" width="154" height="56" rx="8" class="d-soft" style="--hue:var(--c2)"/>
+      <text x="563" y="168" text-anchor="middle" dominant-baseline="central" class="d-tb">IAM role</text>
+      <text x="563" y="188" text-anchor="middle" dominant-baseline="central" class="d-ts">temporary access</text>
+
+      <text x="221" y="172" text-anchor="middle" class="d-ts">belongs to</text>
+      <line x1="254" y1="184" x2="190" y2="184" class="d-line" style="stroke-width:1.2" marker-end="url(#ac2-g)"/>
+      <text x="221" y="200" text-anchor="middle" class="d-ts">inherits</text>
+      <text x="451" y="172" text-anchor="middle" class="d-ts">assumes</text>
+      <line x1="418" y1="184" x2="482" y2="184" class="d-line d-dash" style="stroke-width:1.2" marker-end="url(#ac2-g)"/>
+      <text x="451" y="200" text-anchor="middle" class="d-ts">temp creds</text>
+
+      <rect x="40" y="280" width="146" height="56" rx="8" class="d-box"/>
+      <text x="113" y="298" text-anchor="middle" dominant-baseline="central" class="d-tb">EC2 / Lambda</text>
+      <text x="113" y="318" text-anchor="middle" dominant-baseline="central" class="d-ts">AWS services</text>
+      <rect x="256" y="280" width="160" height="56" rx="8" class="d-box"/>
+      <text x="336" y="298" text-anchor="middle" dominant-baseline="central" class="d-tb">SSO / OIDC users</text>
+      <text x="336" y="318" text-anchor="middle" dominant-baseline="central" class="d-ts">federated identities</text>
+      <rect x="486" y="280" width="154" height="56" rx="8" class="d-box"/>
+      <text x="563" y="298" text-anchor="middle" dominant-baseline="central" class="d-tb">Another account</text>
+      <text x="563" y="318" text-anchor="middle" dominant-baseline="central" class="d-ts">cross-account access</text>
+
+      <line x1="130" y1="278" x2="522" y2="210" class="d-line d-dash" style="stroke-width:1.2" marker-end="url(#ac2-g)"/>
+      <line x1="350" y1="278" x2="544" y2="210" class="d-line d-dash" style="stroke-width:1.2" marker-end="url(#ac2-g)"/>
+      <line x1="563" y1="278" x2="563" y2="210" class="d-line d-dash" style="stroke-width:1.2" marker-end="url(#ac2-g)"/>
+      <text x="40" y="236" class="d-ts">assume role, if trust policy allows</text>
+
+      <line x1="40" y1="370" x2="70" y2="370" class="d-hue" style="--hue:var(--c3)"/>
+      <text x="78" y="374" class="d-ts">policy attached</text>
+      <line x1="200" y1="370" x2="230" y2="370" class="d-line" style="stroke-width:1.2"/>
+      <text x="238" y="374" class="d-ts">member of group</text>
+      <line x1="370" y1="370" x2="400" y2="370" class="d-line d-dash" style="stroke-width:1.2"/>
+      <text x="408" y="374" class="d-ts">can assume (trust policy)</text>
+    </svg>
+    <figcaption>Read the arrows as sentences: the policy is <i>attached to</i> a group, user or role; a user <i>belongs to</i> a group and <i>inherits</i> its policies; a user <i>assumes</i> a role and gets <i>temporary credentials</i>; services, federated users and other accounts can assume the role too, <i>if its trust policy allows</i>.</figcaption>
+  </figure>
+
+  <p>A role is like a badge hanging on the wall. Its <b>permissions policy</b> says what the badge opens. Its <b>trust policy</b> says who may pick it up. Whoever picks it up calls STS (<code>sts:AssumeRole</code>) and gets temporary credentials that expire on their own.</p>
+  <div class="tbl"><table>
+    <tr><th>Part</th><th>What it is</th><th>What it holds</th></tr>
+    <tr><td><b>Policy</b></td><td>a JSON document: <code>Effect</code>, <code>Action</code>, <code>Resource</code>, optional <code>Condition</code></td><td>allow and deny statements; managed (reusable) or inline (one identity only)</td></tr>
+    <tr><td><b>User</b></td><td>one person or app with long-term credentials (password, access keys)</td><td>attached policies; membership in groups</td></tr>
+    <tr><td><b>Group</b></td><td>a set of users sharing the same policies</td><td>users and attached policies; no roles, no nested groups</td></tr>
+    <tr><td><b>Role</b></td><td>an identity with no long-term credentials, assumed for a session</td><td>a permissions policy (what it can do) and a trust policy (who may assume it)</td></tr>
+  </table></div>
+  <div class="note key"><span class="k">Remember this</span><p>Evaluation order: an <b>explicit deny</b> always wins, then an explicit allow, otherwise the default is <b>deny</b>. Prefer roles over users with access keys wherever you can: EC2 uses an instance profile, Lambda an execution role, people use SSO. The full story is in <a href="iam.html">lesson 8.2</a> and <a href="iam-roles.html">lesson 8.3</a>.</p></div>
+</section>
+
+<!-- ============ CHAPTER 6 ============ -->
+<section class="chapter" id="ch6" style="--hue:var(--c6)">
+  <div class="ch-head"><div class="ch-num">06</div><div class="ch-label">Kubernetes</div><h2>Kubernetes RBAC: Roles, ClusterRoles and bindings</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>Rules and grants are separate objects</li><li>Role vs ClusterRole, RoleBinding vs ClusterRoleBinding</li><li>The four combinations, and the one that isn&rsquo;t allowed</li><li>Subjects: users, groups and ServiceAccounts</li></ul></div>
+
+  <p>Kubernetes splits the job into two kinds of object. A <b>Role</b> says <i>what</i> is allowed (verbs on resources). A <b>binding</b> says <i>who</i> gets it and <i>where</i>. Nothing is attached directly to a user.</p>
+
+  <figure class="figure">
+    <svg viewBox="0 0 680 440" role="img" aria-label="Inside namespace dev, a Role is granted via a RoleBinding, which grants access in dev. Cluster-wide, a ClusterRole is granted via a ClusterRoleBinding, which grants everywhere; the ClusterRole can also be reused by the RoleBinding for dev only. Bindings point to subjects: User, Group and ServiceAccount.">
+      <defs>
+        <marker id="ac3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-ink"/></marker>
+      </defs>
+      <path d="M128 40 L48 40 Q40 40 40 48 L40 248 Q40 256 48 256 L322 256 Q330 256 330 248 L330 48 Q330 40 322 40 L242 40" class="d-line" style="stroke-width:1.2;stroke-dasharray:6 4"/>
+      <text x="185" y="40" text-anchor="middle" dominant-baseline="central" class="d-ts">Namespace: dev</text>
+      <path d="M445 40 L358 40 Q350 40 350 48 L350 248 Q350 256 358 256 L632 256 Q640 256 640 248 L640 48 Q640 40 632 40 L545 40" class="d-line" style="stroke-width:1.2;stroke-dasharray:6 4"/>
+      <text x="495" y="40" text-anchor="middle" dominant-baseline="central" class="d-ts">Cluster-wide</text>
+
+      <rect x="60" y="66" width="250" height="56" rx="8" class="d-soft" style="--hue:var(--c3)"/>
+      <text x="185" y="84" text-anchor="middle" dominant-baseline="central" class="d-tb">Role</text>
+      <text x="185" y="104" text-anchor="middle" dominant-baseline="central" class="d-ts">rules: verbs on resources</text>
+      <rect x="370" y="66" width="250" height="56" rx="8" class="d-soft" style="--hue:var(--c3)"/>
+      <text x="495" y="84" text-anchor="middle" dominant-baseline="central" class="d-tb">ClusterRole</text>
+      <text x="495" y="104" text-anchor="middle" dominant-baseline="central" class="d-ts">same rules, not namespaced</text>
+
+      <line x1="185" y1="124" x2="185" y2="172" class="d-line" marker-end="url(#ac3-g)"/>
+      <text x="177" y="152" text-anchor="end" class="d-ts">granted via</text>
+      <line x1="495" y1="124" x2="495" y2="172" class="d-line" marker-end="url(#ac3-g)"/>
+      <text x="503" y="152" class="d-ts">granted via</text>
+      <line x1="380" y1="124" x2="302" y2="172" class="d-line d-dash" style="stroke-width:1.2" marker-end="url(#ac3-g)"/>
+      <text x="320" y="152" text-anchor="end" class="d-ts">reused, dev only</text>
+
+      <rect x="60" y="176" width="250" height="56" rx="8" class="d-soft" style="--hue:var(--c0)"/>
+      <text x="185" y="194" text-anchor="middle" dominant-baseline="central" class="d-tb">RoleBinding</text>
+      <text x="185" y="214" text-anchor="middle" dominant-baseline="central" class="d-ts">grants role in this namespace</text>
+      <rect x="370" y="176" width="250" height="56" rx="8" class="d-soft" style="--hue:var(--c0)"/>
+      <text x="495" y="194" text-anchor="middle" dominant-baseline="central" class="d-tb">ClusterRoleBinding</text>
+      <text x="495" y="214" text-anchor="middle" dominant-baseline="central" class="d-ts">grants in every namespace</text>
+
+      <line x1="185" y1="234" x2="185" y2="288" class="d-line" marker-end="url(#ac3-g)"/>
+      <text x="193" y="274" class="d-ts">grants access in dev</text>
+      <line x1="495" y1="234" x2="495" y2="288" class="d-line" marker-end="url(#ac3-g)"/>
+      <text x="503" y="274" class="d-ts">grants everywhere</text>
+
+      <path d="M285 290 L48 290 Q40 290 40 298 L40 372 Q40 380 48 380 L632 380 Q640 380 640 372 L640 298 Q640 290 632 290 L395 290" class="d-line" style="stroke-width:1.2;stroke-dasharray:6 4"/>
+      <text x="340" y="290" text-anchor="middle" dominant-baseline="central" class="d-ts">Subjects (who)</text>
+      <rect x="70" y="312" width="160" height="52" rx="8" class="d-soft" style="--hue:var(--c2)"/>
+      <text x="150" y="329" text-anchor="middle" dominant-baseline="central" class="d-tb">User</text>
+      <text x="150" y="347" text-anchor="middle" dominant-baseline="central" class="d-ts">cert or OIDC token</text>
+      <rect x="260" y="312" width="160" height="52" rx="8" class="d-soft" style="--hue:var(--c2)"/>
+      <text x="340" y="329" text-anchor="middle" dominant-baseline="central" class="d-tb">Group</text>
+      <text x="340" y="347" text-anchor="middle" dominant-baseline="central" class="d-ts">set of users</text>
+      <rect x="450" y="312" width="160" height="52" rx="8" class="d-soft" style="--hue:var(--c2)"/>
+      <text x="530" y="329" text-anchor="middle" dominant-baseline="central" class="d-tb">ServiceAccount</text>
+      <text x="530" y="347" text-anchor="middle" dominant-baseline="central" class="d-ts">identity for pods</text>
+
+      <line x1="40" y1="410" x2="70" y2="410" class="d-line"/>
+      <text x="78" y="414" class="d-ts">roleRef / subjects</text>
+      <line x1="230" y1="410" x2="260" y2="410" class="d-line d-dash" style="stroke-width:1.2"/>
+      <text x="268" y="414" class="d-ts">ClusterRole reused in one namespace</text>
+    </svg>
+    <figcaption>Read the arrows as sentences: a Role is <i>granted via</i> a RoleBinding, which <i>grants access in dev</i>; a ClusterRole is <i>granted via</i> a ClusterRoleBinding, which <i>grants everywhere</i>, or is <i>reused, dev only</i> through a RoleBinding. Bindings list their subjects: users, groups and ServiceAccounts.</figcaption>
+  </figure>
+
+  <h3><span class="dot"></span>The four combinations</h3>
+  <div class="tbl"><table>
+    <tr><th>Rules</th><th>Binding</th><th>Result</th></tr>
+    <tr><td><code>Role</code></td><td><code>RoleBinding</code></td><td>access in one namespace (the most common case)</td></tr>
+    <tr><td><code>ClusterRole</code></td><td><code>RoleBinding</code></td><td>reuse one rule set, such as the built-in <code>view</code> or <code>edit</code>, in a single namespace</td></tr>
+    <tr><td><code>ClusterRole</code></td><td><code>ClusterRoleBinding</code></td><td>access in every namespace, plus cluster-scoped resources like nodes and PersistentVolumes</td></tr>
+    <tr><td><code>Role</code></td><td><code>ClusterRoleBinding</code></td><td><b>not allowed</b>: a ClusterRoleBinding can only reference a ClusterRole</td></tr>
+  </table></div>
+
+  <div class="term">
+    <p class="does"><span class="tag">YAML</span>The dashed arrow in practice: give the <code>dev-team</code> group the built-in <code>view</code> ClusterRole, but only inside <code>dev</code>.</p>
+    <div class="code"><pre><code>apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dev-team-view
+  namespace: dev
+subjects:
+  - kind: Group
+    name: dev-team
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: view
+  apiGroup: rbac.authorization.k8s.io</code></pre><button class="copy" type="button">Copy</button></div>
+    <dl class="parts"><dt>namespace: dev</dt><dd>a RoleBinding is namespaced, so the grant applies only here, even though it points at a ClusterRole</dd><dt>subjects</dt><dd>who gets it: a User, Group or ServiceAccount</dd><dt>roleRef</dt><dd>which rules; can&rsquo;t be changed after creation (delete and recreate the binding instead)</dd></dl>
+    <p class="result"><b>Check it:</b> <code>kubectl auth can-i list pods -n dev --as=alice --as-group=dev-team</code> prints <code>yes</code>; the same with <code>-n prod</code> prints <code>no</code>.</p>
+  </div>
+  <div class="note key"><span class="k">Remember this</span><p>RBAC is <b>additive only</b>: there are no deny rules. Anything not granted is denied. Be careful with ClusterRoleBindings: binding <code>cluster-admin</code> to a group hands it the whole cluster. The <a href="../kubernetes/crash-course.html#ch9">Kubernetes crash course, chapter 9</a> builds a Role and RoleBinding for a ServiceAccount.</p></div>
+</section>
+
+<!-- ============ CHAPTER 7 ============ -->
+<section class="chapter" id="ch7" style="--hue:var(--c7)">
+  <div class="ch-head"><div class="ch-num">07</div><div class="ch-label">Compare</div><h2>IAM vs RBAC, and how EKS joins them</h2></div>
+  <div class="ch-bar"></div>
+  <div class="learn"><b>In this chapter</b><ul><li>The two diagrams side by side</li><li>The closest matches between IAM and RBAC objects</li><li>EKS access entries and pod identities: where the two systems meet</li></ul></div>
+
+  <p>Put the chapter 5 and chapter 6 diagrams next to each other: amber is &ldquo;what is allowed&rdquo; in both, teal is &ldquo;who&rdquo; in both. The big structural difference is the purple row: Kubernetes needs a separate <b>binding</b> object, while IAM attaches the policy straight to the identity.</p>
+  <div class="tbl"><table>
+    <tr><th></th><th>AWS IAM</th><th>Kubernetes RBAC</th></tr>
+    <tr><td><b>&ldquo;What is allowed&rdquo;</b></td><td>policy (JSON)</td><td><code>Role</code> / <code>ClusterRole</code> (YAML rules)</td></tr>
+    <tr><td><b>How it&rsquo;s granted</b></td><td>attach the policy directly to the identity</td><td>a separate <code>RoleBinding</code> / <code>ClusterRoleBinding</code></td></tr>
+    <tr><td><b>Scope</b></td><td>account-wide; narrow it with <code>Resource</code> ARNs and conditions</td><td>built in: one namespace or the whole cluster</td></tr>
+    <tr><td><b>Deny rules</b></td><td>yes; an explicit deny always wins</td><td>no; rules only add permissions</td></tr>
+    <tr><td><b>Human identities</b></td><td>IAM users and groups are real objects in IAM</td><td>no User object; users and groups come from certificates, OIDC or the cloud provider</td></tr>
+    <tr><td><b>Machine identities</b></td><td>IAM role (assumed by EC2, Lambda, &hellip;)</td><td><code>ServiceAccount</code>, mounted into the pod</td></tr>
+    <tr><td><b>Credentials</b></td><td>roles hand out temporary STS credentials</td><td>short-lived ServiceAccount tokens, projected into the pod</td></tr>
+  </table></div>
+  <div class="compare">
+    <div style="--hue:var(--c3)"><h4>Closest matches</h4><ul><li>IAM policy &asymp; <code>Role</code> / <code>ClusterRole</code></li><li>attaching a policy &asymp; a <code>RoleBinding</code></li><li>IAM role for EC2 &asymp; <code>ServiceAccount</code> for a pod</li><li>IAM group &asymp; RBAC <code>Group</code> subject</li></ul></div>
+    <div style="--hue:var(--c7)"><h4>Where they meet on EKS</h4><ul><li><b>IAM &rarr; Kubernetes:</b> EKS <b>access entries</b> map an IAM role or user to Kubernetes groups (or EKS access policies); RBAC bindings take it from there. They replace the old <code>aws-auth</code> ConfigMap.</li><li><b>Kubernetes &rarr; AWS:</b> <b>IRSA</b> (IAM Roles for Service Accounts) or <b>EKS Pod Identity</b> lets a ServiceAccount assume an IAM role, so pods call S3 or SQS without stored keys.</li></ul></div>
+  </div>
+  <div class="note interview"><span class="k">Interview angle</span><p>&ldquo;A pod on EKS gets <code>AccessDenied</code> from S3. Where do you look?&rdquo; This is IAM, not RBAC: check which IAM role the pod&rsquo;s ServiceAccount maps to (IRSA annotation or Pod Identity association), that role&rsquo;s trust policy, then its permissions policy and any bucket policy. If instead <code>kubectl</code> says <code>forbidden</code>, that is RBAC: check the access entry and the bindings with <code>kubectl auth can-i</code>.</p></div>
+</section>
+
+<!-- ============ APPENDIX A ============ -->
+<section class="chapter" id="words" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">A</div><div class="ch-label">Appendix</div><h2>Word list</h2></div>
+  <div class="ch-bar"></div>
+  <dl class="glossary">
+    <dt>Access entry (EKS)</dt><dd>Maps an IAM principal to Kubernetes groups or EKS access policies.</dd>
+    <dt>Availability Zone</dt><dd>One or more data centres in a region; each subnet lives in exactly one.</dd>
+    <dt>CIDR</dt><dd>An IP range written as address/prefix, e.g. <code>10.0.0.0/16</code> (65,536 addresses).</dd>
+    <dt>ClusterRole</dt><dd>A Kubernetes rule set that isn&rsquo;t tied to a namespace.</dd>
+    <dt>ClusterRoleBinding</dt><dd>Grants a ClusterRole to subjects in every namespace.</dd>
+    <dt>Elastic IP</dt><dd>A static public IPv4 address you own until you release it.</dd>
+    <dt>Ephemeral ports</dt><dd>The temporary client ports (1024&ndash;65535) replies go back to; stateless NACLs must allow them.</dd>
+    <dt>IAM group</dt><dd>A set of users that share attached policies.</dd>
+    <dt>IAM policy</dt><dd>A JSON document of allow/deny statements.</dd>
+    <dt>IAM role</dt><dd>An identity with no long-term credentials, assumed for temporary access.</dd>
+    <dt>IAM user</dt><dd>One person or app with long-term credentials.</dd>
+    <dt>Internet gateway (IGW)</dt><dd>The VPC&rsquo;s two-way connection to the internet.</dd>
+    <dt>IRSA / EKS Pod Identity</dt><dd>Two ways to let a Kubernetes ServiceAccount assume an IAM role.</dd>
+    <dt>Longest prefix match</dt><dd>The routing rule: the most specific matching route wins.</dd>
+    <dt>Main route table</dt><dd>The route table used by any subnet without an explicit association.</dd>
+    <dt>NACL</dt><dd>Network ACL: a stateless, numbered allow/deny firewall on a subnet.</dd>
+    <dt>NAT gateway</dt><dd>Lets private resources start outbound connections while blocking inbound ones.</dd>
+    <dt>Private subnet</dt><dd>A subnet with no route to the internet gateway.</dd>
+    <dt>Public subnet</dt><dd>A subnet whose route table sends <code>0.0.0.0/0</code> to the internet gateway.</dd>
+    <dt>RBAC</dt><dd>Role-based access control: Kubernetes rules plus bindings.</dd>
+    <dt>Role (Kubernetes)</dt><dd>A namespaced set of rules: verbs on resources.</dd>
+    <dt>RoleBinding</dt><dd>Grants a Role or ClusterRole to subjects inside one namespace.</dd>
+    <dt>Route table</dt><dd>A subnet&rsquo;s list of destination &rarr; target routes.</dd>
+    <dt>Security group</dt><dd>A stateful, allow-only firewall attached to a network interface.</dd>
+    <dt>ServiceAccount</dt><dd>The Kubernetes identity a pod runs as.</dd>
+    <dt>Stateful / stateless</dt><dd>Remembers connections and allows replies automatically / judges every packet on its own.</dd>
+    <dt>STS</dt><dd>Security Token Service: issues temporary credentials when a role is assumed.</dd>
+    <dt>Subject</dt><dd>Who a Kubernetes binding grants to: User, Group or ServiceAccount.</dd>
+    <dt>Trust policy</dt><dd>The part of an IAM role that says who may assume it.</dd>
+    <dt>VPC</dt><dd>Virtual Private Cloud: your isolated network in an AWS region.</dd>
+  </dl>
+</section>
+
+<!-- ============ APPENDIX B ============ -->
+<section class="chapter" id="quiz" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">B</div><div class="ch-label">Appendix</div><h2>Check yourself</h2></div>
+  <div class="ch-bar"></div>
+  <p>A quick self-check. For interview practice, continue to <a href="interview-qa.html">lesson 8.18</a> and <a href="../aws-networking/interview-qa.html">lesson 9.14</a>.</p>
+  <details class="q"><summary>What makes a subnet public?</summary><div><p>Its route table has <code>0.0.0.0/0 → igw-…</code>. There is no public/private setting on the subnet itself. Instances in it also need a public or Elastic IP to be reachable.</p></div></details>
+  <details class="q"><summary>Why must the NAT gateway sit in a public subnet?</summary><div><p>Once traffic reaches the NAT gateway, the route table of the NAT gateway&rsquo;s own subnet decides the next hop. Only a public subnet&rsquo;s table sends <code>0.0.0.0/0</code> to the IGW.</p></div></details>
+  <details class="q"><summary>A route table has <code>10.0.0.0/16 → local</code> and <code>0.0.0.0/0 → nat-…</code>. Where does a packet to <code>10.0.5.9</code> go? To <code>8.8.8.8</code>?</summary><div><p><code>10.0.5.9</code> matches both, and <code>/16</code> is more specific, so it stays local. <code>8.8.8.8</code> matches only <code>0.0.0.0/0</code>, so it goes to the NAT gateway.</p></div></details>
+  <details class="q"><summary>Your SG allows inbound 443 and the website still times out. The NACL allows inbound 443. What did you forget?</summary><div><p>The NACL is stateless: it needs an outbound rule allowing the reply to the client&rsquo;s ephemeral ports (1024&ndash;65535).</p></div></details>
+  <details class="q"><summary>NACL vs security group in three differences.</summary><div><p>Subnet level vs resource level; stateless vs stateful; allow and deny rules in number order vs allow rules only (all evaluated).</p></div></details>
+  <details class="q"><summary>Can you attach an IAM role to a user or a group?</summary><div><p>No. You attach <b>policies</b>. A user is given permission to <b>assume</b> a role (<code>sts:AssumeRole</code>), and the role&rsquo;s trust policy must list that user or account. Groups only contain users.</p></div></details>
+  <details class="q"><summary>Trust policy vs permissions policy on a role?</summary><div><p>Trust policy: who may assume the role. Permissions policy: what the role can do once assumed. Both must allow for it to work.</p></div></details>
+  <details class="q"><summary>Can a ClusterRoleBinding reference a Role? Can a RoleBinding reference a ClusterRole?</summary><div><p>No to the first: a ClusterRoleBinding can only point at a ClusterRole. Yes to the second: the ClusterRole&rsquo;s rules are then granted only in the RoleBinding&rsquo;s namespace.</p></div></details>
+  <details class="q"><summary>How do you deny one verb in Kubernetes RBAC?</summary><div><p>You can&rsquo;t write a deny. RBAC is additive: remove the grant instead, or split the Role so the subject never gets that verb. (Admission policies can block requests, but that isn&rsquo;t RBAC.)</p></div></details>
+  <details class="q"><summary>A pod on EKS needs to read from S3 without access keys. How?</summary><div><p>Give its ServiceAccount an IAM role through IRSA (OIDC annotation on the ServiceAccount) or EKS Pod Identity (an association). The pod gets temporary credentials for that role; the role&rsquo;s policy allows the S3 read.</p></div></details>
+</section>
+
+<!-- ============ APPENDIX C ============ -->
+<section class="chapter" id="refs" style="--hue:var(--c0)">
+  <div class="ch-head"><div class="ch-num">C</div><div class="ch-label">Appendix</div><h2>References</h2></div>
+  <div class="ch-bar"></div>
+  <ol class="refs">
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/how-it-works.html">How Amazon VPC works</a><small>Amazon VPC User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Route_Tables.html">Configure route tables</a><small>Amazon VPC User Guide · main table, longest prefix match, targets</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Internet_Gateway.html">Enable internet access for a VPC using an internet gateway</a><small>Amazon VPC User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html">NAT gateways</a><small>Amazon VPC User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html">Control subnet traffic with network access control lists</a><small>Amazon VPC User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html">Control traffic to your AWS resources using security groups</a><small>Amazon VPC User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_groups.html">IAM user groups</a><small>IAM User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles.html">IAM roles</a><small>IAM User Guide · trust and permissions policies</small></li>
+    <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html">Policy evaluation logic</a><small>IAM User Guide</small></li>
+    <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a><small>Kubernetes Docs</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html">Grant IAM users access to Kubernetes with EKS access entries</a><small>Amazon EKS User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html">IAM roles for service accounts</a><small>Amazon EKS User Guide</small></li>
+    <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html">EKS Pod Identity</a><small>Amazon EKS User Guide</small></li>
+  </ol>
+</section>
+
+<nav class="pager" aria-label="More lessons">
+  <a class="prev" href="index.html"><small>← Previous</small><b>Topic 8 · AWS Core Services</b></a>
+  <a class="next" href="aws-account-cli.html"><small>Next →</small><b>Your AWS account: sign-up, MFA, access keys, CLI &amp; profiles</b></a>
+</nav>
+</main>
+</div>
+
+<footer>Personal study notes, written for complete beginners from the official AWS and Kubernetes documentation listed under References. <a href="../index.html">Back to all tracks</a>.</footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>
